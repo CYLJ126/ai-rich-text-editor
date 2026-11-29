@@ -18,20 +18,8 @@ class PlatformWorkspaceConfigurationTest {
             .withUserConfiguration(PlatformWorkspaceConfiguration.class, MembershipGovernanceController.class);
 
     @Test
-    void disabledDoesNotRequireIdentityDatabaseRedisOrRegisterServices() {
-        runner.run(context -> {
-            assertNull(context.getStartupFailure());
-            assertTrue(context.getBeansOfType(WorkspaceService.class).isEmpty());
-            assertTrue(context.getBeansOfType(TenantQueryService.class).isEmpty());
-            assertTrue(context.getBeansOfType(ReactiveTenantQueries.class).isEmpty());
-            assertTrue(context.getBeansOfType(ReactiveWorkspaceOperations.class).isEmpty());
-            assertTrue(context.getBeansOfType(MembershipGovernanceController.class).isEmpty());
-        });
-    }
-
-    @Test
-    void enabledUsesReactiveWorkspaceOperationsWithoutSynchronousWorkspaceServices() {
-        dependencies().withPropertyValues("arte.platform.workspace.enabled=true")
+    void assemblesReactiveWorkspaceOperationsWithoutAFeatureSwitch() {
+        dependencies()
                 .withBean("legacyAuthorizationService", com.arte.app.api.rbac.AuthorizationService.class,
                         () -> mock(com.arte.app.api.rbac.AuthorizationService.class))
                 .withBean("legacyClock", Clock.class, Clock::systemDefaultZone)
@@ -64,11 +52,9 @@ class PlatformWorkspaceConfigurationTest {
     }
 
     @Test
-    void removedPolicyConfigurationAndUnknownPropertiesFailStartup() {
-        for (String invalid : java.util.List.of("personal-policy.creation-types=article", "unknown-property=true")) {
-            dependencies().withPropertyValues("arte.platform.workspace.enabled=true",
-                    "arte.platform.workspace." + invalid).run(context -> assertNotNull(context.getStartupFailure()));
-        }
+    void unknownDirectoryPropertiesFailStartup() {
+        dependencies().withPropertyValues("arte.platform.workspace.directory.unknown-property=true")
+                .run(context -> assertNotNull(context.getStartupFailure()));
     }
 
     private ApplicationContextRunner dependencies() {
@@ -87,13 +73,13 @@ class PlatformWorkspaceConfigurationTest {
 
     @Test
     void directoryBudgetsBindAndInvalidLimitsFailAtStartup() {
-        dependencies().withPropertyValues("arte.platform.workspace.enabled=true", "arte.platform.workspace.directory.max-candidates=40",
+        dependencies().withPropertyValues("arte.platform.workspace.directory.max-candidates=40",
                 "arte.platform.workspace.directory.batch-size=10", "arte.platform.workspace.directory.max-batches=4",
                 "arte.platform.workspace.directory.max-work-time=100ms").run(context -> {
             assertNull(context.getStartupFailure());
-            assertEquals(40, context.getBean(PlatformWorkspaceProperties.class).directory().budget().maxCandidates());
+            assertEquals(40, context.getBean(WorkspaceDirectoryProperties.class).budget().maxCandidates());
         });
-        dependencies().withPropertyValues("arte.platform.workspace.enabled=true", "arte.platform.workspace.directory.max-candidates=0")
+        dependencies().withPropertyValues("arte.platform.workspace.directory.max-candidates=0")
                 .run(context -> assertNotNull(context.getStartupFailure()));
     }
 

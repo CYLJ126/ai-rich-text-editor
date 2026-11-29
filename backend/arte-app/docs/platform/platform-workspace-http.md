@@ -9,7 +9,7 @@
 
 ## 启用和接口
 
-按[工作空间装配](platform-workspace.md)准备身份和持久化，启用 `arte.platform.workspace.enabled`。所有操作使用 POST 和现有登录
+按[工作空间装配](platform-workspace.md)准备身份和持久化。所有操作使用 POST 和现有登录
 Bearer Token，下表路径以部署前缀 `/arte/workspace` 为基准。服务端按当前认证核验账号、范围和业务资格。
 
 | 用途                 | 路径后缀                                                                                              |

@@ -18,40 +18,17 @@ import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
-import com.arte.core.enums.workspace.MembershipStateEnum;
-import com.arte.core.enums.workspace.InvitationStateEnum;
-import com.arte.core.enums.workspace.TenantRoleEnum;
-import com.arte.core.enums.workspace.TenantTypeEnum;
-import com.arte.core.enums.workspace.WorkspaceRoleEnum;
-import com.arte.core.enums.workspace.WorkspaceStateEnum;
+import com.arte.core.enums.workspace.*;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.PageResult;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
-import com.arte.core.pojo.workspace.Tenant;
-import com.arte.core.pojo.workspace.TenantCommands;
-import com.arte.core.pojo.workspace.TenantMembership;
-import com.arte.core.pojo.workspace.Workspace;
-import com.arte.core.pojo.workspace.WorkspaceCommands;
-import com.arte.core.pojo.workspace.WorkspaceMembership;
-import com.arte.core.pojo.workspace.WorkspaceViews.MemberView;
-import com.arte.core.pojo.workspace.WorkspaceViews.MembershipCapabilities;
-import com.arte.core.pojo.workspace.WorkspaceViews.TenantMemberView;
-import com.arte.core.pojo.workspace.WorkspaceViews.TenantView;
-import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
+import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.workspace.*;
+import com.arte.core.pojo.workspace.WorkspaceViews.*;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -67,11 +44,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.writeOne;
-import static com.arte.core.constant.platform.PlatformActions.TENANT_MEMBER_MANAGE;
-import static com.arte.core.constant.platform.PlatformActions.TENANT_OWNER_TRANSFER;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_MEMBER_MANAGE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_INVITE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_OWNER_TRANSFER;
+import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
  * 在 R2DBC 事务内核验成员治理权限，查询成员列表或提交成员、授权代次与幂等回执。
@@ -80,7 +53,6 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_OWNER_TR
  * @since 2026/11/19 17:25 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcMembershipManagementService implements SmartInitializingSingleton {
     private static final String TENANT_ROLE = "tenant:member:role";
     private static final String WORKSPACE_ROLE = "workspace:member:role";

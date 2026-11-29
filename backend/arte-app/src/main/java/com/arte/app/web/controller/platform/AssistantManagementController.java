@@ -34,7 +34,7 @@ import java.util.function.Function;
 @RestController
 @RequestMapping("/ai/assistant")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled"}, havingValue = "true")
 public class AssistantManagementController {
 
     private final PlatformAuthenticatedExecutor executor;

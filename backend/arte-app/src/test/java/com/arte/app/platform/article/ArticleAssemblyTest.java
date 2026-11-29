@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
-import org.springframework.core.env.MapPropertySource;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -21,9 +20,9 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import javax.sql.DataSource;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ArticleAssemblyTest {
     @Configuration(proxyBeanMethods = false)
@@ -57,8 +56,6 @@ class ArticleAssemblyTest {
     @Test
     void articleSchemaConfigurationDoesNotCreateJdbcInfrastructure() {
         try (var ctx = new AnnotationConfigApplicationContext()) {
-            ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("article-schema",
-                    Map.of("arte.platform.workspace.enabled", "true")));
             ctx.register(ArticlePersistenceConfiguration.class);
             ctx.refresh();
             assertTrue(ctx.getBeansOfType(ArticlePersistenceContext.class).isEmpty());

@@ -14,7 +14,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.core.env.Environment;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.scheduler.Scheduler;
 
@@ -32,9 +31,9 @@ public class ToolAuthorizationJdbcFixtures {
                                                       WorkspaceWriteGuard guard, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                       PlatformAiControlRows configuration, PlatformJson json,
                                                       @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("aiClock") Clock clock,
-                                                      ObjectProvider<R2dbcToolUseAuthorization> reactive, Environment environment) {
+                                                      ObjectProvider<R2dbcToolUseAuthorization> reactive) {
         var current = reactive.getIfAvailable();
-        if (current != null) return new PlatformToolManagementConfiguration().toolManagementAccess(current, clock, environment);
+        if (current != null) return new PlatformToolManagementConfiguration().toolManagementAccess(current, clock);
         return new JdbcToolManagementAccess(identities, readers.create(source), transactions, guard, authorization, configuration, json, scheduler, clock);
     }
 

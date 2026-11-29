@@ -13,7 +13,6 @@ import com.arte.core.utils.platform.PlatformChecks;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -31,7 +30,6 @@ import java.util.List;
 @RestController
 @RequestMapping("/tags")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class ResourceTagController {
 
     private final R2dbcResourceTagQueries queries;

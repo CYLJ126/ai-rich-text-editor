@@ -16,20 +16,9 @@ import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
-import com.arte.core.enums.workspace.InvitationStateEnum;
-import com.arte.core.enums.workspace.JoinOutcomeEnum;
-import com.arte.core.enums.workspace.MembershipStateEnum;
-import com.arte.core.enums.workspace.TenantRoleEnum;
-import com.arte.core.enums.workspace.TenantTypeEnum;
-import com.arte.core.enums.workspace.WorkspaceRoleEnum;
+import com.arte.core.enums.workspace.*;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
-import com.arte.core.pojo.workspace.Tenant;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.TenantCommands.AcceptTenantInvitation;
 import com.arte.core.pojo.workspace.TenantMembership;
 import com.arte.core.pojo.workspace.Workspace;
@@ -45,7 +34,6 @@ import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -67,7 +55,6 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_INVITE;
  * @since 2026/11/19 17:13 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcMembershipAcceptanceService {
     private static final String TENANT_ACCEPT = "tenant:invitation:accept";
     private static final String WORKSPACE_ACCEPT = "workspace:invitation:accept";

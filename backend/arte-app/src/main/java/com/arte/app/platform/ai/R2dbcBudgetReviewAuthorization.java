@@ -65,7 +65,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOU
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliationAccess {
     private static final int MAX_GRANTS = 10_000;
     private final DatabaseClient database;

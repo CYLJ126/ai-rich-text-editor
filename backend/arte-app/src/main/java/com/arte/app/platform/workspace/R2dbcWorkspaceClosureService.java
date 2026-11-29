@@ -8,35 +8,23 @@ import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService;
 import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.Capabilities;
 import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.Record;
-import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.ClosureWorkStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.PageResult;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
-import com.arte.core.pojo.workspace.ClosureBlocker;
-import com.arte.core.pojo.workspace.ClosureOperation;
-import com.arte.core.pojo.workspace.ClosurePreview;
-import com.arte.core.pojo.workspace.ClosureView;
+import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.workspace.*;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CloseWorkspace;
-import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
@@ -46,11 +34,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
-import java.util.UUID;
+import java.util.*;
 import java.util.function.Function;
 
 /**
@@ -60,7 +44,6 @@ import java.util.function.Function;
  * @since 2026/11/19 20:01 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspaceClosureService {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcWorkspaceClosureService.class);
     private static final String CLOSE = "workspace:close";

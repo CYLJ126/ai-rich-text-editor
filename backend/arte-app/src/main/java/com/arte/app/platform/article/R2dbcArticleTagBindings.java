@@ -26,7 +26,6 @@ import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.env.Environment;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
@@ -51,7 +50,6 @@ import static com.arte.core.pojo.tag.ResourceTags.BINDINGS_RECEIPT;
  * @since 2026/11/20 11:09 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcArticleTagBindings {
     private static final String SET_BINDINGS = "tag:bindings:set";
     private static final int BATCH = 100;

@@ -27,7 +27,7 @@ import static com.arte.article.infrastructure.ArticleSemanticStore.MAX_ATTEMPTS;
  * @since 2026/11/21 10:57 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.platform.workspace.enabled", "arte.article.writing.enabled", "arte.article.organization.enabled",
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.organization.enabled",
         "arte.article.collaboration.enabled", "arte.article.search.enabled", "arte.article.search.elasticsearch.enabled"}, havingValue = "true")
 public final class R2dbcArticleSemanticState implements ReactiveState {
     private static final String TARGET = " tenant_id = :tenant AND workspace_id = :space AND article_id = :id ";

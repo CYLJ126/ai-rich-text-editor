@@ -1,7 +1,6 @@
 package com.arte.app.platform.workspace;
 
 import com.arte.ai.common.execution.ExecutionContext;
-
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
@@ -9,55 +8,28 @@ import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
-import com.arte.core.application.workspace.WorkspaceAccessSupport;
-import com.arte.core.application.workspace.DefaultWorkspacePolicies;
-import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
-import com.arte.core.application.workspace.DefaultCommandReceiptQueryService;
+import com.arte.core.application.workspace.*;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
-import com.arte.core.application.workspace.WorkspaceViewMapper;
 import com.arte.core.enums.MyEnum;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
-import com.arte.core.enums.workspace.InvitationStateEnum;
-import com.arte.core.enums.workspace.MembershipStateEnum;
-import com.arte.core.enums.workspace.TenantRoleEnum;
-import com.arte.core.enums.workspace.TenantTypeEnum;
-import com.arte.core.enums.workspace.WorkspaceRoleEnum;
-import com.arte.core.enums.workspace.WorkspaceStateEnum;
+import com.arte.core.enums.workspace.*;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
-import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.pojo.workspace.Workspace;
-import com.arte.core.pojo.workspace.VerifiedScope;
-import com.arte.core.pojo.workspace.WorkspaceMembership;
-import com.arte.core.pojo.workspace.WorkspacePolicy;
-import com.arte.core.pojo.workspace.Tenant;
-import com.arte.core.pojo.workspace.TenantMembership;
+import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.workspace.*;
 import com.arte.core.pojo.workspace.TenantCommands.DeclineTenantInvitation;
 import com.arte.core.pojo.workspace.TenantCommands.InviteTenantMember;
 import com.arte.core.pojo.workspace.TenantCommands.RevokeTenantInvitation;
-import com.arte.core.pojo.workspace.WorkspaceCommands.CreateWorkspace;
-import com.arte.core.pojo.workspace.WorkspaceCommands.ChangeWorkspaceState;
-import com.arte.core.pojo.workspace.WorkspaceCommands.DeclineInvitation;
-import com.arte.core.pojo.workspace.WorkspaceCommands.InviteMember;
-import com.arte.core.pojo.workspace.WorkspaceCommands.LeaveWorkspace;
-import com.arte.core.pojo.workspace.WorkspaceCommands.RenameWorkspace;
-import com.arte.core.pojo.workspace.WorkspaceCommands.RevokeInvitation;
-import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
-import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceIdentity;
+import com.arte.core.pojo.workspace.WorkspaceCommands.*;
 import com.arte.core.pojo.workspace.WorkspaceViews.InvitationView;
 import com.arte.core.pojo.workspace.WorkspaceViews.TenantInvitationView;
+import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceIdentity;
+import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -65,7 +37,6 @@ import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
 import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
@@ -84,11 +55,7 @@ import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
-import static com.arte.core.constant.platform.PlatformActions.TENANT_MEMBER_MANAGE;
-import static com.arte.core.constant.platform.PlatformActions.TENANT_READ;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_INVITE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_MEMBER_MANAGE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
+import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
  * 工作区写入和成员命令，提交前复核权限并保存审计、Outbox 和幂等回执。
@@ -97,7 +64,6 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
  * @since 2026/11/19 15:51 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspaceWriteService {
     private static final String CREATE = "workspace:create";
     private static final String RENAME = "workspace:rename";

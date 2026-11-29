@@ -735,17 +735,10 @@ class WorkspaceHttpIntegrationTest {
     }
 
     @Test
-    void controllerIsRegisteredOnlyWhenWorkspaceServicesAreEnabled() {
-        new ApplicationContextRunner().withUserConfiguration(WorkspaceController.class, WorkspaceAccessController.class)
-                .withPropertyValues("arte.platform.workspace.enabled=false")
-                .run(context -> {
-                    assertFalse(context.containsBean("workspaceController"));
-                    assertFalse(context.containsBean("workspaceAccessController"));
-                });
+    void controllersRegisterWithoutAWorkspaceFeatureSwitch() {
         new ApplicationContextRunner().withUserConfiguration(WorkspaceController.class, WorkspaceAccessController.class)
                 .withBean(ReactiveWorkspaceOperations.class, () -> operations)
                 .withBean(R2dbcWorkspaceDisplayAccess.class, () -> mock(R2dbcWorkspaceDisplayAccess.class))
-                .withPropertyValues("arte.platform.workspace.enabled=true")
                 .run(context -> {
                     assertNotNull(context.getBean(WorkspaceController.class));
                     assertNotNull(context.getBean(WorkspaceAccessController.class));

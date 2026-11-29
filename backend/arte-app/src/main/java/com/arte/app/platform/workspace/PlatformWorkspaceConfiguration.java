@@ -4,7 +4,6 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,8 +19,7 @@ import java.time.Clock;
  * @since 2026/10/10 18:22 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
-@EnableConfigurationProperties({PlatformWorkspaceProperties.class, TenantGovernanceProperties.class})
+@EnableConfigurationProperties({WorkspaceDirectoryProperties.class, TenantGovernanceProperties.class})
 public class PlatformWorkspaceConfiguration {
     static final String UPDATE_TENANT_PERMISSION = "EnvironmentTenants:update";
 
@@ -70,8 +68,8 @@ public class PlatformWorkspaceConfiguration {
 
     @Bean
     TenantDirectoryBrowser tenantDirectoryBrowser(R2dbcTenantGovernanceService tenants, WorkspaceCursorStore cursors,
-                                                  PlatformWorkspaceProperties properties) {
-        return new TenantDirectoryBrowser(tenants, cursors, properties.directory().budget());
+                                                  WorkspaceDirectoryProperties properties) {
+        return new TenantDirectoryBrowser(tenants, cursors, properties.budget());
     }
 
     @Bean

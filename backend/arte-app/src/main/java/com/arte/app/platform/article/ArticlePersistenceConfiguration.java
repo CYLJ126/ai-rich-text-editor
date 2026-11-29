@@ -18,7 +18,6 @@ import reactor.core.publisher.Mono;
  * @since 2026/11/11 19:50 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class ArticlePersistenceConfiguration {
 
     @Bean

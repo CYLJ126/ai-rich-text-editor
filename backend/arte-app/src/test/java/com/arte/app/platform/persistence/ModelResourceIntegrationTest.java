@@ -431,7 +431,7 @@ class ModelResourceIntegrationTest {
         var runner = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(
                         new org.springframework.boot.test.context.runner.ApplicationContextRunner())
                 .withUserConfiguration(com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformModelResourceConfiguration.class, PlatformFixtureSqlConfiguration.class, ModelProperties.class)
-                .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=release-v1", "arte.platform.workspace.enabled=true")
+                .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=release-v1")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.source)
                 .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> f.tx)
                 .withBean(RbacIdentityProvider.class, () -> identity)

@@ -16,7 +16,6 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.ClosureBlocker;
 import com.arte.core.spi.workspace.WorkspaceClosureInspector;
 import com.arte.core.spi.workspace.WorkspaceClosureInspector.Inspection;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.env.Environment;
 import org.springframework.dao.DataAccessException;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -24,16 +23,8 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-import java.util.ArrayList;
 import java.time.Instant;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
+import java.util.*;
 import java.util.function.Consumer;
 
 /**
@@ -43,7 +34,6 @@ import java.util.function.Consumer;
  * @since 2026/11/19 20:06 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspaceRetentionChecks {
     private static final int AI_SCAN_LIMIT = 10_000;
     private static final Set<String> AI_CORE = Set.of("arte_ai_invocation", "arte_ai_account", "arte_ai_reservation");

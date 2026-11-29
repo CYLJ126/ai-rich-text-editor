@@ -893,15 +893,15 @@ class ResourceAclIntegrationTest {
     }
 
     private AnnotationConfigApplicationContext articleContext(Map<String, Object> switches, ArticleSearchIndex index) {
-        return articleContext(switches, index, () -> alice);
+        return articleContext(switches, index, () -> alice, false);
     }
 
     private AnnotationConfigApplicationContext articleContext(Map<String, Object> switches, ArticleSearchIndex index,
-                                                              java.util.function.Supplier<TrustedActor> actor) {
+                                                              java.util.function.Supplier<TrustedActor> actor, boolean publicTags) {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("article-fixture", switches));
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
-        registerLegacyArticleReads(context);
+        registerLegacyArticleReads(context, publicTags);
         registerLegacyArticleWrites(context);
         if (context.getEnvironment().getProperty("arte.article.organization.enabled", Boolean.class, false)) {
             registerLegacyArticleOrganization(context);
@@ -942,7 +942,7 @@ class ResourceAclIntegrationTest {
         context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
         context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
         context.getBeanFactory().registerSingleton("auditSink", stores.audit());
-        if (context.getEnvironment().getProperty("arte.platform.workspace.enabled", Boolean.class, false)) {
+        if (publicTags) {
             context.registerBean("appDataSource", javax.sql.DataSource.class, () -> source);
             context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> tx);
             context.registerBean("platformWorkspaceClock", Clock.class, () -> clock);
@@ -1008,16 +1008,15 @@ class ResourceAclIntegrationTest {
                 context.getBean(ArticleCanvasStore.class)));
     }
 
-    private void registerLegacyArticleReads(AnnotationConfigApplicationContext context) {
+    private void registerLegacyArticleReads(AnnotationConfigApplicationContext context, boolean publicTags) {
         var environment = context.getEnvironment();
         if (!environment.getProperty("arte.article.writing.enabled", Boolean.class, false)) return;
         boolean organized = environment.getProperty("arte.article.organization.enabled", Boolean.class, false);
         boolean collaborative = organized && environment.getProperty("arte.article.collaboration.enabled", Boolean.class, false);
         boolean search = collaborative && environment.getProperty("arte.article.search.enabled", Boolean.class, false);
-        boolean tags = com.arte.article.configuration.ArticleTagConfiguration.enabled(environment);
         context.registerBean(ArticleJdbcStore.class, () -> {
             var articles = new ArticleJdbcStore(context.getBean(ArticlePersistenceContext.class),
-                    context.getBeanProvider(ArticleSearchStore.class).getIfAvailable(), tags);
+                    context.getBeanProvider(ArticleSearchStore.class).getIfAvailable(), publicTags);
             articles.verifySchema();
             return articles;
         });
@@ -1025,7 +1024,7 @@ class ResourceAclIntegrationTest {
                 context.getBeanProvider(ArticleOrganizationStore.class).getIfAvailable(),
                 context.getBeanProvider(ArticleSharingStore.class).getIfAvailable(), clock,
                 context.getBeanProvider(ArticleAttachmentStore.class).getIfAvailable()));
-        if (tags) context.registerBean(ArticleTagAdapter.class,
+        if (publicTags) context.registerBean(ArticleTagAdapter.class,
                 () -> new ArticleTagAdapter(context.getBean(ArticleResourceAccess.class), context.getBean(ArticleJdbcStore.class), tx, clock));
         if (organized) registerLegacyArticleReadStores(context);
         if (collaborative) {
@@ -1338,7 +1337,7 @@ class ResourceAclIntegrationTest {
         final String copiedId;
         final String operationId;
         try (var context = articleContext(Map.of("arte.article.writing.enabled", "true",
-                "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"), null, () -> bob)) {
+                "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"), null, () -> bob, false)) {
             var revisions = context.getBean(ArticleRevisionCommands.class);
             org.mockito.Mockito.when(revisions.copyPublication(org.mockito.ArgumentMatchers.isNull(),
                             org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(destination),
@@ -1873,7 +1872,7 @@ class ResourceAclIntegrationTest {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ac2-fixture",
                     Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true")));
             context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
-            registerLegacyArticleReads(context);
+            registerLegacyArticleReads(context, false);
             registerLegacyArticleWrites(context);
             registerLegacyArticleOrganization(context);
             context.registerBean(ArticleRevisionCommands.class, () -> {
@@ -1979,7 +1978,7 @@ class ResourceAclIntegrationTest {
             var queries = context.getBean(ArticleWritingQueries.class);
             org.mockito.Mockito.when(queries.tags(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                     .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> fixture.organization().tags(alice, call.getArgument(1))));
-            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleOrganizationController.class))
+            var mvc = MockMvcBuilders.standaloneSetup(new ArticleOrganizationController(queries, revisions, false))
                     .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
             var tagsPath = "/arte/article/tags/set";
@@ -2018,9 +2017,8 @@ class ResourceAclIntegrationTest {
                 .replaceAll("(?i)ENGINE=InnoDB", "").replace("resource_id(192)", "resource_id");
         ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         var switches = Map.<String, Object>of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
-                "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true",
-                "arte.platform.workspace.enabled", "true");
-        return articleContext(switches, index, actor);
+                "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true");
+        return articleContext(switches, index, actor, true);
     }
 
     @Test

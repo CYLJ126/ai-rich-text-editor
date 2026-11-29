@@ -45,7 +45,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.core.env.Environment;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -165,11 +164,8 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                                     ObjectProvider<WorkspaceStore> workspaces, AiProperties infrastructure,
                                     @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
                                     JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, CommandReceiptStore receipts,
-                                    PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<com.arte.core.api.access.AuthorizationService> authorizationService, Environment environment,
+                                    PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<com.arte.core.api.access.AuthorizationService> authorizationService,
                                     @Qualifier("appDataSource") javax.sql.DataSource source, RbacToolPermissionReader.Factory permissionReaders) {
-        if (!environment.getProperty("arte.platform.workspace.enabled", Boolean.class, false)) {
-            throw new IllegalStateException("Database AI requires workspace services");
-        }
         this.mapper = mapper;
         this.json = json;
         this.identities = identities;

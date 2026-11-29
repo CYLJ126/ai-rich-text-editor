@@ -15,7 +15,6 @@ import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.env.Environment;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
@@ -37,7 +36,6 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
  * @since 2026/11/20 11:01 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcResourceTagCommands {
     private final DatabaseClient database;
     private final R2dbcResourceTagQueries queries;
@@ -176,7 +174,7 @@ public final class R2dbcResourceTagCommands {
                 return work.apply(identity, operation).flatMap(node -> {
                     var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
                             node, node.version(), accepted, PlatformTimes.notBefore(clock, accepted));
-                    return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, TAG_RECEIPT, receipt, 0))
+                    return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, ResourceTags.TAG_RECEIPT, receipt, 0))
                             .filter(Boolean::booleanValue).switchIfEmpty(Mono.error(() -> failure(VERSION_CONFLICT))).thenReturn(receipt);
                 });
             }));
@@ -186,7 +184,7 @@ public final class R2dbcResourceTagCommands {
     private static CommandReceipt<Node> replay(StoredCommandReceipt stored, String digest) {
         if (!stored.requestDigest().equals(digest)) throw failure(IDEMPOTENCY_CONFLICT);
         var receipt = stored.receipt();
-        if (!TAG_RECEIPT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+        if (!ResourceTags.TAG_RECEIPT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
                 || !(receipt.value() instanceof Node node) || receipt.resultVersion() != node.version()) throw failure(AUTHORITY_UNAVAILABLE);
         return new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
                 node, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt());

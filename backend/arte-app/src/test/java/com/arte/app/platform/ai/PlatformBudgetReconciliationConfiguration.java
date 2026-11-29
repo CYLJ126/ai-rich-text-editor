@@ -25,7 +25,7 @@ import java.time.Clock;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/08 17:30 ✾
  */
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public class PlatformBudgetReconciliationConfiguration {
 
     @Bean

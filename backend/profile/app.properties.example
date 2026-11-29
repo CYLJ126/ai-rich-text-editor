@@ -82,9 +82,13 @@ spring.ai.mcp.server.disallow-delete=true
 arte.platform.outbox.enabled=true
 # 事务、目录游标与 Outbox 投递参数的默认值见 common.properties。
 
-arte.platform.workspace.enabled=true
-# 工作空间模块包含公共标签，启动前执行 arte-platform-tag-ddl-mysql.sql。
-# 安装文章表并启用工作空间后，可启用新写作工作台。
+# 租户和工作空间目录共用扫描预算。需要覆盖 common.properties 的默认值时取消注释。
+# arte.platform.workspace.directory.batch-size=100
+# arte.platform.workspace.directory.max-candidates=200
+# arte.platform.workspace.directory.max-batches=4
+# arte.platform.workspace.directory.max-work-time=1s
+# 工作空间随应用装配，公共标签表由新库初始化清单创建。
+# 安装文章表后，可启用新写作工作台。
 arte.article.writing.enabled=false
 # 在 AC0 表之后安装 AC2 DDL，再启用组织与共享。
 arte.article.organization.enabled=false

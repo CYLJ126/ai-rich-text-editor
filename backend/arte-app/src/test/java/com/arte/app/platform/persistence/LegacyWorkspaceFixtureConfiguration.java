@@ -1,24 +1,19 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.identity.RbacToolPermissionFixture;
-
 import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
-import com.arte.app.platform.workspace.PlatformWorkspaceProperties;
 import com.arte.app.platform.workspace.TenantGovernanceProperties;
+import com.arte.app.platform.workspace.WorkspaceDirectoryProperties;
 import com.arte.core.api.workspace.*;
 import com.arte.core.application.access.DefaultActionRegistry;
 import com.arte.core.application.access.DefaultAuthorizationService;
-import com.arte.core.application.access.DefaultWorkspaceWriteGuard;
 import com.arte.core.application.access.DefaultResourceAccessService;
+import com.arte.core.application.access.DefaultWorkspaceWriteGuard;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
 import com.arte.core.application.platform.DefaultCommandExecutor;
-import com.arte.core.application.workspace.DefaultWorkspacePolicies;
-import com.arte.core.application.workspace.DefaultWorkspaceServices;
-import com.arte.core.application.workspace.WorkspaceAccessSupport;
-import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
-import com.arte.core.application.workspace.WorkspaceMutationEffects;
+import com.arte.core.application.workspace.*;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
 import com.arte.core.spi.access.ResourceGrantStore;
@@ -117,7 +112,7 @@ class LegacyWorkspaceFixtureConfiguration {
                                                        @Qualifier("platformWorkspaceClock") Clock clock,
                                                        @Qualifier("legacyWorkspacePolicies") DefaultWorkspacePolicies defaults,
                                                        WorkspaceAccessFactsStore facts, java.util.List<WorkspaceProvisioningParticipant> provisioning,
-                                                       PlatformWorkspaceProperties properties,
+                                                       WorkspaceDirectoryProperties properties,
                                                        com.arte.core.spi.access.ResourceGrantStore grants,
                                                        java.util.List<com.arte.core.spi.access.ResourceDescriptorProvider> descriptors,
                                                        java.util.List<com.arte.core.spi.access.DomainAccessConditionProvider> conditions,
@@ -138,7 +133,7 @@ class LegacyWorkspaceFixtureConfiguration {
         var template = PlatformWorkspaceConfiguration.organizationTemplate(tenantGovernance, json);
         return new DefaultWorkspaceServices(identity, transactions, tenants, workspaces, tenantMembers,
                 workspaceMembers, policies, preferences, receipts, outbox, audit, ids, clock, defaults, facts, provisioning,
-                properties.directory().budget(), System::nanoTime, grants, descriptors, conditions, update, create, () -> template,
+                properties.budget(), System::nanoTime, grants, descriptors, conditions, update, create, () -> template,
                 tenantInvitations.getIfAvailable(), spaceInvitations.getIfAvailable());
     }
 

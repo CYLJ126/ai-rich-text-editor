@@ -15,13 +15,7 @@ import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.TenantCommands.UpdateTenantPolicy;
 import com.arte.core.pojo.workspace.TenantPolicy;
@@ -35,7 +29,6 @@ import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -50,12 +43,7 @@ import java.util.function.Predicate;
 import static com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.writeOne;
 import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.ACCESS_DENIED;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.POLICY_DENIED;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.SPACE_READ_ONLY;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.VERSION_CONFLICT;
+import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 
 /**
  * 在当前治理锁下读取、预览和更新租户与空间策略，并原子保存版本、审计和回执。
@@ -64,7 +52,6 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.VERSION_CONFLIC
  * @since 2026/11/20 08:13 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspacePolicyService {
     private static final String TENANT_SCHEMA = "tenant:policy:v1";
     private static final String WORKSPACE_SCHEMA = "workspace:policy:v1";

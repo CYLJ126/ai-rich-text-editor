@@ -2,7 +2,6 @@ package com.arte.app.platform.tag;
 
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer;
@@ -16,7 +15,6 @@ import reactor.core.publisher.Mono;
  * @since 2026/11/20 11:14 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class PlatformTagConfiguration {
     @Bean
     ConnectionFactoryInitializer platformTagSchemaCheck(ConnectionFactory connectionFactory) {

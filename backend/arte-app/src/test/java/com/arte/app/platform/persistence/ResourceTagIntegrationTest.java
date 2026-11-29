@@ -30,7 +30,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
@@ -81,8 +80,6 @@ class ResourceTagIntegrationTest {
         ScriptUtils.executeSqlScript(schemaSession, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
 
         context = new AnnotationConfigApplicationContext();
-        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("tags", Map.of(
-                "arte.platform.workspace.enabled", "true")));
         context.registerBean("appDataSource", DataSource.class, () -> fixture.source);
         context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> fixture.tx);
         context.registerBean("platformAuthorizationService", AuthorizationService.class, fixture.services::authorization);

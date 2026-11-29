@@ -1,8 +1,8 @@
 package com.arte.app.platform.workspace;
 
+import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
@@ -20,22 +20,9 @@ import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.TenantTypeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
-import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
-import com.arte.core.pojo.workspace.PolicyRules;
-import com.arte.core.pojo.workspace.TenantBrowseQuery;
-import com.arte.core.pojo.workspace.TenantCommands;
-import com.arte.core.pojo.workspace.TenantDirectoryViews.BrowseResult;
-import com.arte.core.pojo.workspace.TenantDirectoryViews.CreationOptions;
-import com.arte.core.pojo.workspace.TenantDirectoryViews.Detail;
-import com.arte.core.pojo.workspace.TenantDirectoryViews.Summary;
-import com.arte.core.pojo.workspace.TenantDirectoryViews.ViewLevel;
-import com.arte.core.pojo.workspace.WorkspaceBrowseBudget;
+import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.workspace.*;
+import com.arte.core.pojo.workspace.TenantDirectoryViews.*;
 import com.arte.core.pojo.workspace.WorkspaceViews.TenantView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -43,7 +30,6 @@ import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
@@ -53,16 +39,9 @@ import reactor.core.publisher.Mono;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 
-import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
-import static com.arte.core.constant.platform.PlatformActions.TENANT_READ;
-import static com.arte.core.constant.platform.PlatformActions.TENANT_UPDATE;
-import static com.arte.core.constant.platform.PlatformActions.TENANT_WORKSPACE_CREATE;
+import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
  * 使用 R2DBC 处理组织创建与租户更新，同一事务内复核权限、保存审计、Outbox 和幂等回执。
@@ -71,7 +50,6 @@ import static com.arte.core.constant.platform.PlatformActions.TENANT_WORKSPACE_C
  * @since 2026/11/19 15:06 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcTenantGovernanceService {
     private static final String CREATE_PERMISSION = "EnvironmentTenants:create";
     private static final String CREATE = "tenant:organization:create";

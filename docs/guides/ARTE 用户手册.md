@@ -12,7 +12,7 @@
 ## 系统部署与公共配置
 
 新装、升级和回退按 [C12 交付说明](../archive/config-management/ARTE%20配置管理%20C12%20交付说明.md)
-执行。公共身份、租户与工作空间的表、开关和验证步骤见下文对应的运维小节。部署前可用只读账号运行 [C12 核对 SQL](../../backend/arte-app/scripts/arte-configuration-c12-audit-mysql.sql)
+执行。公共身份、租户与工作空间的表、配置和验证步骤见下文对应的运维小节。部署前可用只读账号运行 [C12 核对 SQL](../../backend/arte-app/scripts/arte-configuration-c12-audit-mysql.sql)
 ，检查菜单、操作登记和依赖表。
 
 ## 功能指南
@@ -101,12 +101,11 @@
 **配置项**
 
 本地开发配置维护在 `../../backend/profile/app.properties`，参考 `../../backend/profile/app.properties.example`；构建后由
-`platform/config/application.properties` 导入。下表“默认值”为配置未显式提供时的值，平台持久化随应用装配，仓库示例显式开启工作空间和
+`platform/config/application.properties` 导入。下表“默认值”为配置未显式提供时的值。工作空间和平台持久化随应用装配，仓库示例显式开启
 Outbox。
 
 | 配置项                            | 配置位置                                                                                | 用途                                   | 是否必填           | 默认值                     | 生效方式                                   |
 |-----------------------------------|-----------------------------------------------------------------------------------------|----------------------------------------|--------------------|----------------------------|--------------------------------------------|
-| `arte.platform.workspace.enabled` | 同上                                                                                    | 启用租户／空间服务及公共空间 HTTP 接口 | 是，设为 `true`    | `false`                    | 同上                                       |
 | `arte.platform.outbox.enabled`    | 同上                                                                                    | 启用公共事件向 Redis 的投递            | 否                 | `false`                    | 同上；关闭不阻止公共空间命令保存数据库事件 |
 | 个人租户政策模板及发布指针        | `arte_platform_personal_policy_template`、`arte_platform_personal_policy_template_head` | 决定新个人租户的初始政策               | 新建个人租户时必备 | 建表脚本提供保守的 v1 模板 | 发布后供后续新个人租户采用，无须重启       |
 
@@ -117,7 +116,7 @@ Outbox。
 1. 用全新数据库安装基础表及 RBAC 种子数据。
 2. 按[新库初始化清单](../../deploy/mysql/sql/arte-current-schema.sql)依次创建身份映射、工作空间及其他模块的表。使用 Docker
    Compose 部署时，空数据卷会执行该清单。
-3. 启用工作空间前确认成员邀请、公共标签和个人政策模板已随该清单初始化。
+3. 启动应用前确认成员邀请、公共标签和个人政策模板已随该清单初始化。
 4. 核对模板内容与发布指针。初始 v1 模板的协议、供应商、目的地白名单为空，表示禁止相应连接，并非允许任意连接；根据部署要求审核默认政策。
 5. 如需开放组织创建或租户改名，按 [C10 交付说明](../archive/config-management/ARTE%20配置管理%20C10%20交付说明.md)登记并分配
    `EnvironmentTenants:create` 或 `EnvironmentTenants:update`。组织创建还需启用
@@ -234,11 +233,15 @@ Outbox。
 
 公共平台开关及配置位置沿用“租户管理 → 运维”。以下为目录与持久化的常用补充项；配置资源生效方式同前述部署流程。
 
-| 配置项                                      | 配置位置         | 用途                                                        | 是否必填 | 默认值           | 生效方式       |
-|---------------------------------------------|------------------|-------------------------------------------------------------|----------|------------------|----------------|
-| `arte.platform.directory-cursor.ttl`        | 公共平台部署配置 | 目录浏览状态有效期                                          | 否       | `10m`            | 更新配置并重启 |
-| `arte.platform.redis.key-prefix`            | 同上             | 区分 Redis 中的平台数据；同环境各实例保持一致，不同环境分开 | 否       | `arte:platform:` | 同上           |
-| `arte.platform.transaction.timeout-seconds` | 同上             | 公共 R2DBC 写事务与只读快照事务的超时                       | 否       | `15` 秒          | 同上           |
+| 配置项                                             | 配置位置         | 用途                                                        | 是否必填 | 默认值           | 生效方式       |
+|----------------------------------------------------|------------------|-------------------------------------------------------------|----------|------------------|----------------|
+| `arte.platform.workspace.directory.batch-size`     | 公共平台部署配置 | 每批最多读取的候选数                                        | 否       | `100`            | 更新配置并重启 |
+| `arte.platform.workspace.directory.max-candidates` | 同上             | 单次浏览最多处理的候选数                                    | 否       | `200`            | 同上           |
+| `arte.platform.workspace.directory.max-batches`    | 同上             | 单次浏览最多读取的批数                                      | 否       | `4`              | 同上           |
+| `arte.platform.workspace.directory.max-work-time`  | 同上             | 首批之后开始下一批前检查的时间预算                          | 否       | `1s`             | 同上           |
+| `arte.platform.directory-cursor.ttl`               | 公共平台部署配置 | 目录浏览状态有效期                                          | 否       | `10m`            | 更新配置并重启 |
+| `arte.platform.redis.key-prefix`                   | 同上             | 区分 Redis 中的平台数据；同环境各实例保持一致，不同环境分开 | 否       | `arte:platform:` | 同上           |
+| `arte.platform.transaction.timeout-seconds`        | 同上             | 公共 R2DBC 写事务与只读快照事务的超时                       | 否       | `15` 秒          | 同上           |
 
 **部署与验证步骤**
 

@@ -20,7 +20,6 @@ import com.arte.core.pojo.tag.ResourceTags.Target;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -44,7 +43,6 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
  * @since 2026/11/20 10:57 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcResourceTagQueries {
     private static final String SCOPE = " t.tenant_id = :tenant AND t.workspace_id = :workspace";
     private static final String SELECT = """

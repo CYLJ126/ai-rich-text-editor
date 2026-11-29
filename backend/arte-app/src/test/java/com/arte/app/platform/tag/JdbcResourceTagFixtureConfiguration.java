@@ -9,7 +9,6 @@ import com.arte.core.spi.tag.ResourceTagAdapter;
 import com.arte.core.spi.tag.TagDictionaryListener;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -23,7 +22,6 @@ import java.time.Clock;
  * @since 2026/11/14 12:10 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class JdbcResourceTagFixtureConfiguration {
 
     @Bean

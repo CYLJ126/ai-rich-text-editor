@@ -7,30 +7,14 @@ import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
-import com.arte.core.application.workspace.DefaultCommandReceiptQueryService;
-import com.arte.core.application.workspace.DefaultWorkspacePolicies;
-import com.arte.core.application.workspace.DefaultWorkspacePreferenceService;
-import com.arte.core.application.workspace.WorkspaceAccessSupport;
-import com.arte.core.application.workspace.WorkspaceViewMapper;
-import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.application.workspace.*;
 import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
-import com.arte.core.enums.workspace.MembershipStateEnum;
-import com.arte.core.enums.workspace.TenantRoleEnum;
-import com.arte.core.enums.workspace.TenantStateEnum;
-import com.arte.core.enums.workspace.TenantTypeEnum;
-import com.arte.core.enums.workspace.WorkspaceRoleEnum;
-import com.arte.core.enums.workspace.WorkspaceStateEnum;
+import com.arte.core.enums.workspace.*;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
-import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.PersonalTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.Workspace;
@@ -42,7 +26,6 @@ import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -51,11 +34,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.HashSet;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
 import static com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.writeOne;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
@@ -67,7 +46,6 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
  * @since 2026/11/19 16:48 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcPersonalWorkspaceService {
     private static final String INITIALIZE = "personal:initialize";
     private static final String SCHEMA = "personal:view:v1";

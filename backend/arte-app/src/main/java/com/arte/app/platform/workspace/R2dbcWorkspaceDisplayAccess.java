@@ -20,7 +20,6 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.access.ActionRegistry;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -35,9 +34,7 @@ import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 import static com.arte.core.constant.platform.PlatformActions.*;
-import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOUNT;
-import static com.arte.core.constant.platform.PlatformResourceTypes.TENANT;
-import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
  * 以同一数据库快照作出租户和工作区的展示型授权判断。
@@ -46,7 +43,6 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
  * @since 2026/11/20 11:23 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspaceDisplayAccess {
     private static final Set<Action> DEFAULT_SPACE_RESTRICTIONS = Set.of(WORKSPACE_ARCHIVE, WORKSPACE_CLOSE, WORKSPACE_OWNER_TRANSFER);
     private final DatabaseClient database;

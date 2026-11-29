@@ -15991,7 +15991,7 @@ class R2dbcMySqlIT {
         var clock = Clock.systemUTC();
         var identity = new R2dbcRbacIdentityService(db, transactions);
         var directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock,
-                new PlatformWorkspaceProperties(true, new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1))));
+                new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1)));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = directory.directoryActor(auth).block(DEADLINE).principal().subjectId();
         var tenant = RUN + "-workspace-list";
@@ -16033,7 +16033,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identity = new R2dbcRbacIdentityService(db, transactions);
-        var properties = new PlatformWorkspaceProperties(true, new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1)));
+        var properties = new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1));
         var directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock, properties);
         var cursorPrefix = RUN + ":workspace-directory:";
         var browser = new WorkspaceDirectoryBrowser(directory, new RedisWorkspaceCursorStore(redis.reactive(), json, Duration.ofMinutes(2), cursorPrefix));
@@ -16224,7 +16224,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var tags = new com.arte.app.platform.tag.R2dbcResourceTagQueries(db, transactions, identities, json, Clock.systemUTC());
         var environment = new org.springframework.mock.env.MockEnvironment().withProperty("arte.article.writing.enabled", "true")
-                .withProperty("arte.platform.workspace.enabled", "true")
+
                 .withProperty("arte.article.organization.enabled", "true").withProperty("arte.article.search.enabled", "true");
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);

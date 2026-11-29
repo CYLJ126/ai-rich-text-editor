@@ -78,8 +78,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
  * @since 2026/11/20 15:03 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.workspace.enabled"},
-        havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcModelAclOperations {
     private static final DefaultActionRegistry ACTIONS = DefaultActionRegistry.standard();
     private static final List<Action> MANAGEMENT_ACTIONS = List.of(MODEL_READ, MODEL_EDIT, MODEL_VALIDATE, MODEL_PUBLISH, MODEL_DISABLE, MODEL_USE);

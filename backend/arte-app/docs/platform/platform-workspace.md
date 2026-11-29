@@ -2,8 +2,8 @@
 
 > 状态：现行 · 适用范围：工作空间应用服务、权限、事务及命令恢复 · 最后核对：2026-11-29
 
-`PlatformWorkspaceConfiguration` 按 `arte.platform.workspace.enabled`
-装配响应式工作空间操作，复用稳定身份、公共授权、数据库事务和事件端口。[宿主配置](../../src/main/java/com/arte/app/platform/workspace/PlatformWorkspaceConfiguration.java) · [公共平台契约](../../../arte-core/PLATFORM_CONTRACTS.md)
+`PlatformWorkspaceConfiguration`
+随应用装配响应式工作空间操作，复用稳定身份、公共授权、数据库事务和事件端口。[宿主配置](../../src/main/java/com/arte/app/platform/workspace/PlatformWorkspaceConfiguration.java) · [公共平台契约](../../../arte-core/PLATFORM_CONTRACTS.md)
 
 ## 服务与装配
 

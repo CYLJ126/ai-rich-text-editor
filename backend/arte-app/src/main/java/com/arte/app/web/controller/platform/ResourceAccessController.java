@@ -29,7 +29,6 @@ import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -55,7 +54,6 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 @RestController
 @RequestMapping("/resource/access")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class ResourceAccessController {
 
     private final PlatformAuthenticatedExecutor executor;

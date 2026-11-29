@@ -116,8 +116,7 @@ class DatabaseConnectionIntegrationTest {
                 .withBean(com.arte.app.platform.identity.RbacAccountReader.class, () -> new com.arte.app.platform.identity.RbacAccountReader(
                         f.f.source, new com.arte.app.platform.identity.RbacAccountTestConfiguration().accountQueries(f.f.source)))
                 .withBean(org.redisson.api.RedissonClient.class, () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class))
-                .withPropertyValues("arte.platform.workspace.enabled=true",
-                        "arte.ai.enabled=true", "arte.ai.release-ref=empty-database",
+                .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=empty-database",
                         "arte.ai-generation.enabled=true")
                 .run(c -> {
                     assertNull(c.getStartupFailure());

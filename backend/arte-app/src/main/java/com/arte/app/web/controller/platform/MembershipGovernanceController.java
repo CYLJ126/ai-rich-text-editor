@@ -2,9 +2,9 @@ package com.arte.app.web.controller.platform;
 
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
-import com.arte.app.platform.workspace.R2dbcMembershipManagementService.MemberRow;
-import com.arte.app.platform.workspace.R2dbcMembershipManagementService.InvitationTarget;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService.InvitationRow;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService.InvitationTarget;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService.MemberRow;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.StrictPlatformRequest;
@@ -18,13 +18,12 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.TenantCommands;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.pojo.workspace.WorkspaceViews.*;
-import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
@@ -39,7 +38,6 @@ import java.util.Locale;
 @RestController
 @RequestMapping("/workspace")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class MembershipGovernanceController {
 
     private final R2dbcWorkspaceWriteService workspaceWrites;

@@ -18,8 +18,7 @@ class PlatformToolAuthorizationConfigurationTest {
             .withUserConfiguration(PlatformToolManagementConfiguration.class, PlatformToolInvocationConfiguration.class,
                     R2dbcToolUseAuthorization.class)
             .withBean("aiClock", Clock.class, Clock::systemUTC)
-            .withPropertyValues("arte.ai.enabled=true", "arte.ai-tool.enabled=true", "arte.ai-execution.enabled=true",
-                    "arte.platform.workspace.enabled=true");
+            .withPropertyValues("arte.ai.enabled=true", "arte.ai-tool.enabled=true", "arte.ai-execution.enabled=true");
 
     @Test
     void enabledToolAuthorizationUsesTheSharedReactiveAuthority() {

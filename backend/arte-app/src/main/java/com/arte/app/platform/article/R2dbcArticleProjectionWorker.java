@@ -36,9 +36,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
-import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
-import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.article.domain.ArticleProjectionRetryPolicy.MAX_ATTEMPTS;
 import static com.arte.article.domain.ArticleProjectionRetryPolicy.retryAt;
 import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERATION;
@@ -50,7 +48,7 @@ import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERAT
  * @since 2026/11/21 10:42 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.platform.workspace.enabled", "arte.article.writing.enabled", "arte.article.organization.enabled",
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.organization.enabled",
         "arte.article.collaboration.enabled", "arte.article.search.enabled", "arte.article.search.elasticsearch.enabled"}, havingValue = "true")
 public final class R2dbcArticleProjectionWorker implements ArticleProjectionService.ReactiveWork {
     private static final int INCREMENTAL_BATCH = 12;

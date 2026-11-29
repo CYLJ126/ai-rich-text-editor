@@ -6,11 +6,7 @@ import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnaps
 import com.arte.core.application.workspace.WorkspaceViewMapper;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.PageResult;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.WorkspaceBrowseBudget;
 import com.arte.core.pojo.workspace.WorkspaceBrowseQuery;
 import com.arte.core.pojo.workspace.WorkspaceBrowseResult;
@@ -18,7 +14,6 @@ import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
 import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceSummary;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -38,7 +33,6 @@ import java.util.function.Supplier;
  * @since 2026/11/20 08:34 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspaceDirectoryService {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -49,12 +43,12 @@ public final class R2dbcWorkspaceDirectoryService {
     public R2dbcWorkspaceDirectoryService(DatabaseClient database, PublicTransactionRunner transactions,
                                           R2dbcRbacIdentityService identities, PlatformJson json,
                                           @Qualifier("platformWorkspaceClock") Clock clock,
-                                          PlatformWorkspaceProperties properties) {
+                                          WorkspaceDirectoryProperties properties) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
-        this.budget = properties.directory().budget();
+        this.budget = properties.budget();
     }
 
     public Mono<TrustedActor> directoryActor(Authentication authentication) {

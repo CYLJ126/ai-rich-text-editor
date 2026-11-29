@@ -9,13 +9,12 @@ import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
-import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.Locale;
@@ -31,7 +30,6 @@ import java.util.Set;
 @RestController
 @RequestMapping("/workspace")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class WorkspaceController {
 
     private final ReactiveWorkspaceOperations workspaceOperations;

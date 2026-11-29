@@ -3,8 +3,6 @@ package com.arte.app.platform.workspace;
 import com.arte.app.platform.persistence.DirectoryCursorProperties;
 import com.arte.app.platform.persistence.PlatformOutboxProperties;
 import com.arte.app.platform.persistence.PlatformRedisProperties;
-import com.arte.app.web.controller.platform.WorkspaceAccessController;
-import com.arte.app.web.controller.platform.WorkspaceController;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
@@ -26,18 +24,6 @@ class PlatformProfileConfigurationTest {
                     .getCodeSource().getLocation().toExternalForm() + "application.yml");
 
     @Test
-    void disabledWorkspaceImportsConfigurationWithoutRequiringDatabase() {
-        runner.withPropertyValues("arte.platform.workspace.enabled=false")
-                .withUserConfiguration(PlatformWorkspaceConfiguration.class, WorkspaceController.class, WorkspaceAccessController.class)
-                .run(context -> {
-                    assertNull(context.getStartupFailure());
-                    assertTrue(context.getEnvironment().getPropertySources().stream()
-                            .anyMatch(source -> source.getName().contains("platform/config/application.properties")));
-                    assertTrue(context.getBeansOfType(WorkspaceController.class).isEmpty());
-                });
-    }
-
-    @Test
     void importsTheAiActionSwitchFromTheFilteredPlatformConfiguration() {
         runner.run(context -> {
             var source = context.getEnvironment().getPropertySources().stream()
@@ -49,9 +35,8 @@ class PlatformProfileConfigurationTest {
     }
 
     @Test
-    void bindsTransactionCursorAndOutboxSettings() {
+    void bindsDirectoryTransactionCursorAndOutboxSettings() {
         runner.withUserConfiguration(BindingConfiguration.class)
-                .withPropertyValues("arte.platform.workspace.enabled=true")
                 .run(context -> {
                     assertNull(context.getStartupFailure());
                     assertEquals(15, context.getEnvironment().getProperty("arte.platform.transaction.timeout-seconds", Integer.class));
@@ -62,13 +47,14 @@ class PlatformProfileConfigurationTest {
                     assertEquals(Duration.ofSeconds(30), outbox.lease());
                     assertEquals(Duration.ofSeconds(1), outbox.pollInterval());
                     assertEquals(Duration.ofSeconds(5), outbox.retryDelay());
-                    assertTrue(context.getBean(PlatformWorkspaceProperties.class).enabled());
+                    assertEquals(com.arte.core.pojo.workspace.WorkspaceBrowseBudget.defaults(),
+                            context.getBean(WorkspaceDirectoryProperties.class).budget());
                     assertNull(context.getEnvironment().getProperty("arte.platform.workspace.personal-policy.creation-types"));
                 });
     }
 
     @Configuration(proxyBeanMethods = false)
-    @EnableConfigurationProperties({PlatformWorkspaceProperties.class, DirectoryCursorProperties.class,
+    @EnableConfigurationProperties({WorkspaceDirectoryProperties.class, DirectoryCursorProperties.class,
             PlatformRedisProperties.class, PlatformOutboxProperties.class})
     static class BindingConfiguration {
     }

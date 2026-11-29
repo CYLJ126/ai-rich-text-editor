@@ -10,7 +10,6 @@ import com.arte.core.pojo.access.*;
 import com.arte.core.utils.platform.PlatformChecks;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,7 +31,6 @@ import java.util.Locale;
 @RestController
 @RequestMapping("/workspace/access")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class WorkspaceAccessController {
     private final R2dbcWorkspaceDisplayAccess operations;
 
