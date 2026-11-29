@@ -80,6 +80,7 @@ Keyword search matches terms and phrases, while vector search accepts natural-la
 ![Article search results and highlighted matches](docs/public/assets/captures/article-manage/vector-search.png)
 
 Explore the [project introduction](docs/public/118-ARTE简介.md) and [full feature guide](docs/public/119-ARTE全部特性.md) (Chinese).
+See the [ARTE documentation index](docs/README.md) for deployment, architecture, design, and verification resources.
 
 ## Users and roles
 

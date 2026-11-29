@@ -19,5 +19,5 @@ Java `DispatchIntegrationTest` 另行验证，不能把此浏览器模拟器称�
 `browser.png` 是组件验收画面，未装载整站布局，不能用来评判 Chat 整体视觉布局。
 
 产物：`browser.json` 与 `browser.png`，失败时另写 `failure.json`
-。本轮留档见 [ER-6 验收记录](../../../backend/arte-ai/ER6_ACCEPTANCE.md)
-。真实用户试用另按[试用脚本](../../../backend/arte-ai/ER6_USER_TRIAL.md)组织；自动浏览器和开发者均不计入五名未参与实现的用户。
+。本轮留档见 [ER-6 验收记录](../../../backend/arte-ai/acceptance/er6/README.md)
+。真实用户试用另按[试用脚本](../../../backend/arte-ai/acceptance/er6/user-trial.md)组织；自动浏览器和开发者均不计入五名未参与实现的用户。

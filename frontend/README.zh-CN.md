@@ -23,6 +23,12 @@ Language : [English](./README.md) | 简体中文
 - 常见问题：[docs/cheatsheet.zh-CN.md#faq](./docs/cheatsheet.zh-CN.md#faq)
 - **v6 正式发布！** — [查看 v6 更新内容](https://github.com/ant-design/ant-design-pro/releases/tag/v6.0.0)
 
+## ARTE 模块文档
+
+- [聊天页实现与验收](src/pages/AI/Chat/README.md)
+- [工具管理页验收](src/pages/AI/Tools/acceptance/README.md)
+- [AI API 客户端](src/services/arte-ai/README.md)
+
 ## 特性
 
 - :bulb: **TypeScript**: 应用程序级 JavaScript 的语言

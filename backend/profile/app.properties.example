@@ -75,7 +75,7 @@ spring.ai.mcp.server.disallow-delete=true
 # ======================== 公共平台与工作空间配置 ========================
 # Maven 将本段过滤到 classpath:platform/config/application.properties，由 application.yml 导入。
 # 修改配置后重新构建 Maven 资源并重启应用。
-# 安装公共身份和工作空间表，参见 ../arte-app/docs/PLATFORM_PERSISTENCE.md。
+# 安装公共身份和工作空间表，参见 ../arte-app/docs/platform/platform-persistence.md。
 # 下方账号 ID、迁移上限和主体 ID 是示例。部署前按目标库核对并替换。
 arte.platform.identity.enabled=true
 # 必填。填写该环境迁移时核定的旧账号 ID 上限。
@@ -121,21 +121,21 @@ arte.article.attachments.qiniu.access-key=
 arte.article.attachments.qiniu.secret-key=
 arte.article.attachments.qiniu.bucket=
 arte.article.attachments.qiniu.domain=
-# 新个人租户的默认政策以版本形式保存在数据库，参见 ../arte-app/docs/PLATFORM_WORKSPACE_POLICY.md。
+# 新个人租户的默认政策以版本形式保存在数据库，参见 ../arte-app/docs/platform/platform-workspace-policy.md。
 # 已有政策通过受权的治理操作修改。
 
 # ======================== 新版 AI 数据库模式配置 ========================
 # Maven 将本段过滤到 classpath:ai/config/application.properties，由应用的 spring.config.import 导入。
 # 修改部署配置后重新构建运行资源。
 # 1. 启动前在 应用 R2DBC 连接使用的 MySQL 库安装AI 执行、控制面和模型表。
-#    依赖和安装顺序见 ../arte-app/docs/MODEL_CONFIGURATION_M5.md 的「新装和部署边界」。
+#    依赖和安装顺序见 ../arte-app/docs/history/models/model-configuration-m5.md 的「新装和部署边界」。
 #    另执行 arte-ai-model-egress-policy-ddl-mysql.sql 和 arte-ai-model-egress-rbac-dml-mysql.sql。
 # 2. 显式授予平台安全人员 aiSecurity:manageEgress，并分配「环境配置」和「模型配置」菜单。
 #    启动后在「环境配置 → 模型配置 → 平台出口策略」保存供应商 origin，例如 https://api.deepseek.com。
 #    初始名单为空，供应商连接发布、连接测试和模型外发均需匹配白名单。
 # 3. 由平台配置人员在「供应商连接」发布审核连接，再到「模型方案与费率」发布审核方案。
 #    空目录可直接发布第一条连接。随后在「模型管理」按审核方案创建、验证和发布实际模型。
-#    出口安装与授权详情见 ../arte-app/docs/PLATFORM_AI_CONTROL.md 的「平台模型出口策略」。
+#    出口安装与授权详情见 ../arte-app/docs/platform/platform-ai-control.md 的「平台模型出口策略」。
 arte.ai.enabled=true
 # 新库使用 AI 全量 DDL，已有库先执行 arte-ai-chat-command-migration.sql。
 arte.ai-chat-command.gate-enabled=true
@@ -162,7 +162,7 @@ arte.ai.release-ref=example-release-v1
 # 下方是环境变量凭据引用。使用这些引用的部署将 ARTE_DEEPSEEK_API_KEY 注入实际 Java 进程。
 # DATABASE 模式下，实际模型的个人或租户凭据在「模型管理」中维护。
 # HTTP 资源参数由 common.properties 的 arte.ai-http.model / tool-http / tool-mcp 三组分别提供。
-# 配置迁移与职责说明见 ../arte-app/docs/HTTP_RUNTIME_CONFIGURATION.md。
+# 配置迁移与职责说明见 ../arte-app/docs/operations/http-runtime-configuration.md。
 arte.ai-generation.enabled=true
 arte.ai-generation.secrets[0].reference.type=secret
 arte.ai-generation.secrets[0].reference.id=example-credential

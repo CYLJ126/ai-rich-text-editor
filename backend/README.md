@@ -1,5 +1,11 @@
 # ARTE Backend
 
+## 模块文档
+
+- [arte-ai](arte-ai/README.md) · 会话、执行、搜索、工具及预算契约和验收
+- [arte-app](arte-app/docs/README.md) · 宿主装配、平台、模型配置和运维
+- [arte-article](arte-article/README.md) · 文章 AC0–AC11 和验收证据
+- [arte-core](arte-core/PLATFORM_CONTRACTS.md) · 公共平台契约
 
 ## 附录
 

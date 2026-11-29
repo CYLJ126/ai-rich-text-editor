@@ -1,6 +1,6 @@
 # AC1 写作与版本
 
-依据 [ARTE ARTICLE 需求及设计 V2.11](../../ARTE%20ARTICLE%20需求及设计.md) 第 3、4、5、14、16 节，在 AC0 的独立模块、平台权限与
+依据 [ARTE ARTICLE 需求及设计 V2.11](../../docs/design/article/ARTE%20文章.md) 第 3、4、5、14、16 节，在 AC0 的独立模块、平台权限与
 Tiptap Schema 上实现基础写作。
 
 | 验收项   | 本批实现                                                                                                                                                                                                                                                                         |

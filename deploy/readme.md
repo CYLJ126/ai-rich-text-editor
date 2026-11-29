@@ -4,7 +4,7 @@
 Schema。发布包同时包含该清单引用的 `backend/arte-*/scripts` SQL，解压时保留与 deploy 相邻的目录结构。SQL 出错会停止初始化。
 
 本地嵌入默认关闭，启用 `ARTE_AI_LOCAL_EMBEDDING_ENABLED` 后通过 AI 使用打包的 BGE
-Small。聊天模型通过当前模型管理流程配置连接、发布、空间启用和本人预算。AI 的入口和部署验收见 [AI 实施与验收](../ARTE%20AI%20实施与验收.md)。
+Small。聊天模型通过当前模型管理流程配置连接、发布、空间启用和本人预算。验收范围和实测结果见 [ARTE AI 部署验收](../docs/verification/ARTE%20AI%20部署验收.md)。
 
 这套部署采用成熟开源项目常见的“CI 构建镜像，Compose 只负责运行”模式：
 

@@ -54,6 +54,6 @@ M5 集成测试验证。
 
 ## 证据与限制
 
-本轮结论、AC01～AC37、测试命令及截图见 [M5 交付说明](../../../backend/arte-app/docs/MODEL_CONFIGURATION_M5.md)
+本轮结论、AC01～AC37、测试命令及截图见 [M5 交付说明](../../../backend/arte-app/docs/history/models/model-configuration-m5.md)
 。个人与租户证据来自两次独立 H2 启动；CNY 是模拟数字。生产 JWT、在线菜单／角色缓存、外部供应商、完整 Chat
 浏览器流程、多节点及部署验收另行执行。

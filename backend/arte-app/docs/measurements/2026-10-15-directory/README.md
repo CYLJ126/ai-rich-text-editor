@@ -7,7 +7,7 @@
 - [mysql-temporary-scale.json](mysql-temporary-scale.json)：专用loopback
   MySQL，正式DDL的连接级临时表，1000／10000条、0／7置顶、投影消息计数0／10000。没有创建消息正文，未测授权／HTTP；临时表已随连接关闭清理。
 
-同一数据集的冷／热状态及并发不同，不能跨环境相减耗时或把SQL规模结果当作真实HTTP容量证明。完整解释见[第三阶段验收记录](../../../../../frontend/src/pages/AI/Chat/LAYOUT_INTEGRATION_ACCEPTANCE.md)。
+同一数据集的冷／热状态及并发不同，不能跨环境相减耗时或把SQL规模结果当作真实HTTP容量证明。完整解释见[第三阶段验收记录](../../../../../frontend/src/pages/AI/Chat/acceptance/layout-integration-acceptance.md)。
 
 当前代码可使用同一脚本重新采样。以下命令采用正式接口和当前 SQL 文件。
 

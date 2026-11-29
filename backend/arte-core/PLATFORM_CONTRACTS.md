@@ -4,7 +4,7 @@
 执行，不注册生产内存存储或管理 HTTP 端点。app 已提供数据库及身份适配。2026-10-30 公共资源 ACL 第 1
 批已实现持久化、统一判定及登记／授权管理应用服务； 模型资源映射、模型执行接入、管理 HTTP 及 C11 两级成员治理已接通；2026-11-10
 邀请完善补本人拒绝、重复发邀检查、待处理数量、状态筛选与可读空间归属，见根目录 C11
-交付说明。生命周期继续分步实施。详见[公共资源 ACL](../arte-app/docs/PLATFORM_RESOURCE_ACL.md)。
+交付说明。生命周期继续分步实施。详见[公共资源 ACL](../arte-app/docs/platform/platform-resource-acl.md)。
 
 ## 包位置
 
@@ -25,7 +25,7 @@
 
 枚举沿用 `StatusEnum` 的数值码、中文描述、`IEnum<Integer>`／`MyEnum<Integer>` 及读取／写入转换器，并提供
 `@JsonCreator fromValue`。数值码固定，不能按枚举顺序推算或升级时重排。错误对外如需文档中的字符串代码，由 app 映射枚举
-`name()`；首批 HTTP 的字段与错误封装见 [公共空间 HTTP](../arte-app/docs/PLATFORM_WORKSPACE_HTTP.md)
+`name()`；首批 HTTP 的字段与错误封装见 [公共空间 HTTP](../arte-app/docs/platform/platform-workspace-http.md)
 。权限检查展示响应单独返回稳定字符串原因，不直接序列化内部 AccessDecision。
 
 领域和命令使用不可变 record；集合防御复制，政策中嵌套的角色集合也深复制。领域对象不带 ORM 注解，不继承依赖 MyBatis 的
@@ -65,7 +65,7 @@
 99 项，集合自身占同一批写门控的一项。
 
 领域模块实现服务和持久化，并通过 `ResourceDescriptorProvider`
-及现有资源登记接口提供可信归属和状态。当前由文章集合设计接入，物理表和文章规则见[文章集合实现](../../ARTE%20ARTICLE%20需求及设计.md#741-core-集合契约与文章实现)
+及现有资源登记接口提供可信归属和状态。当前由文章集合设计接入，物理表和文章规则见[文章集合实现](../../docs/design/article/ARTE%20文章.md#741-core-集合契约与文章实现)
 。core 授权要求每种资源类型只有一个描述提供者。后续若多个模块共用 `collection`
 类型，应由一个提供者按服务端登记的集合归属分派给相应实现，并保证集合标识在租户内全局唯一。
 
@@ -74,7 +74,7 @@
 `com.arte.core.spi.access`
 的五个接口已覆盖顶层设计首版所需的协作职责；第二步已实现基础角色判定及租户／空间事务门控，业务资源 ACL 判定、受信初始登记、授权管理及
 app 持久化已在 ACL 第 1
-批接入；各资源领域仍需提供可信描述及领域条件。接口关系图及首次授权变更时序图见[顶层需求及设计](../../ARTE%20顶层需求及设计.md)
+批接入；各资源领域仍需提供可信描述及领域条件。接口关系图及首次授权变更时序图见[顶层需求及设计](../../docs/architecture/ARTE%20顶层需求及设计.md)
 的“详细设计 → 2.4 授权管理与统一判断入口”。
 
 | SPI                             | 现有方法                                                                                                                                                               | 职责                                                             |
@@ -316,12 +316,14 @@ mvn -o -pl arte-core -am \
 
 app 第 3 步第 1～2 批已增加稳定身份适配及首批空间 JDBC Store、实际事务资源、主体／范围数据库门控、回执、Outbox 和治理审计；Redis
 承担短期游标、分布式发布协调及 Streams 传输，完整 JDBC 事务通过有界响应式调度器执行。固定授权事实集合读取最多 7
-次查询，不跨请求缓存；数据库与 Redis 的取舍、迁移和验证见 [公共持久化说明](../arte-app/docs/PLATFORM_PERSISTENCE.md)。
+次查询，不跨请求缓存；数据库与 Redis
+的取舍、迁移和验证见 [公共持久化说明](../arte-app/docs/platform/platform-persistence.md)。
 
 空间初始化的真实同库事务、独立实例并发、版本 CAS、当前读和事件投递已在隔离 MySQL／Redis 上验证。第 3
-批已独立装配生产默认服务和响应式会话适配，见 [公共应用服务说明](../arte-app/docs/PLATFORM_WORKSPACE.md)。第 4 批已开放首批
+批已独立装配生产默认服务和响应式会话适配，见 [公共应用服务说明](../arte-app/docs/platform/platform-workspace.md)。第 4
+批已开放首批
 10 个 HTTP，见
-[公共空间 HTTP](../arte-app/docs/PLATFORM_WORKSPACE_HTTP.md)，不代表完成压测或端到端事件消费。身份迁移仍核对原 AI
+[公共空间 HTTP](../arte-app/docs/platform/platform-workspace-http.md)，不代表完成压测或端到端事件消费。身份迁移仍核对原 AI
 subjectId，不修改历史
 scope 或账本，资源授权、邀请／组织与关闭分别实施，本批不切换 AI 授权路径。
 
@@ -334,4 +336,4 @@ scope 或账本，资源授权、邀请／组织与关闭分别实施，本批�
 暴露，复用统一判定和既有命令事务。 通过带 ResourceGrantStore／领域提供者的 DefaultWorkspaceServices
 构造装配；旧构造仅保留此前基础服务能力，不注册生产内存存储。 registerCreated 必须加入领域原写事务，首批登记空间归属资源。当前读
 SPI 不提供退回普通查询的默认实现。
-详细部署、共享来源、拒绝规则、扫描上限和后续批次边界见[公共资源 ACL](../arte-app/docs/PLATFORM_RESOURCE_ACL.md)。
+详细部署、共享来源、拒绝规则、扫描上限和后续批次边界见[公共资源 ACL](../arte-app/docs/platform/platform-resource-acl.md)。

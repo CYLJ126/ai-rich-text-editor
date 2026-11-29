@@ -1,6 +1,6 @@
 # ARTE 响应式改造 R0
 
-源码起点为 e5dbd7ff，实施依据为仓库根目录《ARTE 响应式改造.md》。
+源码起点为 e5dbd7ff，实施依据见 [ARTE 响应式改造记录](../../../docs/archive/reactive-refactor/ARTE%20响应式改造记录.md)。
 
 | 对象 | 版本与证据 |
 |---|---|

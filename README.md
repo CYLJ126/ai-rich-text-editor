@@ -80,6 +80,7 @@ AI 功能需要配置可用的模型服务；Docker 启动成功后仍需完成�
 ![文章检索结果与匹配内容高亮](docs/public/assets/captures/article-manage/vector-search.png)
 
 更多使用方式见[项目介绍](docs/public/118-ARTE简介.md)和[完整功能手册](docs/public/119-ARTE全部特性.md)。
+部署、架构、专项设计和验收记录见 [ARTE 文档索引](docs/README.md)。
 
 ## 用户与角色管理
 

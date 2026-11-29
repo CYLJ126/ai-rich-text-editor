@@ -209,7 +209,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                     + " 的载荷与当前格式不兼容或已损坏，请检查 reviewedPlans 等必填字段。"
                     + "按已确认的全新数据方案重新建立 AI 相关数据及初始化 schema；"
                     + "不要仅重置 arte_ai_control_head 或给旧载荷补空列表。"
-                    + "详见 backend/arte-app/docs/MODEL_CONFIGURATION_M3.md。", failure);
+                    + "详见 backend/arte-app/docs/history/models/model-configuration-m3.md。", failure);
         }
     }
 

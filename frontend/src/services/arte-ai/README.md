@@ -1,6 +1,6 @@
 # AI 前端接口
 
-> 2026-10-17 TOOL 设计关联：[AI TOOL 需求及设计](../../../../ARTE%20AI%20TOOL%20需求及设计.md)规划在本目录按现有
+> 2026-10-17 TOOL 设计关联：[AI TOOL 需求及设计](../../../../docs/design/ai/ARTE%20AI%20工具.md)规划在本目录按现有
 > request、ResultContext、Scope、幂等和取消规范增加工具服务。当前没有 TOOL 管理／调用或 ToolChatRun 导出函数；单次工具拟扩展通用
 > Invocation 查询，工具聊天使用 kind=RUN 和独立游标。实现时须扩展状态与结果判别、带类型的回答候选、工作空间隔离及过程展示，不能把
 > runId 传给 Invocation 查询或直接拼接子调用游标。本次没有新增前端代码。
@@ -12,14 +12,15 @@ S2-07 已新增 `tool.ts`，覆盖目录筛选／详情、默认配置准备、�
 `@/services/arte-ai/tool` 导入工具专属类型， 复用原 request／ResultContext／Scope，不修改纯文本聊天 API。精确配置使用
 configurationJson 原文及工具 JSON 编辑器，写命令仍发送标准 JSON configuration，版本始终为字符串。 页面 `/AI/Tools`
 只管理工具配置；不提供 invokeTool、预算、审批或
-ToolChatRun。当前范围与验证见 [S2-07 实施记录](../../../../backend/arte-ai/TOOL_IMPLEMENTATION.md#15-s2-07工具目录与绑定页面)。
+ToolChatRun。当前范围与验证见 [S2-07 实施记录](../../../../backend/arte-ai/docs/history/tools/tool-implementation.md#15-s2-07工具目录与绑定页面)。
 上方 2026-10-17 说明为规划时状态，当前实现以本段及实施记录为准。
 
 S3 提供 `searchConversations`、`closeSearch`、`queryTurnsAround`，S4 已接入页面双入口，后端部署配置现默认开启搜索查询和后台同步。搜索返回
 `body.data.records` 与不透明游标，不使用普通页码分页包装；不带 cursor 会新建 PIT，进行中的同词请求由搜索界面合并。
 `closeSearch` 允许成功包装中的空 data。历史定位独立于原搜索 PIT，助手正文通过 `getInvocationSnapshot` 辅助函数调用既有批量
-`getInvocationSnapshots` HTTP。详见[第三阶段](../../../../backend/arte-ai/CONVERSATION_SEARCH_S3_ACCEPTANCE.md)
-和[第四阶段验收](../../pages/AI/Chat/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)。
+`getInvocationSnapshots`
+HTTP。详见[第三阶段](../../../../backend/arte-ai/acceptance/conversation-search/s03-acceptance.md)
+和[第四阶段验收](../../pages/AI/Chat/acceptance/conversation-search-s4-acceptance.md)。
 
 本目录手写维护，通过 `@umijs/max` 的 request 复用登录 Token 和当前语言，调用 `/arte/ai/` 的 JSON POST 接口。页面位于
 `src/pages/AI/Chat`，通过 `/AI/Chat` 打开；SSE 单独使用 fetch，显式携带相同的 Bearer Token 和当前语言。
@@ -104,11 +105,14 @@ Redis 实现，前端继续使用相同 SSE/HTTP API 与 sequence 游标。
 
 S4-03：Turn 响应新增 `candidates`／`selectedCandidate`；`invocationIds` 只包含普通 Invocation。搜索命中的 `candidate` 标识回答根，
 `invocationId` 对 Run 最终回答仍是真实模型子调用 ID。S4-05 后端已提供工具聊天提交／停止与真实循环，接口及开关见
-`backend/arte-ai/TOOL_CHAT_EXECUTION.md`；S4-06 已在 `toolChat.ts` 封装提交／停止、状态／预算／独立事件／结果与动作准备。Chat
-按类型分流，不可把 Run ID 交给 Invocation
-查询。只读 Run API 见 [后端说明](../../../../backend/arte-ai/TOOL_CHAT_HISTORY.md)。
+`backend/arte-ai/docs/implementation/tools/tool-chat-execution.md`；S4-06 已在 `toolChat.ts`
+封装提交／停止、状态／预算／独立事件／结果与动作准备。Chat
+按类型分流，不可把 Run ID 交给 Invocation 查询。只读 Run API
+见 [后端说明](../../../../backend/arte-ai/docs/implementation/tools/tool-chat-history.md)。
 
-S4-06 的观察、恢复与三种后续动作见 [界面说明](../../../../backend/arte-ai/TOOL_CHAT_FRONTEND.md)。只读刷新必须使用
+S4-06
+的观察、恢复与三种后续动作见 [界面说明](../../../../backend/arte-ai/docs/implementation/tools/tool-chat-frontend.md)
+。只读刷新必须使用
 `submitReadOnlyToolChat`，不能只在浏览器过滤工具；只改写使用用户确认的最终回答快照准备新文本草稿，不自动外发原始工具输出。
 
 ## 普通文本会话异常恢复（ER-4）
@@ -126,7 +130,7 @@ S4-06 的观察、恢复与三种后续动作见 [界面说明](../../../../back
 `recoveryRead` 仅用于读取：单次十秒，网络／408／429／5xx 最多重试两次（一秒、三秒）；参数／契约错误及 401／403／404 不重试，409
 仅有界重读。失败耗尽后手动刷新；隐藏页面取消读取和退避，重新可见重读。十秒观察兜底只查询占用，变化后才重读必要历史。所有写请求继续沿用各自显式确认与原幂等键规则。
 
-阶段证据及未完成验收见 [会话异常恢复需求及设计第 9.5 节](../../../../ARTE%20AI%20会话异常恢复需求及设计.md)
+阶段证据及未完成验收见 [会话异常恢复需求及设计第 9.5 节](../../../../docs/design/ai/ARTE%20AI%20会话异常恢复.md)
 。时延测量及用户任务试用仍待 ER-6 验收；管理核对见下节。
 
 ## 具体账户责任与管理核对（ER-5）
@@ -148,5 +152,5 @@ reviewer 使用 subjectId／nullable displayName／kind，不返回登录名 sub
 ACL 版本具名接替；不会自动补授独立操作、空间资格或执行财务确认。所有写操作都须明确点击，不自动重放或换键。
 
 金额、证据和远端结束确认均不可省略；证据不可得继续保留挂起费用。服务端最终事务重新验证当前授权，原键重放保留原
-actor／回执，不重复结算。部署材料与未执行边界见[ER-5 部署说明](../../../../backend/arte-app/docs/BUDGET_RECONCILIATION_ER5.md)
-，本轮定向证据见[专项 §9.6](../../../../ARTE%20AI%20会话异常恢复需求及设计.md)。
+actor／回执，不重复结算。部署材料与未执行边界见[ER-5 部署说明](../../../../backend/arte-app/docs/operations/budget-reconciliation-er5.md)
+，本轮定向证据见[专项 §9.6](../../../../docs/design/ai/ARTE%20AI%20会话异常恢复.md)。
