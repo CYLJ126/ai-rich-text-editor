@@ -146,6 +146,15 @@ class R2dbcWorkspaceRetentionChecksTest {
     }
 
     @Test
+    void missingArticleStorageBlocksClosureWhenWritingIsEnabled() {
+        var retention = new R2dbcWorkspaceRetentionChecks(db, new PlatformJson(),
+                new MockEnvironment().withProperty("arte.article.writing.enabled", "true"), List.of());
+        var article = retention.inspect(scope).block(WAIT).get("article");
+        assertEquals(List.of(new ClosureBlocker("article", "retention", "ARTICLE_AUTHORITY_UNAVAILABLE", false)), article.blockers());
+        assertTrue(article.retainedResources().isEmpty());
+    }
+
+    @Test
     void toolRunAndBudgetChecksumsMustBeVerifiedBeforeClosure() {
         execute("CREATE TABLE arte_ai_tool_chat_run(state_snapshot VARCHAR,state_digest VARCHAR(64))");
         execute("CREATE TABLE arte_ai_tool_chat_budget(snapshot VARCHAR,digest VARCHAR(64))");

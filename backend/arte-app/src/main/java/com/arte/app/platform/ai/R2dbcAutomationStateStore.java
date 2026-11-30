@@ -20,6 +20,8 @@ import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -69,9 +71,10 @@ public final class R2dbcAutomationStateStore implements AutomationStateStore {
     @Override
     public Mono<Long> lastVersion(ExecutionOwner owner, String id) {
         return database.sql("""
-                SELECT CAST(COALESCE(MAX(version_no), 0) AS SIGNED) FROM arte_ai_skill_version
+                SELECT version_no FROM arte_ai_skill_version
                 WHERE owner_key = :owner AND skill_key = :skill
-                """).bind("owner", ownerKey(owner)).bind("skill", skillKey(owner, id)).mapValue(Long.class).one();
+                ORDER BY version_no DESC LIMIT 1
+                """).bind("owner", ownerKey(owner)).bind("skill", skillKey(owner, id)).mapValue(Long.class).one().defaultIfEmpty(0L);
     }
 
     @Override
@@ -92,7 +95,7 @@ public final class R2dbcAutomationStateStore implements AutomationStateStore {
     }
 
     private Mono<Boolean> change(DatabaseClient.GenericExecuteSpec query, Version version) {
-        var parameters = query.bind("state", version.state().name()).bind("at", version.updatedAt());
+        var parameters = query.bind("state", version.state().name()).bind("at", utc(version.updatedAt()));
         return rowsChanged(version.trialRunId() == null ? parameters.bindNull("trial", String.class) : parameters.bind("trial", version.trialRunId()));
     }
 
@@ -118,7 +121,7 @@ public final class R2dbcAutomationStateStore implements AutomationStateStore {
                 INSERT INTO arte_ai_automation_run (owner_key, id, target_key, intent_hash, revision, snapshot, updated_at)
                 VALUES (:owner, :id, :target, :digest, :revision, :snapshot, :at)
                 """).bind("target", CanonicalJson.key(target.resourceType(), target.resourceId())).bind("digest", run.intentHash())
-                .bind("revision", run.revision()).bind("snapshot", snapshot).bind("at", now)))
+                        .bind("revision", run.revision()).bind("snapshot", snapshot).bind("at", utc(now))))
                 .onErrorReturn(DuplicateKeyException.class, false);
     }
 
@@ -127,7 +130,7 @@ public final class R2dbcAutomationStateStore implements AutomationStateStore {
         return encode(run).flatMap(snapshot -> rowsChanged(runSql(owner, run.id(), """
                 UPDATE arte_ai_automation_run SET revision = :revision, snapshot = :snapshot, updated_at = :at
                 WHERE owner_key = :owner AND id = :id AND revision = :expected
-                """).bind("revision", run.revision()).bind("snapshot", snapshot).bind("at", now).bind("expected", expected)));
+                """).bind("revision", run.revision()).bind("snapshot", snapshot).bind("at", utc(now)).bind("expected", expected)));
     }
 
     private Mono<Boolean> rowsChanged(DatabaseClient.GenericExecuteSpec query) {
@@ -157,7 +160,12 @@ public final class R2dbcAutomationStateStore implements AutomationStateStore {
 
     private static SkillRecord skillRecord(Row row) {
         return new SkillRecord(row.get("version_no", Long.class), row.get("state", String.class),
-                row.get("definition", String.class), row.get("trial_run_id", String.class), row.get("updated_at", Instant.class));
+                row.get("definition", String.class), row.get("trial_run_id", String.class),
+                row.get("updated_at", LocalDateTime.class).toInstant(ZoneOffset.UTC));
+    }
+
+    private static LocalDateTime utc(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
     private static Version decodeSkill(SkillRecord row) {

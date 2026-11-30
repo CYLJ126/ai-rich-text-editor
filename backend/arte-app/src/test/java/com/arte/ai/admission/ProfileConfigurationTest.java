@@ -14,15 +14,12 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.datasource.AbstractDataSource;
 import reactor.core.publisher.Mono;
 
-import javax.sql.DataSource;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -45,17 +42,6 @@ public class ProfileConfigurationTest {
             sources.forEach(source -> context.getEnvironment().getPropertySources().addLast(source));
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("manual-test",
                     Map.of("arte.ai-events.transport", "local")));
-            context.registerBean("appDataSource", DataSource.class, () -> new AbstractDataSource() {
-                @Override
-                public Connection getConnection() {
-                    throw new AssertionError("Configuration must not access database");
-                }
-
-                @Override
-                public Connection getConnection(String username, String password) {
-                    return getConnection();
-                }
-            });
             context.registerBean("testCredentialResolver", ConnectionCredentialResolver.class, () -> (secret, execution) ->
                     Mono.error(new AssertionError("Configuration must not read credential values")));
             AtomicBoolean schemaChecked = new AtomicBoolean();

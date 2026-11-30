@@ -1,10 +1,10 @@
 package com.arte.app.diagnostics;
 
-import com.alibaba.druid.pool.DruidDataSource;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.ai.context.ExecutionContextRequest;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.core.constant.CoreConstant;
 import com.arte.core.diagnostics.ObservedScheduler;
 import com.arte.core.diagnostics.RequestObservation;
@@ -12,17 +12,26 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.core.ResolvableType;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.http.codec.ServerSentEventHttpMessageWriter;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -32,129 +41,110 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 public class AiRequestObservationTest {
-    DruidDataSource dataSource;
-    Scheduler scheduler;
-    MockMvc mvc;
-    Probe controller;
+    private static final Duration WAIT = Duration.ofSeconds(5);
+    private AiR2dbcTestDatabase database;
+    private Scheduler scheduler;
+    private WebTestClient client;
+    private Probe controller;
+    private Authentication login;
 
     @BeforeEach
-    public void setup() throws Exception {
+    void setup() {
         RequestObservation.installReactorPropagation();
-        dataSource = new DruidDataSource();
-        dataSource.setUrl("jdbc:h2:mem:metrics-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
-        dataSource.setInitialSize(1);
-        dataSource.setMaxActive(2);
-        dataSource.setProxyFilters(List.of(new AiJdbcObservationFilter()));
-        dataSource.init();
+        database = AiR2dbcTestDatabase.connect(AiR2dbcTestDatabase.h2(
+                "mem:metrics-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", ""));
         scheduler = new ObservedScheduler(Schedulers.newBoundedElastic(1, 16, "metrics-db"), "db");
-        controller = new Probe(new JdbcTemplate(dataSource), scheduler);
-        mvc = standaloneSetup(controller).addFilters(new AiHttpObservationFilter()).build();
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("same-account", null, List.of()));
+        controller = new Probe(database, scheduler);
+        login = UsernamePasswordAuthenticationToken.authenticated("same-account", null, List.of());
+        client = WebTestClient.bindToController(controller)
+                .webFilter(new AiHttpObservationWebFilter())
+                .webFilter((exchange, chain) -> chain.filter(exchange.mutate().principal(Mono.just(login)).build()))
+                .configureClient().responseTimeout(WAIT).build();
     }
 
     @AfterEach
-    public void cleanup() {
+    void cleanup() {
         RequestObservation.removeReactorPropagation();
-        SecurityContextHolder.clearContext();
         scheduler.dispose();
-        dataSource.close();
+        database.execute("DROP ALL OBJECTS");
     }
 
     @Test
-    public void capturesInitialFactoryAuthorizationSqlQueueConnectionAndTraceAcrossTimerAndAsyncDispatch() throws Exception {
-        var result = mvc.perform(post("/ai/probe").header("X-Arte-Measurement-Id", "single-1")).andReturn();
-        String trace = result.getResponse().getHeader("X-Arte-Trace-Id");
-        var metric = (RequestObservation) result.getRequest().getAttribute(AiHttpObservationFilter.ATTRIBUTE);
-        result.getAsyncResult(5000);
-        var response = mvc.perform(asyncDispatch(result)).andReturn().getResponse();
-        assertEquals(200, response.getStatus());
-        assertEquals(trace, response.getContentAsString());
-        var report = metric.report();
+    void capturesAuthorizationAndTraceAcrossTimerAndSchedulerInWebFlux() {
+        var response = client.post().uri("/ai/probe").header("X-Arte-Measurement-Id", "single-1")
+                .exchange().expectStatus().isOk().expectBody(String.class).returnResult();
+        String trace = response.getResponseHeaders().getFirst("X-Arte-Trace-Id");
+        assertEquals(trace, response.getResponseBody());
+        var metric = controller.metric.get();
+        var report = report(metric);
+        assertEquals("single-1", report.get("measurementId"));
+        assertEquals(trace, report.get("traceId"));
         assertEquals(1L, report.get("initialAuthorizationCount"));
         assertTrue((Double) report.get("initialAuthorizationMs") >= 35);
-        assertEquals(2L, report.get("sqlCount"));
-        assertEquals(2L, report.get("connectionCount"));
         assertEquals(32L, report.get("responseBytes"));
         assertTrue((Double) report.get("mvcTotalMs") >= (Double) report.get("initialAuthorizationMs"));
         assertTrue((Double) report.get("serverFirstWriteMs") >= (Double) report.get("initialAuthorizationMs"));
         assertEquals(List.of(trace, trace), controller.traces);
         assertTrue(controller.noAuthenticationOnDb.get());
         assertNull(RequestObservation.current());
-        assertNull(metric.finish(200)); // Redispatch cannot emit a second request summary.
+        assertNull(metric.finish(200));
     }
 
     @Test
-    public void measuresQueueFromSubmissionAndClearsContextForBackgroundTasks() throws Exception {
+    void measuresQueueFromSubmissionAndClearsContextForBackgroundTasks() throws Exception {
         var holding = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         scheduler.schedule(() -> {
             holding.countDown();
             try {
                 release.await();
-            } catch (InterruptedException e) {
+            } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
         });
-        assertTrue(holding.await(1, TimeUnit.SECONDS));
         var metric = new RequestObservation("POST", "/ai/probe", null);
         var ran = new CountDownLatch(1);
-        try (var ignored = RequestObservation.bind(metric)) {
-            scheduler.schedule(ran::countDown);
+        try {
+            assertTrue(holding.await(1, TimeUnit.SECONDS));
+            try (var ignored = RequestObservation.bind(metric)) {
+                scheduler.schedule(ran::countDown);
+            }
+            Thread.sleep(55);
+        } finally {
+            release.countDown();
         }
-        Thread.sleep(55);
-        release.countDown();
         assertTrue(ran.await(2, TimeUnit.SECONDS));
-        var done = new CountDownLatch(1);
-        scheduler.schedule(() -> {
+        Mono.fromRunnable(() -> {
             assertNull(RequestObservation.current());
             assertNull(MDC.get(CoreConstant.LOG_TRACE_ID));
-            done.countDown();
-        });
-        assertTrue(done.await(2, TimeUnit.SECONDS));
-        var report = metric.finish(200);
-        var queues = (Map<?, ?>) report.get("schedulerQueues");
+        }).subscribeOn(scheduler).block(WAIT);
+        var queues = (Map<?, ?>) metric.finish(200).get("schedulerQueues");
         var queue = (Map<?, ?>) queues.get("db");
         assertEquals(1L, queue.get("tasks"));
         assertTrue((Double) queue.get("maxMs") >= 50);
     }
 
     @Test
-    public void countsFailedJdbcExecutionsAndDoesNotRecordParameters() {
+    void failedSqlMetricKeepsCountersAndSanitizesMeasurementId() {
         var metric = new RequestObservation("POST", "/ai/probe", "unsafe\nheader");
-        try (var ignored = RequestObservation.bind(metric)) {
-            assertThrows(org.springframework.dao.DataAccessException.class, () -> new JdbcTemplate(dataSource).queryForObject("SELECT CAST(? AS INTEGER)", Integer.class, "private-secret"));
-        }
+        assertTrue(metric.sqlStarted());
+        metric.sql(1_000_000, false, true, 42L);
         var report = metric.finish(500);
         assertEquals(1L, report.get("sqlCount"));
         assertEquals(1L, report.get("sqlErrors"));
+        assertEquals(List.of(42L), report.get("mysqlConnectionIds"));
         assertNull(report.get("measurementId"));
-        assertFalse(report.toString().contains("private-secret"));
     }
 
     @Test
-    public void extractsNativeMysqlIdThroughDruidStatementAndConnectionWrappers() throws Exception {
-        // 驱动为 runtime 依赖；测试也使用反射，保持生产模块不依赖驱动编译类型。
-        var nativeConnection = (java.sql.Connection) org.mockito.Mockito.mock(
-                Class.forName("com.mysql.cj.jdbc.ConnectionImpl"), invocation ->
-                        invocation.getMethod().getName().equals("getId") ? 42L
-                                : org.mockito.Mockito.RETURNS_DEFAULTS.answer(invocation));
-        var proxy = org.mockito.Mockito.mock(com.alibaba.druid.proxy.jdbc.ConnectionProxy.class,
-                org.mockito.Mockito.withSettings().mockMaker(org.mockito.MockMakers.PROXY));
-        org.mockito.Mockito.when(proxy.getRawObject()).thenReturn(nativeConnection);
-        var wrapped = new com.alibaba.druid.pool.DruidStatementConnection(proxy, null);
-        assertEquals(42L, AiJdbcObservationFilter.mysqlId(wrapped));
-        assertNull(AiJdbcObservationFilter.mysqlId(org.mockito.Mockito.mock(java.sql.Connection.class)));
-    }
-
-    @Test
-    public void cancelledRequestReportsItsInFlightSqlWithoutPretendingItHasCompleted() {
+    void cancelledRequestReportsItsInFlightSqlWithoutPretendingItHasCompleted() {
         var metric = new RequestObservation("POST", "/ai/probe", null);
         assertTrue(metric.sqlStarted());
         var report = metric.finish(504);
@@ -166,69 +156,76 @@ public class AiRequestObservationTest {
     }
 
     @Test
-    public void streamSubscribedAfterControllerReturnKeepsItsRequestTraceAndJdbcCounters() throws Exception {
-        var result = mvc.perform(post("/ai/stream")).andReturn();
-        String trace = result.getResponse().getHeader("X-Arte-Trace-Id");
-        var metric = (RequestObservation) result.getRequest().getAttribute(AiHttpObservationFilter.ATTRIBUTE);
-        result.getAsyncResult(5000);
-        var streamed = mvc.perform(asyncDispatch(result)).andReturn();
-        if (streamed.getRequest().isAsyncStarted()) {
-            streamed.getAsyncResult(5000);
-            streamed = mvc.perform(asyncDispatch(streamed)).andReturn();
-        }
-        var response = streamed.getResponse();
-        assertEquals(200, response.getStatus());
-        assertTrue(response.getContentAsString().contains(trace));
-        assertEquals(3L, metric.report().get("sqlCount"));
+    void eventStreamKeepsItsRequestTraceUntilTheLastEvent() {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/ai/stream"));
+        var writer = new ServerSentEventHttpMessageWriter();
+        var type = ResolvableType.forClassWithGenerics(ServerSentEvent.class, String.class);
+        new AiHttpObservationWebFilter().filter(exchange.mutate().principal(Mono.just(login)).build(), observed ->
+                controller.stream(observed).flatMap(response -> writer.write(response.getBody(), type,
+                        MediaType.TEXT_EVENT_STREAM, observed.getResponse(), Map.of()))).block(WAIT);
+        String trace = exchange.getResponse().getHeaders().getFirst("X-Arte-Trace-Id");
+        String body = exchange.getResponse().getBodyAsString().block(WAIT);
+        assertEquals("data:" + trace + "\n\ndata:" + trace + "\n\n", body);
+        var report = report(controller.metric.get());
+        assertEquals(trace, report.get("traceId"));
+        assertEquals((long) body.getBytes(StandardCharsets.UTF_8).length, report.get("responseBytes"));
         assertEquals(List.of(trace, trace, trace), controller.traces);
         assertTrue(controller.noAuthenticationOnDb.get());
+    }
+
+    private static Map<String, Object> report(RequestObservation metric) {
+        assertNotNull(metric);
+        await().atMost(WAIT).until(() -> metric.report() != null);
+        return metric.report();
     }
 
     @RestController
     static class Probe {
         final ExecutionContextFactory factory;
-        final JdbcTemplate jdbc;
+        final AiR2dbcTestDatabase database;
         final Scheduler scheduler;
         final List<String> traces = new CopyOnWriteArrayList<>();
-        final java.util.concurrent.atomic.AtomicBoolean noAuthenticationOnDb = new java.util.concurrent.atomic.AtomicBoolean(true);
+        final AtomicBoolean noAuthenticationOnDb = new AtomicBoolean(true);
+        final AtomicReference<RequestObservation> metric = new AtomicReference<>();
 
-        Probe(JdbcTemplate jdbc, Scheduler scheduler) {
-            this.jdbc = jdbc;
+        Probe(AiR2dbcTestDatabase database, Scheduler scheduler) {
+            this.database = database;
             this.scheduler = scheduler;
-            factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.fromCallable(() -> {
-                read();
-                Thread.sleep(40);
-                return new ExecutionAuthorization(new ExecutionPrincipal("subject", name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant");
-            }).subscribeOn(scheduler), Clock.systemUTC());
+            factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> read().then(Mono.delay(Duration.ofMillis(40)))
+                    .thenReturn(new ExecutionAuthorization(new ExecutionPrincipal("subject", name, ExecutionPrincipal.Kind.USER),
+                            tenant, workspace, scopes, "grant")), Clock.systemUTC());
         }
 
-        void read() {
-            traces.add(MDC.get(CoreConstant.LOG_TRACE_ID));
-            noAuthenticationOnDb.compareAndSet(true, SecurityContextHolder.getContext().getAuthentication() == null);
-            jdbc.queryForObject("SELECT 1", Integer.class);
+        Mono<Integer> read() {
+            return Mono.defer(() -> {
+                metric.compareAndSet(null, RequestObservation.current());
+                traces.add(MDC.get(CoreConstant.LOG_TRACE_ID));
+                if (SecurityContextHolder.getContext().getAuthentication() != null) noAuthenticationOnDb.set(false);
+                return database.sql("SELECT 1").mapValue(Integer.class).one();
+            }).subscribeOn(scheduler);
+        }
+
+        private Mono<com.arte.ai.common.execution.ExecutionContext> authorize(ServerWebExchange exchange) {
+            return exchange.getPrincipal().cast(Authentication.class).flatMap(login -> {
+                var request = new ExecutionContextRequest("tenant", "workspace", Set.of("read"), Duration.ofSeconds(10),
+                        RequestObservation.currentTraceId(), null, null, null);
+                return factory.create(login, request);
+            });
         }
 
         @PostMapping(value = "/ai/probe", produces = MediaType.TEXT_PLAIN_VALUE)
-        Mono<String> probe() {
-            var request = new ExecutionContextRequest("tenant", "workspace", Set.of("read"), Duration.ofSeconds(10), RequestObservation.currentTraceId(), null, null, null);
-            return RequestObservation.observe(factory.create(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request).flatMap(context -> Mono.delay(Duration.ofMillis(25))
-                    .flatMap(ignored -> Mono.fromCallable(() -> {
-                        read();
-                        return context.traceId();
-                    }).subscribeOn(scheduler))));
+        Mono<String> probe(ServerWebExchange exchange) {
+            return authorize(exchange).flatMap(context -> Mono.delay(Duration.ofMillis(25))
+                    .then(read()).thenReturn(context.traceId()));
         }
 
         @PostMapping(value = "/ai/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-        Mono<org.springframework.http.ResponseEntity<reactor.core.publisher.Flux<org.springframework.http.codec.ServerSentEvent<String>>>> stream() {
-            var request = new ExecutionContextRequest("tenant", "workspace", Set.of("read"), Duration.ofSeconds(10), RequestObservation.currentTraceId(), null, null, null);
-            return RequestObservation.observe(factory.create(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request).map(context -> {
-                var body = reactor.core.publisher.Flux.range(1, 2).delayElements(Duration.ofMillis(25))
-                        .concatMap(ignored -> Mono.fromCallable(() -> {
-                            read();
-                            return org.springframework.http.codec.ServerSentEvent.builder(context.traceId()).build();
-                        }).subscribeOn(scheduler));
-                return org.springframework.http.ResponseEntity.ok().body(RequestObservation.observe(body));
-            }));
+        Mono<ResponseEntity<Flux<ServerSentEvent<String>>>> stream(ServerWebExchange exchange) {
+            return authorize(exchange).map(context -> {
+                var body = Flux.range(1, 2).delayElements(Duration.ofMillis(25))
+                        .concatMap(ignored -> read().thenReturn(ServerSentEvent.builder(context.traceId()).build()));
+                return ResponseEntity.ok().body(body);
+            });
         }
     }
 }

@@ -267,6 +267,19 @@ public final class WorkspaceViews {
     }
 
     /**
+     * 当前治理权限及工作区状态允许的生命周期操作。
+     */
+    public record LifecycleCapabilities(boolean archive, boolean restore, boolean close, boolean closureInstalled,
+                                        boolean defaultWorkspace) {
+    }
+
+    /**
+     * 供有治理权限的用户查询工作区关闭记录。
+     */
+    public record ClosureRecord(String workspaceName, ClosureView closure) {
+    }
+
+    /**
      * 本人偏好 View，引用仍需重新验证。
      *
      * @param defaultScope 当前主体的默认空间范围

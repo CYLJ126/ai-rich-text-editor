@@ -34,7 +34,7 @@ public class ConversationSearchHttpTest {
     @BeforeEach
     public void setup() {
         q = new SearchQueryFixture();
-        var properties = new TestAiConfiguration(true, "appDataSource", "release", new AiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        var properties = new TestAiConfiguration(true, "release", new AiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var controller = new AiConversationSearchController(q.service, new AiHttpContext(new ExecutionContextFactory(q.resolver, q.clock), properties.deployment()), properties.deployment());
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();

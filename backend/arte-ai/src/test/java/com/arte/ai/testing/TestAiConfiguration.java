@@ -21,13 +21,12 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/7 11:25 ✾
  */
-public record TestAiConfiguration(boolean enabled, String dataSourceBean, String releaseRef,
+public record TestAiConfiguration(boolean enabled, String releaseRef,
                                   AiProperties.Limits limits,
                                   List<ControlConfiguration.Grant> grants, List<CapabilityDescriptor> capabilities,
                                   List<ResolvedBinding> bindings, List<ConnectionDefinition> connections,
                                   List<ControlConfiguration.Rate> rates, List<ControlConfiguration.Budget> budgets) {
     public TestAiConfiguration {
-        dataSourceBean = dataSourceBean == null ? "appDataSource" : dataSourceBean;
         limits = limits == null ? AiProperties.defaultLimits() : limits;
         grants = grants == null ? List.of() : List.copyOf(grants);
         capabilities = capabilities == null ? List.of() : List.copyOf(capabilities);

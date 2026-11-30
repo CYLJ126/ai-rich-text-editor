@@ -51,15 +51,15 @@ SPI，相应领域负责提供可信的资源事实和扩展能力。文章负�
 
 ### 1.3 公共机制与实现边界
 
-| 接口族                                                                               | 状态     | 主要操作与边界                                                                                                                                                                                         |
-|--------------------------------------------------------------------------------------|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `PersonalWorkspaceService`、`WorkspaceService`、`MembershipService`、`TenantService` | 已实现   | 个人空间初始化、空间查询及管理、邀请与成员治理。登录身份和目标范围由可信适配验证。                                                                                                                     |
-| `AuthorizationService`、`ResourceAccessService`、`ResourceRegistrationService`       | 已实现   | 通用动作判断、授予与撤销、领域资源及初始授权登记。领域条件可收紧通用许可。                                                                                                                             |
-| `WorkspacePreferenceService`、`WorkspacePolicyService`                               | 已实现   | 分别维护导航偏好与治理策略。策略变更按目标范围和治理资格办理。                                                                                                                                         |
-| 空间归档与关闭                                                                       | 已实现   | 生产 HTTP 由宿主的 R2DBC 服务处理归档、取消归档、关闭预检、受理和进度。协调器执行资源、AI 及按配置启用的文章保留检查，必需检查通过后完成软删除。                                                       |
-| 生命周期与关闭扩展端口                                                               | 已有端口 | core 提供 `WorkspaceLifecycleService` 及默认实现。生产入口使用宿主服务。通用保留检查与收尾端口的生产接入范围见[关闭协调与收尾端口](../../backend/arte-core/PLATFORM_CONTRACTS.md#关闭协调与收尾端口)。 |
-| `CommandReceiptQueryService`、`PublicTransactionRunner`、审计与 Outbox               | 已实现   | 对支持独立回执查询的公共命令，原操作者凭操作 ID 按当前权限查询。公共事务、审计和事件按操作契约协调。AI 派发、租约和账本由 AI 管理。                                                                    |
-| 跨领域变更路由、统一后台调度                                                         | 规划     | 原设计中的 `ChangeSetService`、`JobScheduler` 表达目标职责。现有文章采纳和后台工作使用各自的领域命令、持久工作项和执行契约。                                                                           |
+| 接口族                                                                               | 状态     | 主要操作与边界                                                                                                                                                                   |
+|--------------------------------------------------------------------------------------|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `PersonalWorkspaceService`、`WorkspaceService`、`MembershipService`、`TenantService` | 已实现   | 个人空间初始化、空间查询及管理、邀请与成员治理。登录身份和目标范围由可信适配验证。                                                                                               |
+| `AuthorizationService`、`ResourceAccessService`、`ResourceRegistrationService`       | 已实现   | 通用动作判断、授予与撤销、领域资源及初始授权登记。领域条件可收紧通用许可。                                                                                                       |
+| `WorkspacePreferenceService`、`WorkspacePolicyService`                               | 已实现   | 分别维护导航偏好与治理策略。策略变更按目标范围和治理资格办理。                                                                                                                   |
+| 空间归档与关闭                                                                       | 已实现   | 生产 HTTP 由宿主的 R2DBC 服务处理归档、取消归档、关闭预检、受理和进度。协调器执行资源、AI 及按配置启用的文章保留检查，必需检查通过后完成软删除。                                 |
+| 生命周期与关闭扩展端口                                                               | 已有端口 | app 的 R2DBC 服务处理工作区生命周期。core 定义生命周期结果及领域扩展契约。生产接入范围见[关闭协调与收尾端口](../../backend/arte-core/PLATFORM_CONTRACTS.md#关闭协调与收尾端口)。 |
+| `CommandReceiptQueryService`、`PublicTransactionRunner`、审计与 Outbox               | 已实现   | 对支持独立回执查询的公共命令，原操作者凭操作 ID 按当前权限查询。公共事务、审计和事件按操作契约协调。AI 派发、租约和账本由 AI 管理。                                              |
+| 跨领域变更路由、统一后台调度                                                         | 规划     | 原设计中的 `ChangeSetService`、`JobScheduler` 表达目标职责。现有文章采纳和后台工作使用各自的领域命令、持久工作项和执行契约。                                                     |
 
 缓存、实时通知和索引用于辅助发现及刷新。授权、写入和执行结果按对应权威记录核对。 [关闭协调与保留规则](../../backend/arte-app/docs/platform/platform-workspace.md#撤权关闭与后台收尾) · [工作空间 HTTP](../../backend/arte-app/docs/platform/platform-workspace-http.md) · [资源 ACL](../../backend/arte-app/docs/platform/platform-resource-acl.md)
 

@@ -27,7 +27,7 @@ public class SearchInvocationVisibilityTest {
     SearchQueryFixture q;
     DefaultExecutionEventService events;
     SearchExecutionTestStores stores;
-    private final TestAiConfiguration configuration = new TestAiConfiguration(true, "appDataSource", "release", null,
+    private final TestAiConfiguration configuration = new TestAiConfiguration(true, "release", null,
             List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
 
     @BeforeEach

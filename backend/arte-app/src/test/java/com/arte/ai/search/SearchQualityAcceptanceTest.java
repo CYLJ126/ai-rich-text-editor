@@ -127,7 +127,7 @@ public class SearchQualityAcceptanceTest {
         service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(env.es._transport()), config), env.sessions, reads,
                 new SearchReadAuthorization(resolver, clock), config, env.app, clock);
         var stores = SearchExecutionTestStores.connect(f.database, f.codec);
-        var props = new TestAiConfiguration(true, "appDataSource", "release", new AiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        var props = new TestAiConfiguration(true, "release", new AiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         conversations = new DefaultConversationService(stores.states(), com.arte.ai.testing.TestAuthorizations.create(resolver, props, clock), clock,
                 (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
         events = stores.events(com.arte.ai.testing.TestAuthorizations.create(resolver, props, clock), clock,

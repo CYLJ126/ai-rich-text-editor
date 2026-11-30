@@ -736,26 +736,6 @@ class ResourceAclIntegrationTest {
     }
 
     @Test
-    void articleClosureChecksStorageWithoutMutatingRetainedRecordsAndFailsOnMissingTables() throws Exception {
-        CollaborationFixture fixture = collaborationFixture(null, new TestArticleIndex());
-        allowArticleFiles();
-        fixture.writing().create(alice, new ArticleContracts.Create(meta("retained-doc"), scope, null,
-                "保留", articleDocument("保留正文")));
-        fixture.projection().poll();
-        ArticleWorkspaceClosureInspector inspector = new ArticleWorkspaceClosureInspector(new ArticlePersistenceContext(source, tx));
-        var ready = inspector.inspect(scope);
-        assertEquals(1L, ready.retainedResources().get("revisions"));
-        assertTrue(ready.blockers().isEmpty());
-        fixture.attachments().ticket(alice, scope, meta("unfinished-ticket"), "a.png", "image/png", 10, "0".repeat(64));
-        var blocked = inspector.inspect(scope);
-        assertTrue(blocked.blockers().stream().anyMatch(blocker -> blocker.code().equals("UPLOAD_IN_PROGRESS") && blocker.retryable()));
-        assertEquals(1, count("arte_article_revision"));
-        jdbc.execute("DROP TABLE arte_article_notice");
-        assertTrue(inspector.inspect(scope).blockers().stream()
-                .anyMatch(blocker -> blocker.code().equals("ARTICLE_AUTHORITY_UNAVAILABLE") && !blocker.retryable()));
-    }
-
-    @Test
     void articleSearchAssemblesSqlHttpAndNoticesWithoutElasticsearch() throws Exception {
         CollaborationFixture fixture = collaborationFixture(null, new TestArticleIndex());
         allowFolderCreation();
@@ -764,7 +744,6 @@ class ResourceAclIntegrationTest {
         try (AnnotationConfigApplicationContext context = articleContext(Map.of(
                 "arte.article.writing.enabled", "true", "fixture.article.organization.enabled", "true",
                 "fixture.article.collaboration.enabled", "true", "fixture.article.search.enabled", "true"))) {
-            assertTrue(context.getBeansOfType(ArticleWorkspaceClosureInspector.class).isEmpty());
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleSearchController.class),
                             context.getBean(ArticlePublicSearchController.class))
                     .setControllerAdvice(new ArticleWritingErrors()).build();

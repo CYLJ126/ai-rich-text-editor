@@ -48,6 +48,8 @@ public final class PlatformJson {
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .build();
 
+    public static final String WORKSPACE_CLOSURE_SCHEMA = "workspace:closure:v1";
+
     private static final Map<String, Class<?>> RESULTS =
             Map.ofEntries(
                     Map.entry(ResourceTags.TAG_RECEIPT, ResourceTags.Node.class),
@@ -84,7 +86,7 @@ public final class PlatformJson {
                     Map.entry(ArticleOrganization.RULE_RESULT, ArticleOrganization.RuleResult.class),
                     Map.entry("personal:view:v1", WorkspaceViews.PersonalWorkspaceView.class),
                     Map.entry("workspace:view:v1", WorkspaceViews.WorkspaceView.class),
-                    Map.entry("workspace:closure:v1", com.arte.core.pojo.workspace.ClosureView.class),
+                    Map.entry(WORKSPACE_CLOSURE_SCHEMA, com.arte.core.pojo.workspace.ClosureView.class),
                     Map.entry("preference:view:v1", WorkspaceViews.PreferenceView.class),
                     Map.entry("tenant:policy:v1", TenantPolicy.class),
                     Map.entry("tenant:view:v1", WorkspaceViews.TenantView.class),

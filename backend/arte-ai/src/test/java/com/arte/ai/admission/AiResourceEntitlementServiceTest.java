@@ -51,7 +51,7 @@ public class AiResourceEntitlementServiceTest {
 
     private TestAiConfiguration copy(List<ControlConfiguration.Grant> grants, List<CapabilityDescriptor> capabilities,
                                  List<ResolvedBinding> bindings, List<ConnectionDefinition> connections) {
-        return new TestAiConfiguration(properties.enabled(), properties.dataSourceBean(), properties.releaseRef(),
+        return new TestAiConfiguration(properties.enabled(), properties.releaseRef(),
                 properties.limits(), grants, capabilities, bindings, connections, properties.rates(), properties.budgets());
     }
 

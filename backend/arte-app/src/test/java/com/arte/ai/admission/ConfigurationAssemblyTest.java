@@ -22,38 +22,24 @@ import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.FileSystemResource;
-import org.springframework.jdbc.datasource.AbstractDataSource;
 
-import javax.sql.DataSource;
-import java.sql.Connection;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 /**
- * 验证 Spring 属性绑定、默认关闭、Bean 名隔离、物理数据源选择及启动零 SQL。
+ * 验证 Spring 属性绑定、默认关闭、Bean 名隔离、R2DBC 装配及启动零 SQL。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/5 16:22 ✾
  */
 public class ConfigurationAssemblyTest {
-    private static DataSource forbidden(String name) {
-        return new AbstractDataSource() {
-            public Connection getConnection() {
-                throw new AssertionError("Startup must not access " + name);
-            }
-
-            public Connection getConnection(String username, String password) {
-                return getConnection();
-            }
-        };
-    }
-
     @Test
-    public void disabledConfigurationRequiresNoDataSourceOrGrantsAndAddsNoRuntimeBeans() {
+    public void disabledConfigurationAddsNoRuntimeBeans() {
         try (var context = new AnnotationConfigApplicationContext()) {
             NoSqlAssemblyDatabase.install(context);
             context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, com.arte.ai.config.AiToolConfiguration.class,
@@ -79,10 +65,10 @@ public class ConfigurationAssemblyTest {
             var values = new LinkedHashMap<String, Object>();
             flatten("arte.ai", AdmissionFixture.properties(), values);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ai-test", values));
-            context.registerBean("appDataSource", DataSource.class, () -> forbidden("physical app datasource"));
             context.registerBean("chatService", String.class, () -> "existing-bean");
+            context.registerBean(InvocationCoordinator.class, () -> mock(InvocationCoordinator.class));
             NoSqlAssemblyDatabase.install(context);
-            context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, com.arte.ai.config.AiToolConfiguration.class,
+            context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class,
                     AiHttpContext.class, AiBudgetController.class, AiConfigurationController.class);
             TestSources.install(context);
             context.refresh();
@@ -117,7 +103,7 @@ public class ConfigurationAssemblyTest {
                     "arte.ai.release-ref", "release-v1",
                     "arte.ai.automation.enabled", "true",
                     "arte.ai.automation.agent-enabled", "true")));
-            context.registerBean("appDataSource", DataSource.class, () -> forbidden("automation datasource"));
+            context.registerBean(InvocationCoordinator.class, () -> mock(InvocationCoordinator.class));
             NoSqlAssemblyDatabase.install(context);
             context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class);
             TestSources.install(context);
@@ -135,7 +121,6 @@ public class ConfigurationAssemblyTest {
             flatten("arte.ai", AdmissionFixture.properties(), values);
             values.put("arte.ai.bindings[0].target.kind", "REMOTE");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("unsupported-target", values));
-            context.registerBean("appDataSource", DataSource.class, () -> forbidden("strict target configuration"));
             NoSqlAssemblyDatabase.install(context);
             context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class);
             assertThrows(org.springframework.beans.BeansException.class, context::refresh);
@@ -154,7 +139,6 @@ public class ConfigurationAssemblyTest {
                 flatten("arte.ai", AdmissionFixture.properties(), values);
                 values.put(property.getKey(), property.getValue());
                 context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("removed-deployment-property", values));
-                context.registerBean("appDataSource", DataSource.class, () -> forbidden("invalid configuration datasource"));
                 NoSqlAssemblyDatabase.install(context);
                 context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class);
                 TestSources.install(context);
@@ -182,7 +166,7 @@ public class ConfigurationAssemblyTest {
             var sources = new YamlPropertySourceLoader().load("example",
                     new FileSystemResource("../arte-ai/examples/ai-admission.yml"));
             sources.forEach(source -> context.getEnvironment().getPropertySources().addFirst(source));
-            context.registerBean("appDataSource", DataSource.class, () -> forbidden("example datasource"));
+            context.registerBean(InvocationCoordinator.class, () -> mock(InvocationCoordinator.class));
             NoSqlAssemblyDatabase.install(context);
             context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class);
             TestSources.install(context);

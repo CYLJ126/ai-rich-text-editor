@@ -46,7 +46,7 @@ public class ToolChatHttpTest {
     public void setup() {
         c = new ToolChatHistoryStoreTest.Chat();
         c.accept();
-        var properties = new TestAiConfiguration(true, "test", "release", null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        var properties = new TestAiConfiguration(true, "release", null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var factory = new ExecutionContextFactory((name, tenant, space, scopes) -> {
             if (denied.get() || !name.equals("user") || !tenant.equals("tenant") || !space.equals("workspace"))
                 return Mono.error(new AccessDeniedException("Denied"));

@@ -5,9 +5,6 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
-import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService;
-import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.Capabilities;
-import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.Record;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
@@ -17,6 +14,8 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.pojo.workspace.WorkspaceCommands.CloseWorkspace;
+import com.arte.core.pojo.workspace.WorkspaceViews.ClosureRecord;
+import com.arte.core.pojo.workspace.WorkspaceViews.LifecycleCapabilities;
 import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -123,7 +122,7 @@ public final class R2dbcWorkspaceClosureService {
         if (!saved.requestDigest().equals(digest))
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, command.meta().traceId()));
         var receipt = saved.receipt();
-        if (!DefaultWorkspaceLifecycleService.CLOSE_SCHEMA.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+        if (!PlatformJson.WORKSPACE_CLOSURE_SCHEMA.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
                 || !(receipt.value() instanceof ClosureView view) || !view.scope().equals(command.scope())
                 || !view.operationId().equals(receipt.operationId()) || view.version() != receipt.resultVersion())
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, command.meta().traceId()));
@@ -158,7 +157,7 @@ public final class R2dbcWorkspaceClosureService {
                         .thenMany(Flux.fromIterable(retention.domains()).concatMap(domain -> store.ensureWork(operation, domain), 1)).then()
                         .then(effects.append(identity.actorSubjectId(), identity.scope(), CLOSE, operation.id(), epoch, Map.of("state", "CLOSING")))
                         .then(store.view(operation)).flatMap(view -> writes.save(identity, digest, command.meta(), operation.id(), now,
-                                DefaultWorkspaceLifecycleService.CLOSE_SCHEMA, view, 0));
+                                PlatformJson.WORKSPACE_CLOSURE_SCHEMA, view, 0));
             });
         });
     }
@@ -235,13 +234,13 @@ public final class R2dbcWorkspaceClosureService {
                         operation.id(), epoch, Map.of("retention", "PRESERVE")));
     }
 
-    public Mono<Capabilities> capabilities(Authentication authentication, Scope scope) {
+    public Mono<LifecycleCapabilities> capabilities(Authentication authentication, Scope scope) {
         return currentScope(authentication, scope, current -> store.ready().map(installed -> {
             boolean allowed = current.governor() && !current.defaultSpace();
             var state = current.workspace().state();
             boolean active = state == WorkspaceStateEnum.ACTIVE;
             boolean archived = state == WorkspaceStateEnum.ARCHIVED;
-            return new Capabilities(allowed && active, allowed && archived, allowed && installed && (active || archived),
+            return new LifecycleCapabilities(allowed && active, allowed && archived, allowed && installed && (active || archived),
                     installed, current.defaultSpace());
         }));
     }
@@ -253,7 +252,7 @@ public final class R2dbcWorkspaceClosureService {
         });
     }
 
-    public Mono<PageResult<Record>> list(Authentication authentication, PageQuery query) {
+    public Mono<PageResult<ClosureRecord>> list(Authentication authentication, PageQuery query) {
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> store.ready()
                 .flatMap(installed -> installed ? store.listForGovernor(actor.actor().principal().subjectId(), query)
                         : Mono.just(new PageResult<>(query.current(), query.size(), 0, List.of())))));
@@ -280,7 +279,7 @@ public final class R2dbcWorkspaceClosureService {
     private static CommandReceipt<?> lifecycleReceipt(StoredCommandReceipt located, StoredCommandReceipt current, Scope scope) {
         var receipt = current.receipt();
         boolean expectedPayload = switch (current.identity().commandType()) {
-            case CLOSE -> DefaultWorkspaceLifecycleService.CLOSE_SCHEMA.equals(current.resultSchema())
+            case CLOSE -> PlatformJson.WORKSPACE_CLOSURE_SCHEMA.equals(current.resultSchema())
                     && receipt.value() instanceof ClosureView view && view.scope().equals(scope)
                     && view.operationId().equals(receipt.operationId()) && view.version() == receipt.resultVersion();
             case "workspace:archive", "workspace:restore" -> "workspace:view:v1".equals(current.resultSchema())

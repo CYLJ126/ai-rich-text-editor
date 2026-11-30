@@ -92,6 +92,8 @@ final class ToolAcceptanceRig implements AutoCloseable {
             database.execute("ALTER TABLE arte_rbac_user ALTER COLUMN status VARCHAR(4)");
             database.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN created_at TIMESTAMP(6) WITH TIME ZONE");
             database.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN retired_at TIMESTAMP(6) WITH TIME ZONE");
+        } else {
+            database.execute("ALTER TABLE arte_rbac_user MODIFY COLUMN status CHAR NOT NULL");
         }
         database.execute("CREATE TABLE arte_rbac_relation(id BIGINT AUTO_INCREMENT PRIMARY KEY,source VARCHAR(64),binding_type VARCHAR(32),target VARCHAR(64), UNIQUE(source,binding_type,target))");
         database.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(64) PRIMARY KEY,status VARCHAR(4))");

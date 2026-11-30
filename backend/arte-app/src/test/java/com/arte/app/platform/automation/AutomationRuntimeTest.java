@@ -25,17 +25,18 @@ import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.generation.ModelResult;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.control.PublishedAiCatalog;
+import com.arte.app.platform.ai.R2dbcAutomationStateStore;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.article.transport.ArticleAutomationController;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
+import io.r2dbc.spi.ConnectionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.FileSystemResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
@@ -75,8 +76,8 @@ class AutomationRuntimeTest {
     private final AtomicBoolean loseReceipt = new AtomicBoolean();
     private DefaultAutomationRuntime workflow;
     private DefaultSkillRegistry skills;
-    private DriverManagerDataSource dataSource;
-    private DriverManagerDataSource mysqlAdmin;
+    private AiR2dbcTestDatabase database;
+    private AiR2dbcTestDatabase mysqlAdmin;
     private String mysqlDatabase;
     private AdmissionAuthorization authorization;
     private AiActionService actions;
@@ -90,15 +91,20 @@ class AutomationRuntimeTest {
     @SuppressWarnings("unchecked")
     void setUp() {
         String mysql = System.getProperty("automation.test.mysql");
+        ConnectionFactory connections;
         if (mysql == null) {
-            dataSource = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+            connections = AiR2dbcTestDatabase.h2("mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         } else {
             mysqlDatabase = "automation_test_" + UUID.randomUUID().toString().replace("-", "");
-            mysqlAdmin = new DriverManagerDataSource(mysql, "root", "platform-test");
-            new JdbcTemplate(mysqlAdmin).execute("create database " + mysqlDatabase + " character set utf8mb4 collate utf8mb4_bin");
-            dataSource = new DriverManagerDataSource(mysql.replace("/mysql?", "/" + mysqlDatabase + "?"), "root", "platform-test");
+            String databaseUrl = mysql.replaceFirst("/mysql(?=\\?|$)", "/" + mysqlDatabase);
+            if (mysql.equals(databaseUrl)) throw new IllegalArgumentException("Expected a MySQL admin URL with /mysql");
+            mysqlAdmin = AiR2dbcTestDatabase.connect(AiR2dbcTestDatabase.mysql(mysql, "root", "platform-test"));
+            mysqlAdmin.execute("create database " + mysqlDatabase + " character set utf8mb4 collate utf8mb4_bin");
+            connections = AiR2dbcTestDatabase.mysql(databaseUrl, "root", "platform-test");
         }
-        new ResourceDatabasePopulator(new FileSystemResource("../arte-ai/scripts/arte-ai-writing-automation-ac10-mysql.sql")).execute(dataSource);
+        database = AiR2dbcTestDatabase.connect(connections);
+        new ResourceDatabasePopulator(new FileSystemResource("../arte-ai/scripts/arte-ai-writing-automation-ac10-mysql.sql"))
+                .populate(connections).block(WAIT);
         authorization = mock(AdmissionAuthorization.class);
         when(authorization.prepare(any(), anySet(), anyBoolean(), any())).thenAnswer(call -> {
             Function<ExecutionContext, Mono<Object>> work = call.getArgument(3);
@@ -143,14 +149,16 @@ class AutomationRuntimeTest {
         control = mock(ExecutionControl.class, withSettings().mockMaker(PROXY));
         when(control.request(any(), any())).thenReturn(Mono.empty());
         workflow = runtime();
-        skills = new DefaultSkillRegistry(new JdbcAutomationTestStore(dataSource).reactive(Schedulers.immediate()),
+        skills = new DefaultSkillRegistry(new R2dbcAutomationStateStore(database.client(), database.transactions()),
                 authorization, actions, bindings, CLOCK);
     }
 
     @AfterEach
     void cleanup() {
         if (mysqlAdmin != null) {
-            new JdbcTemplate(mysqlAdmin).execute("drop database if exists " + mysqlDatabase);
+            mysqlAdmin.execute("drop database if exists " + mysqlDatabase);
+        } else if (database != null) {
+            database.execute("DROP ALL OBJECTS");
         }
     }
 
@@ -327,7 +335,7 @@ class AutomationRuntimeTest {
     }
 
     private DefaultAutomationRuntime runtime(boolean agentEnabled) {
-        return new DefaultAutomationRuntime(new JdbcAutomationTestStore(dataSource).reactive(Schedulers.immediate()),
+        return new DefaultAutomationRuntime(new R2dbcAutomationStateStore(database.client(), database.transactions()),
                 authorization, bindings, catalog, actions, receipts, events, control, CLOCK, Duration.ofSeconds(60), agentEnabled);
     }
 

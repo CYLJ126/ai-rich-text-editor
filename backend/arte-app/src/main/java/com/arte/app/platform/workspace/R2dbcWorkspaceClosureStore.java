@@ -2,7 +2,6 @@ package com.arte.app.platform.workspace;
 
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.service.platform.PlatformUtcTimes;
-import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService.Record;
 import com.arte.core.enums.workspace.ClosureWorkStateEnum;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
@@ -12,6 +11,7 @@ import com.arte.core.pojo.workspace.ClosureBlocker;
 import com.arte.core.pojo.workspace.ClosureOperation;
 import com.arte.core.pojo.workspace.ClosureView;
 import com.arte.core.pojo.workspace.ClosureWorkItem;
+import com.arte.core.pojo.workspace.WorkspaceViews.ClosureRecord;
 import io.r2dbc.spi.Row;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
@@ -19,10 +19,10 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import java.time.Instant;
-import java.time.Duration;
 
 /**
  * 持久化保留型关闭操作及工作项，并校验 JSON 与物理索引的一致性。
@@ -141,14 +141,14 @@ final class R2dbcWorkspaceClosureStore {
                 .map(blockers -> new ClosureView(operation.id(), operation.scope(), operation.state(), blockers, operation.version()));
     }
 
-    Mono<PageResult<Record>> listForGovernor(String subject, PageQuery query) {
+    Mono<PageResult<ClosureRecord>> listForGovernor(String subject, PageQuery query) {
         long offset = Math.multiplyExact(query.current() - 1, query.size());
         return database.sql("SELECT COUNT(*) FROM arte_platform_workspace_closure c WHERE " + GOVERNOR)
                 .bind("actor", subject).mapValue(Long.class).one().flatMap(total -> list(subject, query.size(), offset).collectList()
                         .map(records -> new PageResult<>(query.current(), query.size(), total, records)));
     }
 
-    private Flux<Record> list(String subject, long size, long offset) {
+    private Flux<ClosureRecord> list(String subject, long size, long offset) {
         return database.sql("""
                         SELECT c.*, w.name AS workspace_name FROM arte_platform_workspace_closure c
                         JOIN arte_platform_workspace w ON w.tenant_id = c.tenant_id AND w.id = c.workspace_id
@@ -157,7 +157,7 @@ final class R2dbcWorkspaceClosureStore {
                 .bind("actor", subject).bind("size", size).bind("offset", offset)
                 .map((row, metadata) -> new NamedOperation(row.get("workspace_name", String.class), operation(row)))
                 .all().collectList().flatMapMany(Flux::fromIterable)
-                .concatMap(named -> view(named.operation()).map(closure -> new Record(named.workspaceName(), closure)), 1);
+                .concatMap(named -> view(named.operation()).map(closure -> new ClosureRecord(named.workspaceName(), closure)), 1);
     }
 
     private ClosureOperation operation(Row row) {

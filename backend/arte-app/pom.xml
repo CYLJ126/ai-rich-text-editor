@@ -80,11 +80,6 @@
             <artifactId>mysql-connector-j</artifactId>
             <scope>test</scope>
         </dependency>
-        <dependency>
-            <groupId>com.alibaba</groupId>
-            <artifactId>druid</artifactId>
-            <scope>test</scope>
-        </dependency>
         <!-- Test 说明：test scope是不会传递的，依赖模块应自行引入 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -174,29 +169,23 @@
         </plugins>
     </build>
     <profiles>
-        <!-- Isolated platform workspace tests and benchmarks; excludes unrelated app test sources. -->
+        <!-- 平台目录基准只限定测试执行范围，共用夹具随测试源码一并编译。 -->
         <profile>
             <id>workspace-baseline</id>
             <build>
                 <plugins>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-compiler-plugin</artifactId>
-                        <configuration>
-                            <testIncludes>
-                                <testInclude>**/diagnostics/AiRequestObservationTest.java</testInclude>
-                                <testInclude>**/platform/persistence/*.java</testInclude>
-                                <testInclude>**/service/platform/*.java</testInclude>
-                                <testInclude>**/platform/workspace/*.java</testInclude>
-                                <testInclude>**/platform/identity/*.java</testInclude>
-                                <testInclude>**/platform/article/*.java</testInclude>
-                            </testIncludes>
-                        </configuration>
-                    </plugin>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-surefire-plugin</artifactId>
                         <configuration>
+                            <includes>
+                                <include>**/diagnostics/AiRequestObservationTest.java</include>
+                                <include>**/platform/persistence/*Test.java</include>
+                                <include>**/service/platform/*Test.java</include>
+                                <include>**/platform/workspace/*Test.java</include>
+                                <include>**/platform/identity/*Test.java</include>
+                                <include>**/platform/article/*Test.java</include>
+                            </includes>
                             <systemPropertyVariables>
                                 <log4j.configurationFile>
                                     ${project.basedir}/src/test/resources/workspace-baseline-log4j2.xml

@@ -23,13 +23,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.io.FileSystemResource;
-import org.springframework.jdbc.datasource.AbstractDataSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
 
-import javax.sql.DataSource;
 import java.net.URI;
-import java.sql.Connection;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -54,7 +51,7 @@ public class GenerationAssemblyTest {
                 original.state(), original.connectTimeout(), original.responseTimeout(), original.maxResponseBytes());
         var old = data.bindings().getFirst();
         var binding = new ResolvedBinding(old.definition(), old.capability(), old.connection(), "deepseek-chat", old.contextWindowTokens(), old.rate());
-        return new TestAiConfiguration(data.enabled(), data.dataSourceBean(), data.releaseRef(), data.limits(),
+        return new TestAiConfiguration(data.enabled(), data.releaseRef(), data.limits(),
                 data.grants(), data.capabilities(), List.of(binding), List.of(connection), data.rates(), data.budgets());
     }
 
@@ -64,15 +61,6 @@ public class GenerationAssemblyTest {
             TestSources.install(context, exampleData());
             new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("../arte-ai/examples/ai-generation.yml"))
                     .forEach(source -> context.getEnvironment().getPropertySources().addLast(source));
-            context.registerBean("appDataSource", DataSource.class, () -> new AbstractDataSource() {
-                public Connection getConnection() {
-                    throw new AssertionError("Startup must not connect to database");
-                }
-
-                public Connection getConnection(String name, String password) {
-                    return getConnection();
-                }
-            });
         }
         NoSqlAssemblyDatabase.install(context);
         context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, AiGenerationConfiguration.class, com.arte.ai.config.AiExecutionConfiguration.class);

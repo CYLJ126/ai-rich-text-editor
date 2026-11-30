@@ -4,7 +4,6 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.StrictPlatformRequest;
-import com.arte.core.application.workspace.DefaultWorkspaceLifecycleService;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.*;
@@ -56,7 +55,7 @@ public class WorkspaceLifecycleController {
     }
 
     @PostMapping("/getWorkspaceLifecycleCapabilities")
-    public Mono<ResultContext<DefaultWorkspaceLifecycleService.Capabilities>> capabilities(Authentication auth, @Valid @RequestBody Target target, Locale locale) {
+    public Mono<ResultContext<WorkspaceViews.LifecycleCapabilities>> capabilities(Authentication auth, @Valid @RequestBody Target target, Locale locale) {
         return closures.capabilities(auth, target.scope()).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
@@ -96,7 +95,7 @@ public class WorkspaceLifecycleController {
     }
 
     @PostMapping("/listWorkspaceClosures")
-    public Mono<ResultContext<PageResult<DefaultWorkspaceLifecycleService.Record>>> list(Authentication auth, @Valid @RequestBody Page request, Locale locale) {
+    public Mono<ResultContext<PageResult<WorkspaceViews.ClosureRecord>>> list(Authentication auth, @Valid @RequestBody Page request, Locale locale) {
         return closures.list(auth, new PageQuery(request.current() == null ? 1 : request.current(), request.size() == null ? 20 : request.size()))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }

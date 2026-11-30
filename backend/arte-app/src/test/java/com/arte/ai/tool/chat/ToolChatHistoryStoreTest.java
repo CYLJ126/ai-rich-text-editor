@@ -115,7 +115,7 @@ public class ToolChatHistoryStoreTest {
             var auth = new ExecutionAuthorization(new ExecutionPrincipal("subject", "user", ExecutionPrincipal.Kind.USER), "tenant", "workspace", scopes, "grant");
             context = new ExecutionContext("query", "query-trace", auth, Instant.now().plusSeconds(120), null, null, "release", "query-key");
             var grant = new ControlConfiguration.Grant("user", "subject", ExecutionPrincipal.Kind.USER, "tenant", "workspace", "grant", true, scopes, Set.of(), Set.of());
-            var properties = new TestAiConfiguration(true, "test", "release", null, List.of(grant), List.of(), List.of(), List.of(), List.of(), List.of());
+            var properties = new TestAiConfiguration(true, "release", null, List.of(grant), List.of(), List.of(), List.of(), List.of(), List.of());
             var authorization = com.arte.ai.testing.TestAuthorizations.create(new TestAuthorizationResolver(properties), properties, Clock.systemUTC());
             conversations = new DefaultConversationService(states, authorization, Clock.systemUTC(), archives);
             history = new ChatHistoryLoader(conversations, authorization, null, executions, payloads, r.store).executionReads(executions, admission);

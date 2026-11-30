@@ -322,7 +322,7 @@ public class GenerationGatewayTest {
                 capability = new CapabilityDescriptor(capability.definition(), capability.kind(), capability.inputSchema(), capability.outputSchema(),
                         features, capability.sideEffect(), capability.availability());
             }
-            properties = new TestAiConfiguration(true, base.dataSourceBean(), base.releaseRef(), base.limits(),
+            properties = new TestAiConfiguration(true, base.releaseRef(), base.limits(),
                     base.grants(), List.of(capability), List.of(new ResolvedBinding(binding.definition(), capability, binding.connection(),
                     thinking ? "deepseek-flash" : "deepseek-chat", binding.contextWindowTokens(), binding.rate())), List.of(connection), base.rates(), base.budgets());
             generation = new com.arte.ai.config.ChatCompletionsSseOptions(frameLimit, 65536, null);

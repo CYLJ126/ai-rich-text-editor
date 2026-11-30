@@ -39,8 +39,8 @@
   `DomainAccessConditionProvider` 收紧，不能覆盖公共拒绝。
 - `ResourceAccessService`：授权列表、授予、撤销及可见模式更新，内部仍调用统一判定器。
 - `ResourceRegistrationService`：受信领域创建事务登记 ACL 及初始授权，不能开放为客户端自报归属的初始化 HTTP。
-- `WorkspaceLifecycleService`：定义归档、取消归档、关闭预检、受理和进度查询，并有 core 默认实现。生产 HTTP 使用宿主的 R2DBC
-  服务。详见[关闭协调与收尾端口](#关闭协调与收尾端口)。
+- 工作区归档、取消归档、关闭预检、受理和进度查询由 app 的 R2DBC 服务提供。core
+  定义生命周期结果及领域扩展契约。详见[关闭协调与收尾端口](#关闭协调与收尾端口)。
 - `CommandReceiptQueryService`：原操作主体按当前可见资格读取回执，不能读取存储信封或恢复已撤销授权。
 
 批量授予资源权限时逐项返回结果，并提供本次变更后的 ACL 版本。授权管理在已核验的当前范围内执行。

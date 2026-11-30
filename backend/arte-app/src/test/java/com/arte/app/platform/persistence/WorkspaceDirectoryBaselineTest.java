@@ -1,42 +1,43 @@
 package com.arte.app.platform.persistence;
 
-import com.alibaba.druid.pool.DruidDataSource;
-import com.arte.app.platform.identity.JdbcPrincipalIdentityStore;
-import com.arte.app.platform.identity.RbacAccountReader;
-import com.arte.app.platform.identity.RbacAccountTestConfiguration;
-import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.workspace.*;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
-import com.arte.core.application.workspace.DefaultWorkspaceServices;
+import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.workspace.WorkspaceBrowseQuery;
+import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.utils.ContentDigests;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.r2dbc.pool.ConnectionPool;
+import io.r2dbc.pool.ConnectionPoolConfiguration;
+import io.r2dbc.spi.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DelegatingDataSource;
-import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
+import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
-import java.lang.management.ManagementFactory;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
+import java.time.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Opt-in, isolated service-level baseline; never runs against the application's database.
@@ -46,18 +47,22 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @EnabledIfSystemProperty(named = "platform.workspace.baseline", matches = "true")
 class WorkspaceDirectoryBaselineTest {
-    private final ThreadLocal<Sample> active = new ThreadLocal<>();
+    private static final String SAMPLE = WorkspaceDirectoryBaselineTest.class.getName();
+    private static final Duration WAIT = Duration.ofSeconds(30);
 
     @Test
     void recordDirectoryBaseline() throws Exception {
-        assertNotNull(System.getProperty("platform.test.mysql"), "A dedicated test MySQL is required");
+        String mysql = Objects.requireNonNull(System.getProperty("platform.test.mysql"), "A dedicated test MySQL is required");
         String redisAddress = Objects.requireNonNull(System.getProperty("platform.test.redis"));
         String prefix = "arte:workspace-baseline:" + UUID.randomUUID() + ":";
-        var fixture = new PlatformPersistenceIntegrationTest();
+        if (!mysql.matches("(?:r2dbc|jdbc):mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
+            throw new IllegalArgumentException("Expected an isolated localhost MySQL admin URL");
+        String schema = "workspace_baseline_" + UUID.randomUUID().toString().replace("-", "");
+        String password = System.getenv().getOrDefault("ARTE_R4_MYSQL_ADMIN_PASSWORD", "platform-test");
+        var admin = AiR2dbcTestDatabase.connect(AiR2dbcTestDatabase.mysql(mysql, "root", password));
         RedissonClient redis = null;
         try {
-            fixture.setup();
-            Scope base = fixture.initialize().value().workspace().scope();
+            admin.execute("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
             var redisConfig = new Config();
             redisConfig.useSingleServer().setAddress(redisAddress).setConnectionMinimumIdleSize(1)
                     .setConnectionPoolSize(8).setSubscriptionConnectionMinimumIdleSize(1);
@@ -65,102 +70,51 @@ class WorkspaceDirectoryBaselineTest {
             int workers = Integer.getInteger("platform.workspace.baseline.workers", 8);
             int requests = Integer.getInteger("platform.workspace.baseline.requests", 32);
             assertTrue(workers > 0 && workers <= 128 && requests >= 32 && requests <= 1000);
+            var databaseUrl = mysql.replaceFirst("/mysql(?=\\?|$)", "/" + schema);
+            var connections = AiR2dbcTestDatabase.mysql(databaseUrl, "root", password);
+            var pool = new ConnectionPool(ConnectionPoolConfiguration.builder(connections).initialSize(workers)
+                    .maxSize(workers).maxAcquireTime(Duration.ofSeconds(5)).build());
             var scheduler = Schedulers.newBoundedElastic(workers, 128, "workspace-baseline");
-            try (var pool = new DruidDataSource()) {
-                pool.setUrl(fixture.source.getUrl());
-                pool.setUsername("root");
-                pool.setPassword("platform-test");
-                pool.setInitialSize(workers);
-                pool.setMaxActive(workers);
-                pool.setMinIdle(workers);
-                pool.setMaxWait(5000);
-                pool.init();
-                var source = counted(pool);
-                var tx = new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 15);
-                var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
-                var provider = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
-                        new TransactionTemplate(new DataSourceTransactionManager(source)),
-                        Clock.systemUTC());
-                var delegate = new RedisWorkspaceCursorStore(redis.reactive(), fixture.json, Duration.ofMinutes(10), prefix);
-                var cursors = new WorkspaceCursorStore() {
-                    public reactor.core.publisher.Mono<String> saveTenant(TenantCursor cursor) {
-                        return delegate.saveTenant(cursor);
-                    }
-
-                    public reactor.core.publisher.Mono<TenantCursor> loadTenant(String token) {
-                        return delegate.loadTenant(token);
-                    }
-
-                    public reactor.core.publisher.Mono<String> save(Cursor cursor) {
-                        if (active.get() != null) active.get().redisWrites++;
-                        return delegate.save(cursor);
-                    }
-
-                    public reactor.core.publisher.Mono<Cursor> load(String token) {
-                        if (active.get() != null) active.get().redisReads++;
-                        return delegate.load(token);
-                    }
-                };
-                var factory = new PlatformServiceTestFactory(source, tx, fixture.json, cursors);
-                var services = new DefaultWorkspaceServices(provider, tx, factory.tenants(), factory.workspaces(),
-                        factory.tenantMembers(), factory.workspaceMembers(), factory.policies(), factory.preferences(),
-                        factory.receipts(), factory.outbox(), factory.audit(), () -> UUID.randomUUID().toString(),
-                        Clock.systemUTC(), new DefaultWorkspacePolicies(factory.templates()), factory.facts());
-                var executor = new PlatformPersistenceExecutor(scheduler, tx);
-                // 保留旧基线的单工作线程采样口径；生产目录入口独立组合 Redis 发布者。
-                var browser = new com.arte.app.platform.workspace.WorkspaceDirectoryBrowser(PlatformServiceTestFactory.workspaceDirectoryFixture(
-                        services.workspaces(), new PlatformPersistenceExecutor(Schedulers.immediate(), tx)), cursors);
+            try {
+                pool.warmup().block(WAIT);
+                var setup = AiR2dbcTestDatabase.connect(pool);
+                var json = new PlatformJson();
+                var created = LocalDateTime.of(2025, 1, 1, 0, 0);
+                var login = ManagementHttpHarness.login(1L, "alice", created);
+                var base = initialize(setup, json, login, created);
+                var database = AiR2dbcTestDatabase.connect(new MeasuredConnections(pool));
+                var directory = new R2dbcWorkspaceDirectoryService(database.client(), database.transactions(),
+                        new R2dbcRbacIdentityService(database.client(), database.transactions()), json,
+                        Clock.systemUTC(), new WorkspaceDirectoryProperties(null, null, null, null));
+                String subject = directory.directoryActor(login).block(WAIT).principal().subjectId();
+                var delegate = new RedisWorkspaceCursorStore(redis.reactive(), json, Duration.ofMinutes(10), prefix);
+                var browser = new WorkspaceDirectoryBrowser(directory, measuredCursors(delegate));
                 String mode = System.getProperty("platform.workspace.baseline.mode", "legacy");
                 assertTrue(Set.of("legacy", "browse").contains(mode));
                 var output = new ArrayList<Map<String, Object>>();
                 for (int count : Arrays.stream(System.getProperty("platform.workspace.baseline.sizes", "100,1000,10000").split(","))
                         .mapToInt(Integer::parseInt).toArray()) {
                     assertTrue(count >= 100 && count <= 100000 && count % 100 == 0);
-                    seed(fixture, base, count);
+                    seed(setup, base, subject, count);
                     for (int visiblePercent : new int[]{100, 10}) {
-                        fixture.jdbc.update("UPDATE arte_platform_workspace_member SET state=CASE WHEN MOD(CAST(SUBSTRING(workspace_id,6) AS UNSIGNED),100)<? THEN 0 ELSE 1 END WHERE workspace_id LIKE 'bench%'", visiblePercent);
+                        setup.execute("UPDATE arte_platform_workspace_member SET state=CASE WHEN MOD(CAST(SUBSTRING(workspace_id,6) AS UNSIGNED),100)<? THEN 0 ELSE 1 END WHERE workspace_id LIKE 'bench%'", visiblePercent);
                         for (int concurrency : new int[]{1, 8, 32}) {
-                            // Warm both the workers and the query/connection paths; exclude warm-up samples.
+                            // Warm both the scheduling and connection paths before collecting samples.
                             for (int i = 0; i < 2; i++)
-                                executor.read(() -> mode.equals("browse")
-                                        ? browser.browse(fixture.actor, null, new com.arte.core.pojo.workspace.WorkspaceBrowseQuery(20, "")).block(Duration.ofSeconds(15))
-                                        : services.workspaces().listAccessible(fixture.actor, new PageQuery(1, 20))).block();
+                                read(mode, directory, browser, login, count, visiblePercent, new Sample()).subscribeOn(scheduler).block(WAIT);
                             var samples = new ArrayList<Sample>();
                             for (int offset = 0; offset < requests; offset += concurrency) {
                                 var pending = new ArrayList<CompletableFuture<Sample>>();
                                 for (int i = 0; i < Math.min(concurrency, requests - offset); i++) {
                                     var sample = new Sample();
-                                    sample.submitted = System.nanoTime();
-                                    pending.add(executor.read(() -> {
-                                        long started = System.nanoTime();
-                                        sample.queueMs = millis(started - sample.submitted);
-                                        long allocated = allocatedBytes();
-                                        active.set(sample);
-                                        try {
-                                            if (mode.equals("browse")) {
-                                                var page = browser.browse(fixture.actor, null, new com.arte.core.pojo.workspace.WorkspaceBrowseQuery(20, "")).block(Duration.ofSeconds(15));
-                                                assertTrue(page.records().size() <= Math.min(20, 1L + count * visiblePercent / 100));
-                                                assertTrue(sample.candidateBatches <= 4);
-                                                assertTrue(sample.candidateRowsFetched <= 204);
-                                                assertTrue(page.exhausted() || page.nextCursor() != null);
-                                                sample.returnedRecords = page.records().size();
-                                            } else {
-                                                var page = services.workspaces().listAccessible(fixture.actor, new PageQuery(1, 20));
-                                                assertEquals(1L + count * visiblePercent / 100, page.total());
-                                                assertEquals(Math.min(20, page.total()), page.records().size());
-                                                sample.returnedRecords = page.records().size();
-                                            }
-                                            sample.totalMs = millis(System.nanoTime() - sample.submitted);
-                                            sample.allocatedBytes = allocated < 0 ? -1 : allocatedBytes() - allocated;
-                                            return sample;
-                                        } finally {
-                                            active.remove();
-                                        }
-                                    }).toFuture());
+                                    pending.add(read(mode, directory, browser, login, count, visiblePercent, sample)
+                                            .subscribeOn(scheduler).contextWrite(context -> context.put(SAMPLE, sample)).toFuture());
                                 }
                                 for (var future : pending)
                                     samples.add(future.get(5, java.util.concurrent.TimeUnit.MINUTES));
                             }
+                            assertTrue(samples.stream().allMatch(sample -> sample.sqlCount > 0
+                                    && sample.candidateBatches > 0 && sample.candidateRowsFetched > 0));
                             var scenario = new LinkedHashMap<String, Object>();
                             scenario.put("candidates", count + 1);
                             scenario.put("visiblePercentOfSeeded", visiblePercent);
@@ -177,128 +131,250 @@ class WorkspaceDirectoryBaselineTest {
                 var report = new LinkedHashMap<String, Object>();
                 report.put("kind", "workspace-directory-service-baseline");
                 report.put("mode", mode);
+                report.put("databaseAccess", "r2dbc");
                 report.put("browseBudget", Map.of("batchSize", 100, "maxCandidates", 200, "maxBatches", 4,
                         "maxWorkTimeMs", 1000, "initialBatch", "min(size*2,batchSize)"));
                 report.put("observedAt", Instant.now().toString());
                 report.put("javaVersion", System.getProperty("java.version"));
                 report.put("sqlDebugLogging", false);
-                report.put("mysqlVersion", fixture.jdbc.queryForObject("SELECT VERSION()", String.class));
+                report.put("mysqlVersion", setup.scalar("SELECT VERSION()", String.class));
                 report.put("workers", workers);
                 report.put("queueCapacityPerWorker", 128);
                 report.put("connectionPoolSize", workers);
                 report.put("requestsPerScenario", requests);
                 report.put("page", Map.of("current", 1, "size", 20));
                 report.put("scenarios", output);
-                report.put("candidateExplain", fixture.jdbc.queryForList("EXPLAIN SELECT m.tenant_id,m.workspace_id,m.workspace_created_at FROM arte_platform_workspace_member m WHERE m.subject_digest=? AND m.subject_id=? ORDER BY m.workspace_created_at DESC,m.tenant_id,m.workspace_id LIMIT 101", digest(fixture.actor.principal().subjectId()), fixture.actor.principal().subjectId()));
-                report.put("indexSizes", fixture.jdbc.queryForList("SELECT table_name,index_name,stat_value AS pages FROM mysql.innodb_index_stats WHERE database_name=? AND stat_name='size'", fixture.database));
+                report.put("candidateExplain", rows(setup, "EXPLAIN SELECT m.tenant_id,m.workspace_id,m.workspace_created_at FROM arte_platform_workspace_member m WHERE m.subject_digest=? AND m.subject_id=? ORDER BY m.workspace_created_at DESC,m.tenant_id,m.workspace_id LIMIT 101", ContentDigests.sha256(subject), subject));
+                report.put("indexSizes", rows(setup, "SELECT table_name,index_name,stat_value AS pages FROM mysql.innodb_index_stats WHERE database_name=? AND stat_name='size'", schema));
                 Path destination = Path.of(System.getProperty("platform.workspace.baseline.output", "target/workspace-directory-baseline.json"));
                 Files.createDirectories(destination.toAbsolutePath().getParent());
                 new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(destination.toFile(), report);
             } finally {
-                scheduler.dispose();
-            }
-        } finally {
-            if (redis != null) {
                 try {
-                    redis.getKeys().deleteByPattern(prefix + "*");
+                    pool.dispose();
                 } finally {
-                    redis.shutdown();
+                    scheduler.dispose();
                 }
             }
-            if (fixture.database != null) fixture.cleanup();
+        } finally {
+            try {
+                if (redis != null) {
+                    try {
+                        redis.getKeys().deleteByPattern(prefix + "*");
+                    } finally {
+                        redis.shutdown();
+                    }
+                }
+            } finally {
+                admin.execute("DROP DATABASE IF EXISTS " + schema);
+            }
         }
     }
 
-    private static void seed(PlatformPersistenceIntegrationTest f, Scope base, int count) throws Exception {
-        f.jdbc.update("DELETE FROM arte_platform_workspace_policy WHERE workspace_id LIKE 'bench%'");
-        f.jdbc.update("DELETE FROM arte_platform_workspace_member WHERE workspace_id LIKE 'bench%'");
-        f.jdbc.update("DELETE FROM arte_platform_workspace WHERE id LIKE 'bench%'");
-        var rows = new ArrayList<Object[]>();
-        var members = new ArrayList<Object[]>();
-        var policies = new ArrayList<Object[]>();
-        String subject = f.actor.principal().subjectId();
-        for (int i = 0; i < count; i++) {
-            String id = "bench%08d".formatted(i);
-            long sec = 1_797_000_000L - i / 100;
-            rows.add(new Object[]{base.tenantId(), id, id, "", 0, subject, 0, 0, java.time.LocalDateTime.ofInstant(Instant.ofEpochSecond(sec, 123456000), java.time.ZoneOffset.UTC), java.time.LocalDateTime.ofInstant(Instant.ofEpochSecond(sec, 123456000), java.time.ZoneOffset.UTC)});
-            members.add(new Object[]{id, subject, digest(subject), base.tenantId(), id});
-            policies.add(new Object[]{id, base.tenantId(), base.workspaceId()});
-        }
-        f.jdbc.batchUpdate("INSERT INTO arte_platform_workspace(tenant_id,id,name,description,state,created_by,version,auth_epoch,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)", rows);
-        f.jdbc.batchUpdate("INSERT INTO arte_platform_workspace_member(id,tenant_id,workspace_id,subject_id,subject_digest,workspace_created_at,role,state,generation,version) SELECT ?,tenant_id,id,?,?,created_at,2,0,0,0 FROM arte_platform_workspace WHERE tenant_id=? AND id=?", members);
-        f.jdbc.batchUpdate("INSERT INTO arte_platform_workspace_policy(tenant_id,workspace_id,rules,policy_schema_version,role_preset_version,version) SELECT tenant_id,?,rules,policy_schema_version,role_preset_version,0 FROM arte_platform_workspace_policy WHERE tenant_id=? AND workspace_id=?", policies);
-        f.jdbc.execute("ANALYZE TABLE arte_platform_workspace, arte_platform_workspace_member");
+    private static Scope initialize(AiR2dbcTestDatabase database, PlatformJson json, Authentication login, LocalDateTime created) {
+        new ResourceDatabasePopulator(
+                new FileSystemResource("scripts/arte-platform-identity-ddl-mysql.sql"),
+                new FileSystemResource("scripts/arte-platform-workspace-ddl-mysql.sql"),
+                new FileSystemResource("scripts/arte-platform-personal-policy-template-ddl-mysql.sql"))
+                .populate(database.client().getConnectionFactory()).block(WAIT);
+        database.execute("CREATE TABLE arte_rbac_user(id BIGINT PRIMARY KEY,user_name VARCHAR(64) UNIQUE,status CHAR(1),create_time DATETIME(6) NOT NULL)");
+        database.execute("INSERT INTO arte_rbac_user VALUES (1, 'alice', '1', ?)", created);
+        var client = database.client();
+        var tx = database.transactions();
+        var clock = Clock.systemUTC();
+        var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults();
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var identities = new R2dbcRbacIdentityService(client, tx);
+        var receipts = new R2dbcCommandReceiptStore(client, tx, json);
+        var outbox = new R2dbcPublicOutboxStore(client, tx);
+        var writes = new R2dbcWorkspaceWriteService(client, tx, identities, receipts, outbox, json, ids, clock, defaults, List.of());
+        return new R2dbcPersonalWorkspaceService(client, tx, identities, receipts, writes, outbox, defaults, json, ids, clock)
+                .initialize(login, new CommandMeta("benchmark-workspace", "benchmark")).block(WAIT).value().workspace().scope();
     }
 
-    private DelegatingDataSource counted(DruidDataSource pool) {
-        return new DelegatingDataSource(pool) {
-            @Override
-            public Connection getConnection() throws SQLException {
-                long start = System.nanoTime();
-                Connection connection = super.getConnection();
-                if (active.get() != null) active.get().connectionMs += millis(System.nanoTime() - start);
-                return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class[]{Connection.class}, (proxy, method, args) -> {
-                    Object value = invoke(connection, method, args);
-                    if (value instanceof PreparedStatement statement) return statement(statement,
-                            args[0].toString().contains("FROM arte_platform_workspace_member m"));
-                    return value;
+    private static Mono<Sample> read(String mode, R2dbcWorkspaceDirectoryService directory, WorkspaceDirectoryBrowser browser,
+                                     Authentication login, int count, int visiblePercent, Sample sample) {
+        return Mono.defer(() -> {
+            sample.queueMs = millis(System.nanoTime() - sample.submitted);
+            long visible = 1L + count * visiblePercent / 100;
+            Mono<Integer> size;
+            if (mode.equals("browse")) {
+                size = browser.browse(login, null, new WorkspaceBrowseQuery(20, "")).map(page -> {
+                    assertTrue(page.records().size() <= Math.min(20, visible));
+                    assertTrue(sample.candidateBatches <= 4);
+                    assertTrue(sample.candidateRowsFetched <= 204);
+                    assertTrue(page.exhausted() || page.nextCursor() != null);
+                    return page.records().size();
+                });
+            } else {
+                size = directory.listAccessible(login, new PageQuery(1, 20)).map(page -> {
+                    assertEquals(visible, page.total());
+                    assertEquals(Math.min(20, visible), page.records().size());
+                    return page.records().size();
+                });
+            }
+            return size.map(records -> {
+                sample.returnedRecords = records;
+                sample.totalMs = millis(System.nanoTime() - sample.submitted);
+                return sample;
+            });
+        });
+    }
+
+    private static WorkspaceCursorStore measuredCursors(WorkspaceCursorStore delegate) {
+        return new WorkspaceCursorStore() {
+            public Mono<String> saveTenant(TenantCursor cursor) {
+                return delegate.saveTenant(cursor);
+            }
+
+            public Mono<TenantCursor> loadTenant(String token) {
+                return delegate.loadTenant(token);
+            }
+
+            public Mono<String> save(Cursor cursor) {
+                return Mono.deferContextual(context -> {
+                    context.<Sample>getOrEmpty(SAMPLE).ifPresent(sample -> sample.redisWrites++);
+                    return delegate.save(cursor);
+                });
+            }
+
+            public Mono<Cursor> load(String token) {
+                return Mono.deferContextual(context -> {
+                    context.<Sample>getOrEmpty(SAMPLE).ifPresent(sample -> sample.redisReads++);
+                    return delegate.load(token);
                 });
             }
         };
     }
 
-    private PreparedStatement statement(PreparedStatement delegate, boolean candidateQuery) {
-        return (PreparedStatement) Proxy.newProxyInstance(getClass().getClassLoader(), new Class[]{PreparedStatement.class}, (proxy, method, args) -> {
-            boolean execute = Set.of("execute", "executeQuery", "executeUpdate", "executeBatch").contains(method.getName());
-            long start = System.nanoTime();
-            Object result;
-            try {
-                result = invoke(delegate, method, args);
-            } finally {
-                if (execute && active.get() != null) {
-                    active.get().sqlCount++;
-                    active.get().sqlMs += millis(System.nanoTime() - start);
-                    if (candidateQuery) active.get().candidateBatches++;
-                }
-            }
-            if (candidateQuery && result instanceof ResultSet rows)
-                return Proxy.newProxyInstance(getClass().getClassLoader(), new Class[]{ResultSet.class}, (p, m, a) -> {
-                    Object value = invoke(rows, m, a);
-                    if (m.getName().equals("next") && Boolean.TRUE.equals(value) && active.get() != null)
-                        active.get().candidateRowsFetched++;
-                    return value;
-                });
-            return result;
-        });
+    private static void seed(AiR2dbcTestDatabase database, Scope base, String subject, int count) {
+        database.execute("DELETE FROM arte_platform_workspace_policy WHERE workspace_id LIKE 'bench%'");
+        database.execute("DELETE FROM arte_platform_workspace_member WHERE workspace_id LIKE 'bench%'");
+        database.execute("DELETE FROM arte_platform_workspace WHERE id LIKE 'bench%'");
+        var workspaces = new ArrayList<Object[]>();
+        var members = new ArrayList<Object[]>();
+        var policies = new ArrayList<Object[]>();
+        String digest = ContentDigests.sha256(subject);
+        for (int i = 0; i < count; i++) {
+            String id = "bench%08d".formatted(i);
+            var at = LocalDateTime.ofInstant(Instant.ofEpochSecond(1_797_000_000L - i / 100, 123456000), ZoneOffset.UTC);
+            workspaces.add(new Object[]{base.tenantId(), id, id, subject, at, at});
+            members.add(new Object[]{id, subject, digest, base.tenantId(), id});
+            policies.add(new Object[]{id, base.tenantId(), base.workspaceId()});
+        }
+        insertBatch(database, """
+                INSERT INTO arte_platform_workspace(tenant_id,id,name,description,state,created_by,version,auth_epoch,created_at,updated_at)
+                VALUES(?,?,?,'',0,?,0,0,?,?)
+                """, workspaces);
+        insertBatch(database, """
+                INSERT INTO arte_platform_workspace_member(id,tenant_id,workspace_id,subject_id,subject_digest,workspace_created_at,role,state,generation,version)
+                SELECT ?,tenant_id,id,?,?,created_at,2,0,0,0 FROM arte_platform_workspace WHERE tenant_id=? AND id=?
+                """, members);
+        insertBatch(database, """
+                INSERT INTO arte_platform_workspace_policy(tenant_id,workspace_id,rules,policy_schema_version,role_preset_version,version)
+                SELECT tenant_id,?,rules,policy_schema_version,role_preset_version,0
+                FROM arte_platform_workspace_policy WHERE tenant_id=? AND workspace_id=?
+                """, policies);
+        database.execute("ANALYZE TABLE arte_platform_workspace, arte_platform_workspace_member");
     }
 
-    private static Object invoke(Object target, java.lang.reflect.Method method, Object[] args) throws Throwable {
-        try {
-            return method.invoke(target, args);
-        } catch (InvocationTargetException error) {
-            throw error.getCause();
+    private static void insertBatch(AiR2dbcTestDatabase database, String sql, List<Object[]> rows) {
+        database.client().inConnectionMany(connection -> {
+            var statement = connection.createStatement(sql);
+            var entries = rows.iterator();
+            while (entries.hasNext()) {
+                var args = entries.next();
+                for (int i = 0; i < args.length; i++) statement.bind(i, args[i]);
+                if (entries.hasNext()) statement.add();
+            }
+            return Flux.from(statement.execute()).concatMap(Result::getRowsUpdated);
+        }).then().block(Duration.ofMinutes(5));
+    }
+
+    private static List<Map<String, Object>> rows(AiR2dbcTestDatabase database, String sql, Object... parameters) {
+        return database.sql(sql, parameters).fetch().all().collectList().block(WAIT);
+    }
+
+    private record MeasuredConnections(ConnectionFactory delegate) implements ConnectionFactory {
+        @Override
+        public Mono<Connection> create() {
+            return Mono.deferContextual(context -> {
+                long start = System.nanoTime();
+                Sample sample = context.<Sample>getOrEmpty(SAMPLE).orElse(null);
+                return Mono.from(delegate.create()).map(connection -> {
+                    if (sample == null) return connection;
+                    sample.connectionMs += millis(System.nanoTime() - start);
+                    return wrap(Connection.class, (proxy, method, args) -> {
+                        Object result = invoke(connection, method, args);
+                        if (!method.getName().equals("createStatement")) return result;
+                        boolean candidates = ((String) args[0]).contains("SELECT tenant_id, workspace_id, workspace_created_at");
+                        return measuredStatement((Statement) result, sample, candidates);
+                    });
+                });
+            });
+        }
+
+        @Override
+        public ConnectionFactoryMetadata getMetadata() {
+            return delegate.getMetadata();
         }
     }
 
-    private static String digest(String subject) throws Exception {
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(subject.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    private static Statement measuredStatement(Statement statement, Sample sample, boolean candidates) {
+        return wrap(Statement.class, (proxy, method, args) -> {
+            if (method.getName().equals("execute")) {
+                return Flux.defer(() -> {
+                    sample.sqlCount++;
+                    if (candidates) sample.candidateBatches++;
+                    long start = System.nanoTime();
+                    return Flux.from(statement.execute())
+                            .map(result -> candidates ? measuredResult(result, sample) : result)
+                            .doOnComplete(() -> sample.sqlMs += millis(System.nanoTime() - start));
+                });
+            }
+            Object value = invoke(statement, method, args);
+            return value == statement ? proxy : value;
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Result measuredResult(Result result, Sample sample) {
+        return wrap(Result.class, (proxy, method, args) -> {
+            if (method.getName().equals("map") && args[0] instanceof BiFunction<?, ?, ?> mapping) {
+                return result.map((row, metadata) -> {
+                    sample.candidateRowsFetched++;
+                    return ((BiFunction<Row, RowMetadata, ?>) mapping).apply(row, metadata);
+                });
+            }
+            if (method.getName().equals("map") && args[0] instanceof Function<?, ?> mapping) {
+                return result.map(readable -> {
+                    sample.candidateRowsFetched++;
+                    return ((Function<Object, ?>) mapping).apply(readable);
+                });
+            }
+            return invoke(result, method, args);
+        });
+    }
+
+    private static <T> T wrap(Class<T> type, InvocationHandler handler) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler));
+    }
+
+    private static Object invoke(Object delegate, java.lang.reflect.Method method, Object[] args) throws Throwable {
+        try {
+            return method.invoke(delegate, args);
+        } catch (InvocationTargetException failure) {
+            throw failure.getCause();
+        }
     }
 
     private static double millis(long nanos) {
         return nanos / 1_000_000.0;
     }
 
-    private static long allocatedBytes() {
-        var bean = ManagementFactory.getThreadMXBean();
-        if (!(bean instanceof com.sun.management.ThreadMXBean allocation) || !allocation.isThreadAllocatedMemorySupported())
-            return -1;
-        if (!allocation.isThreadAllocatedMemoryEnabled()) allocation.setThreadAllocatedMemoryEnabled(true);
-        return allocation.getThreadAllocatedBytes(Thread.currentThread().threadId());
-    }
-
     public static final class Sample {
-        public long submitted;
+        private final long submitted = System.nanoTime();
         public double totalMs, queueMs, sqlMs, connectionMs;
-        public long sqlCount, redisReads, redisWrites, candidateBatches, candidateRowsFetched, allocatedBytes, returnedRecords;
+        public long sqlCount, redisReads, redisWrites, candidateBatches, candidateRowsFetched, returnedRecords;
     }
 }

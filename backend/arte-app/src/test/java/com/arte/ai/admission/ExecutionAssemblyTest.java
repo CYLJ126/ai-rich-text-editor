@@ -8,6 +8,7 @@ import com.arte.ai.application.execution.InvocationDispatchWorker;
 import com.arte.ai.config.AiAdmissionConfiguration;
 import com.arte.ai.config.AiExecutionConfiguration;
 import com.arte.ai.config.AiGenerationConfiguration;
+import com.arte.ai.spi.credential.ConnectionCredentialResolver;
 import com.arte.ai.testing.TestSources;
 import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
 import org.junit.jupiter.api.Test;
@@ -15,10 +16,8 @@ import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.FileSystemResource;
-import org.springframework.jdbc.datasource.AbstractDataSource;
+import reactor.core.publisher.Mono;
 
-import javax.sql.DataSource;
-import java.sql.Connection;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,17 +34,8 @@ public class ExecutionAssemblyTest {
         if (example) {
             new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("../arte-ai/examples/ai-generation.yml"))
                     .forEach(source -> context.getEnvironment().getPropertySources().addLast(source));
-            context.registerBean("appDataSource", DataSource.class, () -> new AbstractDataSource() {
-                @Override
-                public Connection getConnection() {
-                    throw new AssertionError("Assembly must not access the database");
-                }
-
-                @Override
-                public Connection getConnection(String name, String password) {
-                    return getConnection();
-                }
-            });
+            context.registerBean(ConnectionCredentialResolver.class, () -> (secret, execution) ->
+                    Mono.error(new AssertionError("Assembly must not resolve a credential")));
         }
         return context;
     }

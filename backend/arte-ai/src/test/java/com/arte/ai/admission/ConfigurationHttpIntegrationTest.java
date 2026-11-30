@@ -152,7 +152,7 @@ public class ConfigurationHttpIntegrationTest {
                                         List<CapabilityDescriptor> capabilities, List<ResolvedBinding> bindings,
                                             List<ConnectionDefinition> connections, List<ControlConfiguration.Rate> rates,
                                             List<ControlConfiguration.Budget> budgets, AiProperties.Limits limits) {
-        return new TestAiConfiguration(true, original.dataSourceBean(), original.releaseRef(), limits,
+        return new TestAiConfiguration(true, original.releaseRef(), limits,
                 grants, capabilities, bindings, connections, rates, budgets);
     }
 
