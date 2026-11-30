@@ -13,7 +13,7 @@ import java.util.function.Supplier;
  * 定义工具阶段，提取 ExecutionContext 中的调用 ID、追踪 ID 和期限。
  * <p>
  * 将固定阶段名与执行上下文中的调用 ID、追踪 ID 和期限关联。
- * 委托 {@link OperationObservation} 记录阶段耗时、剩余期限及已接入观测的 JDBC 统计，
+ * 委托 {@link OperationObservation} 记录阶段耗时、剩余期限及已接入观测的 SQL 统计，
  * 便于定位受理、调度、工具执行和结果提交中的耗时。
  * <p>
  * 本类只包装现有操作或记录生命周期点，不新增 SQL，也不调整业务期限、授权或事务决策。
@@ -190,7 +190,7 @@ public final class ToolObservation {
     /**
      * 在当前线程同步执行操作并记录阶段，返回原结果，或继续抛出原操作的异常。
      * 若需观测完整事务，应由操作工厂包住实际事务执行及结束过程；本方法本身不创建或提交事务。
-     * 调用方取消异步等待不会提前结束仍在 JDBC 线程运行的同步阶段计时。
+     * 调用方取消异步等待不会提前结束仍在工作线程运行的同步阶段计时。
      *
      * @param stage   固定的观测阶段名
      * @param context 可信执行上下文，提供调用 ID、追踪 ID 及用于诊断的期限

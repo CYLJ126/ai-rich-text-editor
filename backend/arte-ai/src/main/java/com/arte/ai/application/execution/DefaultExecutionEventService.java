@@ -538,7 +538,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                         .flatMapMany(ignored -> localExecutionEventNotifier.watch(owner, cursor.executionId())
                                 // notifier 先登记监听再发初始 0L；合并提示不会删除数据库事件。
-                                // 将后续处理移出通知发送线程，预取 1 个提示；JDBC 调度仍由存储实现负责。
+                                // 将后续处理移出通知发送线程，预取 1 个提示；数据库操作由存储实现负责。
                                 .publishOn(Schedulers.parallel(), 1)
                                 // 0L 要求主动补读；正数只用于过滤旧提示，不能用它跳过中间事件。
                                 .filter(hint -> hint == 0L || hint > after.get())

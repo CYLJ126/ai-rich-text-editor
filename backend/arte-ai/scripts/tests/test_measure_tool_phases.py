@@ -11,7 +11,7 @@ spec.loader.exec_module(phases)
 def stage(name="ADMISSION", invocation="id", started=100, node="same", **kwargs):
     return {"kind": "stage", "stage": name, "invocationId": invocation, "traceId": "trace" if invocation == "id" else "trace-" + invocation, "nodeId": node,
             "startedEpochMs": started, "outcome": "SUCCESS", "elapsedMs": 10, "remainingEndMs": 1000,
-            "jdbcObserved": True, "sqlCount": 3, "sqlExecuteMs": 5, "sqlInFlight": 0, **kwargs}
+            "sqlCount": 3, "sqlExecuteMs": 5, "sqlInFlight": 0, **kwargs}
 
 
 def point(name="ADMISSION_COMMITTED", at=120, node="same"):
@@ -66,7 +66,7 @@ class ToolPhaseReportTest(unittest.TestCase):
         self.assertEqual(1, phases.summarize(rows)["commitToWorkerReadStartMs"]["negativeClockPairs"])
 
     def test_unobserved_sql_partial_cancel_preview_and_warmups_are_separate(self):
-        rows = [stage(outcome="CANCELLED", sqlInFlight=1), stage("ADAPTER", jdbcObserved=False, sqlCount=0),
+        rows = [stage(outcome="CANCELLED", sqlInFlight=1), stage("ADAPTER", sqlCount=0),
                 stage("SCHEMA_VALIDATION", invocation="preview"), stage(invocation="second", started=300)]
         report = phases.summarize(rows)
         self.assertEqual(2, report["invocationCount"])

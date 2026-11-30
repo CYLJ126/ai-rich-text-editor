@@ -65,7 +65,7 @@ def summarize(records, skip=0, trace_id=None, allow_cross_node=False):
             phases[row["stage"]].append(row)
     metrics = {}
     for name, samples in sorted(phases.items()):
-        sql = [row for row in samples if row.get("jdbcObserved") is True]
+        sql = [row for row in samples if row.get("sqlCount", 0) > 0]
         metrics[name] = {
             "samples": len(samples),
             "outcomes": dict(collections.Counter(row["outcome"] for row in samples)),
@@ -106,7 +106,7 @@ def summarize(records, skip=0, trace_id=None, allow_cross_node=False):
     unassigned = []
     for request in http:
         top = [row for row in rows if row.get("traceId") == request.get("traceId") and
-               row.get("stage") in ("ENTRY_AUTHORIZATION", "ADMISSION") and row.get("jdbcObserved") is True]
+               row.get("stage") in ("ENTRY_AUTHORIZATION", "ADMISSION") and row.get("sqlCount", 0) > 0]
         if len(top) == 2 and request.get("sqlInFlight", 0) == 0 and all(row.get("sqlInFlight", 0) == 0 for row in top):
             unassigned.append(request["sqlCount"] - sum(row["sqlCount"] for row in top))
     return {
@@ -128,7 +128,7 @@ def summarize(records, skip=0, trace_id=None, allow_cross_node=False):
         "notes": ["Parent stages include child SQL and elapsed time; do not sum parent and child metrics.",
                   "Multiple requests may resolve to one invocation; stage sample counts are not logical invocation counts.",
                   "SUCCESS/EMPTY describe publisher completion, not business outcome; inspect durable terminal state.",
-                  "Zero SQL with jdbcObserved=false is unmeasured, not proof of no SQL.",
+                  "A zero SQL count means no statements were captured by the instrumentation.",
                   "CANCELLED with SQL in flight is partial; inspect ADMISSION_TRANSACTION and commit/rollback points.",
                   "FOR UPDATE duration is not actual lock wait. No lock-wait value is inferred.",
                   "Commit-to-worker gap includes scheduling/claim before the first invocation read; it is not pure polling delay.",

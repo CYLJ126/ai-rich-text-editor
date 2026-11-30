@@ -6,18 +6,13 @@ import lombok.Setter;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
-import java.util.AbstractQueue;
-import java.util.ArrayDeque;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.LongAccumulator;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 
 /**
- * 只负责实时文字预览。模型回调不等待 JDBC、Redis 或浏览器；每个观看者有界缓存短暂突发，
+ * 只负责实时文字预览。模型回调不等待数据库写入、Redis 或浏览器；每个观看者有界缓存短暂突发，
  * 缺口由耐久事件补齐。授权及连接期限由事件服务检查；按完整 owner/id 隔离，不缓存整段正文。
  *
  * @author CYLJ126 ≧◔◡◔≦

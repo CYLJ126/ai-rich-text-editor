@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 首个文本立即提交，其余合批耐久写入。模型接收与慢 JDBC 之间使用有界队列，
+ * 首个文本立即提交，其余合批耐久写入。模型接收与慢存储写入 之间使用有界队列，
  * 因此实时预览不受每批数据库往返限制；超限取消本次流并报告未知结果，不丢掉输出后假报成功。
  * 队列和累计正文均有限制，取消会传播给唯一一次模型订阅。
  */

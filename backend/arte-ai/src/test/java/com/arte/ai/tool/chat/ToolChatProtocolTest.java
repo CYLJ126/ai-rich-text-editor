@@ -3,45 +3,32 @@ package com.arte.ai.tool.chat;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
-import com.arte.ai.config.AiContinuationProperties;
 import com.arte.ai.context.ExecutionRuntimeContext;
 import com.arte.ai.infrastructure.http.GenerationException;
 import com.arte.ai.infrastructure.http.GenerationJson;
 import com.arte.ai.infrastructure.http.SseFrame;
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
-import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.jdbc.JdbcProviderContinuationStore;
-import com.arte.ai.pojo.context.ContextBudget;
-import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
-import com.arte.ai.pojo.control.ModelRouteKey;
 import com.arte.ai.pojo.control.ResolvedBinding;
 import com.arte.ai.pojo.execution.*;
 import com.arte.ai.pojo.generation.*;
-import com.arte.ai.pojo.tool.*;
+import com.arte.ai.pojo.tool.ToolBindingResolution;
+import com.arte.ai.pojo.tool.ToolSetSnapshot;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.serialization.ToolCatalogDigests;
-import com.arte.ai.spi.persistence.ProviderContinuationStore.Scope;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.value.StructuredValue;
-import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import reactor.core.publisher.Flux;
-import reactor.core.scheduler.Schedulers;
 
-import javax.sql.DataSource;
 import java.math.BigDecimal;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
-import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.ai.tool.discovery.LocalToolFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -361,172 +348,5 @@ public class ToolChatProtocolTest {
         var toolFrame = new SseFrame.Data(full("{}").json().replace("deepseek-chat", "deepseek-flash"));
         var signals = adapter.mapStream(Flux.just(toolFrame, new SseFrame.Done()), thinkingCall(List.of(user())), snapshot).collectList().block();
         assertEquals(GenerationSignal.ContinuationIssue.MISSING, signals.get(signals.size() - 2));
-    }
-
-    @Test
-    public void encryptedContinuationSurvivesRestartAndRequiresTheFixedSuccessfulSource() {
-        try (var fixture = new ContinuationDatabase()) {
-            var store = fixture.store("first", Map.of("first", fixture.firstKey));
-            var material = fixture.material("{\"reasoning_content\":\"仅工具续传读取\"}");
-            fixture.moveTo(0, false);
-            var first = fixture.scope(0, "credential-v1");
-            assertEquals(List.of(), store.load(first, List.of()).block());
-            assertEquals(StoreOutcome.Code.VERSION_CONFLICT, store.save(fixture.guard(0, 2), first, material).block().code());
-            var saved = store.save(fixture.guard(0, 1), first, material).block();
-            assertEquals(StoreOutcome.Code.APPLIED, saved.code());
-            var reference = saved.value();
-            assertEquals(StoreOutcome.replayed(reference), store.save(fixture.guard(0, 1), first, material).block());
-            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT,
-                    store.save(fixture.guard(0, 1), first, fixture.material("other bytes")).block().code());
-            byte[] ciphertext = fixture.jdbc.queryForObject("SELECT ciphertext FROM arte_ai_provider_continuation", byte[].class);
-            assertFalse(new String(ciphertext, StandardCharsets.UTF_8).contains("仅工具续传读取"));
-
-            fixture.moveTo(1, false);
-            var target = fixture.scope(1, "credential-v1");
-            assertEquals("PROVIDER_CONTINUATION_SOURCE_UNAVAILABLE", assertThrows(GenerationException.class,
-                    () -> store.load(target, List.of(reference)).block()).getMessage());
-            fixture.moveTo(1, true);
-            var rotated = fixture.store("second", Map.of("first", fixture.firstKey, "second", fixture.secondKey));
-            assertArrayEquals(material.payload(), rotated.load(target, List.of(reference)).block().getFirst().payload());
-            var oversizedTotal = new ProviderContinuationMaterial("f".repeat(64), new byte[ProviderContinuationMaterial.MAX_BYTES]);
-            assertEquals("PROVIDER_CONTINUATION_LIMIT_EXCEEDED", assertThrows(GenerationException.class,
-                    () -> rotated.save(fixture.guard(1, 1), target, oversizedTotal).block()).getMessage());
-            assertEquals("PROVIDER_CONTINUATION_MISSING", assertThrows(GenerationException.class,
-                    () -> rotated.load(target, List.of()).block()).getMessage());
-            var badAttempt = ProviderContinuationRef.of(target.route(), reference.invocationId(), "other-attempt");
-            assertEquals("PROVIDER_CONTINUATION_SOURCE_UNAVAILABLE", assertThrows(GenerationException.class,
-                    () -> rotated.load(target, List.of(badAttempt)).block()).getMessage());
-            assertEquals("INVALID_PROVIDER_CONTINUATION", assertThrows(GenerationException.class,
-                    () -> rotated.load(fixture.scope(1, "credential-v2"), List.of(reference)).block()).getMessage());
-            ciphertext[0] ^= 1;
-            fixture.jdbc.update("UPDATE arte_ai_provider_continuation SET ciphertext=?", ciphertext);
-            assertEquals("INVALID_PROVIDER_CONTINUATION", assertThrows(GenerationException.class,
-                    () -> rotated.load(target, List.of(reference)).block()).getMessage());
-            fixture.jdbc.update("UPDATE arte_ai_tool_chat_run SET deadline=?", fixture.now.minusSeconds(1).toEpochMilli());
-            assertEquals("PROVIDER_CONTINUATION_EXPIRED", assertThrows(GenerationException.class,
-                    () -> rotated.load(target, List.of(reference)).block()).getMessage());
-        }
-    }
-
-    private final class ContinuationDatabase implements AutoCloseable {
-        private final DataSource source;
-        private final JdbcTemplate jdbc;
-        private final Runnable cleanup;
-        private final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
-        private final Instant now = Instant.now();
-        private final Instant deadline = now.plusSeconds(60);
-        private final GatewayCall<GenerationRequest> call = thinkingCall(List.of(user()));
-        private final ContextSnapshot context = new ContextSnapshot("context", null, call.binding().definition(),
-                List.of(user()), List.of(), new ContextBudget(8192, 4096, 128, 128), 1, true, "fixture", List.of(),
-                "a".repeat(64), now, deadline);
-        private final ToolChatStep[] steps = java.util.stream.IntStream.range(0, 2).mapToObj(round ->
-                ToolChatStep.planned("run", new ToolChatStep.Plan(round, new ToolChatStep.Model(context)), now)).toArray(ToolChatStep[]::new);
-        private final String ownerKey = key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
-        private final String firstKey = Base64.getEncoder().encodeToString(new byte[16]);
-        private final String secondKey = Base64.getEncoder().encodeToString("test-key-version".getBytes(StandardCharsets.UTF_8));
-
-        private ContinuationDatabase() {
-            String mysql = System.getenv("ARTE_R4_AI_MYSQL_ADMIN_URL");
-            if (mysql == null) {
-                var h2 = new JdbcDataSource();
-                h2.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
-                source = h2;
-                cleanup = () -> new JdbcTemplate(h2).execute("DROP ALL OBJECTS");
-            } else {
-                assertTrue(mysql.startsWith("jdbc:mysql://"), "Requires the isolated MySQL instance");
-                var url = URI.create(mysql.substring("jdbc:".length()));
-                assertTrue("127.0.0.1".equals(url.getHost()) && "/mysql".equals(url.getPath())
-                        && url.getUserInfo() == null && url.getFragment() == null, "Requires the isolated loopback mysql database");
-                var password = System.getenv("ARTE_R4_AI_MYSQL_ADMIN_PASSWORD");
-                assertNotNull(password, "Set the isolated MySQL admin password");
-                var admin = new JdbcTemplate(new DriverManagerDataSource(mysql, "root", password));
-                var database = "arte_continuation_test_" + UUID.randomUUID().toString().replace("-", "");
-                admin.execute("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
-                cleanup = () -> admin.execute("DROP DATABASE " + database);
-                source = new DriverManagerDataSource(mysql.replaceFirst("/mysql(?=\\?|$)", "/" + database), "root", password);
-            }
-            jdbc = new JdbcTemplate(source);
-            try {
-                new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(source);
-                seed();
-            } catch (RuntimeException | Error failure) {
-                cleanup.run();
-                throw failure;
-            }
-        }
-
-        @Override
-        public void close() {
-            cleanup.run();
-        }
-
-        private void seed() {
-            var root = new ExecutionContext("run", "trace", call.request().context().authorization(), deadline, null, null, "release", "run-key");
-            var snapshotRow = new ToolChatRunSnapshot(root, context, call.binding(), call.request().input().options(), snapshot,
-                    new ToolChatRunSnapshot.Limits(Duration.ofSeconds(60), 2, 2, 1), now);
-            var input = codec.encode(snapshotRow);
-            jdbc.update("""
-                            INSERT INTO arte_ai_tool_chat_run
-                            (run_key,owner_key,idempotency_key,submission_digest,input_digest,input_snapshot,state_digest,state_snapshot,version,deadline)
-                            VALUES (?,?,?,?,?,?,?,?,?,?)
-                            """, key("run"), ownerKey, key("run-key"), key("submission"), CanonicalJson.sha256(input), input,
-                    key("pending"), "pending", 1, deadline.toEpochMilli());
-            for (var step : steps) {
-                var encoded = codec.encode(step);
-                jdbc.update("INSERT INTO arte_ai_tool_chat_run_step VALUES (?,?,?,?)", key(step.childExecutionId()), key("run"),
-                        CanonicalJson.sha256(encoded), encoded);
-            }
-            for (int round = 0; round < steps.length; round++) {
-                var id = steps[round].childExecutionId();
-                jdbc.update("INSERT INTO arte_ai_invocation VALUES (?,?,?,1,1,0,0,0)", key(id), ownerKey, "pending");
-                jdbc.update("INSERT INTO arte_ai_attempt VALUES (?,?,1,'EXECUTE',?)", key("attempt-" + round), key(id), "pending");
-                writeChild(round, false);
-            }
-        }
-
-        private void moveTo(int round, boolean completedSource) {
-            var run = new ToolChatRun("run", owner, ToolChatRun.State.RUNNING, round + 1,
-                    new ToolChatRun.Checkpoint(round, ToolChatRun.Phase.WAITING_MODEL, List.of(steps[round].childExecutionId())),
-                    round + 1, 0, null, null, now, now);
-            var encoded = codec.encode(run);
-            jdbc.update("UPDATE arte_ai_tool_chat_run SET state_snapshot=?,state_digest=?,version=?", encoded, CanonicalJson.sha256(encoded), run.version());
-            if (completedSource) writeChild(0, true);
-        }
-
-        private void writeChild(int round, boolean completed) {
-            var id = steps[round].childExecutionId();
-            var attemptId = "attempt-" + round;
-            var child = new ExecutionContext(id, "trace", call.request().context().authorization(), deadline, "run", "budget", "release", "submit");
-            var request = new InvocationRequest<>(call.request().capability(), call.request().binding(), call.request().kind(), call.request().input(),
-                    new ExecutionOptions(deadline, 1, 65536, 2, 1, Duration.ofSeconds(30)), child);
-            var result = completed ? new ResultRef("result", "generation", 1, "b".repeat(64), false) : null;
-            var invocation = new Invocation(request, "c".repeat(64), null, context.snapshotId(), null,
-                    completed ? Invocation.State.SUCCEEDED : Invocation.State.RUNNING, 1, attemptId, result, null, now, now);
-            var attempt = new Attempt(attemptId, id, 1, "worker", 1, deadline, 1,
-                    completed ? Attempt.State.SUCCEEDED : Attempt.State.RUNNING,
-                    completed ? Attempt.Dispatch.CONFIRMED : Attempt.Dispatch.MAY_HAVE_EXECUTED, "remote", "reservation",
-                    Usage.unknown(), null, now, now);
-            jdbc.update("UPDATE arte_ai_invocation SET workspace_snapshot=? WHERE id_key=?", codec.encode(invocation), key(id));
-            jdbc.update("UPDATE arte_ai_attempt SET workspace_snapshot=? WHERE id_key=?", codec.encode(attempt), key(attemptId));
-        }
-
-        private Scope scope(int round, String credential) {
-            return new Scope(owner, "run", steps[round].childExecutionId(), "attempt-" + round, "worker", 1, call.binding().definition(),
-                    call.binding().capability().definition(), call.binding().connection(), new ModelRouteKey("deepseek", ref("protocol", "chat-completions-sse", "v1"),
-                    CapabilityDescriptor.Kind.GENERATION), CanonicalJson.digest(call.binding()), key(credential));
-        }
-
-        private ExecutionCommands.Guard guard(int round, int version) {
-            return new ExecutionCommands.Guard(new ExecutionCommands.Version(owner, steps[round].childExecutionId(), version),
-                    "attempt-" + round, 1, "worker", 1);
-        }
-
-        private JdbcProviderContinuationStore store(String active, Map<String, String> keys) {
-            return new JdbcProviderContinuationStore(source, codec, Schedulers.immediate(), new AiContinuationProperties(active, keys));
-        }
-
-        private ProviderContinuationMaterial material(String wire) {
-            return new ProviderContinuationMaterial("f".repeat(64), wire.getBytes(StandardCharsets.UTF_8));
-        }
     }
 }

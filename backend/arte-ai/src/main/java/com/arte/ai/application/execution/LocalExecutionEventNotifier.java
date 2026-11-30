@@ -147,7 +147,7 @@ public final class LocalExecutionEventNotifier {
     /**
      * 向已登记的 EVENT Outbox 发布器发送 0L 提示，使其异步检查并领取待发布记录。
      * 由存储事务的 afterCommit 回调在提交成功后调用，也由发布器处理满批记录后调用以继续领取下一批。
-     * 本方法只发送提示，不执行 JDBC、SSE 写入或模型调用；已有发布器通过 publishOn 在工作调度器上处理领取。
+     * 本方法只发送提示，不执行数据库操作、SSE 写入或模型调用；已有发布器通过 publishOn 在工作调度器上处理领取。
      * 无发布器订阅时不保存提示，耐久 Outbox 由后续初始领取或统一恢复扫描处理。
      */
     public void wakePublisher() {

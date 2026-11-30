@@ -379,7 +379,7 @@ public class StaticToolDiscoveryTest {
         var discovery = service(first.registration());
         discovery.refresh().block(WAIT);
         var previous = discovery.state().snapshot();
-        store.handler = batch -> Mono.error(new IllegalStateException("jdbc-secret"));
+        store.handler = batch -> Mono.error(new IllegalStateException("persistence-secret"));
         assertEquals(STORE_FAILED, discovery.refresh().block(WAIT).code());
         assertSame(previous, discovery.state().snapshot());
         store.handler = batch -> Mono.just(StoreOutcome.rejected(StoreOutcome.Code.NOT_FOUND));
