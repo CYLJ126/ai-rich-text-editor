@@ -6,9 +6,11 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.WorkspaceViews.PersonalWorkspaceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.utils.ContentDigests;
 import io.r2dbc.spi.Connection;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
@@ -92,6 +94,23 @@ final class R2dbcPlatformTestFixture implements AutoCloseable {
 
     Authentication alice() {
         return ManagementHttpHarness.login(database, 1L, "alice");
+    }
+
+    Authentication addMember(Scope scope, long accountId, String accountName) {
+        database.execute("INSERT INTO arte_rbac_user VALUES (?, ?, '1', ?)", accountId, accountName, ACCOUNT_CREATED_AT);
+        var auth = ManagementHttpHarness.login(database, accountId, accountName);
+        String subject = actor(auth).principal().subjectId();
+        database.execute("""
+                INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
+                VALUES (?, ?, ?, 2, 0, 0, 0)
+                """, UUID.randomUUID().toString(), scope.tenantId(), subject);
+        database.execute("""
+                INSERT INTO arte_platform_workspace_member (id, tenant_id, workspace_id, subject_id, subject_digest,
+                    workspace_created_at, role, state, generation, version)
+                SELECT ?, tenant_id, id, ?, ?, created_at, 2, 0, 0, 0 FROM arte_platform_workspace
+                WHERE tenant_id = ? AND id = ?
+                """, UUID.randomUUID().toString(), subject, ContentDigests.sha256(subject), scope.tenantId(), scope.workspaceId());
+        return auth;
     }
 
     TrustedActor actor(Authentication auth) {

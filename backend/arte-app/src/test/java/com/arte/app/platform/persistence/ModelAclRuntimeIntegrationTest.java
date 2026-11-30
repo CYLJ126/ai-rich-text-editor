@@ -35,10 +35,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationContext;
-import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -62,16 +59,11 @@ class ModelAclRuntimeIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        for (String file : List.of("arte-platform-resource-acl-ddl-mysql.sql", "arte-ai-model-resource-ddl-mysql.sql", "arte-ai-model-acl-scope-ddl-mysql.sql")) {
-            String sql = Files.readString(Path.of("scripts", file));
-            if (f.f.mysql == null) {
-                sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "").replaceAll("(?i)ENGINE=InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
-            }
-            try (java.sql.Connection connection = f.f.source.getConnection()) {
-                ScriptUtils.executeSqlScript(connection, new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-            }
+        for (String file : List.of("arte-platform-resource-acl-ddl-mysql.sql", "arte-ai-model-resource-ddl-mysql.sql",
+                "arte-ai-model-acl-scope-ddl-mysql.sql")) {
+            f.f.installDdl(Path.of("scripts", file));
         }
-        f.f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
+        f.f.reactiveDatabase.execute("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
         scope = f.f.initialize().value().workspace().scope();
     }
 
@@ -134,7 +126,7 @@ class ModelAclRuntimeIntegrationTest {
     }
 
     long count(String table) {
-        return f.f.jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
+        return f.f.reactiveDatabase.scalar("SELECT COUNT(*) FROM " + table, Long.class);
     }
 
     AiAdmissionAuthorizationGuard.Check check(ApplicationContext c, Invocation invocation, AiAdmissionAuthorizationGuard.Boundary boundary) {

@@ -4,9 +4,6 @@ import com.arte.ai.pojo.model.ModelResourceCommands;
 import com.arte.ai.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.ai.PlatformModelDraftConfiguration;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
-import com.arte.app.platform.ai.R2dbcModelValidationService;
-import com.arte.app.platform.identity.R2dbcRbacIdentityService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
 import com.arte.app.web.controller.platform.ModelDraftController;
 import com.arte.app.web.controller.platform.ModelResourceController;
 import com.arte.app.web.controller.platform.ResourceAccessController;
@@ -18,20 +15,14 @@ import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.PublicOutboxStore;
-import com.arte.core.spi.platform.PublicTransactionRunner;
-import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
-import org.springframework.transaction.annotation.EnableTransactionManagement;
 import reactor.core.publisher.Mono;
 
-import java.time.Clock;
-import java.util.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -40,7 +31,7 @@ class ModelDraftAssemblyIntegrationTest {
     @Test
     void coreAclIsAvailableWithAiDisabledAndModelEndpointsAreAbsent() throws Exception {
         try (var fixture = new R2dbcPlatformTestFixture()) {
-            context(fixture).withPropertyValues("arte.ai.enabled=false").run(c -> {
+            R2dbcModelTestFixture.context(fixture).withPropertyValues("arte.ai.enabled=false").run(c -> {
                 assertNull(c.getStartupFailure());
                 assertEquals(1, c.getBeansOfType(ResourceAccessController.class).size());
                 assertTrue(c.getBeansOfType(ModelResourceController.class).isEmpty());
@@ -53,21 +44,15 @@ class ModelDraftAssemblyIntegrationTest {
     @Test
     void privateModelUsesTheProductionDraftAndAclWiringAndRollsBackWithTheCaller() throws Exception {
         try (var fixture = new R2dbcPlatformTestFixture()) {
-            fixture.installDdl("scripts/arte-platform-resource-acl-ddl-mysql.sql", "scripts/arte-ai-model-resource-ddl-mysql.sql",
-                    "scripts/arte-ai-model-acl-scope-ddl-mysql.sql", "scripts/arte-ai-model-draft-ddl-mysql.sql",
-                    "scripts/arte-ai-model-sharing-ddl-mysql.sql");
+            R2dbcModelTestFixture.install(fixture);
             var db = fixture.database;
             var owner = fixture.alice();
             var scope = fixture.initialize(owner).value().workspace().scope();
             // Bob is an active member of the same workspace. A role alone must not expose Alice's model.
-            db.execute("INSERT INTO arte_rbac_user VALUES (2, 'bob', '1', '2026-10-10 10:00:00')");
-            var bob = ManagementHttpHarness.login(db, 2L, "bob");
+            var bob = fixture.addMember(scope, 2L, "bob");
             String member = fixture.actor(bob).principal().subjectId();
-            addWorkspaceMember(db, scope, member);
 
-            context(fixture).withPropertyValues("arte.ai.enabled=true",
-                            "arte.ai-model-management.active-key-id=primary", "arte.ai-model-management.fingerprint-key-id=primary",
-                            "arte.ai-model-management.encryption-keys.primary=" + Base64.getEncoder().encodeToString(new byte[16]))
+            R2dbcModelTestFixture.enabled(fixture)
                     .run(c -> {
                         assertNull(c.getStartupFailure());
                         var models = c.getBean(R2dbcModelAclOperations.class);
@@ -154,37 +139,5 @@ class ModelDraftAssemblyIntegrationTest {
                     assertNotNull(c.getStartupFailure());
                     assertTrue(c.getStartupFailure().getMessage().contains("modelCredentialCipher"));
                 });
-    }
-
-    private static ApplicationContextRunner context(R2dbcPlatformTestFixture fixture) {
-        return new ApplicationContextRunner().withUserConfiguration(TransactionAdvice.class, PlatformModelDraftConfiguration.class,
-                        R2dbcWorkspaceDisplayAccess.class, R2dbcModelAclOperations.class, R2dbcModelValidationService.class,
-                        ModelDraftController.class, ModelResourceController.class, ResourceAccessController.class)
-                .withBean(DatabaseClient.class, fixture.database::client)
-                .withBean(PublicTransactionRunner.class, fixture.database::transactions)
-                .withBean(PlatformJson.class, () -> fixture.json)
-                .withBean("platformWorkspaceClock", Clock.class, () -> fixture.clock)
-                .withBean(R2dbcRbacIdentityService.class, () -> fixture.identities)
-                .withBean(R2dbcCommandReceiptStore.class, () -> fixture.receipts)
-                .withBean(PublicOutboxStore.class, () -> fixture.outbox)
-                .withBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
-    }
-
-    @TestConfiguration(proxyBeanMethods = false)
-    @EnableTransactionManagement(proxyTargetClass = true)
-    static class TransactionAdvice {
-    }
-
-    private static void addWorkspaceMember(AiR2dbcTestDatabase db, Scope scope, String subject) {
-        db.execute("""
-                INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
-                VALUES ('bob-tenant', ?, ?, 2, 0, 0, 0)
-                """, scope.tenantId(), subject);
-        db.execute("""
-                INSERT INTO arte_platform_workspace_member (id, tenant_id, workspace_id, subject_id, subject_digest,
-                    workspace_created_at, role, state, generation, version)
-                SELECT 'bob-space', tenant_id, id, ?, ?, created_at, 2, 0, 0, 0 FROM arte_platform_workspace
-                WHERE tenant_id = ? AND id = ?
-                """, subject, ContentDigests.sha256(subject), scope.tenantId(), scope.workspaceId());
     }
 }

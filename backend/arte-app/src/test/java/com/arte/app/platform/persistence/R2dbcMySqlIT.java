@@ -8184,6 +8184,9 @@ class R2dbcMySqlIT {
                         .then(db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
                                 .bind("key", PlatformJson.resourceKey(BudgetAccountQueryService.accountRef(account))).mapValue(Long.class).one()
                                 .switchIfEmpty(Mono.error(new AssertionError("Missing account ACL root"))).doOnNext(value -> assertEquals(0L, value)))
+                        .then(db.sql("SELECT COUNT(*) FROM arte_platform_resource_grant WHERE resource_key = :key")
+                                .bind("key", PlatformJson.resourceKey(BudgetAccountQueryService.accountRef(account))).mapValue(Long.class).one()
+                                .doOnNext(total -> assertEquals(0L, total)))
                         .then(checks.doOnNext(result -> {
                             assertTrue(result.spaceConditions().stream().allMatch(check -> "PASS".equals(check.status().name())));
                             assertTrue(result.personalConditions().stream().allMatch(check -> "PASS".equals(check.status().name())));
@@ -13705,6 +13708,13 @@ class R2dbcMySqlIT {
             var permit = authorization.authorize(ref, reviewScope, true).block(DEADLINE);
             assertTrue(permit.allowsConfirmation());
             assertEquals(owner, permit.account().owner());
+            assertThrows(IllegalStateException.class, permit::requireInCurrentTransaction);
+            assertThrows(AccessDeniedException.class, () -> transactions.required(() -> db.sql("""
+                            DELETE FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation' AND target = 'ai:budget:admin'
+                            """).bind("actor", ACTOR).then()
+                    .then(store.confirmReconciliation(confirm, permit))).block(DEADLINE));
+            assertEquals(account, budgets.account(owner, budgetRef).block(DEADLINE));
+            assertNull(store.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
             var noAuthority = new R2dbcReconciliationStore(db, transactions, codec, budgets,
                     new StaticListableBeanFactory().getBeanProvider(R2dbcBudgetReviewAuthorization.class));
             assertThrows(AccessDeniedException.class, () -> noAuthority.pendingReconciliations(permit, 1, 1).block(DEADLINE));

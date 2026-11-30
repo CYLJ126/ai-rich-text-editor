@@ -17,7 +17,7 @@ import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Mono;
@@ -154,10 +154,8 @@ class PlatformPersistenceIntegrationTest {
                     .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "")
                     .replaceAll("(?im)^SET\\s+[^;]*;", "");
         }
-        try (var connection = source.getConnection()) {
-            ScriptUtils.executeSqlScript(connection,
-                    new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        }
+        new ResourceDatabasePopulator(new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .populate(reactiveDatabase.client().getConnectionFactory()).block(R2dbcPlatformTestFixture.WAIT);
     }
 
     DefaultWorkspaceServices services(

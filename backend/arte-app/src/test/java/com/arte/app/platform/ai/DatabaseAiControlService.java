@@ -82,11 +82,6 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     private ObjectProvider<ModelPublicationRuntime> resourceModels;
     private ObjectProvider<ModelGateway> modelGateways;
 
-    public interface BudgetAccountRegistration {
-        void registerInCurrentTransaction(BudgetCommands.Account account);
-    }
-
-    private ObjectProvider<BudgetAccountRegistration> budgetAccounts;
     private ObjectProvider<R2dbcModelDispatchControl> reactiveControl;
     private ObjectProvider<R2dbcAiAdmissionPreparation> reactivePreparation;
 
@@ -98,11 +93,6 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
     private R2dbcAiAdmissionPreparation reactivePreparation() {
         return reactivePreparation == null ? null : reactivePreparation.getIfAvailable();
-    }
-
-    @Autowired
-    void budgetAccounts(ObjectProvider<BudgetAccountRegistration> budgetAccounts) {
-        this.budgetAccounts = budgetAccounts;
     }
 
     private WorkspaceAiGovernanceService workspaceAi;
@@ -600,11 +590,6 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                     check(mapper.replaceBudget(row, expected) == 1);
                     check(mapper.replaceAccount(key, ownerKey, codec.encode(new BudgetCommands.Account(account.budgetRef(), owner, item.limit(), account.held(), account.charged(), account.rateVersion(), Math.incrementExact(account.version())))) == 1);
                 }
-            }
-            if (budgetAccounts != null) {
-                var access = budgetAccounts.getIfAvailable();
-                if (access != null)
-                    access.registerInCurrentTransaction(codec.decode(mapper.account(key, ownerKey), BudgetCommands.Account.class));
             }
         }
     }

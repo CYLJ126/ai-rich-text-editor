@@ -37,14 +37,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.mockito.Mockito;
-import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.net.URI;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -107,12 +104,7 @@ class ModelDraftIntegrationTest {
                 original.credential(), original.state(), original.connectTimeout(), original.responseTimeout(), original.maxResponseBytes());
         f.seed = new ControlConfiguration(false, f.seed.releaseRef(), f.seed.limits(), f.seed.grants(),
                 f.seed.capabilities(), f.seed.bindings(), List.of(reviewed), f.seed.rates(), f.seed.budgets());
-        String ddl = Files.readString(Path.of("scripts/arte-ai-model-draft-ddl-mysql.sql"));
-        if (f.f.mysql == null) ddl = ddl.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
-                .replaceAll("(?i)ENGINE=InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
-        try (var connection = f.f.source.getConnection()) {
-            ScriptUtils.executeSqlScript(connection, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        }
+        f.f.installDdl(Path.of("scripts/arte-ai-model-draft-ddl-mysql.sql"));
         var cfg = new PlatformFixtureSqlConfiguration();
         var session = cfg.platformFixtureSql(f.f.source);
         store = new ModelDraftStoreServiceImpl(cfg.platformModelResourceQueries(session), cfg.platformModelDraftQueries(session), f.f.tx, f.f.json);
@@ -177,7 +169,7 @@ class ModelDraftIntegrationTest {
 
     @Test
     void draftsUseSeparateVersionsAndNeverPublishOrChangeExistingResource() {
-        f.f.jdbc.update("DELETE FROM arte_rbac_relation"); // normal user, no platform management permission
+        f.f.reactiveDatabase.execute("DELETE FROM arte_rbac_relation"); // normal user, no platform management permission
         assertEquals(1, service.templates(f.f.actor, f.scope).size());
         Draft first = save("save", 0);
         assertEquals(first, save("save", 0));
@@ -199,7 +191,7 @@ class ModelDraftIntegrationTest {
         assertEquals("CONFIGURED", result.credential().state());
         assertTrue(result.credential().mayMaintain());
         for (String table : List.of("arte_ai_model_draft", "arte_ai_model_credential", "arte_platform_command")) {
-            var rows = f.f.jdbc.queryForList("SELECT * FROM " + table).toString();
+            var rows = f.f.reactiveDatabase.sql("SELECT * FROM " + table).fetch().all().collectList().block(R2dbcPlatformTestFixture.WAIT).toString();
             assertFalse(rows.contains(TOKEN));
             assertFalse(rows.contains(DefaultCommandExecutor.digest(List.of(TOKEN))));
         }
@@ -346,11 +338,11 @@ class ModelDraftIntegrationTest {
         });
         assertEquals("REVOKED", service.revokeCredential(f.f.actor, f.meta("revoke"), f.scope, model.resource(), 1).value().state());
         assertThrows(PlatformException.class, () -> service.get(f.f.actor, f.scope, model.resource()));
-        assertFalse(f.f.jdbc.queryForObject("SELECT payload FROM arte_ai_model_credential", String.class).contains("ciphertext\":\""));
+        assertFalse(f.f.reactiveDatabase.scalar("SELECT payload FROM arte_ai_model_credential", String.class).contains("ciphertext\":\""));
     }
 
     TrustedActor bob() {
-        f.f.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-30 10:00:00"));
+        f.f.reactiveDatabase.execute("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.of(2026, 10, 30, 10, 0));
         var principal = f.identity.resolveAuthenticatedName("bob").orElseThrow();
         f.f.tx.required(() -> {
             locks().tenant(principal.subjectId(), f.scope.tenantId());
@@ -472,7 +464,7 @@ class ModelDraftIntegrationTest {
         });
         try (var http = new ManagementHttpHarness(new ModelDraftController(executor, service, validator, f.models))) {
             var auth = f.f.login(1, "alice");
-            f.f.jdbc.update("DELETE FROM arte_rbac_relation");
+            f.f.reactiveDatabase.execute("DELETE FROM arte_rbac_relation");
             Map<String, Object> target = Map.of("scope", f.scope, "resourceId", model.resource().resourceId());
             var body = new HashMap<String, Object>(target);
             body.putAll(Map.of("expectedVersion", 0, "name", "HTTP model", "settings", settings));

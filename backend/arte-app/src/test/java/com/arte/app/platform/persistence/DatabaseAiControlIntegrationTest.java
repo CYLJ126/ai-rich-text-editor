@@ -861,30 +861,4 @@ class DatabaseAiControlIntegrationTest {
                 auth.getPrincipal(), null, new com.arte.app.pojo.rbac.JwtUserDto(online).getAuthorities());
         return http.execute("/workspace/ai/" + endpoint, body, key, principal);
     }
-
-    @Test
-    void accountAccessAssemblyRegistersEmptyRootsWithoutGrantingWorkspaceOwner() throws Exception {
-        var scope = f.initialize().value().workspace().scope();
-        String sql = Files.readString(Path.of("scripts/arte-platform-resource-acl-ddl-mysql.sql"));
-        if (f.mysql == null) sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
-                .replaceAll("(?i)ENGINE=InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
-        try (var connection = f.source.getConnection()) {
-            ScriptUtils.executeSqlScript(connection, new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        }
-        context().withUserConfiguration(com.arte.app.platform.ai.PlatformBudgetReconciliationConfiguration.class).run(c -> {
-            assertNull(c.getStartupFailure());
-            assertNotNull(c.getBean(com.arte.ai.spi.auth.BudgetReconciliationAccess.class));
-            var db = c.getBean(DatabaseAiControlService.class);
-            DatabaseAiTestCatalog.publish(db, c, f.actor, meta("catalog-for-accounts"));
-            DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
-            var actor = execution(db, scope, Set.of(AdmissionAuthorization.READ), null);
-            var budgetRef = db.grant(actor).budgetRefs().iterator().next();
-            var view = c.getBean(com.arte.ai.application.control.BudgetAccountQueryService.class).view(budgetRef, actor).block(WAIT);
-            assertEquals("UNASSIGNED", view.handling().status());
-            var ref = com.arte.ai.application.control.BudgetAccountQueryService.accountRef(view.account());
-            var grants = c.getBean(com.arte.core.spi.access.ResourceGrantStore.class);
-            assertTrue(grants.findAccess(ref).isPresent());
-            assertEquals(0, grants.findGrants(ref, new com.arte.core.pojo.platform.PageQuery(1, 100)).total());
-        });
-    }
 }

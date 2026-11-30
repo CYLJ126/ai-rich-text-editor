@@ -2,237 +2,262 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ai.pojo.budget.BudgetCommands;
 import com.arte.ai.pojo.budget.Money;
-import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.identity.RbacToolPermissionFixture;
-import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
+import com.arte.core.application.access.DefaultAuthorizationService;
+import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.access.GrantSourceEnum;
 import com.arte.core.enums.access.GrantStateEnum;
-import com.arte.core.pojo.access.GrantTarget;
-import com.arte.core.pojo.access.ResourceAccess;
-import com.arte.core.pojo.access.ResourceGrant;
-import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.ExecutionOwner;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.Principal;
+import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.enums.access.ResourceVisibilityEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.enums.workspace.WorkspaceStateEnum;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.*;
+import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.security.access.AccessDeniedException;
-import reactor.core.scheduler.Schedulers;
+import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Mono;
 
 import java.math.BigDecimal;
-import java.util.Currency;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.Set;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
-import static com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_ASSIGN_RECONCILER;
-import static com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_RECONCILE;
+import static com.arte.app.platform.persistence.R2dbcPlatformTestFixture.WAIT;
+import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOUNT;
 import static org.junit.jupiter.api.Assertions.*;
 
-/**
- * 真实公共 ACL／成员／RBAC／审计；测试身份映射不连接任何供应商。
- *
- * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/11/08 17:30 ✾
- */
 class BudgetAccountAccessIntegrationTest {
-
-    final ResourceAclIntegrationTest f = new ResourceAclIntegrationTest();
-    PlatformBudgetAccountAccess access;
-    BudgetCommands.Account account;
+    private R2dbcPlatformTestFixture fixture;
+    private AiR2dbcTestDatabase db;
+    private Scope scope;
+    private R2dbcBudgetReviewAuthorization access;
+    private R2dbcBudgetSettlementService budgets;
+    private BudgetCommands.Account account;
+    private ResourceAccess root;
+    private Authentication alice;
+    private Authentication bob;
+    private Authentication carol;
+    private String ownerId;
+    private String reviewerId;
+    private String successorId;
 
     @BeforeEach
     void setup() throws Exception {
-        f.setup();
-        f.jdbc.execute("CREATE TABLE arte_ai_account(id_key VARCHAR(64) PRIMARY KEY, workspace_snapshot LONGTEXT)");
-        f.jdbc.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(64),target VARCHAR(256))");
-        f.jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(64),status VARCHAR(10))");
-        var owner = new ExecutionOwner(f.scope.tenantId(), f.scope.workspaceId(), "alice");
+        fixture = new R2dbcPlatformTestFixture();
+        fixture.installDdl("scripts/arte-platform-resource-acl-ddl-mysql.sql");
+        db = fixture.database;
+        alice = fixture.alice();
+        scope = fixture.initialize(alice).value().workspace().scope();
+        ownerId = fixture.actor(alice).principal().subjectId();
+        bob = fixture.addMember(scope, 2, "bob");
+        reviewerId = fixture.actor(bob).principal().subjectId();
+        carol = fixture.addMember(scope, 3, "carol");
+        successorId = fixture.actor(carol).principal().subjectId();
+
+        db.execute("CREATE TABLE arte_ai_account (id_key CHAR(64) PRIMARY KEY, owner_key CHAR(64) NOT NULL, workspace_snapshot LONGTEXT NOT NULL)");
+        db.execute("CREATE TABLE arte_rbac_relation (source VARCHAR(256), binding_type VARCHAR(64), target VARCHAR(256))");
+        db.execute("CREATE TABLE arte_rbac_role (role_code VARCHAR(64) PRIMARY KEY, status CHAR(1))");
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), ownerId);
         var zero = new Money(BigDecimal.ZERO, Currency.getInstance("CNY"));
-        account = new BudgetCommands.Account("alice-budget", owner, new Money(BigDecimal.TEN, zero.currency()), zero, zero, new DefinitionRef("rate", "text", "v1"), 0);
-        f.jdbc.update("INSERT INTO arte_ai_account VALUES(?,?)", com.arte.core.utils.ContentDigests.key(account.budgetRef()), new JacksonExecutionRecordCodec().encode(account));
-        var identities = org.mockito.Mockito.mock(RbacIdentityProvider.class);
-        org.mockito.Mockito.when(identities.findBySubjectId(org.mockito.ArgumentMatchers.anyString()))
-                .thenAnswer(call -> f.identity.findBySubjectId(call.getArgument(0)));
-        org.mockito.Mockito.when(identities.findCurrentExecutionPrincipal(org.mockito.ArgumentMatchers.any(ExecutionPrincipal.class)))
-                .thenAnswer(call -> {
-                    f.tx.requireWritable();
-                    ExecutionPrincipal expected = call.getArgument(0);
-                    return f.identity.findBySubjectId(expected.subjectId()).filter(expected::sameIdentityAs);
-                });
-        org.mockito.Mockito.when(identities.subjectName(org.mockito.ArgumentMatchers.anyString()))
-                .thenAnswer(call -> f.identity.findBySubjectId(call.getArgument(0)).map(Principal::subjectId));
-        org.mockito.Mockito.when(identities.currentSubjectName(org.mockito.ArgumentMatchers.anyString()))
-                .thenAnswer(call -> {
-                    f.tx.requireWritable();
-                    return f.identity.findBySubjectId(call.getArgument(0)).map(Principal::subjectId);
-                });
-        var beans = new DefaultListableBeanFactory();
-        access = new PlatformBudgetAccountAccess(f.source, identities, RbacToolPermissionFixture.reader(f.source), f.tx,
-                new WorkspaceGovernanceLocks(f.tx, f.stores.tenants(), f.stores.workspaces(), f.stores.tenantMembers(), f.stores.workspaceMembers(), f.stores.preferences()),
-                beans.getBeanProvider(AuthorizationService.class), f.grants, f.stores.audit(), f.clock, Schedulers.immediate());
-        f.services = f.graph(f.stores.audit(), List.of(access), List.of(access));
-        beans.registerSingleton("authorization", f.services.authorization());
-        f.resource = BudgetAccountQueryService.accountRef(account);
-        f.tx.required(() -> {
-            var locks = new WorkspaceGovernanceLocks(f.tx, f.stores.tenants(), f.stores.workspaces(), f.stores.tenantMembers(), f.stores.workspaceMembers(), f.stores.preferences());
-            locks.scopes("alice", List.of(f.scope));
-            access.registerInCurrentTransaction(account);
-            return null;
-        });
+        account = new BudgetCommands.Account("alice-budget", owner, new Money(BigDecimal.TEN, zero.currency()),
+                zero, zero, new DefinitionRef("rate", "text", "v1"), 0);
+        var codec = new JacksonExecutionRecordCodec();
+        db.execute("INSERT INTO arte_ai_account VALUES (?, ?, ?)", CanonicalJson.key(account.budgetRef()),
+                CanonicalJson.key(scope.tenantId(), scope.workspaceId(), ownerId), codec.encode(account));
+        root = new ResourceAccess(BudgetAccountQueryService.accountRef(account),
+                new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
+                ResourceVisibilityEnum.EXPLICIT, 0);
+        budgets = new R2dbcBudgetSettlementService(db.client(), db.transactions(), codec, new LocalExecutionEventNotifier());
+        access = new R2dbcBudgetReviewAuthorization(db.client(), db.transactions(), fixture.identities, budgets, fixture.clock,
+                fixture.receipts, fixture.outbox, () -> UUID.randomUUID().toString());
     }
 
     @AfterEach
     void cleanup() {
-        f.cleanup();
-    }
-
-    ExecutionContext actor(String subject, boolean admin) {
-        return new ExecutionContext("review", "trace", new ExecutionAuthorization(ExecutionPrincipal.from(f.principals.get(subject), subject),
-                f.scope.tenantId(), f.scope.workspaceId(), admin ? Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.BUDGET_ADMIN) : Set.of(AdmissionAuthorization.READ), "test"),
-                f.now.get().plusSeconds(30), null, null, null, "review-key");
-    }
-
-    void permission(String subject) {
-        f.jdbc.update("INSERT INTO arte_rbac_relation VALUES(?,'user_to_operation',?)", subject, AdmissionAuthorization.BUDGET_ADMIN);
-    }
-
-    void bootstrapGovernor() {
-        f.tx.required(() -> {
-            var locks = new WorkspaceGovernanceLocks(f.tx, f.stores.tenants(), f.stores.workspaces(), f.stores.tenantMembers(), f.stores.workspaceMembers(), f.stores.preferences());
-            locks.scopes("alice", List.of(f.scope));
-            assertTrue(f.grants.insertGrantIfAbsent(new ResourceGrant("explicit-governor", f.resource,
-                    new GrantTarget.Subject("alice", new CommandScope(f.scope.tenantId(), f.scope.workspaceId()), 0), BUDGET_ACCOUNT_ASSIGN_RECONCILER,
-                    GrantStateEnum.ACTIVE, null, GrantSourceEnum.GOVERNANCE, "deployment-reviewed-account", "alice", f.now.get(), 0)));
-            return null;
-        });
+        if (fixture != null) fixture.close();
     }
 
     @Test
-    void roleAndGlobalOperationAloneGrantNoAccountAuthority() {
+    void workspaceRoleAndGlobalOperationAloneGrantNoAccountAuthority() {
         permission("alice");
         permission("carol");
-        assertThrows(AccessDeniedException.class, () -> access.authorize(f.resource, actor("alice", true), true).block());
-        assertThrows(AccessDeniedException.class, () -> access.authorize(f.resource, actor("carol", true), true).block());
-        assertThrows(com.arte.core.exception.platform.PlatformException.class, () -> f.give("role-alone", "bob", Set.of(BUDGET_ACCOUNT_RECONCILE)));
-        assertEquals("UNASSIGNED", access.handling(account, actor("alice", true), true).block().status());
-        assertEquals(0, f.grants.findGrants(f.resource, new PageQuery(1, 100)).total());
+        assertDenied(alice, root.resource());
+        assertEquals("UNASSIGNED", handling(true).status());
+        installRoot();
+        assertDenied(alice, root.resource());
+        assertDenied(carol, root.resource());
+        assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                () -> access.grant(alice, assignment("role-alone", reviewerId, 0)).block(WAIT)).getCode());
+        assertEquals("UNASSIGNED", handling(true).status());
+        assertEquals(0L, db.scalar("SELECT COUNT(*) FROM arte_platform_resource_grant", Long.class));
     }
 
     @Test
     void governorCanAssignWithoutReconciliationRightAndReassignmentRevokesOldPrimary() {
-        bootstrapGovernor();
+        installGovernor();
         permission("bob");
         permission("carol");
-        f.give("assign-bob", "bob", Set.of(BUDGET_ACCOUNT_RECONCILE));
-        assertFalse(f.allowed(f.alice, BUDGET_ACCOUNT_RECONCILE));
-        var handling = access.handling(account, actor("alice", false), false).block();
+        access.grant(alice, assignment("assign-bob", reviewerId, 0)).block(WAIT);
+        assertDenied(alice, root.resource());
+        var handling = handling(false);
         assertEquals("ASSIGNED", handling.status());
-        assertEquals("bob", handling.responsible().subjectId());
-        assertNotNull(access.authorize(f.resource, actor("bob", true), true).block());
-        f.give("replace-carol", "carol", Set.of(BUDGET_ACCOUNT_RECONCILE));
-        assertFalse(f.allowed(f.bob, BUDGET_ACCOUNT_RECONCILE));
-        assertTrue(f.allowed(f.carol, BUDGET_ACCOUNT_RECONCILE));
-        assertEquals("carol", access.handling(account, actor("alice", false), false).block().responsible().subjectId());
-        assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_platform_audit WHERE action='budget-account:reconciler-assigned'", Integer.class));
-        assertEquals(1, f.grants.findGrants(f.resource, new PageQuery(1, 100)).records().stream()
-                .filter(g -> g.action().equals(BUDGET_ACCOUNT_RECONCILE) && g.state() == GrantStateEnum.REVOKED).count());
+        assertEquals(reviewerId, handling.responsible().subjectId());
+        assertNotNull(access.authorize(root.resource(), actor(bob, true), true).block(WAIT));
+
+        var change = assignment("replace-carol", successorId, 1);
+        assertEquals("rollback responsibility", assertThrows(IllegalStateException.class, () -> db.transactions().required(() ->
+                access.grant(alice, change).then(Mono.error(new IllegalStateException("rollback responsibility")))).block(WAIT)).getMessage());
+        assertEquals(reviewerId, handling(false).responsible().subjectId());
+        assertEquals(1L, access.managedAccess(alice, scope, root.resource()).block(WAIT).aclVersion());
+
+        access.grant(alice, change).block(WAIT);
+        assertDenied(bob, root.resource());
+        assertNotNull(access.authorize(root.resource(), actor(carol, true), true).block(WAIT));
+        assertEquals(successorId, handling(false).responsible().subjectId());
+        assertEquals(2L, db.scalar("SELECT COUNT(*) FROM arte_platform_audit WHERE action='budget-account:reconciler-assigned'", Long.class));
+        assertEquals(1L, access.managedGrants(alice, scope, root.resource(), new PageQuery(1, 100)).block(WAIT)
+                .records().stream().filter(grant -> grant.action().equals(BUDGET_ACCOUNT_RECONCILE) && grant.state() == GrantStateEnum.REVOKED).count());
     }
 
     @Test
-    void permitRechecksGrantAndIndependentOperationInLedgerTransaction() {
-        bootstrapGovernor();
-        permission("bob");
-        var grant = f.give("assign", "bob", Set.of(BUDGET_ACCOUNT_RECONCILE)).value().grants().getFirst();
-        var permit = access.authorize(f.resource, actor("bob", true), true).block();
-        assertThrows(IllegalStateException.class, permit::requireInCurrentTransaction);
-        f.revoke(grant, "revoke");
-        assertThrows(RuntimeException.class, () -> f.tx.required(permit::requireInCurrentTransaction));
-        f.give("assign-again", "bob", Set.of(BUDGET_ACCOUNT_RECONCILE));
-        var fresh = access.authorize(f.resource, actor("bob", true), true).block();
-        f.jdbc.update("DELETE FROM arte_rbac_relation WHERE source='bob'");
-        assertThrows(AccessDeniedException.class, () -> f.tx.required(fresh::requireInCurrentTransaction));
-        assertEquals("UNASSIGNED", access.handling(account, actor("alice", false), false).block().status());
-    }
-
-    @Test
-    void selfServiceRequiresConcreteAccountGrantAndMissingEvidenceDoesNotMutateFunds() {
-        bootstrapGovernor();
+    void selfServiceRequiresAnExplicitAccountGrantAndDeniedReadsLeaveTheLedgerIntact() {
+        installGovernor();
         permission("alice");
-        f.give("assign-self", "alice", Set.of(BUDGET_ACCOUNT_RECONCILE));
-        assertEquals("SELF_SERVICE", access.handling(account, actor("alice", true), true).block().status());
-        assertThrows(AccessDeniedException.class, () -> access.authorize(new ResourceRef("other-tenant", BUDGET_ACCOUNT, "alice-budget"), actor("alice", true), true).block());
-        assertThrows(AccessDeniedException.class, () -> access.authorize(new ResourceRef(f.scope.tenantId(), BUDGET_ACCOUNT, "not-this-budget"), actor("alice", true), true).block());
-        assertEquals(BigDecimal.ZERO, account.charged().amount());
+        access.grant(alice, assignment("assign-self", ownerId, 0)).block(WAIT);
+        assertEquals("SELF_SERVICE", handling(true).status());
+        assertDenied(alice, new ResourceRef("other-tenant", BUDGET_ACCOUNT, account.budgetRef()));
+        assertDenied(alice, new ResourceRef(scope.tenantId(), BUDGET_ACCOUNT, "not-this-budget"));
+        assertEquals(account, budgets.account(account.owner(), account.budgetRef()).block(WAIT));
     }
 
     @Test
-    void responsibilityBecomesUnassignedWhenThePrimaryLeaves() {
-        bootstrapGovernor();
+    void responsibilityBecomesUnassignedWhenThePrimaryLeavesOrLosesTheOperation() {
+        installGovernor();
         permission("bob");
-        f.give("assign-member", "bob", Set.of(BUDGET_ACCOUNT_RECONCILE));
-        assertEquals("ASSIGNED", access.handling(account, actor("alice", false), false).block().status());
-        f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE tenant_id=? AND workspace_id=? AND subject_id='bob'", f.scope.tenantId(), f.scope.workspaceId());
-        assertEquals("UNASSIGNED", access.handling(account, actor("alice", false), false).block().status());
-        assertThrows(AccessDeniedException.class, () -> access.authorize(f.resource, actor("bob", true), true).block());
+        access.grant(alice, assignment("assign-member", reviewerId, 0)).block(WAIT);
+        assertEquals("ASSIGNED", handling(false).status());
+        db.execute("DELETE FROM arte_rbac_relation WHERE source='bob'");
+        assertEquals("UNASSIGNED", handling(false).status());
+        assertDenied(bob, root.resource());
+        permission("bob");
+        assertEquals("ASSIGNED", handling(false).status());
+
+        db.execute("""
+                UPDATE arte_platform_workspace_member SET state=1, version=version+1
+                WHERE tenant_id=? AND workspace_id=? AND subject_id=?
+                """, scope.tenantId(), scope.workspaceId(), reviewerId);
+        assertEquals("UNASSIGNED", handling(false).status());
+        assertDenied(bob, root.resource());
     }
 
     @Test
-    void archivedAndClosingRetainExplicitFinancialAuthorityWithoutBusinessAccess() {
-        bootstrapGovernor();
+    void archivedAndClosingWorkspacesKeepExplicitReconciliationPermissionUntilDeletion() {
+        installGovernor();
         permission("bob");
-        f.give("assign-reviewer", "bob", Set.of(BUDGET_ACCOUNT_RECONCILE));
-        for (int state : List.of(1, 2)) {
-            f.jdbc.update("UPDATE arte_platform_workspace SET state=?,version=version+1,auth_epoch=auth_epoch+1 WHERE tenant_id=? AND id=?",
-                    state, f.scope.tenantId(), f.scope.workspaceId());
-            assertNotNull(access.authorize(f.resource, actor("bob", true), true).block());
-            var member = new com.arte.core.pojo.platform.TrustedActor(f.principals.get("bob"), f.now.get());
-            assertFalse(f.services.authorization().check(member, com.arte.core.application.access.DefaultAuthorizationService.workspaceRequest(
-                    f.scope, com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE, "test")).allowed());
+        access.grant(alice, assignment("assign-reviewer", reviewerId, 0)).block(WAIT);
+        var display = new R2dbcWorkspaceDisplayAccess(db.client(), db.transactions(), fixture.json, fixture.identities, fixture.clock);
+        var business = DefaultAuthorizationService.workspaceRequest(scope, WORKSPACE_AI_USE, "test");
+        assertTrue(display.check(bob, business).block(WAIT).allowed());
+        for (var state : List.of(WorkspaceStateEnum.ARCHIVED, WorkspaceStateEnum.CLOSING)) {
+            db.execute("UPDATE arte_platform_workspace SET state=?, version=version+1, auth_epoch=auth_epoch+1 WHERE tenant_id=? AND id=?",
+                    state.getValue(), scope.tenantId(), scope.workspaceId());
+            assertNotNull(access.authorize(root.resource(), actor(bob, true), true).block(WAIT));
+            assertFalse(display.check(bob, business).block(WAIT).allowed());
         }
-        f.jdbc.update("UPDATE arte_platform_workspace SET state=3 WHERE tenant_id=? AND id=?", f.scope.tenantId(), f.scope.workspaceId());
-        assertThrows(AccessDeniedException.class, () -> access.authorize(f.resource, actor("bob", true), true).block());
+        db.execute("UPDATE arte_platform_workspace SET state=? WHERE tenant_id=? AND id=?",
+                WorkspaceStateEnum.DELETED.getValue(), scope.tenantId(), scope.workspaceId());
+        assertDenied(bob, root.resource());
     }
 
     @Test
     void generatedBootstrapUsesTheActualPublicPayloadAndDigestContracts() throws Exception {
-        var process = new ProcessBuilder("python3", "scripts/arte-budget-reconciliation-bootstrap.py", "--tenant", f.scope.tenantId(),
-                "--workspace", f.scope.workspaceId(), "--budget-ref", account.budgetRef(), "--owner", "alice",
-                "--governor", "carol", "--issued-by", "alice", "--membership-generation", "0", "--operation-id", "reviewed-bootstrap").start();
-        String sql = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS));
+        var process = new ProcessBuilder("python3", "scripts/arte-budget-reconciliation-bootstrap.py", "--tenant", scope.tenantId(),
+                "--workspace", scope.workspaceId(), "--budget-ref", account.budgetRef(), "--owner", ownerId,
+                "--governor", successorId, "--issued-by", ownerId, "--membership-generation", "0", "--operation-id", "reviewed-bootstrap").start();
+        String sql = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(process.waitFor(5, TimeUnit.SECONDS));
         assertEquals(0, process.exitValue());
-        var matcher = java.util.regex.Pattern.compile("CONVERT\\(0x([a-f0-9]+) USING utf8mb4\\)").matcher(sql);
+        var matcher = Pattern.compile("CONVERT\\(0x([a-f0-9]+) USING utf8mb4\\)").matcher(sql);
         ResourceGrant seeded = null;
-        ResourceAccess root = null;
+        ResourceAccess generatedRoot = null;
         while (matcher.find()) {
-            String value = new String(HexFormat.of().parseHex(matcher.group(1)), java.nio.charset.StandardCharsets.UTF_8);
+            String value = new String(HexFormat.of().parseHex(matcher.group(1)), StandardCharsets.UTF_8);
             if (!value.startsWith("{")) continue;
-            if (value.contains("membershipGeneration")) seeded = new PlatformJson().read(value, ResourceGrant.class);
-            else if (value.contains("aclVersion")) root = new PlatformJson().read(value, ResourceAccess.class);
+            if (value.contains("membershipGeneration")) seeded = fixture.json.read(value, ResourceGrant.class);
+            else if (value.contains("aclVersion")) generatedRoot = fixture.json.read(value, ResourceAccess.class);
         }
         assertNotNull(seeded);
-        assertNotNull(root);
-        assertEquals(f.resource, seeded.resource());
+        assertEquals(root, generatedRoot);
+        assertEquals(root.resource(), seeded.resource());
         assertEquals(BUDGET_ACCOUNT_ASSIGN_RECONCILER, seeded.action());
-        assertEquals(new GrantTarget.Subject("carol", new CommandScope(f.scope.tenantId(), f.scope.workspaceId()), 0), seeded.target());
-        String resourceKey = com.arte.core.application.platform.DefaultCommandExecutor.digest(List.of(f.scope.tenantId(), "budget-account", account.budgetRef()));
-        String sourceKey = com.arte.core.application.platform.DefaultCommandExecutor.digest(List.of(resourceKey, BUDGET_ACCOUNT_ASSIGN_RECONCILER.value(),
-                "GOVERNANCE", "reviewed-bootstrap", "SUBJECT", "carol", f.scope.tenantId(), f.scope.workspaceId(), "0"));
-        assertTrue(sql.contains(sourceKey));
-        assertEquals(f.root(), root);
+        assertEquals(new GrantTarget.Subject(successorId, commandScope(), 0), seeded.target());
+        String resourceKey = DefaultCommandExecutor.digest(List.of(scope.tenantId(), "budget-account", account.budgetRef()));
+        assertEquals(resourceKey, PlatformJson.resourceKey(root.resource()));
+        assertTrue(sql.contains(PlatformJson.resourceGrantSourceKey(seeded)));
+    }
+
+    private ExecutionContext actor(Authentication auth, boolean admin) {
+        var principal = ExecutionPrincipal.from(fixture.actor(auth).principal(), auth.getName());
+        var grants = admin ? Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.BUDGET_ADMIN) : Set.of(AdmissionAuthorization.READ);
+        return new ExecutionContext("review", "trace", new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), grants, "test"),
+                fixture.clock.instant().plusSeconds(30), null, null, null, "review-key");
+    }
+
+    private void permission(String user) {
+        db.execute("INSERT INTO arte_rbac_relation VALUES (?, 'user_to_operation', ?)", user, AdmissionAuthorization.BUDGET_ADMIN);
+    }
+
+    private void installRoot() {
+        var resource = root.resource();
+        db.execute("""
+                INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                VALUES (?, ?, ?, ?, ?, ?, 0)
+                """, PlatformJson.resourceKey(resource), scope.tenantId(), scope.workspaceId(), resource.type().value(), resource.resourceId(), fixture.json.write(root));
+    }
+
+    private void installGovernor() {
+        installRoot();
+        var grant = new ResourceGrant("explicit-governor", root.resource(), new GrantTarget.Subject(ownerId, commandScope(), 0),
+                BUDGET_ACCOUNT_ASSIGN_RECONCILER, GrantStateEnum.ACTIVE, null, GrantSourceEnum.GOVERNANCE,
+                "deployment-reviewed-account", ownerId, fixture.clock.instant(), 0);
+        db.execute("""
+                INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                VALUES (?, ?, ?, ?, 0)
+                """, grant.id(), PlatformJson.resourceKey(root.resource()), PlatformJson.resourceGrantSourceKey(grant), fixture.json.write(grant));
+    }
+
+    private CommandScope commandScope() {
+        return new CommandScope(scope.tenantId(), scope.workspaceId());
+    }
+
+    private GrantResource assignment(String key, String subject, long version) {
+        return new GrantResource(new CommandMeta(key, "budget-authorization-test"), scope, root.resource(), version,
+                new GrantRecipient.Subject(subject), Set.of(BUDGET_ACCOUNT_RECONCILE), null);
+    }
+
+    private com.arte.ai.spi.auth.BudgetReconciliationAccess.Handling handling(boolean admin) {
+        return access.handling(account, actor(alice, admin), admin).block(WAIT);
+    }
+
+    private void assertDenied(Authentication auth, ResourceRef ref) {
+        assertThrows(AccessDeniedException.class, () -> access.authorize(ref, actor(auth, true), true).block(WAIT));
     }
 }

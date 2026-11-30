@@ -45,12 +45,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
-import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -79,15 +75,8 @@ class PersonalModelPublicationIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        for (String file : List.of("arte-ai-model-draft-ddl-mysql.sql", "arte-ai-model-publication-ddl-mysql.sql")) {
-            String sql = Files.readString(Path.of("scripts", file));
-            if (f.f.f.mysql == null) {
-                sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "").replaceAll("(?i)ENGINE=InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
-            }
-            try (java.sql.Connection connection = f.f.f.source.getConnection()) {
-                ScriptUtils.executeSqlScript(connection, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
-            }
-        }
+        f.f.f.installDdl(Path.of("scripts/arte-ai-model-draft-ddl-mysql.sql"));
+        f.f.f.installDdl(Path.of("scripts/arte-ai-model-publication-ddl-mysql.sql"));
     }
 
     @AfterEach
@@ -132,7 +121,7 @@ class PersonalModelPublicationIntegrationTest {
         DatabaseAiTestCatalog.publish(db, c, f.f.f.actor, f.f.meta("import"));
         DatabaseAiTestCatalog.prepare(c, f.f.f.actor, f.scope);
         policy(c, host, true);
-        f.f.f.jdbc.update("DELETE FROM arte_rbac_relation");
+        f.f.f.reactiveDatabase.execute("DELETE FROM arte_rbac_relation");
         model = c.getBean(ModelResourceService.class).create(f.f.f.actor, new ModelResourceCommands.Create(f.f.meta("create-personal"), f.scope, "Personal")).value();
         save(c, 0, "deepseek-chat");
         ModelDraftService drafts = c.getBean(ModelDraftService.class);
@@ -266,8 +255,8 @@ class PersonalModelPublicationIntegrationTest {
             assertNull(c.getStartupFailure());
             prepare(c);
             ModelResourceVersion version = publishSelectedFixture(c, "publish", 0, 1, 1);
-            f.f.f.jdbc.update("DELETE FROM arte_ai_account");
-            f.f.f.jdbc.update("DELETE FROM arte_ai_budget_definition");
+            f.f.f.reactiveDatabase.execute("DELETE FROM arte_ai_account");
+            f.f.f.reactiveDatabase.execute("DELETE FROM arte_ai_budget_definition");
             assertEquals("VALID", status(c, version).reason());
             ExecutionContext execution = f.f.execution(c.getBean(DatabaseAiControlService.class), f.scope, Set.of(AdmissionAuthorization.INVOKE), "discover");
             assertTrue(c.getBean(ChatConfigurationQueryService.class).discover(execution).block(WAIT).options().isEmpty());
@@ -321,7 +310,7 @@ class PersonalModelPublicationIntegrationTest {
             assertNull(c.getStartupFailure());
             prepare(c);
             ModelResourceVersion version = publishSelectedFixture(c, "publish", 0, 1, 1);
-            f.f.f.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-30 10:00:00"));
+            f.f.f.reactiveDatabase.execute("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.of(2026, 10, 30, 10, 0));
             com.arte.app.platform.identity.RbacIdentityProvider identity = c.getBean(com.arte.app.platform.identity.RbacIdentityProvider.class);
             TrustedActor bob = new TrustedActor(identity.resolveAuthenticatedName("bob").orElseThrow(), Instant.now());
             f.f.f.tx.required(() -> {
@@ -351,14 +340,15 @@ class PersonalModelPublicationIntegrationTest {
     @Test
     void mysqlSourceConstraintMigrationAcceptsPersonalAndRejectsRepeatedExecution() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(f.f.f.mysql != null, "Requires isolated MySQL");
-        f.f.f.jdbc.execute("ALTER TABLE arte_ai_model_definition_source DROP CHECK ck_ai_model_definition_source, ADD CONSTRAINT old_source_check CHECK (source >= 0 AND source <= 1)");
-        String sql = Files.readString(Path.of("scripts/arte-ai-model-personal-source-migration-mysql.sql"));
-        try (java.sql.Connection connection = f.f.f.source.getConnection()) {
-            ByteArrayResource script = new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8));
-            ScriptUtils.executeSqlScript(connection, script);
-            assertThrows(RuntimeException.class, () -> ScriptUtils.executeSqlScript(connection, script));
-        }
-        assertEquals(1, f.f.f.jdbc.update("INSERT INTO arte_ai_model_definition_source VALUES(?,?,?,?,?,?)", "a".repeat(64), "binding", "migration-test", "v1", 2, "b".repeat(64)));
-        assertThrows(RuntimeException.class, () -> f.f.f.jdbc.update("INSERT INTO arte_ai_model_definition_source VALUES(?,?,?,?,?,?)", "c".repeat(64), "binding", "invalid-source", "v1", 3, "d".repeat(64)));
+        var database = f.f.f.reactiveDatabase;
+        database.execute("ALTER TABLE arte_ai_model_definition_source DROP CHECK ck_ai_model_definition_source, ADD CONSTRAINT old_source_check CHECK (source >= 0 AND source <= 1)");
+        Path script = Path.of("scripts/arte-ai-model-personal-source-migration-mysql.sql");
+        f.f.f.installDdl(script);
+        assertThrows(org.springframework.r2dbc.connection.init.ScriptStatementFailedException.class, () -> f.f.f.installDdl(script));
+        assertEquals(1L, database.sql("INSERT INTO arte_ai_model_definition_source VALUES(?,?,?,?,?,?)",
+                        "a".repeat(64), "binding", "migration-test", "v1", 2, "b".repeat(64))
+                .fetch().rowsUpdated().block(WAIT));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> database.execute("INSERT INTO arte_ai_model_definition_source VALUES(?,?,?,?,?,?)",
+                "c".repeat(64), "binding", "invalid-source", "v1", 3, "d".repeat(64)));
     }
 }

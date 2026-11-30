@@ -49,15 +49,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
-import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -79,14 +74,8 @@ class TenantModelSharingIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        f.f.f.f.jdbc.update("UPDATE arte_platform_tenant SET type=1,personal_subject_id=NULL,name='Model team' WHERE id=?", f.f.scope.tenantId());
-        String sql = Files.readString(Path.of("scripts/arte-ai-model-sharing-ddl-mysql.sql"));
-        if (f.f.f.f.mysql == null) {
-            sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "").replaceAll("(?i)ENGINE=InnoDB", "");
-        }
-        try (Connection connection = f.f.f.f.source.getConnection()) {
-            ScriptUtils.executeSqlScript(connection, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
-        }
+        f.f.f.f.reactiveDatabase.execute("UPDATE arte_platform_tenant SET type=1,personal_subject_id=NULL,name='Model team' WHERE id=?", f.f.scope.tenantId());
+        f.f.f.f.installDdl(Path.of("scripts/arte-ai-model-sharing-ddl-mysql.sql"));
     }
 
     @AfterEach
@@ -128,7 +117,7 @@ class TenantModelSharingIntegrationTest {
         context().run(c -> {
             prepare(c);
             DefaultModelSharingService service = c.getBean(DefaultModelSharingService.class);
-            long epoch = f.f.f.f.jdbc.queryForObject("SELECT auth_epoch FROM arte_platform_tenant WHERE id=?", Long.class, f.f.scope.tenantId());
+            long epoch = f.f.f.f.reactiveDatabase.scalar("SELECT auth_epoch FROM arte_platform_tenant WHERE id=?", Long.class, f.f.scope.tenantId());
             Object effects = ReflectionTestUtils.getField(service, "effects");
             ReflectionTestUtils.setField(effects, "audit", (AuditSink) entry -> {
                 throw new IllegalStateException("audit unavailable");
@@ -136,7 +125,7 @@ class TenantModelSharingIntegrationTest {
             assertThrows(IllegalStateException.class, () -> scopes(c, 0, Set.of(target.workspaceId())));
             assertEquals(0, service.get(actor(), f.f.scope, f.model.resource()).version());
             assertEquals(Set.of(f.f.scope.workspaceId()), service.get(actor(), f.f.scope, f.model.resource()).workspaceIds());
-            assertEquals(epoch, f.f.f.f.jdbc.queryForObject("SELECT auth_epoch FROM arte_platform_tenant WHERE id=?", Long.class, f.f.scope.tenantId()));
+            assertEquals(epoch, f.f.f.f.reactiveDatabase.scalar("SELECT auth_epoch FROM arte_platform_tenant WHERE id=?", Long.class, f.f.scope.tenantId()));
         });
     }
 
@@ -183,7 +172,7 @@ class TenantModelSharingIntegrationTest {
         c.getBean(ModelDraftService.class).replaceCredential(actor(), meta("tenant-key"), f.f.scope, f.model.resource(), 0, PersonalModelPublicationIntegrationTest.TOKEN, ModelDrafts.CredentialKind.TENANT);
         f.validate(c, 1, 1, network);
         version = f.publishSelectedFixture(c, "publish-tenant", 0, 1, 1);
-        f.f.f.f.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-30 10:00:00"));
+        f.f.f.f.reactiveDatabase.execute("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.of(2026, 10, 30, 10, 0));
         RbacIdentityProvider identity = c.getBean(RbacIdentityProvider.class);
         bob = new TrustedActor(identity.resolveAuthenticatedName("bob").orElseThrow(), Instant.now());
         f.f.f.f.tx.required(() -> {
@@ -306,7 +295,7 @@ class TenantModelSharingIntegrationTest {
         });
         context().run(c -> {
             assertNull(c.getStartupFailure());
-            f.f.f.f.jdbc.update("DELETE FROM arte_ai_model_use_scope WHERE workspace_id=?", target.workspaceId());
+            f.f.f.f.reactiveDatabase.execute("DELETE FROM arte_ai_model_use_scope WHERE workspace_id=?", target.workspaceId());
             assertThrows(RuntimeException.class, () -> c.getBean(DefaultModelSharingService.class).get(actor(), f.f.scope, f.model.resource()));
         });
     }
@@ -319,7 +308,7 @@ class TenantModelSharingIntegrationTest {
             scopes(c, 0, Set.of(target.workspaceId()));
             consumers(c, 1, Set.of(bob.principal().subjectId()));
             assertTrue(status(c).valid());
-            f.f.f.f.jdbc.update("UPDATE arte_platform_tenant_member SET generation=generation+1,version=version+1 WHERE subject_id=? AND tenant_id=?", bob.principal().subjectId(), target.tenantId());
+            f.f.f.f.reactiveDatabase.execute("UPDATE arte_platform_tenant_member SET generation=generation+1,version=version+1 WHERE subject_id=? AND tenant_id=?", bob.principal().subjectId(), target.tenantId());
             long acl = c.getBean(com.arte.core.spi.access.ResourceGrantStore.class).findAccess(f.model.resource()).orElseThrow().aclVersion();
             c.getBean(DefaultWorkspaceServices.class).resources().grant(actor(), new ResourceAccessCommands.GrantResource(meta("rejoined-model-acl"), target, f.model.resource(), acl,
                     new GrantRecipient.Subject(bob.principal().subjectId()), Set.of(MODEL_READ, MODEL_USE), null));

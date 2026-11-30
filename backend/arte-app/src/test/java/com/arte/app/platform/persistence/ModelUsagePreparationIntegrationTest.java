@@ -24,7 +24,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationContext;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -57,8 +56,8 @@ class ModelUsagePreparationIntegrationTest {
         f.cleanup();
     }
 
-    JdbcTemplate jdbc() {
-        return f.f.f.f.jdbc;
+    AiR2dbcTestDatabase database() {
+        return f.f.f.f.reactiveDatabase;
     }
 
     Scope scope() {
@@ -83,12 +82,12 @@ class ModelUsagePreparationIntegrationTest {
     }
 
     void removeAccounts() {
-        jdbc().update("DELETE FROM arte_ai_account");
-        jdbc().update("DELETE FROM arte_ai_budget_definition");
+        database().execute("DELETE FROM arte_ai_account");
+        database().execute("DELETE FROM arte_ai_budget_definition");
     }
 
     int count(String table) {
-        return jdbc().queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
+        return Math.toIntExact(database().scalar("SELECT COUNT(*) FROM " + table, Long.class));
     }
 
     ModelUsagePreparation status(ApplicationContext c) {
@@ -100,7 +99,7 @@ class ModelUsagePreparationIntegrationTest {
     }
 
     AiControlData.WorkspaceConfiguration config() {
-        return f.f.f.f.json.read(jdbc().queryForObject("SELECT payload FROM arte_ai_workspace_configuration WHERE tenant_id=? AND workspace_id=?",
+        return f.f.f.f.json.read(database().scalar("SELECT payload FROM arte_ai_workspace_configuration WHERE tenant_id=? AND workspace_id=?",
                 String.class, scope().tenantId(), scope().workspaceId()), AiControlData.WorkspaceConfiguration.class);
     }
 
@@ -111,10 +110,10 @@ class ModelUsagePreparationIntegrationTest {
     void preset(AiControlData.Preset preset) {
         AiControlData.WorkspaceConfiguration old = config();
         AiControlData.WorkspaceConfiguration next = new AiControlData.WorkspaceConfiguration(scope(), preset.enabled(), old.models(), old.templateVersion(), old.version() + 1);
-        jdbc().update("UPDATE arte_ai_workspace_configuration SET payload=?,version=? WHERE tenant_id=? AND workspace_id=?",
+        database().execute("UPDATE arte_ai_workspace_configuration SET payload=?,version=? WHERE tenant_id=? AND workspace_id=?",
                 f.f.f.f.json.write(next), next.version(), scope().tenantId(), scope().workspaceId());
         AiControlData.BudgetRules rules = new AiControlData.BudgetRules(scope(), preset.budgets(), 0);
-        jdbc().update("UPDATE arte_ai_workspace_budget_rule SET payload=?,version=0 WHERE tenant_id=? AND workspace_id=?",
+        database().execute("UPDATE arte_ai_workspace_budget_rule SET payload=?,version=0 WHERE tenant_id=? AND workspace_id=?",
                 f.f.f.f.json.write(rules), scope().tenantId(), scope().workspaceId());
     }
 
@@ -154,16 +153,16 @@ class ModelUsagePreparationIntegrationTest {
     void existingHeldChargedLimitAndVersionAreNeverResetOrIncreased() {
         f.context().run(c -> {
             prepare(c);
-            String encoded = jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class);
+            String encoded = database().scalar("SELECT workspace_snapshot FROM arte_ai_account", String.class);
             var old = codec.decode(encoded, BudgetCommands.Account.class);
             Money held = new Money(new BigDecimal("2"), old.limit().currency());
             Money charged = new Money(new BigDecimal("3"), old.limit().currency());
             String spent = codec.encode(new BudgetCommands.Account(old.budgetRef(), old.owner(), old.limit(), held, charged, old.rateVersion(), 19));
-            jdbc().update("UPDATE arte_ai_account SET workspace_snapshot=?", spent);
+            database().execute("UPDATE arte_ai_account SET workspace_snapshot=?", spent);
             assertEquals(ModelUsagePreparation.State.READY, run(c, "existing").value().state());
             run(c, "existing");
             run(c, "existing-new-key");
-            assertEquals(spent, jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class));
+            assertEquals(spent, database().scalar("SELECT workspace_snapshot FROM arte_ai_account", String.class));
         });
     }
 
@@ -192,7 +191,7 @@ class ModelUsagePreparationIntegrationTest {
     void missingOrCorruptLedgerFailsClosedRatherThanReinitializing() {
         f.context().run(c -> {
             prepare(c);
-            jdbc().update("DELETE FROM arte_ai_account");
+            database().execute("DELETE FROM arte_ai_account");
             denied(() -> status(c), PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
             denied(() -> run(c, "missing-ledger"), PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
             assertEquals(0, count("arte_ai_account"));
@@ -204,8 +203,8 @@ class ModelUsagePreparationIntegrationTest {
         f.context().run(c -> {
             prepare(c);
             removeAccounts();
-            jdbc().update("DELETE FROM arte_ai_workspace_configuration WHERE tenant_id=? AND workspace_id=?", scope().tenantId(), scope().workspaceId());
-            jdbc().update("DELETE FROM arte_ai_workspace_budget_rule WHERE tenant_id=? AND workspace_id=?", scope().tenantId(), scope().workspaceId());
+            database().execute("DELETE FROM arte_ai_workspace_configuration WHERE tenant_id=? AND workspace_id=?", scope().tenantId(), scope().workspaceId());
+            database().execute("DELETE FROM arte_ai_workspace_budget_rule WHERE tenant_id=? AND workspace_id=?", scope().tenantId(), scope().workspaceId());
             assertEquals("WORKSPACE_AI_NOT_PREPARED", status(c).reason());
             assertEquals(ModelUsagePreparation.State.BLOCKED, status(c).state());
             assertTrue(status(c).allowedActions().contains("CONFIGURE_WORKSPACE_AI"));
@@ -323,7 +322,7 @@ class ModelUsagePreparationIntegrationTest {
     void orphanedLedgerAndChangedScopeCannotCreateASecondBudget() {
         f.context().run(c -> {
             prepare(c);
-            jdbc().update("DELETE FROM arte_ai_budget_definition");
+            database().execute("DELETE FROM arte_ai_budget_definition");
             denied(() -> run(c, "orphaned"), PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
             assertEquals(1, count("arte_ai_account"));
             assertEquals(0, count("arte_ai_budget_definition"));
@@ -336,11 +335,11 @@ class ModelUsagePreparationIntegrationTest {
     void missingRulesAreAuthorityDamageAndCannotResetExistingLedger() {
         f.context().run(c -> {
             prepare(c);
-            String encoded = jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class);
-            jdbc().update("DELETE FROM arte_ai_workspace_budget_rule WHERE tenant_id=? AND workspace_id=?", scope().tenantId(), scope().workspaceId());
+            String encoded = database().scalar("SELECT workspace_snapshot FROM arte_ai_account", String.class);
+            database().execute("DELETE FROM arte_ai_workspace_budget_rule WHERE tenant_id=? AND workspace_id=?", scope().tenantId(), scope().workspaceId());
             denied(() -> status(c), PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
             denied(() -> run(c, "existing-space"), PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-            assertEquals(encoded, jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class));
+            assertEquals(encoded, database().scalar("SELECT workspace_snapshot FROM arte_ai_account", String.class));
         });
     }
 
@@ -365,9 +364,9 @@ class ModelUsagePreparationIntegrationTest {
                     .block(PersonalModelPublicationIntegrationTest.WAIT).options().stream()
                     .filter(value -> value.binding().equals(binding())).findFirst().orElseThrow();
             assertEquals(result.budgetRefs(), option.budgetRefs());
-            String reserved = jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class);
+            String reserved = database().scalar("SELECT workspace_snapshot FROM arte_ai_account", String.class);
             run(c, "prepare-for-chat-again");
-            assertEquals(reserved, jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class));
+            assertEquals(reserved, database().scalar("SELECT workspace_snapshot FROM arte_ai_account", String.class));
         });
     }
 

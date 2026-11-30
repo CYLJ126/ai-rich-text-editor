@@ -1,165 +1,105 @@
 package com.arte.app.platform.persistence;
 
-import cn.hutool.json.JSONObject;
-import com.arte.ai.api.model.ModelAclMigrationService;
-import com.arte.ai.api.model.ModelResourceService;
-import com.arte.ai.common.execution.ExecutionContext;
-import com.arte.ai.pojo.control.AiEntitlement;
-import com.arte.ai.pojo.model.ModelResource;
-import com.arte.ai.spi.control.AiResourceEntitlementService;
-import com.arte.app.platform.ai.DatabaseAiControlService;
-import com.arte.app.platform.ai.R2dbcModelAclOperations;
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.control.ResolvedBinding;
+import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.web.controller.platform.ModelResourceController;
-import com.arte.app.web.controller.platform.ResourceAccessController;
-import com.arte.core.pojo.access.ResourceAccessViews;
-import com.arte.core.pojo.platform.PageQuery;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
+import com.arte.core.pojo.reference.DefinitionRef;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.context.ApplicationContext;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity;
-import org.springframework.security.core.Authentication;
 
+import java.math.BigDecimal;
+import java.net.URI;
 import java.time.Duration;
+import java.util.Currency;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
-import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-/**
- * 生产装配＋方法安全＋管理 HTTP＋真实受理／派发原子写；网关禁止真实模型网络。
- *
- * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/10/31 15:00 ✾
- */
 class ModelAclHttpRuntimeIntegrationTest {
+    private static final String MODEL = "/ai/model-resource/";
+    private static final DefinitionRef BARE_BINDING = new DefinitionRef("binding", "text", "v1");
 
-    final ModelAclRuntimeIntegrationTest f = new ModelAclRuntimeIntegrationTest();
-    static final String MODEL = "/ai/model-resource/", ACL = "/resource/access/";
-    static final Duration WAIT = Duration.ofSeconds(15);
-    Authentication alice;
+    @Test
+    void bareCatalogBindingCannotCreateAModelVersionOrActivateAnAclManifest() throws Exception {
+        try (var fixture = new R2dbcPlatformTestFixture()) {
+            R2dbcModelTestFixture.install(fixture);
+            fixture.installDdl("../arte-ai/scripts/arte-ai-ddl-mysql.sql", "scripts/arte-platform-ai-control-ddl-mysql.sql");
+            var owner = fixture.alice();
+            var scope = fixture.initialize(owner).value().workspace().scope();
+            seedBareCatalog(fixture, fixture.actor(owner).principal().subjectId());
 
-    @Configuration(proxyBeanMethods = false)
-    @EnableReactiveMethodSecurity(proxyTargetClass = true)
-    static class MethodSecurity {
-        @Bean
-        R2dbcModelAclOperations modelScopeFixture(PlatformAuthenticatedExecutor executor, ModelAclMigrationService migration, ModelResourceService models) {
-            var queries = org.mockito.Mockito.mock(R2dbcModelAclOperations.class);
-            org.mockito.Mockito.when(queries.managedAclScope(org.mockito.ArgumentMatchers.nullable(Authentication.class), org.mockito.ArgumentMatchers.any()))
-                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> migration.get(actor, call.getArgument(1)).orElse(null)));
-            org.mockito.Mockito.when(queries.createModel(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> models.create(actor, call.getArgument(1))));
-            org.mockito.Mockito.when(queries.managedModel(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> new R2dbcModelAclOperations.ManagedModel(
-                            models.get(actor, call.getArgument(1), call.getArgument(2)), models.actions(actor, call.getArgument(1), call.getArgument(2)))));
-            org.mockito.Mockito.when(queries.associateLegacyModel(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> models.associate(actor, call.getArgument(1))));
-            org.mockito.Mockito.when(queries.rejectLegacyAclUpdate(org.mockito.ArgumentMatchers.any()))
-                    .thenAnswer(call -> executor.call(call.getArgument(0), actor -> {
-                        throw new com.arte.core.exception.platform.PlatformException(com.arte.core.enums.platform.PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED,
-                                "model-acl-migration");
-                    }));
-            return queries;
+            R2dbcModelTestFixture.enabled(fixture).withUserConfiguration(MethodSecurity.class).run(c -> {
+                assertNull(c.getStartupFailure());
+                try (var http = new ManagementHttpHarness(c.getBean(ModelResourceController.class))) {
+                    String created = fixture.json.write(Map.of("scope", scope, "name", "HTTP database model", "modelKind", "PERSONAL"));
+                    String resourceId = http.ok(MODEL + "createModelResource", created, "http-create", owner)
+                            .getJSONObject("data").getJSONObject("value").getStr("resourceId");
+                    http.rejected(MODEL + "associateModelResourceVersion", fixture.json.write(Map.of("scope", scope, "resourceId", resourceId,
+                                    "expectedVersion", 0, "binding", BARE_BINDING, "source", "DATABASE", "catalogRevision", 1)),
+                            "bare-adopt", owner, 409, "CAPABILITY_NOT_ENABLED");
+                    http.rejected(MODEL + "associateModelResourceVersion", fixture.json.write(Map.of("scope", scope, "resourceId", resourceId,
+                                    "expectedVersion", 0, "binding", BARE_BINDING, "source", "FIXED")),
+                            "fixed-adopt", owner, 409, "CAPABILITY_NOT_ENABLED");
+                    http.rejected(MODEL + "updateModelAclScope", fixture.json.write(Map.of("scope", scope, "expectedVersion", 0, "source", "DATABASE",
+                            "bindings", List.of(BARE_BINDING))), "bare-migrate", owner, 409, "CAPABILITY_NOT_ENABLED");
+                    for (String table : List.of("arte_ai_model_version", "arte_ai_model_acl_scope", "arte_ai_invocation")) {
+                        assertEquals(0L, fixture.database.scalar("SELECT COUNT(*) FROM " + table, Long.class), table);
+                    }
+                    assertEquals(0L, fixture.database.scalar("""
+                            SELECT COUNT(*) FROM arte_platform_command WHERE operation_key IN ('bare-adopt','fixed-adopt','bare-migrate')
+                            """, Long.class));
+                }
+            });
         }
     }
 
-    @BeforeEach
-    void setup() throws Exception {
-        f.setup();
-        alice = f.f.f.login(1, "alice");
-    }
-
-    @AfterEach
-    void cleanup() {
-        f.cleanup();
-    }
-
-    ApplicationContextRunner context() {
-        return f.context().withUserConfiguration(ModelResourceController.class, ResourceAccessController.class, MethodSecurity.class);
-    }
-
-    String json(Object value) {
-        return f.f.f.json.write(value);
-    }
-
-    ManagementHttpHarness http(ApplicationContext c) {
-        return new ManagementHttpHarness(c.getBean(ModelResourceController.class), c.getBean(ResourceAccessController.class));
-    }
-
-    ModelResource prepare(ApplicationContext c, ManagementHttpHarness http, boolean activate) {
-        DatabaseAiControlService db = c.getBean(DatabaseAiControlService.class);
-        DatabaseAiTestCatalog.publish(db, c, f.f.f.actor, f.f.meta("import"));
-        DatabaseAiTestCatalog.prepareWithAccounts(c, f.f.f.actor, f.scope);
-        JSONObject created = http.ok(MODEL + "createModelResource", json(Map.of("scope", f.scope, "name", "HTTP database model", "modelKind", "PERSONAL")), "http-create", alice).getJSONObject("data").getJSONObject("value");
-        String id = created.getStr("resourceId");
-        return c.getBean(ModelResourceService.class).get(f.f.f.actor, f.scope, new com.arte.core.pojo.access.ResourceRef(f.scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, id));
-    }
-
-    void activate(ManagementHttpHarness http) {
-        http.ok(MODEL + "updateModelAclScope", json(Map.of("scope", f.scope, "expectedVersion", 0, "source", "DATABASE", "bindings", List.of(f.f.ref("binding", "text")))), "http-activate", alice);
-    }
-
-    Map<String, Object> target(ModelResource model) {
-        return Map.of("scope", f.scope, "resourceType", "model", "resourceId", model.resource().resourceId());
-    }
-
-    void revoke(ApplicationContext c, ManagementHttpHarness http, ModelResource model) {
-        ResourceAccessViews.GrantView grant = c.getBean(com.arte.core.api.access.ResourceAccessService.class).listGrants(f.f.f.actor, f.scope, model.resource(), new PageQuery(1, 100)).records().stream()
-                .filter(value -> value.action().equals(MODEL_USE)).findFirst().orElseThrow();
-        long version = http.ok(ACL + "getResourceAccess", json(Map.of("target", target(model))), null, alice).getJSONObject("data").getLong("aclVersion");
-        http.ok(ACL + "revokeResourceGrant", json(Map.of("target", target(model), "grantId", grant.id(), "expectedAclVersion", version, "expectedGrantVersion", grant.version())), "http-revoke", alice);
-    }
-
-    AiEntitlement resolve(ApplicationContext c, ExecutionContext execution) {
-        return c.getBean(AiResourceEntitlementService.class).resolve(f.f.ref("binding", "text"), f.f.ref("capability", "text"), execution).block(WAIT);
-    }
-
     @Test
-    void databaseHttpCannotAdoptAnExistingBareBindingOrActivateAManifest() {
-        context().run(c -> {
-            assertNull(c.getStartupFailure());
-            try (ManagementHttpHarness http = http(c)) {
-                ModelResource model = prepare(c, http, false);
-                http.rejected(MODEL + "associateModelResourceVersion", json(Map.of("scope", f.scope, "resourceId", model.resource().resourceId(),
-                                "expectedVersion", 0, "binding", f.f.ref("binding", "text"), "source", "DATABASE", "catalogRevision", 1)),
-                        "bare-adopt", alice, 409, "CAPABILITY_NOT_ENABLED");
-                http.rejected(MODEL + "updateModelAclScope", json(Map.of("scope", f.scope, "expectedVersion", 0, "source", "DATABASE",
-                        "bindings", List.of(f.f.ref("binding", "text")))), "bare-migrate", alice, 409, "CAPABILITY_NOT_ENABLED");
-                assertEquals(0, f.count("arte_ai_model_version"));
-                assertEquals(0, f.count("arte_ai_model_acl_scope"));
-                assertEquals(0, f.count("arte_ai_invocation"));
-            }
-        });
+    void methodSecurityAndTrustedSessionRejectAnonymousOrNameOnlyPrincipals() throws Exception {
+        try (var fixture = new R2dbcPlatformTestFixture()) {
+            var scope = fixture.initialize(fixture.alice()).value().workspace().scope();
+            R2dbcModelTestFixture.enabled(fixture).withUserConfiguration(MethodSecurity.class).run(c -> {
+                assertNull(c.getStartupFailure());
+                try (var http = new ManagementHttpHarness(c.getBean(ModelResourceController.class))) {
+                    String body = fixture.json.write(Map.of("scope", scope));
+                    http.rejected(MODEL + "getModelAclScope", body, null, null, 403, "ACCESS_DENIED");
+                    var nameOnly = UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of());
+                    http.rejected(MODEL + "getModelAclScope", body, null, nameOnly, 401, "UNAUTHENTICATED");
+                }
+            });
+        }
     }
 
-    @Test
-    void databaseHttpCannotUseAFixedSourceLabelToBypassResourcePublication() {
-        context().run(c -> {
-            try (ManagementHttpHarness http = http(c)) {
-                ModelResource model = prepare(c, http, false);
-                http.rejected(MODEL + "associateModelResourceVersion", json(Map.of("scope", f.scope, "resourceId", model.resource().resourceId(),
-                                "expectedVersion", 0, "binding", f.f.ref("binding", "text"), "source", "FIXED")),
-                        "fixed-adopt", alice, 409, "CAPABILITY_NOT_ENABLED");
-                assertEquals(0, f.count("arte_ai_model_version"));
-            }
-        });
+    private static void seedBareCatalog(R2dbcPlatformTestFixture fixture, String subject) {
+        var capability = new CapabilityDescriptor(new DefinitionRef("capability", "text", "v1"), CapabilityDescriptor.Kind.GENERATION,
+                ControlDefinitionChecks.INPUT_SCHEMA, ControlDefinitionChecks.OUTPUT_SCHEMA,
+                Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
+                CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
+        var price = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
+        var rate = new ControlConfiguration.Rate(new DefinitionRef("rate", "text-price", "v1"), price, price);
+        var connection = new ConnectionDefinition(new DefinitionRef("connection", "deepseek", "v1"), "deepseek",
+                new DefinitionRef("protocol", "chat-completions-sse", "v1"), URI.create("https://model.example.test/v1"), null,
+                ConnectionDefinition.State.ENABLED, Duration.ofSeconds(10), Duration.ofSeconds(120), 1000000);
+        var bare = new ResolvedBinding(BARE_BINDING, capability, connection.definition(), "deepseek-chat", 65536L, rate.definition());
+        var catalog = new AiControlData.Catalog(List.of(capability), List.of(bare), List.of(connection), List.of(rate), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()));
+        fixture.database.execute("""
+                INSERT INTO arte_ai_control_revision (version, payload, published_by, published_at) VALUES (1, ?, ?, CURRENT_TIMESTAMP)
+                """, fixture.json.write(catalog), subject);
+        fixture.database.execute("UPDATE arte_ai_control_head SET version=1 WHERE id=1");
     }
 
-    @Test
-    void methodSecurityAndTrustedSessionRejectAnonymousOrNameOnlyPrincipals() {
-        context().run(c -> {
-            assertNull(c.getStartupFailure());
-            try (ManagementHttpHarness http = http(c)) {
-                http.rejected(MODEL + "getModelAclScope", json(Map.of("scope", f.scope)), null, null, 403, "ACCESS_DENIED");
-                Authentication nameOnly = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of());
-                http.rejected(MODEL + "getModelAclScope", json(Map.of("scope", f.scope)), null, nameOnly, 401, "UNAUTHENTICATED");
-            }
-        });
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableReactiveMethodSecurity(proxyTargetClass = true)
+    static class MethodSecurity {
     }
 }
