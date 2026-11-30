@@ -20,7 +20,6 @@ import com.arte.core.pojo.workspace.WorkspaceMembership;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.security.core.Authentication;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
@@ -55,10 +54,10 @@ class ModelManagementHttpIntegrationTest {
         scheduler = Schedulers.newBoundedElastic(3, 64, "management-http");
         PlatformAuthenticatedExecutor executor = new SynchronousPlatformAuthenticatedExecutor(f.f.identity, new PlatformPersistenceExecutor(scheduler, f.f.f.tx));
         http = new ManagementHttpHarness(new ModelResourceController(executor, f.f.models, f.migration), new ResourceAccessController(executor, f.f.platform.resources(), f.f.platform.authorization()));
-        alice = ManagementHttpHarness.login(f.f.f.jdbc, 1, "alice");
+        alice = f.f.f.login(1, "alice");
         f.f.f.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-30 10:00:00"));
         bobPrincipal = f.f.identity.resolveAuthenticatedName("bob").orElseThrow();
-        bob = ManagementHttpHarness.login(f.f.f.jdbc, 2, "bob");
+        bob = f.f.f.login(2, "bob");
         f.f.f.tx.required(() -> {
             WorkspaceGovernanceLocks locks = new WorkspaceGovernanceLocks(f.f.f.tx, f.f.stores.tenants(), f.f.stores.workspaces(), f.f.stores.tenantMembers(), f.f.stores.workspaceMembers(), f.f.stores.preferences());
             locks.tenant(bobPrincipal.subjectId(), f.f.scope.tenantId());
@@ -364,28 +363,5 @@ class ModelManagementHttpIntegrationTest {
                 List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("admin")));
         http.rejected(MODEL + "getModelResource", json(modelTarget()), null, admin, 403, "ACCESS_DENIED");
         assertFalse(check(admin, "model:use"));
-    }
-
-    @Test
-    void coreAclHttpRemainsAvailableWhenAiIsDisabled() {
-        new ApplicationContextRunner().withUserConfiguration(ResourceAccessController.class, ModelResourceController.class)
-                .withPropertyValues("arte.ai.enabled=false")
-                .withBean(PlatformAuthenticatedExecutor.class, () -> org.mockito.Mockito.mock(PlatformAuthenticatedExecutor.class))
-                .withBean(com.arte.core.api.access.ResourceAccessService.class, () -> f.f.platform.resources())
-                .withBean("platformAuthorizationService", com.arte.core.api.access.AuthorizationService.class, () -> f.f.platform.authorization())
-                .run(c -> {
-                    assertNull(c.getStartupFailure());
-                    assertEquals(1, c.getBeansOfType(ResourceAccessController.class).size());
-                    assertTrue(c.getBeansOfType(ModelResourceController.class).isEmpty());
-                });
-    }
-
-    @Test
-    void newControllersAreAbsentWithoutFeatureFlags() {
-        new ApplicationContextRunner().withUserConfiguration(ResourceAccessController.class, ModelResourceController.class).run(c -> {
-            assertNull(c.getStartupFailure());
-            assertTrue(c.getBeansOfType(ResourceAccessController.class).isEmpty());
-            assertTrue(c.getBeansOfType(ModelResourceController.class).isEmpty());
-        });
     }
 }

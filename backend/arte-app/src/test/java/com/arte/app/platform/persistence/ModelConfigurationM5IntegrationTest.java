@@ -62,7 +62,7 @@ class ModelConfigurationM5IntegrationTest {
                         new PlatformPersistenceExecutor(context.getBean("aiPersistenceScheduler", Scheduler.class), fixture.f.f.f.f.tx));
                 try (ManagementHttpHarness http = new ManagementHttpHarness(new ModelResourceController(executor, models,
                         context.getBean(ModelAclMigrationService.class)))) {
-                    Authentication auth = ManagementHttpHarness.login(fixture.f.f.f.f.jdbc, 1, "alice");
+                    Authentication auth = fixture.f.f.f.f.login(1, "alice");
                     String body = "{\"scope\":" + fixture.f.f.f.f.json.write(scope) + "}";
                     assertEquals("PERSONAL", http.ok("/ai/model-resource/getModelCreationOptions", body, null, auth).getJSONArray("data").getStr(0));
                     http.rejected("/ai/model-resource/getModelCreationOptions", body.substring(0, body.length() - 1) + ",\"extra\":true}", null, auth, 400, "INVALID_ARGUMENT");

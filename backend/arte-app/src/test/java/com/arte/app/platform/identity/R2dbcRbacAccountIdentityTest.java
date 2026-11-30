@@ -1,17 +1,22 @@
 package com.arte.app.platform.identity;
 
+import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import reactor.util.context.Context;
 
 import java.time.Duration;
@@ -61,6 +66,9 @@ class R2dbcRbacAccountIdentityTest {
                 identities.resolveAuthenticatedName("alice' OR '1'='1")).block(WAIT));
         assertUnauthenticated(() -> current(1, "alice", BIRTH.minusDays(1)));
         assertUnauthenticated(() -> current(1, "other", BIRTH));
+        var genericLogin = UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of());
+        assertUnauthenticated(() -> database.transactions().required(() ->
+                identities.requireCurrentActor(genericLogin)).block(WAIT));
     }
 
     @Test
@@ -113,9 +121,93 @@ class R2dbcRbacAccountIdentityTest {
         assertUnauthenticated(() -> current(1, "alice", BIRTH));
     }
 
+    @Test
+    void concurrentFirstLoginsCreateOnlyOneOpaqueSubject() {
+        var auth = login(1, "alice", BIRTH);
+        var subjects = Flux.range(0, 12)
+                .flatMap(index -> database.transactions().required(() -> identities.requireCurrentActor(auth))
+                        .subscribeOn(Schedulers.boundedElastic())
+                        .map(account -> account.actor().principal().subjectId()), 4)
+                .distinct().collectList().block(WAIT);
+        assertEquals(1, subjects.size());
+        assertDoesNotThrow(() -> UUID.fromString(subjects.getFirst()));
+        assertEquals(1L, database.scalar("SELECT COUNT(*) FROM arte_platform_principal_identity", Long.class));
+    }
+
+    @Test
+    void firstIdentityBindingRollsBackAndInactiveAccountStillCannotBind() {
+        var auth = login(1, "alice", BIRTH);
+        assertNull(database.transactions().readOnly(() -> identities.findAuthenticatedActorInSnapshot("alice")).block(WAIT));
+        assertThrows(IllegalStateException.class, () -> database.transactions().required(() ->
+                identities.requireCurrentActor(auth).then(database.transactions().markRollbackOnly())).block(WAIT));
+        assertEquals(0L, database.scalar("SELECT COUNT(*) FROM arte_platform_principal_identity", Long.class));
+        database.execute("UPDATE arte_rbac_user SET status='0' WHERE id=1");
+        assertUnauthenticated(() -> current(1, "alice", BIRTH));
+        assertNull(database.transactions().required(() -> identities.resolveAuthenticatedName("alice")).block(WAIT));
+        assertEquals(0L, database.scalar("SELECT COUNT(*) FROM arte_platform_principal_identity", Long.class));
+    }
+
+    @Test
+    void renamedAccountKeepsItsSubjectButOldSessionAndExecutionNameAreRejected() {
+        var original = current(1, "alice", BIRTH).actor().principal();
+        var expected = ExecutionPrincipal.from(original, "alice");
+        assertEquals(original, database.transactions().required(() ->
+                identities.requireCurrentExecutionPrincipal(expected)).block(WAIT));
+        database.execute("UPDATE arte_rbac_user SET user_name='renamed' WHERE id=1");
+        assertNull(database.transactions().required(() -> identities.resolveAuthenticatedName("alice")).block(WAIT));
+        assertUnauthenticated(() -> current(1, "alice", BIRTH));
+        var renamed = current(1, "renamed", BIRTH).actor().principal();
+        assertEquals(original, renamed);
+        assertThrows(AccessDeniedException.class, () -> database.transactions().required(() ->
+                identities.requireCurrentExecutionPrincipal(expected)).block(WAIT));
+        assertEquals(renamed, database.transactions().required(() ->
+                identities.requireCurrentExecutionPrincipal(ExecutionPrincipal.from(renamed, "renamed"))).block(WAIT));
+        insert(2, "alice");
+        var replacement = current(2, "alice", BIRTH).actor().principal();
+        assertFalse(expected.sameIdentityAs(replacement));
+        assertUnauthenticated(() -> current(1, "alice", BIRTH));
+    }
+
+    @Test
+    void recycledAccountNameOrPrimaryKeyCannotReuseTheOldBinding() {
+        var original = current(1, "alice", BIRTH).actor().principal();
+        database.execute("DELETE FROM arte_rbac_user WHERE id=1");
+        insert(2, "alice");
+        assertNotEquals(original.subjectId(), current(2, "alice", BIRTH).actor().principal().subjectId());
+        assertNull(database.transactions().readOnly(() -> identities.findExecutionActorInSnapshot(original.subjectId())).block(WAIT));
+        database.execute("INSERT INTO arte_rbac_user VALUES(1,'recycled','1',?)", BIRTH.plusDays(1));
+        assertEquals(PlatformErrorCodeEnum.IDENTITY_CONFLICT, assertThrows(PlatformException.class,
+                () -> current(1, "recycled", BIRTH.plusDays(1))).getCode());
+        assertEquals(2L, database.scalar("SELECT COUNT(*) FROM arte_platform_principal_identity", Long.class));
+    }
+
+    @Test
+    void suspendedOrRetiredSubjectCannotAuthorizeEvenWithTheSameBinding() {
+        var original = current(1, "alice", BIRTH).actor().principal();
+        var expected = ExecutionPrincipal.from(original, "alice");
+        database.execute("UPDATE arte_rbac_user SET status='3' WHERE id=1");
+        var suspended = database.transactions().required(() -> identities.lockCurrentSubjects(List.of(original.subjectId())))
+                .block(WAIT).get(original.subjectId());
+        assertTrue(expected.sameIdentityAs(suspended));
+        assertEquals(PrincipalStatusEnum.SUSPENDED, suspended.status());
+        assertThrows(IllegalArgumentException.class, () -> ExecutionPrincipal.from(suspended, "alice"));
+        assertThrows(AccessDeniedException.class, () -> database.transactions().required(() ->
+                identities.requireCurrentExecutionPrincipal(expected)).block(WAIT));
+
+        database.execute("UPDATE arte_platform_principal_identity SET retired_at=CURRENT_TIMESTAMP, version=1");
+        database.execute("UPDATE arte_rbac_user SET status='1' WHERE id=1");
+        assertUnauthenticated(() -> current(1, "alice", BIRTH));
+        var retired = database.transactions().required(() -> identities.lockCurrentSubjects(List.of(original.subjectId())))
+                .block(WAIT).get(original.subjectId());
+        assertEquals(PrincipalStatusEnum.DELETED, retired.status());
+        assertThrows(AccessDeniedException.class, () -> database.transactions().required(() ->
+                identities.requireCurrentExecutionPrincipal(expected)).block(WAIT));
+        assertEquals(1L, database.scalar("SELECT COUNT(*) FROM arte_platform_principal_identity", Long.class));
+    }
+
     private static AiR2dbcTestDatabase newDatabase() {
         return AiR2dbcTestDatabase.connect(AiR2dbcTestDatabase.h2("mem:" + UUID.randomUUID()
-                + ";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=200", "sa", ""));
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=1000", "sa", ""));
     }
 
     private void insert(long id, String name) {

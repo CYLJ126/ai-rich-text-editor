@@ -4,7 +4,6 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.arte.app.platform.identity.*;
 import com.arte.app.platform.workspace.*;
-import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.web.advice.GlobalExceptionHandler;
 import com.arte.app.web.advice.PlatformExceptionHandler;
 import com.arte.app.web.aspect.WebAspect;
@@ -13,7 +12,6 @@ import com.arte.app.web.controller.platform.WorkspaceAccessController;
 import com.arte.app.web.controller.platform.WorkspaceController;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.enums.workspace.*;
-import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.*;
 import org.junit.jupiter.api.AfterEach;
@@ -23,7 +21,6 @@ import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -35,7 +32,6 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 
@@ -114,9 +110,7 @@ class WorkspaceHttpIntegrationTest {
     }
 
     private Authentication login(long id, String name) {
-        var online = new UserOnlineInfo().setId(id).setUserName(name).setAccountCreatedAt(fixture.jdbc.queryForObject(
-                "SELECT create_time FROM arte_rbac_user WHERE id=?", (row, index) -> row.getObject(1, LocalDateTime.class), id));
-        return UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(online), null, List.of());
+        return fixture.login(id, name);
     }
 
     private EntityExchangeResult<byte[]> execute(String operation, String content, String key, Authentication authentication) {

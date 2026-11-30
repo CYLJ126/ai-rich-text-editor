@@ -116,6 +116,7 @@ class DatabaseConnectionIntegrationTest {
                 .withBean(com.arte.ai.spi.credential.ConnectionCredentialResolver.class, () -> (secret, context) ->
                         reactor.core.publisher.Mono.error(new AssertionError("Assembly must not resolve credentials")))
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.source)
+                .withBean(AiR2dbcTestDatabase.class, () -> f.f.reactiveDatabase)
                 .withBean(com.arte.app.platform.identity.RbacAccountReader.class, () -> new com.arte.app.platform.identity.RbacAccountReader(
                         f.f.source, new com.arte.app.platform.identity.RbacAccountTestConfiguration().accountQueries(f.f.source)))
                 .withBean(org.redisson.api.RedissonClient.class, () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class))

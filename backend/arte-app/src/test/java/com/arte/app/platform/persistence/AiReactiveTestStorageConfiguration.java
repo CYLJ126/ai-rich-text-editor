@@ -3,15 +3,11 @@ package com.arte.app.platform.persistence;
 import com.arte.app.platform.ai.*;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.r2dbc.core.DatabaseClient;
-
-import javax.sql.DataSource;
 
 @TestConfiguration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
@@ -20,15 +16,6 @@ import javax.sql.DataSource;
         R2dbcExecutionReadStore.class, R2dbcExecutionResultStore.class, R2dbcGenerationAdmissionStore.class,
         R2dbcInvocationControlStore.class, R2dbcReconciliationStore.class, R2dbcExecutionRecoveryStore.class})
 public class AiReactiveTestStorageConfiguration {
-
-    @Bean
-    @ConditionalOnMissingBean(AiR2dbcTestDatabase.class)
-    AiR2dbcTestDatabase aiTestDatabase(DataSource source) {
-        if (source instanceof DelegatingDataSource wrapped) {
-            source = wrapped.getTargetDataSource();
-        }
-        return AiR2dbcTestDatabase.connect(source);
-    }
 
     @Bean
     DatabaseClient aiTestDatabaseClient(AiR2dbcTestDatabase database) {

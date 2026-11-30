@@ -1,102 +1,58 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.service.platform.AuditSinkServiceImpl;
+import com.arte.app.api.platform.OutboxDeliveryService;
+import com.arte.app.config.R2dbcTransactionConfiguration;
+import com.arte.core.api.workspace.WorkspaceService;
+import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.ConnectionFactory;
 import org.junit.jupiter.api.Test;
+import org.redisson.api.RedissonClient;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration;
+import org.springframework.boot.r2dbc.autoconfigure.R2dbcTransactionManagerAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.context.annotation.ComponentScan;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 class PlatformPersistenceConfigurationTest {
-    @Configuration(proxyBeanMethods = false)
-    @ComponentScan(basePackageClasses = AuditSinkServiceImpl.class)
-    static class AuditServices {
+    private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(R2dbcAutoConfiguration.class, R2dbcTransactionManagerAutoConfiguration.class))
+            .withUserConfiguration(PlatformPersistenceConfiguration.class, R2dbcTransactionConfiguration.class,
+                    R2dbcCommandReceiptStore.class, R2dbcPublicOutboxStore.class)
+            .withPropertyValues("spring.r2dbc.url=r2dbc:h2:mem:///persistenceConfiguration")
+            .withBean(RedissonClient.class, () -> mock(RedissonClient.class));
+
+    @Test
+    void infrastructureUsesASingleConnectionFactoryAndAssemblesReactiveStores() {
+        runner.run(context -> {
+            assertNull(context.getStartupFailure());
+            var factory = context.getBean(ConnectionFactory.class);
+            assertEquals(1, context.getBeansOfType(R2dbcTransactionManager.class).size());
+            assertSame(factory, context.getBean(R2dbcTransactionManager.class).getConnectionFactory());
+            assertSame(factory, context.getBean(DatabaseClient.class).getConnectionFactory());
+            assertEquals(1, context.getBeansOfType(PublicTransactionRunner.class).size());
+            assertEquals(1, context.getBeansOfType(R2dbcCommandReceiptStore.class).size());
+            assertEquals(1, context.getBeansOfType(WorkspaceCursorStore.class).size());
+            assertSame(context.getBean(PublicOutboxStore.class), context.getBean(OutboxDeliveryService.class));
+            assertTrue(context.getBeansOfType(PlatformTransactionManager.class).isEmpty());
+            assertTrue(context.getBeansOfType(RedisOutboxPublisher.class).isEmpty());
+            assertTrue(context.getBeansOfType(WorkspaceService.class).isEmpty());
+        });
     }
 
     @Test
-    void infrastructureRegistersStoresWithoutReplacingDefaultManager() {
-        new ApplicationContextRunner()
-                .withUserConfiguration(PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, AuditServices.class)
-                .withBean(
-                        "appDataSource",
-                        javax.sql.DataSource.class,
-                        () ->
-                                new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                                        "jdbc:h2:mem:configuration", "sa", ""))
-                .withBean(
-                        com.arte.core.spi.platform.IdentityProvider.class,
-                        () ->
-                                org.mockito.Mockito.mock(
-                                        com.arte.core.spi.platform.IdentityProvider.class))
-                .withBean(
-                        org.redisson.api.RedissonClient.class,
-                        () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class))
-                .run(
-                        context -> {
-                            assertNull(context.getStartupFailure());
-                            for (Class<?> spi : java.util.List.of(
-                                    com.arte.ai.spi.model.ModelResourceStore.class,
-                                    com.arte.ai.spi.model.ModelAclScopeStore.class,
-                                    com.arte.core.spi.access.ResourceGrantStore.class,
-                                    com.arte.core.spi.workspace.TenantStore.class,
-                                    com.arte.core.spi.workspace.WorkspaceStore.class,
-                                    com.arte.core.spi.workspace.TenantMembershipStore.class,
-                                    com.arte.core.spi.workspace.WorkspaceMembershipStore.class,
-                                    com.arte.core.spi.workspace.PreferenceStore.class,
-                                    com.arte.core.spi.workspace.PolicyStore.class,
-                                    com.arte.core.spi.workspace.WorkspaceAccessFactsStore.class,
-                                    com.arte.core.spi.platform.CommandReceiptStore.class,
-                                    com.arte.core.spi.platform.JdbcOutboxStore.class)) {
-                                assertEquals(1, context.getBeansOfType(spi).size(), spi.getName());
-                            }
-                            assertEquals(1, context.getBeansOfType(com.arte.core.spi.platform.AuditSink.class).size());
-                            assertSame(context.getBean("auditSinkService"),
-                                    context.getBean(com.arte.core.spi.platform.AuditSink.class));
-                            assertSame(context.getBean("platformTransactionRunner"),
-                                    ReflectionTestUtils.getField(context.getBean("auditSinkService"), "tx"));
-                            assertSame(context.getBean("platformAuditQueries"),
-                                    ReflectionTestUtils.getField(context.getBean(AuditSinkServiceImpl.class), "baseMapper"));
-                            assertInstanceOf(com.arte.app.service.platform.AuditSinkServiceImpl.class,
-                                    context.getBean(com.arte.core.spi.platform.AuditSink.class));
-                            assertEquals(
-                                    1,
-                                    context.getBeansOfType(
-                                                    com.arte.core.spi.workspace.TenantStore.class)
-                                            .size());
-                            assertEquals(
-                                    1,
-                                    context.getBeansOfType(
-                                                    com.arte.core.spi.platform
-                                                            .JdbcTransactionRunner.class)
-                                            .size());
-                            assertEquals(
-                                    0,
-                                    context.getBeansOfType(
-                                                    org.springframework.transaction
-                                                            .PlatformTransactionManager.class)
-                                            .size());
-                            assertEquals(
-                                    0, context.getBeansOfType(RedisOutboxPublisher.class).size());
-                            assertEquals(
-                                    0,
-                                    context.getBeansOfType(
-                                                    com.arte.core.api.workspace.WorkspaceService
-                                                            .class)
-                                            .size());
-                        });
-    }
-
-    @Test
-    void rejectsInvalidOutboxAndCursorSettings() {
-        var runner = new ApplicationContextRunner()
-                .withUserConfiguration(PlatformPersistenceConfiguration.class)
-                .withBean(org.redisson.api.RedissonClient.class,
-                        () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class));
-        for (String property : java.util.List.of("arte.platform.outbox.batch-size=101",
-                "arte.platform.outbox.lease=4s", "arte.platform.directory-cursor.ttl=0s")) {
-            runner.withPropertyValues(property).run(context -> assertNotNull(context.getStartupFailure()));
+    void rejectsInvalidOutboxCursorAndTransactionSettings() {
+        for (String property : List.of("arte.platform.outbox.batch-size=101",
+                "arte.platform.outbox.lease=4s", "arte.platform.directory-cursor.ttl=0s",
+                "arte.platform.transaction.timeout-seconds=0")) {
+            runner.withPropertyValues(property).run(context -> assertNotNull(context.getStartupFailure(), property));
         }
     }
 }

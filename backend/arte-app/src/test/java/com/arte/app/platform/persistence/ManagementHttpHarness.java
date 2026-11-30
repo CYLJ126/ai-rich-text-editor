@@ -12,7 +12,6 @@ import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.json.JacksonJsonDecoder;
 import org.springframework.http.codec.json.JacksonJsonEncoder;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -79,9 +78,10 @@ final class ManagementHttpHarness implements AutoCloseable {
                 .controllerAdvice(new PlatformExceptionHandler(), new GlobalExceptionHandler());
     }
 
-    static Authentication login(JdbcTemplate jdbc, long id, String name) {
-        return login(id, name, jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=?",
-                (row, index) -> row.getObject(1, LocalDateTime.class), id));
+    static Authentication login(AiR2dbcTestDatabase database, long id, String name) {
+        var createdAt = database.scalar("SELECT create_time FROM arte_rbac_user WHERE id=?", LocalDateTime.class, id);
+        if (createdAt == null) throw new IllegalStateException("Missing test account " + id);
+        return login(id, name, createdAt);
     }
 
     static Authentication login(long id, String name, LocalDateTime createdAt) {

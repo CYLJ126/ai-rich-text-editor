@@ -21,7 +21,6 @@ import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.*;
@@ -43,7 +42,6 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Signal;
@@ -280,10 +278,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     }
 
     private Authentication login(long id, String name) {
-        var online = new UserOnlineInfo().setId(id).setUserName(name)
-                .setAccountCreatedAt(fixture.jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=?",
-                        (row, index) -> row.getObject(1, LocalDateTime.class), id));
-        return UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(online), null, List.of());
+        return fixture.login(id, name);
     }
 
     private CommandMeta meta(String key) {

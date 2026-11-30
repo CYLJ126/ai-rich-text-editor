@@ -301,7 +301,7 @@ class PersonalModelPublicationIntegrationTest {
             String scopeJson = f.f.f.json.write(f.scope);
             String body = "{\"scope\":" + scopeJson + ",\"resourceId\":\"" + model.resource().resourceId() + "\"}";
             try (ManagementHttpHarness http = new ManagementHttpHarness(controller, new com.arte.app.web.controller.platform.ReviewedModelPlanController(executor, c.getBean(ModelDraftService.class)))) {
-                org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(f.f.f.jdbc, 1, "alice");
+                org.springframework.security.core.Authentication auth = f.f.f.login(1, "alice");
                 http.ok("/ai/model-draft/listReviewedModelPlans", body, null, auth);
                 http.rejected("/ai/model-draft/listReviewedModelPlans", body.substring(0, body.length() - 1) + ",\"endpoint\":\"https://attacker.invalid\"}", null, auth, 400, "INVALID_ARGUMENT");
                 String publish = body.substring(0, body.length() - 1) + ",\"expectedVersion\":0,\"draftVersion\":1,\"credentialVersion\":1,\"validationId\":\"" + validation + "\",\"planRef\":" + f.f.f.json.write(f.f.ref("model-plan", "text")) + ",\"catalogRevision\":1}";

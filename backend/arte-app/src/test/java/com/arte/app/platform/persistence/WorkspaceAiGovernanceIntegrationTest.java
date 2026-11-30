@@ -6,7 +6,6 @@ import com.arte.ai.api.model.ModelResourceService;
 import com.arte.ai.api.model.ModelUsagePreparationService;
 import com.arte.ai.application.control.ChatConfigurationQueryService;
 import com.arte.ai.pojo.model.*;
-import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
@@ -255,7 +254,7 @@ class WorkspaceAiGovernanceIntegrationTest {
                     c.getBean(RbacIdentityProvider.class), c.getBean(PlatformPersistenceExecutor.class), governance(c));
             try (var http = new ManagementHttpHarness(controller)) {
                 String route = "/workspace/ai/getConfigurationCapabilities";
-                var login = ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice");
+                var login = f.f.f.f.login(1, "alice");
                 var allowed = http.ok(route, "{}", null, login).getJSONObject("data");
                 assertEquals(Set.of("available", "manageConnections", "managePlans", "manageDefaultTemplate", "manageEgress"), allowed.keySet());
                 assertTrue(allowed.getBool("manageConnections"));
@@ -281,7 +280,7 @@ class WorkspaceAiGovernanceIntegrationTest {
             WorkspaceAiConfigurationController controller = WorkspaceAiHttpFixture.controller(c.getBean(DatabaseAiControlService.class), c.getBean(RbacIdentityProvider.class),
                     c.getBean(PlatformPersistenceExecutor.class), governance(c));
             try (ManagementHttpHarness http = new ManagementHttpHarness(controller)) {
-                org.springframework.security.core.Authentication login = ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice");
+                org.springframework.security.core.Authentication login = f.f.f.f.login(1, "alice");
                 AiControlData.WorkspaceView view = governance(c).get(actor(), scope());
                 Map<String, Object> request = new HashMap<>(Map.of("scope", scope(), "expectedWorkspaceVersion", view.workspaceVersion(),
                         "expectedVersion", view.configuration().version(), "enabled", true, "models", List.of(new ModelSelection("wrong-resource", version.publication().binding().definition()))));

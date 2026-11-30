@@ -16934,6 +16934,10 @@ class R2dbcMySqlIT {
             seedRenameWorkspace(scope, subject, json).block(DEADLINE);
             var tenant = service.getTenantPolicy(auth, scope.tenantId()).block(DEADLINE);
             var workspace = service.getWorkspacePolicy(auth, scope).block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.getWorkspacePolicy(auth, new Scope(scope.tenantId() + "-other", scope.workspaceId())).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.getWorkspacePolicy(auth, new Scope(scope.tenantId(), scope.workspaceId() + "-other")).block(DEADLINE)).getCode());
             var original = workspace.policy().rules();
             var destination = new PolicyRules(original.allowedCreationTypes(), original.extraCreationRoles(), original.guestAiAllowed(),
                     original.personalCredentialsAllowed(), original.allowedProtocols(), original.allowedProviders(), Set.of("new.example.test"),
@@ -17734,6 +17738,48 @@ class R2dbcMySqlIT {
                     () -> service.receipt(auth, first.operationId()).block(DEADLINE)).getCode());
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(DEADLINE);
+        }
+    }
+
+    @Test
+    void workspaceRenameCurrentReceiptSeesCommitAfterTheCallerSnapshotWasEstablished() {
+        var json = new PlatformJson();
+        var identities = new R2dbcRbacIdentityService(db, transactions);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        var writes = new R2dbcWorkspaceWriteService(db, transactions, identities, receipts, outbox, json,
+                () -> UUID.randomUUID().toString(), Clock.systemUTC(), DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var auth = authentication(actorCreatedAt, "user:list");
+        var principal = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal();
+        String subject = principal.subjectId();
+        var scope = new Scope(RUN + "-receipt-lock-tenant", RUN + "-receipt-lock-space");
+        var meta = new CommandMeta(RUN + "-receipt-current", RUN);
+        var command = new RenameWorkspace(meta, scope, 0L, "committed elsewhere", "");
+        var key = new CommandIdentity(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), "workspace:rename", meta.operationKey());
+        try {
+            seedRenameWorkspace(scope, subject, json).block(DEADLINE);
+            var access = new R2dbcWorkspaceAccessStore(db, transactions, json, Clock.systemUTC());
+            assertThrows(IllegalStateException.class, () -> access.lockGovernanceScope(principal, scope).block(DEADLINE));
+            assertThrows(IllegalStateException.class, () -> transactions.readOnly(() ->
+                    access.lockGovernanceScope(principal, scope)).block(DEADLINE));
+            assertThrows(IllegalStateException.class, () -> receipts.findCurrent(key).block(DEADLINE));
+            assertThrows(IllegalStateException.class, () -> transactions.readOnly(() -> receipts.findCurrent(key)).block(DEADLINE));
+            var receipt = transactions.required(() -> receipts.find(key).hasElement()
+                    .doOnNext(present -> assertFalse(present))
+                    .then(access.displaySnapshot(principal, scope))
+                    .doOnNext(snapshot -> assertEquals(0L, snapshot.workspace().version()))
+                    .then(writes.rename(auth, command).contextWrite(ignored -> reactor.util.context.Context.empty()))
+                    .flatMap(committed -> receipts.find(key).hasElement()
+                            .doOnNext(present -> assertFalse(present, "The earlier consistent snapshot must remain stable"))
+                            .then(receipts.findCurrent(key))
+                            .doOnNext(current -> assertEquals(committed, current.receipt()))
+                            .flatMap(current -> access.currentSnapshot(principal, scope)
+                                    .doOnNext(snapshot -> assertEquals(1L, snapshot.workspace().version()))
+                                    .thenReturn(current)))).block(DEADLINE);
+            assertNotNull(receipt);
+            assertEquals("committed elsewhere", writes.get(auth, scope).block(DEADLINE).name());
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
         }
     }
 

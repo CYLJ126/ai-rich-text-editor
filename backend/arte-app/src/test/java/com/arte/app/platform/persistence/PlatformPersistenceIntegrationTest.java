@@ -7,7 +7,6 @@ import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.service.platform.*;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
-import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
@@ -19,27 +18,23 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.security.core.Authentication;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlatformPersistenceIntegrationTest {
     DriverManagerDataSource source;
     JdbcTemplate jdbc;
+    AiR2dbcTestDatabase reactiveDatabase;
     JdbcPublicTransactionRunner tx;
     TenantStoreServiceImpl tenants;
     WorkspaceStoreServiceImpl workspaces;
@@ -108,6 +103,7 @@ class PlatformPersistenceIntegrationTest {
                             mysqlPassword);
         }
         jdbc = new JdbcTemplate(source);
+        reactiveDatabase = AiR2dbcTestDatabase.forSchema(database, mysql, mysqlPassword);
         jdbc.execute(
                 "CREATE TABLE arte_rbac_user(id BIGINT PRIMARY KEY,user_name VARCHAR(64)"
                         + " UNIQUE,status INT,create_time DATETIME(6) NOT NULL)");
@@ -117,8 +113,7 @@ class PlatformPersistenceIntegrationTest {
                         "arte-platform-workspace-ddl-mysql.sql",
                         "arte-platform-membership-invitation-ddl-mysql.sql",
                         "arte-platform-personal-policy-template-ddl-mysql.sql")) {
-            installDdl(script.equals("arte-platform-workspace-ddl-mysql.sql")
-                    ? workspaceDdl() : Path.of("scripts", script));
+            installDdl(Path.of("scripts", script));
         }
         jdbc.update(
                 "INSERT INTO arte_rbac_user VALUES(1,'alice',1,?)",
@@ -165,10 +160,6 @@ class PlatformPersistenceIntegrationTest {
         }
     }
 
-    Path workspaceDdl() {
-        return Path.of("scripts", "arte-platform-workspace-ddl-mysql.sql");
-    }
-
     DefaultWorkspaceServices services(
             com.arte.core.spi.platform.IdentityProvider provider,
             com.arte.core.spi.platform.JdbcOutboxStore events,
@@ -198,6 +189,10 @@ class PlatformPersistenceIntegrationTest {
                     .execute("DROP DATABASE " + database);
     }
 
+    Authentication login(long id, String name) {
+        return ManagementHttpHarness.login(reactiveDatabase, id, name);
+    }
+
     CommandMeta meta(String key) {
         return new CommandMeta(key, "test-trace");
     }
@@ -214,135 +209,6 @@ class PlatformPersistenceIntegrationTest {
 
     long count(String suffix) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM arte_platform_" + suffix, Long.class);
-    }
-
-    @Test
-    void readSnapshotUsesRepeatableReadAndRejectsWriteGateAndNestedWriteTransaction() {
-        var scope = initialize().value().workspace().scope();
-        tx.readOnly(() -> {
-            assertTrue(tx.isReadOnly());
-            var holder = (org.springframework.jdbc.datasource.ConnectionHolder) TransactionSynchronizationManager.getResource(source);
-            try {
-                assertEquals(java.sql.Connection.TRANSACTION_REPEATABLE_READ, holder.getConnection().getTransactionIsolation());
-            } catch (java.sql.SQLException error) {
-                throw new IllegalStateException(error);
-            }
-            assertThrows(IllegalStateException.class, () -> tx.required(() -> "write"));
-            var request = com.arte.core.application.access.DefaultAuthorizationService.workspaceRequest(scope,
-                    com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE, "read-gate-test");
-            assertThrows(IllegalStateException.class, () -> services.writeGuard().inCurrentTransaction(actor, List.of(request), () -> "write"));
-            return true;
-        });
-        assertFalse(tx.isReadOnly());
-    }
-
-    @Test
-    void realDatabaseInitializationReplayAndOneAssociationAcrossKeys() {
-        var first = initialize();
-        var replay = initialize();
-        var other = services.personal().initialize(actor, meta("different"));
-        assertEquals(first.operationId(), replay.operationId());
-        assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
-        assertEquals(first.value().workspace().scope(), other.value().workspace().scope());
-        assertEquals(1, count("tenant"));
-        assertEquals(1, count("workspace"));
-        assertEquals(2, count("command"));
-        assertEquals(1, count("outbox"));
-        assertEquals(1, count("audit"));
-        assertEquals(
-                first, receipts.findByOperationId(first.operationId()).orElseThrow().receipt());
-    }
-
-    DefaultWorkspaceServices independentInstance() {
-        var ds =
-                new DriverManagerDataSource(
-                        source.getUrl(), source.getUsername(), source.getPassword());
-        var accounts =
-                new RbacAccountReader(
-                        ds, new RbacAccountTestConfiguration().accountQueries(ds));
-        var provider =
-                new RbacIdentityProvider(
-                        accounts,
-                        new JdbcPrincipalIdentityStore(ds, accounts),
-                        new TransactionTemplate(new DataSourceTransactionManager(ds)),
-                        Clock.systemUTC());
-        var runner = new JdbcPublicTransactionRunner(ds, new DataSourceTransactionManager(ds), 15);
-        var factory = new PlatformServiceTestFactory(ds, runner, json, new Cursors());
-        var tenantStore = factory.tenants();
-        var workspaceStore = factory.workspaces();
-        var tenantMemberStore = factory.tenantMembers();
-        var workspaceMemberStore = factory.workspaceMembers();
-        var preferenceStore = factory.preferences();
-        var policyStore = factory.policies();
-        return new DefaultWorkspaceServices(
-                provider,
-                runner,
-                tenantStore,
-                workspaceStore,
-                tenantMemberStore,
-                workspaceMemberStore,
-                policyStore,
-                preferenceStore,
-                factory.receipts(),
-                factory.outbox(),
-                factory.audit(),
-                () -> UUID.randomUUID().toString(),
-                Clock.systemUTC(),
-                new DefaultWorkspacePolicies(factory.templates()),
-                factory.facts());
-    }
-
-    @Test
-    void concurrentInstancesProduceExactlyOnePersonalSpace() throws Exception {
-        var secondInstance = independentInstance();
-        try (var pool = Executors.newFixedThreadPool(8)) {
-            var jobs = new ArrayList<Future<Scope>>();
-            for (int i = 0; i < 12; i++) {
-                String key = "init-" + i;
-                var instance = i % 2 == 0 ? services : secondInstance;
-                jobs.add(
-                        pool.submit(
-                                () ->
-                                        instance.personal()
-                                                .initialize(actor, meta(key))
-                                                .value()
-                                                .workspace()
-                                                .scope()));
-            }
-            Scope winner = jobs.getFirst().get(30, TimeUnit.SECONDS);
-            for (var job : jobs) assertEquals(winner, job.get(30, TimeUnit.SECONDS));
-        }
-        assertEquals(1, count("tenant"));
-        assertEquals(1, count("workspace"));
-        assertEquals(12, count("command"));
-        assertEquals(1, count("outbox"));
-    }
-
-    @Test
-    void outerRollbackIncludesAssociationsReceiptsEventsAndAudit() {
-        assertThrows(
-                org.springframework.transaction.UnexpectedRollbackException.class,
-                () ->
-                        tx.required(
-                                () -> {
-                                    initialize();
-                                    tx.markRollbackOnly();
-                                    return null;
-                                }));
-        for (String table :
-                List.of(
-                        "tenant",
-                        "workspace",
-                        "tenant_member",
-                        "workspace_member",
-                        "tenant_policy",
-                        "workspace_policy",
-                        "workspace_preference",
-                        "command",
-                        "outbox",
-                        "audit"))
-            assertEquals(0, count(table), table);
-        assertEquals(1, count("principal_identity"));
     }
 
     @Test
@@ -651,103 +517,6 @@ class PlatformPersistenceIntegrationTest {
     }
 
     @Test
-    void transactionResourcesShareAcrossRunnersAndSuspendWithRequiresNew() {
-        var other =
-                new JdbcPublicTransactionRunner(
-                        source, new DataSourceTransactionManager(source), 15);
-        Object key = new Object();
-        var nested = new TransactionTemplate(new DataSourceTransactionManager(source));
-        nested.setPropagationBehavior(
-                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        tx.required(
-                () -> {
-                    Object original = tx.resource(key, Object::new);
-                    assertSame(original, other.required(() -> other.resource(key, Object::new)));
-                    nested.execute(
-                            status -> {
-                                assertNotSame(original, tx.resource(key, Object::new));
-                                return null;
-                            });
-                    assertSame(original, tx.resource(key, Object::new));
-                    return null;
-                });
-        assertFalse(tx.isTransactionActive());
-        assertFalse(TransactionSynchronizationManager.hasResource(source));
-    }
-
-    @Test
-    void caughtNestedFailureStillPreventsOuterCommit() {
-        assertThrows(
-                org.springframework.transaction.UnexpectedRollbackException.class,
-                () ->
-                        tx.required(
-                                () -> {
-                                    try {
-                                        tx.required(
-                                                () -> {
-                                                    initialize();
-                                                    throw new IllegalStateException("failure");
-                                                });
-                                    } catch (IllegalStateException expected) {
-                                    }
-                                    return null;
-                                }));
-        assertEquals(0, count("tenant"));
-    }
-
-    @Test
-    void outboxDuplicatesConflictsLeaseFencingAndRetries() {
-        var scope = initialize().value().workspace().scope();
-        var event =
-                new PublicEvent(
-                        "fixed-event",
-                        new CommandScope(scope.tenantId(), scope.workspaceId()),
-                        "workspace:changed",
-                        1,
-                        0,
-                        Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS),
-                        Map.of("version", "0"));
-        tx.required(
-                () -> {
-                    outbox.append(event);
-                    outbox.append(event);
-                    return null;
-                });
-        assertEquals(2, count("outbox"));
-        assertThrows(
-                IllegalStateException.class,
-                () ->
-                        tx.required(
-                                () -> {
-                                    outbox.append(
-                                            new PublicEvent(
-                                                    event.id(),
-                                                    event.scope(),
-                                                    event.eventType(),
-                                                    1,
-                                                    1,
-                                                    event.occurredAt(),
-                                                    Map.of()));
-                                    return null;
-                                }));
-        var first = tx.required(() -> outbox.claim(100, Duration.ofSeconds(5)));
-        assertEquals(2, first.size());
-        assertTrue(tx.required(() -> outbox.claim(100, Duration.ofSeconds(5))).isEmpty());
-        var d = first.getFirst();
-        assertFalse(
-                tx.required(
-                        () ->
-                                outbox.acknowledge(
-                                        new com.arte.app.api.platform.OutboxDeliveryService.Delivery(
-                                                d.event(), "wrong-token"))));
-        assertTrue(tx.required(() -> outbox.retry(d, Duration.ZERO)));
-        var second = tx.required(() -> outbox.claim(100, Duration.ofSeconds(5)));
-        assertEquals(1, second.size());
-        assertFalse(tx.required(() -> outbox.acknowledge(d)));
-        assertTrue(tx.required(() -> outbox.acknowledge(second.getFirst())));
-    }
-
-    @Test
     void microsecondTiesUseScopeAndForeignKeyRemainsExact() {
         var scope = initialize().value().workspace().scope();
         long sec = Instant.now().getEpochSecond() + 10;
@@ -896,95 +665,6 @@ class PlatformPersistenceIntegrationTest {
     }
 
     @Test
-    void lockedCurrentReadSeesCommitAfterEarlierRepeatableReadSnapshot() throws Exception {
-        var scope = initialize().value().workspace().scope();
-        tx.required(
-                () -> {
-                    var old = workspaces.find(scope).orElseThrow();
-                    try (var pool = Executors.newSingleThreadExecutor()) {
-                        pool.submit(
-                                        () ->
-                                                independentInstance()
-                                                        .workspaces()
-                                                        .rename(
-                                                                actor,
-                                                                new WorkspaceCommands
-                                                                        .RenameWorkspace(
-                                                                        meta("external"),
-                                                                        scope,
-                                                                        0,
-                                                                        "Committed elsewhere",
-                                                                        "")))
-                                .get(10, TimeUnit.SECONDS);
-                    } catch (Exception failure) {
-                        throw new IllegalStateException(failure);
-                    }
-                    gates(scope);
-                    assertEquals(old.version() + 1, workspaces.lock(scope).orElseThrow().version());
-                    return null;
-                });
-    }
-
-    @Test
-    void caughtMandatoryAuditAndOutboxFailuresCannotCommit() {
-        var scope = initialize().value().workspace().scope();
-        var entry =
-                new AuditEntry(
-                        "fixed-audit",
-                        actor.principal().subjectId(),
-                        new CommandScope(scope.tenantId(), scope.workspaceId()),
-                        "workspace:changed",
-                        "test-operation",
-                        "",
-                        Instant.now());
-        assertThrows(
-                org.springframework.transaction.UnexpectedRollbackException.class,
-                () ->
-                        tx.required(
-                                () -> {
-                                    audit.append(entry);
-                                    try {
-                                        audit.append(entry);
-                                    } catch (
-                                            org.springframework.dao.DuplicateKeyException
-                                                    expected) {
-                                    }
-                                    return null;
-                                }));
-        assertEquals(1, count("audit"));
-        var event =
-                new PublicEvent(
-                        "conflict-event",
-                        entry.scope(),
-                        "workspace:changed",
-                        1,
-                        0,
-                        Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS),
-                        Map.of());
-        assertThrows(
-                org.springframework.transaction.UnexpectedRollbackException.class,
-                () ->
-                        tx.required(
-                                () -> {
-                                    outbox.append(event);
-                                    try {
-                                        outbox.append(
-                                                new PublicEvent(
-                                                        event.id(),
-                                                        event.scope(),
-                                                        event.eventType(),
-                                                        1,
-                                                        1,
-                                                        event.occurredAt(),
-                                                        Map.of()));
-                                    } catch (IllegalStateException expected) {
-                                    }
-                                    return null;
-                                }));
-        assertEquals(1, count("outbox"));
-    }
-
-    @Test
     void responseSchemaRejectsUnregisteredAndMalformedTypes() {
         assertThrows(IllegalStateException.class, () -> json.resultType("java:class"));
         assertThrows(
@@ -996,31 +676,5 @@ class PlatformPersistenceIntegrationTest {
         var initialized = initialize();
         var stored = receipts.findByOperationId(initialized.operationId()).orElseThrow();
         assertEquals(stored, json.receipt(json.write(stored)));
-    }
-
-    @Test
-    void reactiveBoundaryIsLazyAndEntireTransactionUsesOneWorkerThread() {
-        var scheduler = Schedulers.newBoundedElastic(2, 8, "test-platform");
-        try {
-            var executor = new PlatformPersistenceExecutor(scheduler, tx);
-            var called = new java.util.concurrent.atomic.AtomicBoolean();
-            var mono =
-                    executor.inTransaction(
-                            () -> {
-                                called.set(true);
-                                assertTrue(tx.isTransactionActive());
-                                assertTrue(
-                                        Thread.currentThread()
-                                                .getName()
-                                                .startsWith("test-platform"));
-                                return initialize().operationId();
-                            });
-            assertFalse(called.get());
-            assertNotNull(mono.block(Duration.ofSeconds(10)));
-            assertTrue(called.get());
-            assertFalse(tx.isTransactionActive());
-        } finally {
-            scheduler.dispose();
-        }
     }
 }

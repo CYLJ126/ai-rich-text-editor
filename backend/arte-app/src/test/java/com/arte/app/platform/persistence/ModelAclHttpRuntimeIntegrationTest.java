@@ -72,7 +72,7 @@ class ModelAclHttpRuntimeIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        alice = ManagementHttpHarness.login(f.f.f.jdbc, 1, "alice");
+        alice = f.f.f.login(1, "alice");
     }
 
     @AfterEach

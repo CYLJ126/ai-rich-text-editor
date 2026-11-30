@@ -62,6 +62,7 @@ class ResourceTagIntegrationTest {
 
     private final ResourceAclIntegrationTest fixture = new ResourceAclIntegrationTest();
     private AnnotationConfigApplicationContext context;
+    private AiR2dbcTestDatabase sessionDatabase;
     private java.sql.Connection schemaSession;
     private ResourceTagService tags;
     private ResourceTagAdapter modelAdapter;
@@ -70,6 +71,7 @@ class ResourceTagIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         fixture.setup();
+        sessionDatabase = fixture.reactiveDatabase();
         String sql = Files.readString(Path.of("scripts/arte-platform-tag-ddl-mysql.sql"));
         if (fixture.mysql == null) {
             sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
@@ -389,7 +391,7 @@ class ResourceTagIntegrationTest {
 
     private org.springframework.test.web.reactive.server.EntityExchangeResult<String> http(
             ManagementHttpHarness http, String action, String body, String key, String user, int status) {
-        var principal = user == null ? null : ManagementHttpHarness.login(fixture.jdbc, user.equals("alice") ? 1 : 2, user);
+        var principal = user == null ? null : ManagementHttpHarness.login(sessionDatabase, user.equals("alice") ? 1 : 2, user);
         var result = http.execute("/tags/" + action, body, key, principal);
         assertEquals(status, result.getStatus().value(), result.getResponseBody());
         return result;

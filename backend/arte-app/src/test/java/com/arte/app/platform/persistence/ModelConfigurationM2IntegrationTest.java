@@ -104,7 +104,7 @@ class ModelConfigurationM2IntegrationTest {
             try (ManagementHttpHarness http = new ManagementHttpHarness(
                     new ModelDraftController(executor, drafts, c.getBean(com.arte.ai.spi.model.ModelConnectionValidator.class), c.getBean(ModelResourceService.class)),
                     new ReviewedModelPlanController(executor, drafts), JdbcModelManagementFixture.publicationController(executor, c.getBean(ModelPublicationService.class)))) {
-                org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice");
+                org.springframework.security.core.Authentication auth = f.f.f.f.login(1, "alice");
                 String located = "\"scope\":" + f.f.f.f.json.write(f.f.scope) + ",\"resourceId\":\"" + f.model.resource().resourceId() + "\"";
                 String body = "{" + located + ",\"expectedVersion\":1,\"name\":\"Updated\",\"settings\":{\"planRef\":"
                         + f.f.f.f.json.write(f.f.f.ref("model-plan", "text")) + ",\"contextWindowTokens\":8192,\"maxOutputTokens\":128}}";
@@ -142,7 +142,7 @@ class ModelConfigurationM2IntegrationTest {
                         new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", Scheduler.class), tenant.f.f.f.f.tx));
                 try (ManagementHttpHarness http = new ManagementHttpHarness(new com.arte.app.web.controller.platform.ModelResourceController(executor,
                         models, c.getBean(com.arte.ai.api.model.ModelAclMigrationService.class)))) {
-                    org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(tenant.f.f.f.f.jdbc, 1, "alice");
+                    org.springframework.security.core.Authentication auth = tenant.f.f.f.f.login(1, "alice");
                     String base = "{\"scope\":" + tenant.f.f.f.f.json.write(scope) + ",\"name\":\"HTTP personal\"";
                     http.rejected("/ai/model-resource/createModelResource", base + "}", "missing-kind", auth, 400, "INVALID_ARGUMENT");
                     http.rejected("/ai/model-resource/createModelResource", base + ",\"modelKind\":\"PERSONAL\",\"ownershipType\":\"TENANT\"}", "forged-owner", auth, 400, "INVALID_ARGUMENT");

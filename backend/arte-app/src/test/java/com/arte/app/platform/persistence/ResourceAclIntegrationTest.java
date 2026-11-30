@@ -204,6 +204,10 @@ class ResourceAclIntegrationTest {
         }
     }
 
+    AiR2dbcTestDatabase reactiveDatabase() {
+        return AiR2dbcTestDatabase.forSchema(database, mysql, mysqlPassword);
+    }
+
     @AfterEach
     void cleanup() {
         if (articleSchemaSession != null) {

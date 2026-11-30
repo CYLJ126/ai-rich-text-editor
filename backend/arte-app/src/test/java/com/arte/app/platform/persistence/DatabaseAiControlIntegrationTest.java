@@ -157,6 +157,7 @@ class DatabaseAiControlIntegrationTest {
                 .withConfiguration(AutoConfigurations.of(AiExecutionConfiguration.class))
                 .withPropertyValues("arte.ai.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> source)
+                .withBean(AiR2dbcTestDatabase.class, () -> f.reactiveDatabase)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source)))
                 .withPropertyValues(seedProperties())
                 .withBean(ControlConfiguration.class, this::seed)

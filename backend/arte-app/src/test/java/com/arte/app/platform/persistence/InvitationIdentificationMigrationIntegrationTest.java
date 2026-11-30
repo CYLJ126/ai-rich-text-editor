@@ -7,7 +7,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 
 import java.time.Duration;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,13 +26,9 @@ class InvitationIdentificationMigrationIntegrationTest {
         String adminUrl = System.getProperty("platform.test.mysql");
         if (!adminUrl.matches("(?:r2dbc|jdbc):mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
             throw new IllegalArgumentException("Expected an isolated localhost MySQL admin URL");
-        String schema = "invitation_migration_" + UUID.randomUUID().toString().replace("-", "");
-        String password = System.getenv().getOrDefault("ARTE_R4_MYSQL_ADMIN_PASSWORD", "platform-test");
-        var admin = AiR2dbcTestDatabase.connect(AiR2dbcTestDatabase.mysql(adminUrl, "root", password));
-        var connections = AiR2dbcTestDatabase.mysql(adminUrl.replaceFirst("/mysql(?=\\?|$)", "/" + schema), "root", password);
-        var database = AiR2dbcTestDatabase.connect(connections);
-        admin.execute("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
-        try {
+        try (var schema = new R2dbcMySqlTestSchema(adminUrl)) {
+            var connections = schema.connections();
+            var database = schema.database();
             new ResourceDatabasePopulator(
                     new FileSystemResource("scripts/arte-platform-identity-ddl-mysql.sql"),
                     new FileSystemResource("scripts/arte-platform-workspace-ddl-mysql.sql"),
@@ -73,8 +68,6 @@ class InvitationIdentificationMigrationIntegrationTest {
                     () -> database.execute("UPDATE arte_platform_membership_invitation SET version=-1 WHERE id='legacy'"));
             assertThrows(DataAccessException.class,
                     () -> database.execute("UPDATE arte_platform_membership_invitation SET state=1 WHERE id='legacy'"));
-        } finally {
-            admin.execute("DROP DATABASE " + schema);
         }
     }
 }

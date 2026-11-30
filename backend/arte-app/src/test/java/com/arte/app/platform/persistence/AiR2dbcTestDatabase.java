@@ -5,13 +5,10 @@ import io.r2dbc.h2.H2ConnectionFactory;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.*;
-import org.h2.jdbcx.JdbcDataSource;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 
-import javax.sql.DataSource;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
@@ -36,15 +33,13 @@ public record AiR2dbcTestDatabase(DatabaseClient client, R2dbcPublicTransactionR
         return sql(statement, args).mapValue(type).one().block(WAIT);
     }
 
-    public static AiR2dbcTestDatabase connect(DataSource source) {
-        ConnectionFactory connections = switch (source) {
-            case JdbcDataSource h2 -> h2(h2.getURL().substring("jdbc:h2:".length()), h2.getUser(), h2.getPassword());
-            case DriverManagerDataSource jdbc when jdbc.getUrl().startsWith("jdbc:h2:") ->
-                    h2(jdbc.getUrl().substring("jdbc:h2:".length()), jdbc.getUsername(), jdbc.getPassword());
-            case DriverManagerDataSource mysql -> mysql(mysql.getUrl(), mysql.getUsername(), mysql.getPassword());
-            default -> throw new IllegalArgumentException("Unsupported AI test database");
-        };
-        return connect(connections);
+    static AiR2dbcTestDatabase forSchema(String schema, String mysqlAdminUrl, String password) {
+        if (mysqlAdminUrl == null)
+            return connect(h2("mem:" + schema + ";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000", "sa", ""));
+        String schemaUrl = mysqlAdminUrl.replaceFirst("/mysql(?=\\?|$)", "/" + schema);
+        if (schemaUrl.equals(mysqlAdminUrl))
+            throw new IllegalArgumentException("The test MySQL URL must select the mysql admin schema");
+        return connect(mysql(schemaUrl, "root", password));
     }
 
     public static ConnectionFactory mysql(String url, String user, String password) {
@@ -70,6 +65,10 @@ public record AiR2dbcTestDatabase(DatabaseClient client, R2dbcPublicTransactionR
             public Mono<Connection> create() {
                 return source.create().map(connection -> (Connection) Proxy.newProxyInstance(
                         Connection.class.getClassLoader(), new Class<?>[]{Connection.class}, (proxy, method, args) -> {
+                            if (method.getName().equals("createStatement") && args[0].equals("SELECT CURRENT_TIMESTAMP(6)")) {
+                                // MySQL's CURRENT_TIMESTAMP reads as a local date/time. H2 preserves an offset unless LOCALTIMESTAMP is used.
+                                return connection.createStatement("SELECT LOCALTIMESTAMP(6)");
+                            }
                             if (method.getName().equals("createStatement")
                                     && args[0].equals("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")) {
                                 // H2 supplies the same database epoch time without MySQL's UTC_TIMESTAMP and DIV syntax.

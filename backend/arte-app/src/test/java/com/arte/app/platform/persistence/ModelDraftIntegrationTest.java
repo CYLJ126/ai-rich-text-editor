@@ -404,7 +404,7 @@ class ModelDraftIntegrationTest {
         var executor = new SynchronousPlatformAuthenticatedExecutor(f.identity, new PlatformPersistenceExecutor(scheduler, f.f.tx));
         try (var http = new ManagementHttpHarness(new ModelDraftController(executor, service,
                 probe -> Mono.error(new AssertionError("Browsing must not probe")), f.models))) {
-            var auth = ManagementHttpHarness.login(f.f.jdbc, 1, "alice");
+            var auth = f.f.login(1, "alice");
             var request = new HashMap<String, Object>(Map.of("scope", f.scope, "size", 2,
                     "modelKind", "PERSONAL", "state", "DRAFT", "search", " " + last.name().toUpperCase(Locale.ROOT) + " "));
             var first = http.ok(ROOT + "listModelResources", f.f.json.write(request), null, auth).getJSONObject("data");
@@ -471,7 +471,7 @@ class ModelDraftIntegrationTest {
             return new ProbeResult(true, "MODEL_FOUND");
         });
         try (var http = new ManagementHttpHarness(new ModelDraftController(executor, service, validator, f.models))) {
-            var auth = ManagementHttpHarness.login(f.f.jdbc, 1, "alice");
+            var auth = f.f.login(1, "alice");
             f.f.jdbc.update("DELETE FROM arte_rbac_relation");
             Map<String, Object> target = Map.of("scope", f.scope, "resourceId", model.resource().resourceId());
             var body = new HashMap<String, Object>(target);

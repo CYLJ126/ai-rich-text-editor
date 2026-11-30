@@ -23,11 +23,8 @@ import com.arte.app.platform.ai.*;
 import com.arte.app.platform.ai.tool.LocalTextTools;
 import com.arte.app.platform.ai.tool.LocalToolWriteProperties;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
-import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.core.i18n.MessageUtils;
-import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
 import io.r2dbc.spi.Connection;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -37,25 +34,22 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
-import org.springframework.r2dbc.core.DatabaseClient;
-import org.springframework.r2dbc.core.ExecuteFunction;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.LocalDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -78,7 +72,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
 
     ToolAcceptanceRig() throws Exception {
         base.f.setup();
-        database = AiR2dbcTestDatabase.connect(base.f.source);
+        database = base.f.reactiveDatabase;
         ddl = Mono.from(database.client().getConnectionFactory().create()).block(DB_WAIT);
         // H2 约束表达式持有建表会话；验收期间保持此连接存活，MySQL 仍执行原始 DDL。
         for (String file : List.of("../arte-ai/scripts/arte-ai-ddl-mysql.sql", "scripts/arte-platform-ai-control-ddl-mysql.sql", "scripts/arte-ai-model-egress-policy-ddl-mysql.sql")) {
@@ -107,23 +101,10 @@ final class ToolAcceptanceRig implements AutoCloseable {
     }
 
     ApplicationContextRunner context() {
-        return context(base.f.source);
-    }
-
-    ApplicationContextRunner context(DataSource source) {
-        return context(source, io.r2dbc.spi.Statement::execute);
-    }
-
-    ApplicationContextRunner context(DataSource source, ExecuteFunction observationQueries) {
-        return base.context(source).withUserConfiguration(ToolAuthorizationJdbcFixtures.class,
+        return base.context().withUserConfiguration(PlatformToolManagementConfiguration.class, PlatformToolInvocationConfiguration.class,
                         PlatformToolExecutionConfiguration.class, AiReactiveTestStorageConfiguration.Tools.class, ManualDispatch.class)
-                .withBean(ToolObservationStore.class, () -> {
-                    var connection = database.client().getConnectionFactory();
-                    return new R2dbcToolObservationStore(DatabaseClient.builder().connectionFactory(connection).executeFunction(observationQueries).build(),
-                            new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(connection), 10),
-                            new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec());
-                })
-                .withBean(AiR2dbcTestDatabase.class, () -> database)
+                .withBean(ToolObservationStore.class, () -> new R2dbcToolObservationStore(database.client(), database.transactions(),
+                        new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec()))
                 .withBean(ToolDiscoveryManagementStore.class, () -> {
                     var codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
                     var clock = Clock.systemUTC();
@@ -185,7 +166,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
         var http = new AiHttpContext(c.getBean(ExecutionContextFactory.class), c.getBean(AiProperties.class));
         var builder = WebTestClient.bindToController(new com.arte.ai.web.controller.AiToolObservationController(c.getBean(com.arte.ai.application.tool.observation.ToolObservationService.class), http, c.getBean(AiProperties.class)),
                 new AiToolReconciliationController(c.getBeanProvider(com.arte.ai.application.tool.outcome.ToolReconciliationService.class), c.getBean(ToolManagementAccess.class)), new AiToolApprovalController(c.getBeanProvider(ToolApprovalService.class), http, c.getBean(AiProperties.class)), new AiToolController(c.getBean(ToolManagementService.class),
-                        managementAccess(c)),
+                                c.getBean(ToolManagementAccess.class)),
                 new AiToolSubmissionController(c.getBeanProvider(ToolAdmissionService.class), http, c.getBean(AiProperties.class)),
                 new AiInvocationController(c.getBean(ExecutionControl.class),
                         c.getBean(ExecutionEventService.class), http, c.getBean(AiProperties.class),
@@ -200,37 +181,6 @@ final class ToolAcceptanceRig implements AutoCloseable {
         return client;
     }
 
-    private ToolManagementAccess managementAccess(ApplicationContext context) {
-        var jdbcAccess = context.getBean(ToolManagementAccess.class);
-        var database = context.getBean(AiR2dbcTestDatabase.class);
-        var identities = new R2dbcRbacIdentityService(database.client(), database.transactions());
-        var discoveryAccess = new R2dbcToolManagementAccess(new R2dbcToolUseAuthorization(
-                database.client(), database.transactions(), identities, base.f.json, Clock.systemUTC()), Clock.systemUTC());
-        return login -> {
-            var jdbcSession = jdbcAccess.capture(login);
-            var discoverySession = discoveryAccess.capture(login);
-            return (scope, operation) -> jdbcSession.authorize(scope, operation).map(permit -> new ToolManagementAccess.Permit() {
-                public TrustedActor actor() { return permit.actor(); }
-                public ExecutionOwner owner() { return permit.owner(); }
-                public ToolManagementAccess.Operation operation() { return permit.operation(); }
-                public Set<String> executionScopes() { return permit.executionScopes(); }
-
-                public void requireInCurrentTransaction(Set<String> required) {
-                    permit.requireInCurrentTransaction(required);
-                }
-
-                @Override
-                public Mono<Void> requireInReactiveTransaction(Set<String> required) {
-                    return discoverySession.authorize(scope, operation).flatMap(current -> {
-                        if (!current.actor().principal().equals(permit.actor().principal()) || !current.executionScopes().containsAll(required))
-                            return Mono.error(new AccessDeniedException("Discovery permission changed"));
-                        return Mono.empty();
-                    });
-                }
-            });
-        };
-    }
-
     JsonNode post(ManagementHttpHarness client, String path, Map<String, ?> body, String key, int expectedStatus) {
         EntityExchangeResult<String> result = request(client, path, json.writeValueAsString(body), key);
         assertEquals(expectedStatus, result.getStatus().value(), result.getResponseBody());
@@ -242,8 +192,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
     }
 
     EntityExchangeResult<String> requestAs(ManagementHttpHarness client, String path, String body, String key, long userId, String userName) {
-        var created = database.scalar("SELECT create_time FROM arte_rbac_user WHERE id=?", LocalDateTime.class, userId);
-        return client.execute("/ai/" + path, body, key, ManagementHttpHarness.login(userId, userName, created));
+        return client.execute("/ai/" + path, body, key, ManagementHttpHarness.login(database, userId, userName));
     }
 
     void publish(ManagementHttpHarness client) throws Exception {

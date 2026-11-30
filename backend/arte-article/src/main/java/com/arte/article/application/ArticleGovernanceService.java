@@ -7,6 +7,7 @@ import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleGovernance;
 import com.arte.article.contract.ArticleGovernance.*;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -622,7 +623,7 @@ public final class ArticleGovernanceService {
 
     private CommandReceipt<Changed> change(TrustedActor actor, Scope scope, CommandMeta meta, String kind, Object body,
                                            List<AccessRequest> checks, Function<String, Changed> work) {
-        return commands.execute(actor, scope, meta, kind, CHANGE_SCHEMA, Changed.class, List.of(CanonicalJson.digest(body)),
+        return commands.execute(actor, scope, meta, kind, ArticleGovernance.CHANGE_SCHEMA, Changed.class, List.of(CanonicalJson.digest(body)),
                 checks, value -> {
                 }, operation -> {
                     Changed value = work.apply(operation);
