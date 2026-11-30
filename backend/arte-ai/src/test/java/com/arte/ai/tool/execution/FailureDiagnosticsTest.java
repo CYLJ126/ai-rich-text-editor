@@ -75,12 +75,12 @@ public class FailureDiagnosticsTest {
                     org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/arte/ai/tool-chat/submitToolChat")
                             .header("Authorization", "Bearer private-header").body("private-body"));
             var handler = new ConversationExceptionHandler();
-            var failure = new IllegalStateException("private-model", new java.sql.SQLException("private-sql", "08006", 11));
+            var failure = new IllegalStateException("private-model", new io.r2dbc.spi.R2dbcNonTransientResourceException("private-sql", "08006", 11));
             assertEquals(500, handler.handle(failure, request, Locale.US).getStatusCode().value());
             var event = logs.find("AI HTTP failure");
             assertEquals(Level.ERROR, event.getLevel());
             assertNotNull(event.getThrown());
-            assertTrue(rendered(event).contains("java.sql.SQLException"));
+            assertTrue(rendered(event).contains("io.r2dbc.spi.R2dbcNonTransientResourceException"));
             assertTrue(rendered(event).contains("sqlState=08006"));
             assertTrue(rendered(event).contains("FailureDiagnosticsTest.java"));
             assertFalse(rendered(event).contains("private-"));

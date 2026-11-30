@@ -1,10 +1,11 @@
 package com.arte.ai.persistence;
 
-import org.h2.jdbcx.JdbcDataSource;
+import io.r2dbc.h2.H2ConnectionConfiguration;
+import io.r2dbc.h2.H2ConnectionFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.core.DatabaseClient;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -20,20 +21,20 @@ public class ToolChatBudgetMigrationTest {
         var migration = new ClassPathResource("arte-ai-tool-chat-budget-migration.sql");
         String full = baseline.getContentAsString(StandardCharsets.UTF_8), part = migration.getContentAsString(StandardCharsets.UTF_8);
         assertEquals(schema(full.substring(full.indexOf("-- S4-04"), full.indexOf("-- S5-02"))), schema(part));
-        var source = new JdbcDataSource();
-        source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
-        var jdbc = new JdbcTemplate(source);
+        var source = new H2ConnectionFactory(H2ConnectionConfiguration.builder()
+                .url("mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1").username("sa").build());
+        var db = DatabaseClient.create(source);
         try {
-            new ResourceDatabasePopulator(baseline).execute(source);
-            jdbc.execute("DROP TABLE arte_ai_tool_chat_budget_allocation");
-            jdbc.execute("DROP TABLE arte_ai_tool_chat_budget");
-            jdbc.update("INSERT INTO arte_ai_tool_chat_run(run_key,owner_key,idempotency_key,submission_digest,input_digest,input_snapshot,state_digest,state_snapshot,version,deadline) VALUES('legacy','owner','key','digest','digest','old-input','digest','old-state',0,9999)");
-            new ResourceDatabasePopulator(migration).execute(source);
-            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_chat_budget", Integer.class).intValue());
-            assertEquals("old-input", jdbc.queryForObject("SELECT input_snapshot FROM arte_ai_tool_chat_run", String.class));
-            assertThrows(org.springframework.jdbc.datasource.init.ScriptException.class, () -> new ResourceDatabasePopulator(migration).execute(source));
+            new ResourceDatabasePopulator(baseline).populate(source).block();
+            db.sql("DROP TABLE arte_ai_tool_chat_budget_allocation").then().block();
+            db.sql("DROP TABLE arte_ai_tool_chat_budget").then().block();
+            db.sql("INSERT INTO arte_ai_tool_chat_run(run_key,owner_key,idempotency_key,submission_digest,input_digest,input_snapshot,state_digest,state_snapshot,version,deadline) VALUES('legacy','owner','key','digest','digest','old-input','digest','old-state',0,9999)").then().block();
+            new ResourceDatabasePopulator(migration).populate(source).block();
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_tool_chat_budget").mapValue(Long.class).one().block());
+            assertEquals("old-input", db.sql("SELECT input_snapshot FROM arte_ai_tool_chat_run").mapValue(String.class).one().block());
+            assertThrows(org.springframework.r2dbc.connection.init.ScriptException.class, () -> new ResourceDatabasePopulator(migration).populate(source).block());
         } finally {
-            jdbc.execute("DROP ALL OBJECTS");
+            db.sql("DROP ALL OBJECTS").then().block();
         }
     }
 

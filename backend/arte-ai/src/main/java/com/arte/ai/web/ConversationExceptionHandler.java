@@ -12,7 +12,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.IResult;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
-import org.springframework.web.server.ServerWebExchange;
+import io.r2dbc.spi.R2dbcException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.Ordered;
@@ -29,8 +29,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
+import org.springframework.web.server.ServerWebExchange;
 
-import java.sql.SQLException;
 import java.util.Locale;
 
 /**
@@ -131,11 +131,11 @@ public class ConversationExceptionHandler {
                 : (code == null ? ResultContext.exception(exception, locale) : ResultContext.fail(code, locale));
         if (status == HttpStatus.INTERNAL_SERVER_ERROR) {
             var root = NestedExceptionUtils.getMostSpecificCause(exception);
-            var sql = root instanceof SQLException failure ? failure : null;
+            var sql = root instanceof R2dbcException failure ? failure : null;
             // 保留类型与 cause/堆栈；异常消息可能含 SQL 参数或正文，不直接交给日志框架。
             log.error("AI HTTP failure, method={}, path={}, status={}, context={}, type={}, rootType={}, sqlState={}, vendorCode={}",
                     request.getRequest().getMethod(), path, status.value(), request.getAttribute(ConversationRequestDiagnostics.ATTRIBUTE),
-                    exception.getClass().getName(), root.getClass().getName(), sql == null ? null : sql.getSQLState(),
+                    exception.getClass().getName(), root.getClass().getName(), sql == null ? null : sql.getSqlState(),
                     sql == null ? null : sql.getErrorCode(), SafeExceptionDiagnostics.forLogging(exception));
         } else {
             // 可预期拒绝保留标识／分页诊断，不写请求正文、异常原文或认证头。

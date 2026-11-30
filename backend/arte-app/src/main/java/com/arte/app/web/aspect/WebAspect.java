@@ -8,6 +8,7 @@ import com.arte.core.exception.CommonException;
 import com.arte.core.pojo.IResult;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
+import io.r2dbc.spi.R2dbcException;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -17,12 +18,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.core.io.Resource;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
-import org.springframework.stereotype.Service;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.http.codec.multipart.Part;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.stereotype.Service;
 import org.springframework.web.server.ServerWebExchange;
 
 import java.io.InputStream;
@@ -30,7 +32,6 @@ import java.io.OutputStream;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.ByteBuffer;
-import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.stream.Collectors;
@@ -85,14 +86,14 @@ public class WebAspect {
         } catch (Throwable throwable) {
             logger.error("方法{}，出现异常", methodName, throwable);
             if (ClassUtil.isAssignable(returnType, ResultContext.class)) {
-                if (throwable instanceof SQLException) {
+                if (throwable instanceof R2dbcException || throwable instanceof DataAccessException) {
                     result = ResultContext.fail(ResultCodeEnum.DB_EXCEPTION);
                 } else {
                     result = ResultContext.exception(throwable);
                 }
                 return result;
             } else if (ClassUtil.isAssignable(returnType, PageView.class)) {
-                if (throwable instanceof SQLException) {
+                if (throwable instanceof R2dbcException || throwable instanceof DataAccessException) {
                     result = PageView.fail(ResultCodeEnum.DB_EXCEPTION);
                 } else {
                     result = PageView.exception(throwable);

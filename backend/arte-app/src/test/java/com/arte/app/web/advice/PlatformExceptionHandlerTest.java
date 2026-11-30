@@ -83,7 +83,7 @@ class PlatformExceptionHandlerTest {
             assertTrue(text.toString().contains("java.lang.IllegalStateException"));
             assertTrue(text.toString().contains("PlatformExceptionHandlerTest.java"));
             assertFalse(text.toString().contains("private-"));
-            handler.handle(new org.springframework.dao.DataAccessResourceFailureException("private-database-url", new java.sql.SQLException("private-password")), request, Locale.US);
+            handler.handle(new org.springframework.dao.DataAccessResourceFailureException("private-database-url", new io.r2dbc.spi.R2dbcNonTransientResourceException("private-password")), request, Locale.US);
             assertEquals(org.apache.logging.log4j.Level.ERROR, events.getLast().getLevel());
             assertNotNull(events.getLast().getThrown());
             handler.handle(new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, "trace-conflict"), request, Locale.US);
