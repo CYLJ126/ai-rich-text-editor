@@ -1,5 +1,6 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.application.model.ReviewedModelPlanChecks;
 import com.arte.ai.pojo.budget.BudgetCommands.Account;
 import com.arte.ai.pojo.budget.Money;
@@ -282,7 +283,7 @@ public final class R2dbcModelUsagePreparation {
             var found = releases.stream().filter(release -> release.resource().equals(model.resource()) && release.binding().equals(binding)).findFirst();
             return Mono.justOrEmpty(found).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
         }).flatMap(release -> {
-            ModelPublicationRuntimeAdapter.requireVersion(release, version);
+            ModelPublicationRules.requireVersion(release, version);
             if (!model.managementScope().equals(release.scope())) return Mono.error(error(PlatformErrorCodeEnum.NOT_FOUND));
             return workspaces.lockGovernanceScope(snapshot.tenant().principal(), release.scope()).thenReturn(release);
         });

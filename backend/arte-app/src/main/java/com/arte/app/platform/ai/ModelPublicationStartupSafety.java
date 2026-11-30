@@ -3,7 +3,6 @@ package com.arte.app.platform.ai;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.credential.ConnectionCredentialResolver;
 import com.arte.ai.spi.model.ModelAclAccess;
-import com.arte.ai.spi.model.ModelPublicationRuntime;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -28,7 +27,6 @@ import java.util.concurrent.TimeoutException;
 public final class ModelPublicationStartupSafety implements SmartInitializingSingleton {
 
     private final DatabaseClient database;
-    private final ObjectProvider<ModelPublicationRuntime> runtime;
     private final ObjectProvider<R2dbcModelPublicationCommands> reactivePublications;
     private final ObjectProvider<R2dbcGenerationDispatchAuthorization> reactiveAuthority;
     private final boolean executionEnabled;
@@ -37,13 +35,12 @@ public final class ModelPublicationStartupSafety implements SmartInitializingSin
     private final ObjectProvider<ConnectionCredentialResolver> credentials;
 
     public ModelPublicationStartupSafety(DatabaseClient database,
-                                         ObjectProvider<ModelPublicationRuntime> runtime, ObjectProvider<ModelAclAccess> acl,
+                                         ObjectProvider<ModelAclAccess> acl,
                                          ObjectProvider<AiResourceEntitlementService> entitlements, ObjectProvider<ConnectionCredentialResolver> credentials,
                                          ObjectProvider<R2dbcModelPublicationCommands> reactivePublications,
                                          ObjectProvider<R2dbcGenerationDispatchAuthorization> reactiveAuthority,
                                          org.springframework.core.env.Environment environment) {
         this.database = database;
-        this.runtime = runtime;
         this.reactivePublications = reactivePublications;
         this.reactiveAuthority = reactiveAuthority;
         this.executionEnabled = environment.getProperty("arte.ai.enabled", Boolean.class, false);
@@ -56,15 +53,14 @@ public final class ModelPublicationStartupSafety implements SmartInitializingSin
     public void afterSingletonsInstantiated() {
         ModelAclStartupSafety.tableExists(database, "arte_ai_model_publication").flatMap(present -> {
             boolean reactive = reactivePublications.getIfAvailable() != null;
-            var gate = runtime.getIfAvailable();
             if (!present) {
-                return gate == null && !reactive ? Mono.empty()
+                return !reactive ? Mono.empty()
                         : Mono.error(new IllegalStateException("Model resource publication schema is required"));
             }
             return database.sql("SELECT binding_key FROM arte_ai_model_publication LIMIT 1")
                     .mapValue(String.class).one().hasElement().doOnNext(hasPublication -> {
-                        if (hasPublication || gate != null || reactive) {
-                            requireReady(reactive, gate);
+                        if (hasPublication || reactive) {
+                            requireReady(reactive);
                         }
                     }).then();
         }).timeout(Duration.ofSeconds(30))
@@ -73,9 +69,8 @@ public final class ModelPublicationStartupSafety implements SmartInitializingSin
                 .block();
     }
 
-    private void requireReady(boolean reactive, ModelPublicationRuntime gate) {
-        boolean authorityReady = reactive ? !executionEnabled || reactiveAuthority.getIfAvailable() != null
-                : gate instanceof ModelPublicationRuntimeAdapter;
+    private void requireReady(boolean reactive) {
+        boolean authorityReady = reactive && (!executionEnabled || reactiveAuthority.getIfAvailable() != null);
         if (!authorityReady || !(credentials.getIfAvailable() instanceof ModelPublicationCredentialResolver)) {
             throw new IllegalStateException("Stored resource models require enabled publication, DATABASE control and resource credential resolver");
         }

@@ -12,9 +12,7 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import java.util.List;
 
 /**
- * 普通用户的个人模型发布应用接口
- * <p>
- * 同步数据库线程调用，不要求平台目录管理权限，不执行网络请求。
+ * 供旧模型管理集成测试调用的同步发布接口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/31 20:55 ✾

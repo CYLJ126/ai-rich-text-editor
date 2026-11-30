@@ -14,8 +14,8 @@ import com.arte.core.spi.workspace.WorkspaceStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Bean;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 
 import java.time.Clock;
 
@@ -45,10 +45,10 @@ public class LegacyWorkspaceAiGovernanceConfiguration {
                                                               @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, WorkspaceWriteGuard guards,
                                                               WorkspaceStore workspaces, PolicyStore policies, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                               ObjectProvider<DatabaseAiControlService> control, ObjectProvider<ModelPublicationStore> publications,
-                                                              ObjectProvider<ModelResourceStore> resources, ObjectProvider<ModelPublicationRuntimeAdapter> runtime,
+                                                              ObjectProvider<ModelResourceStore> resources,
                                                               IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
                                                               PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new WorkspaceAiGovernanceService(mapper, json, tx, guards, workspaces, policies, authorization, control, publications,
-                resources, runtime, identity, receipts, outbox, audit, ids, clock);
+                resources, identity, receipts, outbox, audit, ids, clock);
     }
 }

@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ai.application.model.DefaultModelPublicationService;
 import com.arte.ai.application.model.ModelDraftChecks;
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.application.model.ReviewedModelPlanChecks;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
@@ -146,7 +146,7 @@ public final class R2dbcModelPublicationCommands {
         var ref = command.resource();
         var scope = command.scope();
         if (old.version() != command.expectedVersion()) return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
-        if (old.bindingId() != null && !old.bindingId().equals(DefaultModelPublicationService.family(ref))) {
+        if (old.bindingId() != null && !old.bindingId().equals(ModelPublicationRules.family(ref))) {
             return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
         }
         return models.currentDraft(scope, ref).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
@@ -214,8 +214,8 @@ public final class R2dbcModelPublicationCommands {
         var ref = old.resource();
         var scope = command.scope();
         long modelVersion = Math.incrementExact(old.version());
-        String family = DefaultModelPublicationService.family(ref);
-        var binding = DefaultModelPublicationService.binding(ref, modelVersion);
+        String family = ModelPublicationRules.family(ref);
+        var binding = ModelPublicationRules.binding(ref, modelVersion);
         var connectionRef = new DefinitionRef("connection", family, binding.version());
         var capability = new CapabilityDescriptor(new DefinitionRef("capability", family, binding.version()), CapabilityDescriptor.Kind.GENERATION,
                 ControlDefinitionChecks.INPUT_SCHEMA, ControlDefinitionChecks.OUTPUT_SCHEMA, plan.features(), CapabilityDescriptor.SideEffect.READ_ONLY,
@@ -262,7 +262,7 @@ public final class R2dbcModelPublicationCommands {
                         all.add(candidate);
                         var base = new ControlConfiguration(false, infrastructure.releaseRef(), null,
                                 List.of(), List.of(), List.of(), List.of(), catalog.rates(), List.of());
-                        DefaultModelPublicationService.mergeDefinitions(base, all);
+                        ModelPublicationRules.mergeDefinitions(base, all);
                     }).then();
         });
     }
@@ -314,7 +314,7 @@ public final class R2dbcModelPublicationCommands {
     }
 
     private static PlatformException error(PlatformErrorCodeEnum code) {
-        return DefaultModelPublicationService.error(code);
+        return ModelPublicationRules.error(code);
     }
 
     /**

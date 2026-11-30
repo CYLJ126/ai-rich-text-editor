@@ -19,8 +19,8 @@ import com.arte.ai.application.execution.DispatchSchedulingException;
 import com.arte.ai.application.execution.LocalDispatchNotifier;
 import com.arte.ai.application.execution.LocalExecutionEventNotifier;
 import com.arte.ai.application.gateway.DefaultModelGateway;
-import com.arte.ai.application.model.DefaultModelPublicationService;
 import com.arte.ai.application.model.ModelDraftChecks;
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.application.model.ReviewedModelPlanChecks;
 import com.arte.ai.application.search.ConversationSearchSyncWorker;
 import com.arte.ai.application.support.AdmissionException;
@@ -70,7 +70,6 @@ import com.arte.ai.spi.credential.ConnectionCredentialResolver;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.model.ModelAclAccess;
 import com.arte.ai.spi.model.ModelCredentialCipher;
-import com.arte.ai.spi.model.ModelPublicationRuntime;
 import com.arte.ai.spi.persistence.*;
 import com.arte.ai.spi.search.ConversationSearchIndex;
 import com.arte.ai.spi.search.ConversationSearchReads;
@@ -95,6 +94,7 @@ import com.arte.app.pojo.rbac.param.*;
 import com.arte.app.service.base.SummaryServiceImpl;
 import com.arte.app.service.home.WebsiteInfoServiceImpl;
 import com.arte.app.service.rbac.*;
+import com.arte.app.web.controller.platform.ModelPublicationController;
 import com.arte.article.application.*;
 import com.arte.article.contract.*;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
@@ -109,12 +109,14 @@ import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.core.application.access.DefaultAuthorizationService;
 import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.cache.CacheConfig;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.cache.redis.RedissonCacheManager;
 import com.arte.core.cache.redis.RedissonReactiveCache;
 import com.arte.core.constant.platform.PlatformActions;
+import com.arte.core.constant.platform.PlatformResourceTypes;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.YesOrNoEnum;
@@ -181,6 +183,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuples;
 
 import javax.sql.DataSource;
 import java.math.BigDecimal;
@@ -7276,7 +7279,7 @@ class R2dbcMySqlIT {
         var actor = new ExecutionContext(RUN + "-eligible-model", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
                 Set.of("ai:invoke"), RUN), Instant.now().plus(Duration.ofMinutes(10)), null, RUN + "-model-budget", RUN, RUN + "-eligible-op");
         var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-model");
-        String family = DefaultModelPublicationService.family(ref);
+        String family = ModelPublicationRules.family(ref);
         var template = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-template", "1"), "deepseek",
                 ChatCompletionsSseProtocolAdapter.DEFINITION, java.net.URI.create("https://example.com/v1"), null,
                 ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(30), 4096);
@@ -8009,7 +8012,7 @@ class R2dbcMySqlIT {
         var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
         var key = PlatformJson.resourceKey(ref);
         var at = Instant.parse("2026-01-01T00:00:00Z");
-        var family = DefaultModelPublicationService.family(ref);
+        var family = ModelPublicationRules.family(ref);
         var model = new ModelResource(ref, owner, "Readable model", subject, ModelResource.State.PUBLISHED, family, 1, at);
         var root = new ResourceAccess(ref, owner, ResourceVisibilityEnum.EXPLICIT, 0);
         var read = new ResourceGrant(RUN + "-ai-view-read", ref, new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0),
@@ -9115,7 +9118,7 @@ class R2dbcMySqlIT {
                                                     var republish = new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(
                                                             scope, ref.resourceId(), 1L, 1L, 2L, request.id(), plans.get(1).planRef(), revision);
                                                     return publish.flatMap(published -> {
-                                                        var binding = DefaultModelPublicationService.binding(ref, 1);
+                                                        var binding = ModelPublicationRules.binding(ref, 1);
                                                         assertEquals(binding, published.value().binding());
                                                         assertEquals(1L, published.resultVersion());
                                                         assertEquals("RESOURCE", published.value().source());
@@ -9196,6 +9199,187 @@ class R2dbcMySqlIT {
             assertEquals(0L, countOrganizationRows("arte_ai_model_definition_source", "definition_key", rateAuthority));
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void modelPublicationRollsBackOnAuditFailureAndSerializesConcurrentPublishers() {
+        var clock = Clock.fixed(Instant.now(), java.time.ZoneOffset.UTC);
+        var now = PlatformTimes.businessNow(clock);
+        var json = new PlatformJson();
+        var identities = new R2dbcRbacIdentityService(db, transactions);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-pub-race-t", RUN + "-pub-race-w");
+        var ref = new ResourceRef(scope.tenantId(), PlatformResourceTypes.MODEL, RUN + "-pub-race-model");
+        String modelKey = PlatformJson.resourceKey(ref);
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var model = new ModelResource(ref, ownership, "Publication fixture", subject, ModelResource.State.DRAFT, null, 0, now);
+        var access = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+        var recipient = new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0);
+        var grant = new ResourceGrant(RUN + "-pub-race-grant", ref, recipient, PlatformActions.MODEL_PUBLISH,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, now, 0);
+        var protocol = ChatCompletionsSseProtocolAdapter.DEFINITION;
+        var template = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-pub-race-template", "1"),
+                "deepseek", protocol, java.net.URI.create("https://example.com/v1"),
+                new DefinitionRef("secret", RUN + "-pub-race-platform-secret", "1"), ConnectionDefinition.State.ENABLED,
+                Duration.ofSeconds(2), Duration.ofSeconds(20), 4096);
+        var planRef = new DefinitionRef("model-plan", RUN + "-pub-race-plan", "1");
+        var rateRef = new DefinitionRef("rate", RUN + "-pub-race-rate", "1");
+        var plan = new ReviewedModelPlan(planRef, "Fixture plan", template.definition(), "fixture-model",
+                Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING), 4096, rateRef, now, subject, 1);
+        var draft = new ModelDrafts.Draft(ref, scope, model.name(), new ModelDrafts.Settings(planRef, 4096, 128), plan, 1, now);
+        var credential = new ModelDrafts.Credential(ref, scope, new DefinitionRef("secret", RUN + "-pub-race-secret", "v1"),
+                subject, "fixture-key", "fixture-ciphertext", false, 1, now);
+        String validationId = RUN + "-pub-race-validation";
+        var validation = new ModelDrafts.Validation(validationId, ref, scope, subject, 1, 1, planRef,
+                ReviewedModelPlanChecks.digest(plan), ReviewedModelConnectionTemplates.templateDigest(template),
+                ModelDrafts.ValidationState.SUCCEEDED, "MODEL_FOUND", now.plusSeconds(30), now, 2);
+        var rate = new ControlConfiguration.Rate(rateRef, new Money(BigDecimal.ONE, Currency.getInstance("CNY")),
+                new Money(BigDecimal.TWO, Currency.getInstance("CNY")), null);
+        var catalog = new AiControlData.Catalog(List.of(), List.of(), List.of(template), List.of(rate), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()), Set.of(), List.of(plan));
+        var policy = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+        String allowed = json.write(new PolicyRules(policy.allowedCreationTypes(), policy.extraCreationRoles(), policy.guestAiAllowed(), true,
+                Set.of(protocol.id()), Set.of("deepseek"), Set.of("example.com"), policy.exportTypes(), policy.egressTypes(), policy.shareTargetKinds()));
+        var outbox = context.getBean(PublicOutboxStore.class);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var models = new R2dbcModelAclOperations(db, transactions, identities, json, clock, receipts, outbox, ids, false);
+        var validations = new R2dbcModelValidationService(db, transactions, identities, models, receipts, outbox, ids, json, clock);
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        var gateways = new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class);
+        var props = new AiProperties(true, "fixture-release", null);
+        var publisher = new R2dbcModelPublicationCommands(db, transactions, identities, models, validations, receipts, outbox,
+                ids, json, clock, props, gateways);
+        String auditId = RUN + "-existing-audit";
+        String failedEvent = RUN + "-failed-publication-event";
+        var failedIds = List.of(RUN + "-failed-publication", failedEvent, auditId).iterator();
+        var failingPublisher = new R2dbcModelPublicationCommands(db, transactions, identities, models, validations, receipts, outbox,
+                failedIds::next, json, clock, props, gateways);
+        var head = db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one();
+        long previousRevision = head.block(DEADLINE);
+        long revision = db.sql("SELECT COALESCE(MAX(version), 0) + 1 FROM arte_ai_control_revision").mapValue(Long.class).one().block(DEADLINE);
+        var egress = db.sql("SELECT payload FROM arte_ai_model_egress_policy WHERE id = 1").mapValue(String.class).one();
+        String previousEgress = egress.block(DEADLINE);
+        try {
+            transactions.required(() -> seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("rules", allowed).bind("tenant", scope.tenantId()).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", allowed).then())
+                    .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                            .bind("payload", json.write(List.of("https://example.com"))).then())
+                    .then(seedDispatchCatalog(catalog, subject, json))
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
+                            VALUES (:key, :tenant, :id, :workspace, :payload, 0)
+                            """).bind("key", modelKey).bind("id", ref.resourceId()).bind("payload", json.write(model)).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, 'model', :id, :payload, 0)
+                            """).bind("key", modelKey).bind("id", ref.resourceId()).bind("payload", json.write(access)).then())
+                    .then(db.sql("""
+                                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                    VALUES (:id, :key, :source, :payload, 0)
+                                    """).bind("id", grant.id()).bind("key", modelKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                            .bind("payload", json.write(grant)).then())
+                    .then(db.sql("INSERT INTO arte_ai_model_draft (resource_key, version, payload) VALUES (:key, 1, :payload)")
+                            .bind("key", modelKey).bind("payload", json.write(draft)).then())
+                    .then(db.sql("INSERT INTO arte_ai_model_credential (resource_key, version, payload) VALUES (:key, 1, :payload)")
+                            .bind("key", modelKey).bind("payload", json.write(credential)).then())
+                    .then(db.sql("INSERT INTO arte_ai_model_validation (id, resource_key, version, payload) VALUES (:id, :key, 2, :payload)")
+                            .bind("id", validationId).bind("key", modelKey).bind("payload", json.write(validation)).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_audit (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
+                            VALUES (:id, :subject, :tenant, :workspace, 'fixture', :id, '', 0, 0)
+                            """).bind("id", auditId).bind("subject", subject).then())).block(FIXTURE_DEADLINE);
+
+            java.util.function.Function<String, R2dbcModelPublicationCommands.Publish> command = key ->
+                    new R2dbcModelPublicationCommands.Publish(new CommandMeta(key, RUN), scope, ref, 0, 1, 1, validationId, planRef, revision);
+            var wrongCatalog = new R2dbcModelPublicationCommands.Publish(new CommandMeta("stale-catalog", RUN),
+                    scope, ref, 0, 1, 1, validationId, planRef, revision + 1);
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT,
+                    assertThrows(PlatformException.class, () -> publisher.publish(auth, wrongCatalog).block(DEADLINE)).getCode());
+            var expiredPublisher = new R2dbcModelPublicationCommands(db, transactions, identities, models, validations, receipts, outbox,
+                    ids, json, Clock.offset(clock, Duration.ofMinutes(11)), props, gateways);
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT,
+                    assertThrows(PlatformException.class, () -> expiredPublisher.publish(auth, command.apply("expired")).block(DEADLINE)).getCode());
+            var changedPlan = new ReviewedModelPlan(planRef, plan.displayName(), template.definition(), "different-remote-model",
+                    plan.features(), plan.contextWindowTokens(), rateRef, now, subject, plan.catalogRevision());
+            var inconsistent = new AiControlData.Catalog(List.of(), List.of(), List.of(template), List.of(rate), List.of(), List.of(),
+                    catalog.defaults(), Set.of(), List.of(changedPlan));
+            db.sql("UPDATE arte_ai_control_revision SET payload = :payload WHERE version = :version")
+                    .bind("version", revision).bind("payload", json.write(inconsistent)).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT,
+                    assertThrows(PlatformException.class, () -> publisher.publish(auth, command.apply("plan-drift")).block(DEADLINE)).getCode());
+            db.sql("UPDATE arte_ai_control_revision SET payload = :payload WHERE version = :version")
+                    .bind("version", revision).bind("payload", json.write(catalog)).then().block(DEADLINE);
+
+            var failure = assertThrows(org.springframework.dao.DuplicateKeyException.class,
+                    () -> failingPublisher.publish(auth, command.apply("audit-fails")).block(FIXTURE_DEADLINE));
+            assertTrue(failure.getMessage().contains("arte_platform_audit"));
+            assertFalse(failedIds.hasNext());
+            String family = ModelPublicationRules.family(ref);
+            assertEquals(0L, countOrganizationRows("arte_ai_model_publication", "resource_key", modelKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_version", "resource_key", modelKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_definition_source", "definition_id", family));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_definition_source", "definition_id", rateRef.id()));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_outbox", "id", failedEvent));
+            assertEquals(0L, db.sql("SELECT version FROM arte_ai_model_resource WHERE resource_key = :key")
+                    .bind("key", modelKey).mapValue(Long.class).one().block(DEADLINE));
+
+            var competing = List.of(command.apply("publish-a"), command.apply("publish-b"));
+            var outcomes = Flux.fromIterable(competing)
+                    .flatMap(request -> publisher.publish(auth, request).materialize()
+                            .subscribeOn(reactor.core.scheduler.Schedulers.parallel()).map(outcome -> Tuples.of(request, outcome)), 2)
+                    .collectList().block(FIXTURE_DEADLINE);
+            assertEquals(2, outcomes.size());
+            var winner = outcomes.stream().filter(outcome -> outcome.getT2().isOnNext()).findFirst().orElseThrow();
+            var loser = outcomes.stream().filter(outcome -> outcome.getT2().isOnError()).findFirst().orElseThrow();
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertInstanceOf(PlatformException.class, loser.getT2().getThrowable()).getCode());
+            assertEquals(1L, countOrganizationRows("arte_ai_model_publication", "resource_key", modelKey));
+            assertEquals(1L, countOrganizationRows("arte_ai_model_version", "resource_key", modelKey));
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_ai_workspace_configuration", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_ai_account", "owner_key", CanonicalJson.key(
+                    scope.tenantId(), scope.workspaceId(), subject)));
+            var applied = winner.getT2().get();
+            var replay = publisher.publish(auth, winner.getT1()).block(FIXTURE_DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+            assertEquals(applied.operationId(), replay.operationId());
+            assertEquals(applied.value(), replay.value());
+            var wrongReplay = new R2dbcModelPublicationCommands.Publish(winner.getT1().meta(),
+                    scope, ref, 1, 1, 1, validationId, planRef, revision);
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
+                    assertThrows(PlatformException.class, () -> publisher.publish(auth, wrongReplay).block(DEADLINE)).getCode());
+
+            var payload = json.write(new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(scope, ref.resourceId(),
+                    0L, 1L, 1L, validationId, planRef, revision));
+            String route = "/ai/model-resource/publishModel";
+            try (var http = new ManagementHttpHarness(new ModelPublicationController(models, publisher))) {
+                http.rejected(route, payload.substring(0, payload.length() - 1) + ",\"endpoint\":\"https://example.org\"}",
+                        "forged-model-endpoint", auth, 400, "INVALID_ARGUMENT");
+                String view = http.ok(route, payload, winner.getT1().meta().operationKey(), auth).toString();
+                assertTrue(view.contains("PERSONAL"));
+                assertFalse(view.contains("ciphertext"));
+                assertFalse(view.contains("endpoint"));
+                assertFalse(view.contains(credential.secret().id()));
+            }
+            assertEquals(1L, countOrganizationRows("arte_ai_model_publication", "resource_key", modelKey));
+        } finally {
+            Flux.fromIterable(List.of("arte_ai_model_publication", "arte_ai_model_version", "arte_ai_model_validation",
+                            "arte_ai_model_draft", "arte_ai_model_credential", "arte_platform_resource_grant",
+                            "arte_platform_resource_access", "arte_ai_model_resource"))
+                    .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE resource_key = :key").bind("key", modelKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_model_definition_source WHERE definition_id IN (:family, :rate)")
+                            .bind("family", ModelPublicationRules.family(ref)).bind("rate", rateRef.id()).then())
+                    .then(db.sql("UPDATE arte_ai_control_head SET version = :version WHERE id = 1").bind("version", previousRevision).then())
+                    .then(db.sql("DELETE FROM arte_ai_control_revision WHERE version = :version").bind("version", revision).then())
+                    .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1").bind("payload", previousEgress).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
     }
 
@@ -9344,7 +9528,7 @@ class R2dbcMySqlIT {
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-draft-tenant", RUN + "-draft-workspace");
         var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-draft-model");
-        var bindingRef = DefaultModelPublicationService.binding(ref, 1);
+        var bindingRef = ModelPublicationRules.binding(ref, 1);
         var at = Instant.parse("2026-01-01T00:00:00Z");
         var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
         var resource = new ModelResource(ref, ownership, "Draft", subject, ModelResource.State.PUBLISHED, bindingRef.id(), 1, at);
@@ -9449,18 +9633,13 @@ class R2dbcMySqlIT {
         var entitlements = org.mockito.Mockito.mock(ConfigurationAiResourceEntitlementService.class);
         org.mockito.Mockito.when(entitlements.usesModelAcl(acl)).thenReturn(true);
         var gates = new StaticListableBeanFactory(Map.of("acl", acl, "entitlement", entitlements,
-                "publication", org.mockito.Mockito.mock(ModelPublicationRuntimeAdapter.class),
                 "credential", org.mockito.Mockito.mock(ModelPublicationCredentialResolver.class)));
 
         var withAcl = new ModelAclStartupSafety(db, gates.getBeanProvider(ModelAclAccess.class),
                 gates.getBeanProvider(AiResourceEntitlementService.class));
         var withoutAcl = new ModelAclStartupSafety(db, noGates.getBeanProvider(ModelAclAccess.class),
                 noGates.getBeanProvider(AiResourceEntitlementService.class));
-        var withPublication = new ModelPublicationStartupSafety(db, gates.getBeanProvider(ModelPublicationRuntime.class),
-                gates.getBeanProvider(ModelAclAccess.class), gates.getBeanProvider(AiResourceEntitlementService.class),
-                gates.getBeanProvider(ConnectionCredentialResolver.class), gates.getBeanProvider(R2dbcModelPublicationCommands.class),
-                gates.getBeanProvider(R2dbcGenerationDispatchAuthorization.class), new org.springframework.mock.env.MockEnvironment());
-        var withoutPublication = new ModelPublicationStartupSafety(db, noGates.getBeanProvider(ModelPublicationRuntime.class),
+        var withoutPublication = new ModelPublicationStartupSafety(db,
                 noGates.getBeanProvider(ModelAclAccess.class), noGates.getBeanProvider(AiResourceEntitlementService.class),
                 noGates.getBeanProvider(ConnectionCredentialResolver.class), noGates.getBeanProvider(R2dbcModelPublicationCommands.class),
                 noGates.getBeanProvider(R2dbcGenerationDispatchAuthorization.class), new org.springframework.mock.env.MockEnvironment());
@@ -9469,7 +9648,7 @@ class R2dbcMySqlIT {
                 "publication", org.mockito.Mockito.mock(R2dbcModelPublicationCommands.class),
                 "credential", org.mockito.Mockito.mock(ModelPublicationCredentialResolver.class))));
         var execution = new org.springframework.mock.env.MockEnvironment().withProperty("arte.ai.enabled", "true");
-        var nativePublication = new ModelPublicationStartupSafety(db, nativeGates.getBeanProvider(ModelPublicationRuntime.class),
+        var nativePublication = new ModelPublicationStartupSafety(db,
                 nativeGates.getBeanProvider(ModelAclAccess.class), nativeGates.getBeanProvider(AiResourceEntitlementService.class),
                 nativeGates.getBeanProvider(ConnectionCredentialResolver.class), nativeGates.getBeanProvider(R2dbcModelPublicationCommands.class),
                 nativeGates.getBeanProvider(R2dbcGenerationDispatchAuthorization.class), execution);
@@ -9507,7 +9686,6 @@ class R2dbcMySqlIT {
                             """).bind("binding", bindingKey).bind("scope", scopeKey).bind("resource", resourceKey).bind("digest", bindingKey).then()))
                     .block(FIXTURE_DEADLINE);
             withAcl.afterSingletonsInstantiated();
-            withPublication.afterSingletonsInstantiated();
             assertEquals("Migrated model scopes require the public model ACL gate",
                     assertThrows(IllegalStateException.class, withoutAcl::afterSingletonsInstantiated).getMessage());
             assertEquals("Stored resource models require enabled publication, DATABASE control and resource credential resolver",

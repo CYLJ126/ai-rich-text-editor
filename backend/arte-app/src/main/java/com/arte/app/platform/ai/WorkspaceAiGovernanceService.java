@@ -1,5 +1,6 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.model.ModelPublications;
@@ -66,7 +67,6 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
     private final ObjectProvider<DatabaseAiControlService> control;
     private final ObjectProvider<ModelPublicationStore> publications;
     private final ObjectProvider<ModelResourceStore> resources;
-    private final ObjectProvider<ModelPublicationRuntimeAdapter> runtime;
     private final Clock clock;
     private final DefaultCommandExecutor commands;
     private final WorkspaceMutationEffects effects;
@@ -75,7 +75,7 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
     public WorkspaceAiGovernanceService(PlatformAiControlRows mapper, PlatformJson json, JdbcTransactionRunner tx,
                                         WorkspaceWriteGuard guards, WorkspaceStore workspaces, PolicyStore policies, AuthorizationService authorization,
                                         ObjectProvider<DatabaseAiControlService> control, ObjectProvider<ModelPublicationStore> publications,
-                                        ObjectProvider<ModelResourceStore> resources, ObjectProvider<ModelPublicationRuntimeAdapter> runtime,
+                                        ObjectProvider<ModelResourceStore> resources,
                                         IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox,
                                         AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.mapper = mapper;
@@ -88,7 +88,6 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
         this.control = control;
         this.publications = publications;
         this.resources = resources;
-        this.runtime = runtime;
         this.clock = clock;
         commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identity), receipts, ids, clock);
         effects = new WorkspaceMutationEffects(outbox, audit, ids, clock);
@@ -450,7 +449,7 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
     }
 
     private List<Model> candidates(TrustedActor actor, Scope scope) {
-        if (publications.getIfAvailable() == null || resources.getIfAvailable() == null || runtime.getIfAvailable() == null) {
+        if (publications.getIfAvailable() == null || resources.getIfAvailable() == null) {
             return List.of();
         }
         List<ModelSelection> selected = Optional.ofNullable(configuration(scope, true)).map(WorkspaceConfiguration::models).orElse(List.of());
@@ -462,7 +461,9 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
                 continue;
             }
             ModelResource model = resources.getObject().findCurrent(release.resource()).orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
-            ModelResourceVersion version = runtime.getObject().version(release, true);
+            ModelResourceVersion version = ModelPublicationRules.requireVersion(release, resources.getObject()
+                    .findCurrentBinding(release.scope().tenantId(), release.binding())
+                    .orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
             var candidate = modelCandidate(model, release, version, tenantPolicy, spacePolicy, selected);
             if (!candidate.versionDisabled() || candidate.enabled()) result.add(candidate);
         }

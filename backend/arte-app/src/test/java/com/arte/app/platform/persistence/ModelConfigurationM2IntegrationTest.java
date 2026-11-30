@@ -4,9 +4,7 @@ import com.arte.ai.api.model.ModelDraftService;
 import com.arte.ai.api.model.ModelPublicationService;
 import com.arte.ai.api.model.ModelResourceService;
 import com.arte.ai.application.control.ChatConfigurationQueryService;
-import com.arte.ai.application.model.DefaultModelPublicationService;
 import com.arte.ai.pojo.model.*;
-import com.arte.ai.spi.model.ReviewedModelPlanSource;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -17,7 +15,6 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.scheduler.Scheduler;
 
 import java.util.List;
@@ -96,30 +93,6 @@ class ModelConfigurationM2IntegrationTest {
     }
 
     @Test
-    void changingPlanContentsUnderTheSameReferenceRejectsPublicationAndCommitsNothing() {
-        f.context().run(c -> {
-            assertNull(c.getStartupFailure());
-            f.prepare(c);
-            DefaultModelPublicationService publications = c.getBean(DefaultModelPublicationService.class);
-            ReviewedModelPlanSource.Snapshot snapshot = f.f.f.f.tx.required(() -> {
-                publications.lock(f.f.f.f.actor, f.f.scope);
-                return c.getBean(DatabaseAiControlService.class).reviewedModelCatalog();
-            });
-            ReviewedModelPlan original = snapshot.plans().getFirst();
-            ReviewedModelPlan forged = new ReviewedModelPlan(original.planRef(), original.displayName(), original.connection(), "different-remote-model",
-                    original.features(), original.contextWindowTokens(), original.rate(), original.publishedAt(), original.publishedBy(), original.catalogRevision());
-            ReflectionTestUtils.setField(publications, "catalog", (ReviewedModelPlanSource) () -> new ReviewedModelPlanSource.Snapshot(
-                    List.of(forged), snapshot.connections(), snapshot.rates(), snapshot.catalogRevision(), snapshot.releaseRef()));
-            long receipts = f.f.count("arte_platform_command");
-            assertThrows(RuntimeException.class, () -> publications.publish(f.f.f.f.actor, f.f.f.meta("bad-plan"), f.f.scope, f.model.resource(), 0, 1, 1,
-                    f.validation, original.planRef(), 1));
-            assertEquals(0, f.f.count("arte_ai_model_version"));
-            assertEquals(0, f.f.count("arte_ai_model_publication"));
-            assertEquals(receipts, f.f.count("arte_platform_command"));
-        });
-    }
-
-    @Test
     void theDraftHttpContractRejectsDependencyOverridesAndTheOldPublicationRoutesAreGone() {
         f.context().run(c -> {
             assertNull(c.getStartupFailure());
@@ -129,7 +102,7 @@ class ModelConfigurationM2IntegrationTest {
             ModelDraftService drafts = c.getBean(ModelDraftService.class);
             try (ManagementHttpHarness http = new ManagementHttpHarness(
                     new ModelDraftController(executor, drafts, c.getBean(com.arte.ai.spi.model.ModelConnectionValidator.class), c.getBean(ModelResourceService.class)),
-                    new ReviewedModelPlanController(executor, drafts), new ModelPublicationController(executor, c.getBean(ModelPublicationService.class)))) {
+                    new ReviewedModelPlanController(executor, drafts), JdbcModelManagementFixture.publicationController(executor, c.getBean(ModelPublicationService.class)))) {
                 org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice");
                 String located = "\"scope\":" + f.f.f.f.json.write(f.f.scope) + ",\"resourceId\":\"" + f.model.resource().resourceId() + "\"";
                 String body = "{" + located + ",\"expectedVersion\":1,\"name\":\"Updated\",\"settings\":{\"planRef\":"

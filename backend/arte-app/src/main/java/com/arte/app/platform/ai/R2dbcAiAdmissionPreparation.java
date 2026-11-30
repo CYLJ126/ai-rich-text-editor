@@ -1,6 +1,6 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -243,14 +243,14 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
             return Flux.fromIterable(releases);
         }).filter(release -> selections.contains(new ModelSelection(release.resource().resourceId(), release.binding())))
                 .concatMap(release -> operations.publicationVersion(release, lock).map(version ->
-                        ModelPublicationRuntimeAdapter.requireVersion(release, version).publication()), 1)
+                        ModelPublicationRules.requireVersion(release, version).publication()), 1)
                 .collectList();
     }
 
     private ControlConfiguration configuration(ExecutionAuthorization authorization, Set<String> grantScopes, AiControlData.Catalog catalog,
             R2dbcWorkspaceAiGovernance.ConfigurationState state, List<ControlConfiguration.Budget> budgets, List<ModelPublication> published) {
         var base = DatabaseAiControlService.nonGenerationDefinitions(catalog, infrastructure);
-        var merged = DefaultModelPublicationService.mergeDefinitions(base, published);
+        var merged = ModelPublicationRules.mergeDefinitions(base, published);
         Set<DefinitionRef> allowedRates = state.rules().rules().stream().filter(rule -> rule.limit().amount().signum() > 0)
                 .map(AiControlData.BudgetPreset::rate).collect(Collectors.toSet());
         Set<String> budgetRefs = budgets.stream().filter(definition -> allowedRates.contains(definition.rate()))

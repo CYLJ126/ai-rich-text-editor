@@ -30,18 +30,16 @@ import com.arte.core.spi.workspace.*;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
+import static com.arte.ai.application.model.ModelPublicationRules.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
- * 实际模型统一发布应用服务：沿用公共身份、ACL、同库事务及幂等回执。
- * 发布固定已审核模型的协议、费率和能力边界，凭据必须由本人提供且验证依赖一致；不改写预算或历史执行。
- * 运行状态只报告当前准备条件，最终执行仍由受理、派发和外发门控重新核验。
+ * 旧模型管理集成测试的发布基线，供仍使用旧存储的共享、权限和用量准备测试复用。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/31 20:55 ✾
@@ -115,17 +113,6 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
 
     private void require(TrustedActor actor, Scope scope, ResourceRef resource, Action action) {
         authorization.requireInCurrentTransaction(actor, new AccessRequest(scope, resource, action, "personal-model"));
-    }
-
-    /**
-     * 从稳定资源派生专属绑定命名空间，客户端不能选择该值。
-     */
-    public static String family(ResourceRef resource) {
-        return "resource-" + DefaultCommandExecutor.digest(List.of(resource.tenantId(), resource.resourceId()));
-    }
-
-    public static DefinitionRef binding(ResourceRef resource, long version) {
-        return new DefinitionRef("binding", family(resource), "v" + version);
     }
 
     static DefinitionRef secret(Credential value) {
@@ -256,40 +243,6 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
                             Map.of("resourceId", resource.resourceId(), "bindingId", bindingRef.id(), "bindingVersion", bindingRef.version()));
                     return new DefaultCommandExecutor.Result<>(value, nextVersion);
                 });
-    }
-
-    /**
-     * 同空间目录合并只追加不可变定义，绝不覆盖原授权和预算。
-     */
-    public static ControlConfiguration mergeDefinitions(ControlConfiguration base, List<ModelPublication> publications) {
-        Map<DefinitionRef, CapabilityDescriptor> capabilities = index(base.capabilities(), CapabilityDescriptor::definition);
-        Map<DefinitionRef, ResolvedBinding> bindings = index(base.bindings(), ResolvedBinding::definition);
-        Map<DefinitionRef, ConnectionDefinition> connections = index(base.connections(), ConnectionDefinition::definition);
-        Map<DefinitionRef, ControlConfiguration.Rate> rates = index(base.rates(), ControlConfiguration.Rate::definition);
-        for (ModelPublication publication : publications) {
-            put(capabilities, publication.binding().capability().definition(), publication.binding().capability());
-            put(bindings, publication.binding().definition(), publication.binding());
-            put(connections, publication.connection().definition(), publication.connection());
-            RateDefinition rate = publication.rate();
-            put(rates, rate.definition(), new ControlConfiguration.Rate(rate.definition(), rate.inputPerMillion(), rate.outputPerMillion(), rate.toolPerCall()));
-        }
-        return new ControlConfiguration(base.enabled(), base.releaseRef(), base.limits(), base.grants(),
-                List.copyOf(capabilities.values()), List.copyOf(bindings.values()), List.copyOf(connections.values()), List.copyOf(rates.values()), base.budgets());
-    }
-
-    private static <T> Map<DefinitionRef, T> index(List<T> values, java.util.function.Function<T, DefinitionRef> key) {
-        Map<DefinitionRef, T> result = new LinkedHashMap<>();
-        for (T value : values) {
-            put(result, key.apply(value), value);
-        }
-        return result;
-    }
-
-    private static <T> void put(Map<DefinitionRef, T> values, DefinitionRef key, T value) {
-        T old = values.putIfAbsent(key, value);
-        if (old != null && !old.equals(value)) {
-            throw error(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
-        }
     }
 
     @Override
@@ -434,7 +387,4 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
         }
     }
 
-    public static PlatformException error(PlatformErrorCodeEnum code) {
-        return new PlatformException(code, "personal-model");
-    }
 }

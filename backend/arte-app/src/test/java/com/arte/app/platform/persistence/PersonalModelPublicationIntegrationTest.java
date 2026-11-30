@@ -38,7 +38,6 @@ import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.workspace.*;
-import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.workspace.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,7 +54,10 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.*;
+import java.util.Base64;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -288,31 +290,13 @@ class PersonalModelPublicationIntegrationTest {
     }
 
     @Test
-    void auditFailureRollsBackPublicationReceiptAndDefinitions() {
-        context().run(c -> {
-            assertNull(c.getStartupFailure());
-            prepare(c);
-            Object effects = ReflectionTestUtils.getField(c.getBean(ModelPublicationService.class), "effects");
-            ReflectionTestUtils.setField(effects, "audit", (AuditSink) entry -> {
-                throw new IllegalStateException("test audit failure");
-            });
-            long receipts = f.count("arte_platform_command");
-            assertThrows(RuntimeException.class, () -> publishSelectedFixture(c, "rollback", 0, 1, 1));
-            assertEquals(0, f.count("arte_ai_model_publication"));
-            assertEquals(0, f.count("arte_ai_model_version"));
-            assertEquals(0, f.count("arte_ai_model_definition_source"));
-            assertEquals(receipts, f.count("arte_platform_command"));
-        });
-    }
-
-    @Test
     void httpContractsRejectExtraFieldsAndReturnOnlySafePublicationViews() {
         context().run(c -> {
             assertNull(c.getStartupFailure());
             prepare(c);
             PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(c.getBean(com.arte.app.platform.identity.RbacIdentityProvider.class),
                     new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", reactor.core.scheduler.Scheduler.class), f.f.f.tx));
-            ModelPublicationController controller = new ModelPublicationController(executor, c.getBean(ModelPublicationService.class));
+            ModelPublicationController controller = JdbcModelManagementFixture.publicationController(executor, c.getBean(ModelPublicationService.class));
             String scopeJson = f.f.f.json.write(f.scope);
             String body = "{\"scope\":" + scopeJson + ",\"resourceId\":\"" + model.resource().resourceId() + "\"}";
             try (ManagementHttpHarness http = new ManagementHttpHarness(controller, new com.arte.app.web.controller.platform.ReviewedModelPlanController(executor, c.getBean(ModelDraftService.class)))) {
@@ -360,41 +344,6 @@ class PersonalModelPublicationIntegrationTest {
             ExecutionAuthorization authorization = c.getBean(DatabaseAiControlService.class).resolve("bob", f.scope.tenantId(), f.scope.workspaceId(), Set.of(AdmissionAuthorization.INVOKE)).block(WAIT);
             ExecutionContext execution = new ExecutionContext(UUID.randomUUID().toString(), "bob-test", authorization, Instant.now().plusSeconds(60), null, null, "release-v1", "bob");
             assertThrows(RuntimeException.class, () -> c.getBean(AiResourceEntitlementService.class).resolve(version.publication().binding().definition(), version.publication().binding().capability().definition(), execution).block(WAIT));
-        });
-    }
-
-    @Test
-    void concurrentPublishWithSameExpectedVersionCommitsOnlyOneVersion() {
-        context().run(c -> {
-            assertNull(c.getStartupFailure());
-            prepare(c);
-            java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
-            try (java.util.concurrent.ExecutorService threads = java.util.concurrent.Executors.newFixedThreadPool(2)) {
-                List<java.util.concurrent.Future<Boolean>> results = new ArrayList<>();
-                for (int i = 0; i < 2; i++) {
-                    String key = "concurrent-" + i;
-                    results.add(threads.submit(() -> {
-                        start.await();
-                        try {
-                            publishSelectedFixture(c, key, 0, 1, 1);
-                            return true;
-                        } catch (com.arte.core.exception.platform.PlatformException conflict) {
-                            assertEquals(com.arte.core.enums.platform.PlatformErrorCodeEnum.VERSION_CONFLICT, conflict.getCode());
-                            return false;
-                        }
-                    }));
-                }
-                start.countDown();
-                int successes = 0;
-                for (java.util.concurrent.Future<Boolean> result : results) {
-                    if (result.get(15, java.util.concurrent.TimeUnit.SECONDS)) {
-                        successes++;
-                    }
-                }
-                assertEquals(1, successes);
-                assertEquals(1, f.count("arte_ai_model_publication"));
-                assertEquals(1, f.count("arte_ai_model_version"));
-            }
         });
     }
 

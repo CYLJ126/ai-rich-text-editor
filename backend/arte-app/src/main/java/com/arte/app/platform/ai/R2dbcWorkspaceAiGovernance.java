@@ -1,6 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.pojo.budget.BudgetCommands.Account;
 import com.arte.ai.pojo.control.ControlConfiguration.Budget;
@@ -278,7 +279,7 @@ public final class R2dbcWorkspaceAiGovernance {
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
                 .flatMap(model -> acl.allows(model.descriptor(), snapshot, List.of(MODEL_READ)).filter(Boolean::booleanValue)
                         .flatMap(allowed -> operations.lockedPublicationVersion(release).map(version ->
-                                WorkspaceAiGovernanceService.modelCandidate(model, release, ModelPublicationRuntimeAdapter.requireVersion(release, version),
+                                WorkspaceAiGovernanceService.modelCandidate(model, release, ModelPublicationRules.requireVersion(release, version),
                                         snapshot.tenant().policy().rules(), snapshot.policy().rules(), selections)))), 1)
                 .filter(model -> !model.versionDisabled() || model.enabled())
                 .sort(Comparator.comparing(Model::resourceId).thenComparing(model -> model.binding().version())).collectList().map(List::copyOf);

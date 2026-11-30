@@ -189,10 +189,10 @@ public final class DefaultModelDraftService implements ModelDraftService {
             Draft draft = store.draft(ref).orElse(null);
             CredentialView credential = view(actor, ref, store.credential(ref).orElse(null));
             Boolean matchesPublication = null;
-            if (model.state() == ModelResource.State.PUBLISHED && DefaultModelPublicationService.family(ref).equals(model.bindingId())) {
+            if (model.state() == ModelResource.State.PUBLISHED && ModelPublicationRules.family(ref).equals(model.bindingId())) {
                 ModelPublicationStore releases = publications.get();
                 if (releases != null) {
-                    matchesPublication = releases.find(scope, DefaultModelPublicationService.binding(ref, model.version()), true)
+                    matchesPublication = releases.find(scope, ModelPublicationRules.binding(ref, model.version()), true)
                             .filter(value -> value.resource().equals(ref))
                             .map(value -> draft != null && credential.state().equals("CONFIGURED")
                                     && value.draftVersion() == draft.version() && value.credentialVersion() == credential.version())

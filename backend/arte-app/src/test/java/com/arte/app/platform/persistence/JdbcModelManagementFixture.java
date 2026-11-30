@@ -1,9 +1,6 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ai.api.model.ModelAclMigrationService;
-import com.arte.ai.api.model.ModelDraftService;
-import com.arte.ai.api.model.ModelResourceService;
-import com.arte.ai.api.model.ModelUsagePreparationService;
+import com.arte.ai.api.model.*;
 import com.arte.ai.application.model.DefaultModelDraftService;
 import com.arte.ai.application.model.DefaultModelPublicationService;
 import com.arte.ai.application.model.DefaultModelResourceService;
@@ -14,6 +11,7 @@ import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionFixture;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
+import com.arte.app.web.controller.platform.ModelPublicationController;
 import com.arte.app.web.controller.platform.ModelUsagePreparationController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceRegistrationService;
@@ -107,6 +105,20 @@ class JdbcModelManagementFixture {
             JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new DatabaseModelUsagePreparationService(control, governance, publications, runtime, releases, models,
                 authorization, transactions, identity, receipts, outbox, audit, ids, clock);
+    }
+
+    static ModelPublicationController publicationController(PlatformAuthenticatedExecutor executor, ModelPublicationService publications) {
+        var publisher = mock(R2dbcModelPublicationCommands.class);
+        when(publisher.publish(any(), any())).thenAnswer(call -> {
+            R2dbcModelPublicationCommands.Publish command = call.getArgument(1);
+            return executor.call(call.getArgument(0), actor -> publications.publish(actor, command.meta(), command.scope(),
+                    command.resource(), command.expectedVersion(), command.draftVersion(), command.credentialVersion(),
+                    command.validationId(), command.plan(), command.catalogRevision()));
+        });
+        var models = mock(R2dbcModelAclOperations.class);
+        when(models.publicationStatus(any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0),
+                actor -> publications.status(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3))));
+        return new ModelPublicationController(models, publisher);
     }
 
     static ModelUsagePreparationController usageController(PlatformAuthenticatedExecutor executor, ModelUsagePreparationService preparation) {

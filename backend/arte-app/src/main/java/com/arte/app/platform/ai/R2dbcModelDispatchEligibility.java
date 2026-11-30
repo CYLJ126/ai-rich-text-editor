@@ -1,5 +1,6 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.application.model.ReviewedModelPlanChecks;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -222,7 +223,7 @@ public final class R2dbcModelDispatchEligibility {
                     || !release.binding().id().equals(row.get("binding_id", String.class))
                     || !release.binding().version().equals(row.get("binding_version", String.class))
                     || !PlatformJson.modelVersionDigest(version).equals(row.get("snapshot_digest", String.class))) throw unavailable();
-            return ModelPublicationRuntimeAdapter.requireVersion(release, version);
+            return ModelPublicationRules.requireVersion(release, version);
         }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable));
     }
 

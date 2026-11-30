@@ -1,6 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.pojo.control.ControlConfiguration;
 import com.arte.ai.pojo.model.*;
@@ -21,7 +22,7 @@ import java.util.*;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 
 /**
- * 将空间发布和显式准入的租户模型接入唯一控制目录，不修改原 Grant、预算或执行主体。
+ * 为旧模型管理集成测试装配空间发布和显式准入的租户模型。
  * 资源发布命名空间始终受保护，不以旧授权兜底；发现与执行均校验不可变内容及当前凭据用途。
  *
  * @author CYLJ126 ≧◔◡◔≦
@@ -62,27 +63,13 @@ public final class ModelPublicationRuntimeAdapter implements ModelPublicationRun
 
     public ModelResourceVersion version(ModelPublications.Release release, boolean current) {
         ModelResourceVersion version = (current ? models.findCurrentBinding(release.scope().tenantId(), release.binding())
-                : models.findBinding(release.scope().tenantId(), release.binding())).orElseThrow(() -> DefaultModelPublicationService.error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
-        return requireVersion(release, version);
-    }
-
-    static ModelResourceVersion requireVersion(ModelPublications.Release release, ModelResourceVersion version) {
-        if (!version.resource().equals(release.resource()) || version.publication().source() != ModelPublication.Source.RESOURCE
-                || !version.publication().binding().definition().equals(release.binding())
-                || !Objects.equals(version.publication().planRef(), release.planRef()) || version.publication().credentialKind() != release.credentialKind()
-                || !Objects.equals(version.publication().connection().credential(), release.secret())
-                || !Objects.equals(version.publication().catalogRevision(), release.catalogRevision())
-                || (version.publication().binding().contextWindowTokens() == null || version.publication().binding().contextWindowTokens() <= release.maxOutputTokens())
-                || !version.linkedBy().equals(release.publishedBy()) || !version.linkedAt().equals(release.publishedAt())
-                || !release.binding().id().equals(DefaultModelPublicationService.family(release.resource()))) {
-            throw DefaultModelPublicationService.error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-        }
-        return version;
+                : models.findBinding(release.scope().tenantId(), release.binding())).orElseThrow(() -> ModelPublicationRules.error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        return ModelPublicationRules.requireVersion(release, version);
     }
 
     @Override
     public ControlConfiguration contribute(TrustedActor actor, Scope scope, ControlConfiguration base, boolean current) {
-        return DefaultModelPublicationService.mergeDefinitions(base, releases.list(scope, current).stream()
+        return ModelPublicationRules.mergeDefinitions(base, releases.list(scope, current).stream()
                 .filter(release -> isSelected(scope, release, current))
                 .map(release -> version(release, current).publication()).toList());
     }
@@ -101,7 +88,7 @@ public final class ModelPublicationRuntimeAdapter implements ModelPublicationRun
         }
         Scope scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
         Principal principal = identity.findBySubjectId(context.authorization().principal().subjectId())
-                .filter(context.authorization().principal()::sameIdentityAs).orElseThrow(() -> DefaultModelPublicationService.error(PlatformErrorCodeEnum.UNAUTHENTICATED));
+                .filter(context.authorization().principal()::sameIdentityAs).orElseThrow(() -> ModelPublicationRules.error(PlatformErrorCodeEnum.UNAUTHENTICATED));
         TrustedActor actor = new TrustedActor(principal, clock.instant());
         publications.lock(actor, scope);
         for (ModelAccessCandidate candidate : candidates) {

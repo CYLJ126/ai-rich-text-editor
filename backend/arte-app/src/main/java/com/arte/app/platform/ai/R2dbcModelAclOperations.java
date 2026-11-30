@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ai.application.model.DefaultModelPublicationService;
 import com.arte.ai.application.model.ModelDraftChecks;
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.application.model.ReviewedModelPlanChecks;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.model.*;
@@ -356,10 +356,10 @@ public final class R2dbcModelAclOperations {
     private Mono<ModelPublications.Release> currentDraftRelease(LockedModel locked, Scope scope, boolean enabled) {
         var model = locked.model();
         var ref = model.resource();
-        if (!enabled || model.state() != ModelResource.State.PUBLISHED || !DefaultModelPublicationService.family(ref).equals(model.bindingId())) {
+        if (!enabled || model.state() != ModelResource.State.PUBLISHED || !ModelPublicationRules.family(ref).equals(model.bindingId())) {
             return Mono.empty();
         }
-        var binding = DefaultModelPublicationService.binding(ref, model.latestPublicationVersion());
+        var binding = ModelPublicationRules.binding(ref, model.latestPublicationVersion());
         return storedManagementRelease(scope, binding).flatMap(release -> {
             if (!ref.equals(release.resource())) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
             return checkReleaseSharing(locked, release).thenReturn(release);

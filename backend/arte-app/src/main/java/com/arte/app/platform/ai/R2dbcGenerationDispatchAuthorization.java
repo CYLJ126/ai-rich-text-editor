@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.application.auth.AdmissionAuthorization;
-import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
@@ -124,7 +124,7 @@ public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispa
         var otherBindings = catalog.bindings().stream().filter(binding -> binding.capability().kind() != CapabilityDescriptor.Kind.GENERATION).toList();
         var base = new ControlConfiguration(catalog.enabled(), catalog.releaseRef(), catalog.limits(), List.of(), catalog.capabilities(),
                 otherBindings, catalog.connections(), catalog.rates(), catalog.budgets());
-        var merged = DefaultModelPublicationService.mergeDefinitions(base, publications);
+        var merged = ModelPublicationRules.mergeDefinitions(base, publications);
         var bindingIds = merged.bindings().stream().map(binding -> binding.definition().id()).collect(Collectors.toUnmodifiableSet());
         var scope = control.settings().scope();
         var principal = context.authorization().principal();
