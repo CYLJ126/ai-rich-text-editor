@@ -1,6 +1,6 @@
 package com.arte.app.platform.assistant;
 
-import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.assistant.AssistantDefinitions;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.pojo.assistant.Assistants.Content;
@@ -84,13 +84,13 @@ public final class R2dbcAssistantDispatchAccess {
         return database.sql("""
                 SELECT source_draft_revision, content_digest, schema_version, display_name, description, system_instruction, expected_output,
                        example_prompts FROM arte_ai_assistant_release WHERE assistant_id = :id AND release_version = :version FOR UPDATE
-                """).bind("id", source.assistantId()).bind("version", DefaultAssistantManager.parseVersion(source.profile().version()))
+                        """).bind("id", source.assistantId()).bind("version", AssistantDefinitions.parseVersion(source.profile().version()))
                 .map((row, metadata) -> {
                     var content = new Content(row.get("display_name", String.class), row.get("description", String.class),
                             row.get("system_instruction", String.class), row.get("expected_output", String.class),
                             List.of(json.read(row.get("example_prompts", String.class), String[].class)));
                     String digest = row.get("content_digest", String.class);
-                    if (row.get("schema_version", Integer.class) != 1 || !DefaultAssistantManager.contentDigest(content).equals(digest)) {
+                    if (row.get("schema_version", Integer.class) != 1 || !AssistantDefinitions.contentDigest(content).equals(digest)) {
                         throw new PlatformException(com.arte.core.enums.platform.PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "assistant-release");
                     }
                     return source.revision() == row.get("source_draft_revision", Long.class) && source.contentDigest().equals(digest)

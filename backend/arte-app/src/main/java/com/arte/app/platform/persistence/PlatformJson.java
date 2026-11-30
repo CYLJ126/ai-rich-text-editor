@@ -30,13 +30,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 
 /**
  * 固定模式的 Json 序列化和反序列化，无默认类型，无类名。
@@ -110,7 +104,7 @@ public final class PlatformJson {
                     Map.entry("resource:grant:v1", com.arte.core.pojo.access.ResourceAccessViews.GrantResult.class),
                     Map.entry("resource:void:v1", Void.class),
                     Map.entry("model:usage:preparation:v1", com.arte.ai.pojo.model.ModelUsagePreparation.class),
-                    Map.entry(com.arte.ai.application.assistant.DefaultAssistantManager.RECEIPT_SCHEMA,
+                    Map.entry(com.arte.ai.application.assistant.AssistantDefinitions.RECEIPT_SCHEMA,
                             com.arte.ai.pojo.assistant.Assistants.Receipt.class),
                     Map.entry("model:resource:v1", com.arte.ai.pojo.model.ModelResource.class),
                     Map.entry("model:resource:v2", com.arte.ai.pojo.model.ModelResource.class),

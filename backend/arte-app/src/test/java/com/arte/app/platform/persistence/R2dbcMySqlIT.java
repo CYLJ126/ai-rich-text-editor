@@ -7,7 +7,7 @@ import com.arte.ai.api.entry.AiActionDefinition;
 import com.arte.ai.api.entry.AiActionService;
 import com.arte.ai.api.entry.ChatResultEvidenceService;
 import com.arte.ai.api.entry.ExecutionReceiptService;
-import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.assistant.AssistantDefinitions;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.automation.DefaultAutomationRuntime;
 import com.arte.ai.application.automation.DefaultSkillRegistry;
@@ -12210,7 +12210,7 @@ class R2dbcMySqlIT {
         var profile = new DefinitionRef("chat-profile", UUID.randomUUID().toString(), "1");
         String trial = java.util.UUID.randomUUID().toString();
         var content = new Content("Trial fixture", "Exercises frozen inputs", "Apply the instruction", "Provide text", List.of("Example"));
-        var source = new AssistantSource(assistant, null, trial, 1, DefaultAssistantManager.contentDigest(content), content.displayName(), context.deadline());
+        var source = new AssistantSource(assistant, null, trial, 1, AssistantDefinitions.contentDigest(content), content.displayName(), context.deadline());
         var messages = List.of(new ChatMessage("system", ChatMessage.Role.SYSTEM,
                         List.of(new ChatMessage.Text(content.systemInstruction() + "\n\n预期输出\n" + content.expectedOutput())), List.of(), null),
                 new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("Trial question")), List.of(), null));

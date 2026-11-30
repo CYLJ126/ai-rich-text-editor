@@ -19,11 +19,6 @@ import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.control.ExecutionPolicies;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
-import com.arte.ai.spi.persistence.PreparedActionTicketStore;
-import com.arte.ai.spi.persistence.PreparedActionTicketStore.Pending;
-import com.arte.ai.spi.persistence.PreparedActionTicketStore.Plan;
-import com.arte.ai.spi.persistence.PreparedActionTicketStore.Purpose;
-import com.arte.ai.spi.persistence.PreparedActionTicketStore.Ticket;
 import com.arte.ai.pojo.budget.BudgetReservation;
 import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.pojo.context.ContextBudget;
@@ -39,15 +34,13 @@ import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ai.spi.control.AiExecutionPolicyProvider;
 import com.arte.ai.spi.control.PublishedAiCatalog;
 import com.arte.ai.spi.gateway.ModelGateway;
-import com.arte.ai.spi.persistence.ContextSnapshotStore;
-import com.arte.ai.spi.persistence.ContextSnapshotReader;
-import com.arte.ai.spi.persistence.ExecutionLookupStore;
-import com.arte.ai.spi.persistence.GenerationAdmissionStore;
-import com.arte.ai.spi.persistence.ExecutionResultStore;
-import com.arte.ai.spi.persistence.ExecutionStore;
+import com.arte.ai.spi.persistence.*;
+import com.arte.ai.spi.persistence.PreparedActionTicketStore.Pending;
+import com.arte.ai.spi.persistence.PreparedActionTicketStore.Plan;
+import com.arte.ai.spi.persistence.PreparedActionTicketStore.Purpose;
+import com.arte.ai.spi.persistence.PreparedActionTicketStore.Ticket;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -72,22 +65,11 @@ import static com.arte.core.enums.ResultCodeEnum.*;
  */
 public final class DefaultPreparedActionService implements PreparedActionService {
 
-    public interface SynchronousTicketStore {
-        void pruneExpired(Instant now);
-
-        void insert(ExecutionOwner owner, ContextSnapshot snapshot, Instant expiry, Plan plan);
-
-        Optional<Ticket> find(ExecutionOwner owner, String id);
-
-        void claim(ExecutionOwner owner, String id, String operationKey, Instant now);
-    }
-
     private static final Duration PREVIEW_TTL = Duration.ofMinutes(5);
 
     private final Map<DefinitionRef, WritingActionDefinition> definitions;
     private final Map<DefinitionRef, ActionOutputSchema> structuredSchemas;
     private final ActionConfigurationService configurations;
-    private final SynchronousTicketStore tickets;
     private final AdmissionAuthorization authorization;
     private final PreparedWritingContext contexts;
     private final BindingManager bindings;
@@ -101,24 +83,12 @@ public final class DefaultPreparedActionService implements PreparedActionService
     private final InvocationCoordinator coordinator;
     private final ExecutionControl control;
     private final ExecutionLookupStore executions;
-    private final ExecutionStore legacyExecutions;
     private final GenerationAdmissionStore admissions;
     private final ExecutionResultStore results;
     private final ContextSnapshotReader snapshots;
-    private final JdbcTransactionRunner transactions;
     private final Scheduler scheduler;
     private final Clock clock;
     private final PreparedActionTicketStore reactiveTickets;
-
-    public DefaultPreparedActionService(List<WritingActionDefinition> definitions, ActionConfigurationService configurations,
-                                        SynchronousTicketStore tickets, AdmissionAuthorization authorization, BindingManager bindings,
-                                        AiExecutionPolicyProvider policies, AiProperties.Limits ceiling, PublishedAiCatalog catalog,
-                                        HttpEgressPolicy egress, ModelGateway gateway, BudgetService budgets, AiAdmissionAuthorizationGuard guard,
-                                        InvocationCoordinator coordinator, ExecutionControl control, ExecutionStore executions,
-                                        ExecutionResultStore results, ContextSnapshotStore snapshots, JdbcTransactionRunner transactions, Scheduler scheduler, Clock clock) {
-        this(definitions, configurations, tickets, authorization, bindings, policies, ceiling, catalog, egress, gateway,
-                budgets, guard, coordinator, control, executions, results, snapshots, transactions, scheduler, clock, executions, null, null);
-    }
 
     public DefaultPreparedActionService(List<WritingActionDefinition> definitions, ActionConfigurationService configurations,
                                         AdmissionAuthorization authorization, BindingManager bindings, AiExecutionPolicyProvider policies,
@@ -126,23 +96,10 @@ public final class DefaultPreparedActionService implements PreparedActionService
                                         BudgetService budgets, AiAdmissionAuthorizationGuard guard, InvocationCoordinator coordinator, ExecutionControl control,
                                         ExecutionLookupStore executions, ExecutionResultStore results, ContextSnapshotReader snapshots,
                                         GenerationAdmissionStore admissions, PreparedActionTicketStore tickets, Scheduler scheduler, Clock clock) {
-        this(definitions, configurations, null, authorization, bindings, policies, ceiling, catalog, egress, gateway, budgets, guard,
-                coordinator, control, executions, results, snapshots, null, scheduler, clock, null,
-                Objects.requireNonNull(admissions), Objects.requireNonNull(tickets));
-    }
-
-    private DefaultPreparedActionService(List<WritingActionDefinition> definitions, ActionConfigurationService configurations,
-                                         SynchronousTicketStore tickets, AdmissionAuthorization authorization, BindingManager bindings,
-                                         AiExecutionPolicyProvider policies, AiProperties.Limits ceiling, PublishedAiCatalog catalog,
-                                         HttpEgressPolicy egress, ModelGateway gateway, BudgetService budgets, AiAdmissionAuthorizationGuard guard,
-                                         InvocationCoordinator coordinator, ExecutionControl control, ExecutionLookupStore executions,
-                                         ExecutionResultStore results, ContextSnapshotReader snapshots, JdbcTransactionRunner transactions, Scheduler scheduler,
-                                         Clock clock, ExecutionStore legacyExecutions, GenerationAdmissionStore admissions, PreparedActionTicketStore reactiveTickets) {
         this.definitions = definitions.stream().collect(Collectors.toUnmodifiableMap(WritingActionDefinition::action, Function.identity()));
         this.structuredSchemas = definitions.stream().filter(definition -> definition.structuredOutput() != null)
                 .collect(Collectors.toUnmodifiableMap(WritingActionDefinition::action, definition -> new ActionOutputSchema(definition.structuredOutput().document())));
         this.configurations = configurations;
-        this.tickets = tickets;
         this.authorization = authorization;
         this.contexts = new PreparedWritingContext(authorization.resourceContexts());
         this.bindings = bindings;
@@ -156,14 +113,12 @@ public final class DefaultPreparedActionService implements PreparedActionService
         this.coordinator = coordinator;
         this.control = control;
         this.executions = executions;
-        this.legacyExecutions = legacyExecutions;
-        this.admissions = admissions;
+        this.admissions = Objects.requireNonNull(admissions);
         this.results = results;
         this.snapshots = snapshots;
-        this.transactions = transactions;
         this.scheduler = scheduler;
         this.clock = clock;
-        this.reactiveTickets = reactiveTickets;
+        this.reactiveTickets = Objects.requireNonNull(tickets);
     }
 
     @Override
@@ -386,16 +341,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
 
     private Mono<Void> persistPreviews(ExecutionContext context, Instant expiry, List<Pending> pending) {
         var owner = ExecutionOwners.from(context);
-        if (reactiveTickets != null) return reactiveTickets.save(owner, expiry, pending);
-        return Mono.fromRunnable(() -> transactions.required(() -> {
-            for (var item : pending) {
-                var now = clock.instant();
-                if (!expiry.isAfter(now)) throw new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID);
-                tickets.pruneExpired(now);
-                tickets.insert(owner, item.snapshot(), expiry, item.plan());
-            }
-            return null;
-        })).subscribeOn(scheduler).then();
+        return reactiveTickets.save(owner, expiry, pending);
     }
 
     private static Preview preview(Instant expiry, ContextSnapshot snapshot, Plan plan) {
@@ -405,18 +351,19 @@ public final class DefaultPreparedActionService implements PreparedActionService
 
     @Override
     public Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Runnable requireCurrentTarget) {
-        return submitPrepared(prepareId, context, Objects.requireNonNull(requireCurrentTarget), null);
+        Objects.requireNonNull(requireCurrentTarget);
+        return withTicket(prepareId, context, false, (current, ticket) -> accepted(prepareId, current, ticket)
+                .switchIfEmpty(Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE))));
     }
 
     @Override
     public Mono<AcceptedExecution> submitPreparedReactive(String prepareId, ExecutionContext context, Supplier<Mono<Void>> requireCurrentTarget) {
-        return submitPrepared(prepareId, context, null, Objects.requireNonNull(requireCurrentTarget));
+        return submitPrepared(prepareId, context, Objects.requireNonNull(requireCurrentTarget));
     }
 
-    private Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Runnable legacyTarget,
-                                                   Supplier<Mono<Void>> reactiveTarget) {
+    private Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Supplier<Mono<Void>> reactiveTarget) {
         return withTicket(prepareId, context, false, (current, ticket) -> accepted(prepareId, current, ticket)
-                .switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket, legacyTarget, reactiveTarget))
+                .switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket, reactiveTarget))
                         .onErrorResume(AdmissionException.class, error -> accepted(prepareId, current, ticket).switchIfEmpty(Mono.error(error)))));
     }
 
@@ -432,7 +379,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                     var plan = ticket.plan();
                     var fixed = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), plan.options().deadline(),
                             null, plan.budgetRef(), current.releaseRef(), current.idempotencyKey());
-                    return submitNew(prepareId, fixed, ticket, () -> {}, null)
+                    return submitNew(prepareId, fixed, ticket, Mono::empty)
                             .onErrorResume(AdmissionException.class, error -> accepted(prepareId, current, ticket).switchIfEmpty(Mono.error(error)));
                 })));
     }
@@ -459,8 +406,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
     }
 
     private Mono<Ticket> ticket(ExecutionOwner owner, String prepareId) {
-        return reactiveTickets == null ? Mono.fromCallable(() -> tickets.find(owner, prepareId).orElse(null)).subscribeOn(scheduler)
-                : reactiveTickets.find(owner, prepareId);
+        return reactiveTickets.find(owner, prepareId);
     }
 
     private Mono<AcceptedExecution> accepted(String prepareId, ExecutionContext context, Ticket ticket) {
@@ -469,7 +415,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
             return Mono.error(new AdmissionException(AI_IDEMPOTENCY_CONFLICT));
         var owner = ExecutionOwners.from(context);
         var capability = ticket.plan().capability().id();
-        var accepted = admissions == null ? legacyExecutions.findAccepted(owner, capability, key) : admissions.findAccepted(owner, capability, key);
+        var accepted = admissions.findAccepted(owner, capability, key);
         return accepted.flatMap(invocation -> {
             if (!prepareId.equals(invocation.contextSnapshotId())
                     || !(invocation.request().input() instanceof GenerationRequest generation)
@@ -481,7 +427,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
         });
     }
 
-    private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket, Runnable legacyTarget,
+    private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket,
                                              Supplier<Mono<Void>> reactiveTarget) {
         var plan = ticket.plan();
         WritingActionDefinition currentDefinition = definitions.get(plan.action().definitionRef());
@@ -502,26 +448,12 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 || !plan.action().definitionRef().equals(snapshot.preparedAction()))
             return Mono.error(new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT));
         var submission = submission(plan, snapshot, fixed);
-        boolean reactiveReady = reactiveTickets != null && configurations.hasReactiveLock();
-        if (reactiveTarget != null || plan.trial() && reactiveReady) {
-            if (!reactiveReady) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
-            return coordinator.submitPreparedActionReactive(submission, () -> {
-                Mono<Void> target = reactiveTarget == null ? Mono.empty() : Mono.defer(reactiveTarget);
-                Mono<Void> configuration = plan.repeat() || plan.trial()
-                        ? configurations.requireEnabledInReactiveTransaction(owner, plan.action().definitionRef().id())
-                        : configurations.requireActiveInReactiveTransaction(owner, plan.action());
-                return target.then(configuration).then(reactiveTickets.claim(owner, prepareId, fixed.idempotencyKey()));
-            });
-        }
-        if (reactiveTickets != null) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
-        return coordinator.submitPreparedAction(submission, () -> {
-            legacyTarget.run();
-            if (!plan.repeat() && !plan.trial()) {
-                configurations.requireActiveInCurrentTransaction(owner, plan.action());
-            } else {
-                configurations.requireEnabledInCurrentTransaction(owner, plan.action().definitionRef().id());
-            }
-            tickets.claim(owner, prepareId, fixed.idempotencyKey(), clock.instant());
+        return coordinator.submitPreparedActionReactive(submission, () -> {
+            Mono<Void> target = Mono.defer(reactiveTarget);
+            Mono<Void> configuration = plan.repeat() || plan.trial()
+                    ? configurations.requireEnabledInReactiveTransaction(owner, plan.action().definitionRef().id())
+                    : configurations.requireActiveInReactiveTransaction(owner, plan.action());
+            return target.then(configuration).then(reactiveTickets.claim(owner, prepareId, fixed.idempotencyKey()));
         });
     }
 

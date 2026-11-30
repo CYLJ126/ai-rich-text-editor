@@ -1,7 +1,7 @@
 package com.arte.app.web.controller.platform;
 
 import com.arte.ai.api.control.AssistantManager;
-import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.assistant.AssistantDefinitions;
 import com.arte.ai.pojo.assistant.Assistants.*;
 import com.arte.app.platform.assistant.R2dbcAssistantManagement;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
@@ -116,7 +116,7 @@ public class AssistantManagementController {
 
     @PostMapping("/listAssistantVersions")
     public Mono<ResultContext<Page<Release>>> versions(Authentication auth, @Valid @RequestBody VersionsRequest request, Locale locale) {
-        long after = request.cursor() == null ? 0 : DefaultAssistantManager.parseVersion(request.cursor());
+        long after = request.cursor() == null ? 0 : AssistantDefinitions.parseVersion(request.cursor());
         if (reactive != null) return success(reactive.versions(auth, request.scope(), request.assistantId(), after, request.limit()), locale);
         return call(auth, locale, actor -> assistants.versions(actor, request.scope(), request.assistantId(), after, request.limit()));
     }

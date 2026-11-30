@@ -47,7 +47,7 @@ import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
-import static com.arte.ai.application.assistant.DefaultAssistantManager.*;
+import static com.arte.ai.application.assistant.AssistantDefinitions.*;
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;

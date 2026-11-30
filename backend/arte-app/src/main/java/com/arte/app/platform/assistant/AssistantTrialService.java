@@ -2,7 +2,7 @@ package com.arte.app.platform.assistant;
 
 import com.arte.ai.api.control.BindingManager;
 import com.arte.ai.api.execution.InvocationCoordinator;
-import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.assistant.AssistantDefinitions;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.context.TextContextService;
 import com.arte.ai.application.support.AdmissionException;
@@ -18,7 +18,9 @@ import com.arte.ai.pojo.context.AssistantSource;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.context.ContextSnapshot;
-import com.arte.ai.pojo.execution.*;
+import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.InvocationRequest;
+import com.arte.ai.pojo.execution.InvocationSubmission;
 import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.generation.GenerationOptions;
 import com.arte.ai.pojo.generation.GenerationRequest;
@@ -120,7 +122,7 @@ public final class AssistantTrialService {
 
     private Mono<Frozen> freeze(Request request, ExecutionContext context, Draft draft, String key, String digest) {
         AssistantSource source = new AssistantSource(draft.assistantId(), null, UUID.randomUUID().toString(),
-                draft.revision(), DefaultAssistantManager.contentDigest(draft.content()), draft.content().displayName(), context.deadline());
+                draft.revision(), AssistantDefinitions.contentDigest(draft.content()), draft.content().displayName(), context.deadline());
         Prompt prompt = new Prompt(source, AssistantExecutionEvidence.instruction(draft.content()));
         return bindings.resolve(request.binding(), request.capability(), context)
                 .flatMap(binding -> {

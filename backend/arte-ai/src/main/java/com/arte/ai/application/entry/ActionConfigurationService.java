@@ -15,11 +15,9 @@ import com.arte.ai.spi.persistence.ActionConfigurationStore.State;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.JsonNode;
 
 import java.util.*;
@@ -36,47 +34,20 @@ import static com.arte.core.enums.ResultCodeEnum.*;
  */
 public final class ActionConfigurationService {
 
-    public interface SynchronousConfigurationStore {
-        ActionConfigurationStore reactiveView();
-
-        State lock(String id);
-    }
-
     private static final int PAGE_SIZE = 20;
 
     private final TreeMap<String, ActionPresetDefinition> definitions = new TreeMap<>();
     private final ActionConfigurationStore store;
     private final PublicTransactionRunner transactions;
-    private final SynchronousConfigurationStore legacyStore;
-    private final JdbcTransactionRunner legacyTransactions;
-    private final Scheduler legacyScheduler;
 
     public ActionConfigurationService(List<ActionPresetDefinition> published, ActionConfigurationStore store,
                                       PublicTransactionRunner transactions) {
-        this(published, store, transactions, null, null, null);
-    }
-
-    public ActionConfigurationService(List<ActionPresetDefinition> published, SynchronousConfigurationStore store,
-                                      JdbcTransactionRunner transactions, Scheduler scheduler) {
-        this(published, store.reactiveView(), null, store, transactions, scheduler);
-    }
-
-    private ActionConfigurationService(List<ActionPresetDefinition> published, ActionConfigurationStore store,
-                                       PublicTransactionRunner transactions, SynchronousConfigurationStore legacyStore,
-                                       JdbcTransactionRunner legacyTransactions, Scheduler legacyScheduler) {
         for (var definition : published) {
             if (definitions.putIfAbsent(definition.definitionRef().id(), definition) != null)
                 throw new IllegalArgumentException("Duplicate configurable action");
         }
         this.store = store;
         this.transactions = transactions;
-        this.legacyStore = legacyStore;
-        this.legacyTransactions = legacyTransactions;
-        this.legacyScheduler = legacyScheduler;
-    }
-
-    boolean hasReactiveLock() {
-        return transactions != null;
     }
 
     public Mono<Page<Summary>> list(Session session, Scope scope, String cursor, String keyword, VersionFilter versionFilter) {
@@ -248,11 +219,6 @@ public final class ActionConfigurationService {
         return independentRead(() -> store.state(id(owner, entryId)).doOnNext(ActionConfigurationService::checkEnabled).then());
     }
 
-    public void requireEnabledInCurrentTransaction(ExecutionOwner owner, String entryId) {
-        legacyTransactions.requireWritable();
-        checkEnabled(legacyStore.lock(id(owner, entryId)));
-    }
-
     Mono<Void> requireEnabledInReactiveTransaction(ExecutionOwner owner, String entryId) {
         return store.lock(id(owner, entryId)).doOnNext(ActionConfigurationService::checkEnabled).then();
     }
@@ -327,11 +293,6 @@ public final class ActionConfigurationService {
         var merged = new TreeMap<>(base);
         merged.putAll(overrides);
         return merged;
-    }
-
-    public void requireActiveInCurrentTransaction(ExecutionOwner owner, Active expected) {
-        legacyTransactions.requireWritable();
-        checkActive(legacyStore.lock(id(owner, expected.definitionRef().id())), expected);
     }
 
     Mono<Void> requireActiveInReactiveTransaction(ExecutionOwner owner, Active expected) {
@@ -409,14 +370,10 @@ public final class ActionConfigurationService {
     }
 
     private <T> Mono<T> inScope(Session session, Scope scope, Function<ExecutionOwner, Mono<T>> operation) {
-        if (transactions != null)
-            return transactions.required(() -> session.requireInReactiveTransaction(scope).flatMap(operation));
-        return Mono.fromCallable(() -> legacyTransactions.required(() ->
-                session.inCurrentTransaction(scope, owner -> operation.apply(owner).block()))).subscribeOn(legacyScheduler);
+        return transactions.required(() -> session.requireInReactiveTransaction(scope).flatMap(operation));
     }
 
     private <T> Mono<T> independentRead(java.util.function.Supplier<Mono<T>> operation) {
-        var result = Mono.defer(operation);
-        return transactions == null ? result.subscribeOn(legacyScheduler) : result;
+        return Mono.defer(operation);
     }
 }

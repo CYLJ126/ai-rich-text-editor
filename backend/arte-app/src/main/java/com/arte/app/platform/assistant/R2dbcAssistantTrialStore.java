@@ -1,6 +1,6 @@
 package com.arte.app.platform.assistant;
 
-import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.assistant.AssistantDefinitions;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -97,7 +97,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess, A
                     var trial = new Trial(source.trialId(), prepared.assistantId(), prepared.revision(), owner.subjectId(),
                             source.contentDigest(), snapshot.snapshotId(), context.executionId());
                     if (!AssistantExecutionEvidence.matches(trial, snapshot)
-                            || !DefaultAssistantManager.contentDigest(current.content()).equals(source.contentDigest())
+                            || !AssistantDefinitions.contentDigest(current.content()).equals(source.contentDigest())
                             || !AssistantExecutionEvidence.hasInstruction(snapshot, AssistantExecutionEvidence.instruction(current.content()))) {
                         throw new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT);
                     }
@@ -247,10 +247,10 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess, A
                           AND p.release_version = :version
                         """ + (latest ? " AND r.current_release_version = p.release_version" : "") + " FOR SHARE")
                 .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
-                .bind("profile", profile.id()).bind("version", DefaultAssistantManager.parseVersion(profile.version())).map((row, metadata) -> {
+                .bind("profile", profile.id()).bind("version", AssistantDefinitions.parseVersion(profile.version())).map((row, metadata) -> {
                     var content = content(row);
                     String digest = row.get("content_digest", String.class);
-                    if (row.get("schema_version", Integer.class) != 1 || !DefaultAssistantManager.contentDigest(content).equals(digest)) {
+                    if (row.get("schema_version", Integer.class) != 1 || !AssistantDefinitions.contentDigest(content).equals(digest)) {
                         throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "assistant-release");
                     }
                     var resource = descriptor(scope, row.get("assistant_id", String.class), row);
@@ -306,7 +306,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess, A
                         """).bind("id", assistant).map((row, metadata) -> {
                     if (row.get("draft_revision", Long.class) != revision) throw new AdmissionException(AI_VERSION_CONFLICT);
                     var content = content(row);
-                    DefaultAssistantManager.requireComplete(content);
+                    AssistantDefinitions.requireComplete(content);
                     return new Draft(assistant, revision, content, row.get("updated_by", String.class),
                             row.get("updated_at", LocalDateTime.class).toInstant(ZoneOffset.UTC));
                 }).one()).switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE)));

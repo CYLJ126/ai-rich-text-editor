@@ -17,7 +17,9 @@ class ArticleCanvasAiConfigurationTest {
         ArticleCanvasAiConfiguration configuration = new ArticleCanvasAiConfiguration(true);
         assertDoesNotThrow(() -> new DefaultPreparedActionService(List.of(configuration.articleCanvasDrawioGenerate().action(),
                 configuration.articleCanvasMindmapGenerate().action(), configuration.articleCanvasDrawioPatch().action(),
-                configuration.articleCanvasMindmapPatch().action()), null, null, mock(AdmissionAuthorization.class), null, null,
-                AiProperties.defaultLimits(), null, null, null, null, null, null, null, null, null, null, null, null, Clock.systemUTC()));
+                configuration.articleCanvasMindmapPatch().action()), null, mock(AdmissionAuthorization.class), null, null,
+                AiProperties.defaultLimits(), null, null, null, null, null, null, null, null, null, null,
+                mock(com.arte.ai.spi.persistence.GenerationAdmissionStore.class),
+                mock(com.arte.ai.spi.persistence.PreparedActionTicketStore.class), null, Clock.systemUTC()));
     }
 }
