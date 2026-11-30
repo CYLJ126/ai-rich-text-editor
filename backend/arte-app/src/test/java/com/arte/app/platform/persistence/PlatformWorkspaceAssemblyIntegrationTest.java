@@ -91,14 +91,14 @@ class PlatformWorkspaceAssemblyIntegrationTest {
         @Bean
         R2dbcWorkspacePolicyService workspacePolicyFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                              com.arte.core.api.workspace.WorkspacePolicyService policies) {
-            return PlatformServiceTestFactory.workspacePolicyFixture(new PlatformAuthenticatedExecutor(identity, executor), policies);
+            return PlatformServiceTestFactory.workspacePolicyFixture(new SynchronousPlatformAuthenticatedExecutor(identity, executor), policies);
         }
 
         @Bean
         R2dbcPersonalWorkspaceService personalWorkspaceFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                                 PersonalWorkspaceService personal,
                                                                 com.arte.core.api.workspace.WorkspacePreferenceService preferences) {
-            return PlatformServiceTestFactory.personalWorkspaceFixture(new PlatformAuthenticatedExecutor(identity, executor), personal, preferences);
+            return PlatformServiceTestFactory.personalWorkspaceFixture(new SynchronousPlatformAuthenticatedExecutor(identity, executor), personal, preferences);
         }
 
         @Bean
@@ -106,7 +106,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                                            WorkspaceService workspaces, DefaultMembershipGovernanceService members,
                                                            com.arte.core.api.workspace.ScopeResolver scopes,
                                                            org.springframework.beans.factory.ObjectProvider<com.arte.core.application.workspace.DefaultWorkspaceLifecycleService> lifecycle) {
-            var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
+            var authenticated = new SynchronousPlatformAuthenticatedExecutor(identity, executor);
             var writes = PlatformServiceTestFactory.workspaceWriteFixture(authenticated, workspaces, scopes);
             when(writes.leave(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.leave(actor, call.getArgument(1))));
@@ -132,13 +132,13 @@ class PlatformWorkspaceAssemblyIntegrationTest {
         @Bean
         R2dbcWorkspaceClosureService receiptQueryFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                 com.arte.core.api.platform.CommandReceiptQueryService receipts) {
-            return PlatformServiceTestFactory.receiptQueryFixture(new PlatformAuthenticatedExecutor(identity, executor), receipts);
+            return PlatformServiceTestFactory.receiptQueryFixture(new SynchronousPlatformAuthenticatedExecutor(identity, executor), receipts);
         }
 
         @Bean
         R2dbcMembershipAcceptanceService membershipAcceptanceFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                                      DefaultMembershipGovernanceService members) {
-            var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
+            var authenticated = new SynchronousPlatformAuthenticatedExecutor(identity, executor);
             var accepts = mock(R2dbcMembershipAcceptanceService.class);
             when(accepts.receipt(nullable(Authentication.class), any())).thenReturn(Mono.empty());
             when(accepts.acceptTenant(nullable(Authentication.class), any())).thenAnswer(call ->
@@ -153,7 +153,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                                                      DefaultMembershipGovernanceService members, TenantStore tenants,
                                                                      WorkspaceStore workspaces, InvitationStore invitations,
                                                                      TenantInvitationStore tenantInvitations) {
-            var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
+            var authenticated = new SynchronousPlatformAuthenticatedExecutor(identity, executor);
             var management = mock(R2dbcMembershipManagementService.class);
             when(management.receipt(nullable(Authentication.class), any())).thenReturn(Mono.empty());
             when(management.capabilities(nullable(Authentication.class), any(), nullable(Scope.class))).thenAnswer(call ->
@@ -243,7 +243,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
         @Bean
         R2dbcWorkspaceDirectoryService workspaceDirectoryFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                                  WorkspaceService workspaces) {
-            var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
+            var authenticated = new SynchronousPlatformAuthenticatedExecutor(identity, executor);
             return PlatformServiceTestFactory.workspaceDirectoryFixture(workspaces, executor, authenticated);
         }
 
@@ -252,7 +252,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                                          TenantQueryService queries,
                                                          @Qualifier("tenantGovernanceService") TenantGovernanceService governance) {
             return PlatformServiceTestFactory.tenantGovernanceFixture(
-                    new PlatformAuthenticatedExecutor(identity, executor), executor, queries, governance);
+                    new SynchronousPlatformAuthenticatedExecutor(identity, executor), executor, queries, governance);
         }
     }
 

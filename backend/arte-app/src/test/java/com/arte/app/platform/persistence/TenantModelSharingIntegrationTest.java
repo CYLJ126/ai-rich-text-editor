@@ -334,7 +334,7 @@ class TenantModelSharingIntegrationTest {
         context().run(c -> {
             prepare(c);
             reactor.core.scheduler.Scheduler scheduler = reactor.core.scheduler.Schedulers.newBoundedElastic(2, 32, "tenant-sharing-http");
-            com.arte.app.platform.identity.PlatformAuthenticatedExecutor executor = new com.arte.app.platform.identity.PlatformAuthenticatedExecutor(
+            com.arte.app.platform.identity.PlatformAuthenticatedExecutor executor = new com.arte.app.platform.identity.SynchronousPlatformAuthenticatedExecutor(
                     c.getBean(com.arte.app.platform.identity.RbacIdentityProvider.class), new PlatformPersistenceExecutor(scheduler, f.f.f.f.tx));
             try (ManagementHttpHarness http = new ManagementHttpHarness(JdbcModelSharingFixture.controller(executor, c.getBean(DefaultModelSharingService.class)))) {
                 org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice");

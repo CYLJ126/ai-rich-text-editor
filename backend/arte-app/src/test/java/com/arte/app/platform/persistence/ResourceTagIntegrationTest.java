@@ -307,7 +307,7 @@ class ResourceTagIntegrationTest {
                 new TransactionTemplate(new DataSourceTransactionManager(fixture.source)),
                 fixture.clock);
         try (var scheduler = new TestScheduler(); var webContext = new AnnotationConfigApplicationContext()) {
-            var executor = new PlatformAuthenticatedExecutor(identities, new PlatformPersistenceExecutor(scheduler.delegate, fixture.tx));
+            var executor = new SynchronousPlatformAuthenticatedExecutor(identities, new PlatformPersistenceExecutor(scheduler.delegate, fixture.tx));
             webContext.setParent(context);
             webContext.registerBean(PlatformAuthenticatedExecutor.class, () -> executor);
             webContext.registerBean(R2dbcResourceTagQueries.class, () -> queryFixture(executor, tags));

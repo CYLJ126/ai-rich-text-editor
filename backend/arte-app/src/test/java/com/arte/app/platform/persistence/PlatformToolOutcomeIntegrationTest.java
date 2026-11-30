@@ -3,22 +3,21 @@ package com.arte.app.platform.persistence;
 import com.arte.ai.application.tool.outcome.ToolOutcomeWorker;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
+class PlatformToolOutcomeIntegrationTest {
     @Test
-    void defaultOffDoesNotInstallWorkerOrRequireOutcomeTables() throws Exception {
+    void manualDispatchDoesNotStartTheOutcomeWorkerOrRequireOutcomeTables() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            r.base.f.jdbc.execute("DROP TABLE arte_ai_tool_outcome_review_command");
-            r.base.f.jdbc.execute("DROP TABLE arte_ai_tool_outcome_review");
-            r.base.f.jdbc.execute("DROP TABLE arte_ai_tool_outcome_evidence");
-            r.base.f.jdbc.execute("DROP TABLE arte_ai_tool_outcome_check");
-            r.base.f.jdbc.execute("DROP TABLE arte_ai_tool_outcome_scan");
-            context(r, Fault.LOSE_RESULT).run(c -> {
+            r.database.execute("DROP TABLE arte_ai_tool_outcome_review_command");
+            r.database.execute("DROP TABLE arte_ai_tool_outcome_review");
+            r.database.execute("DROP TABLE arte_ai_tool_outcome_evidence");
+            r.database.execute("DROP TABLE arte_ai_tool_outcome_check");
+            r.database.execute("DROP TABLE arte_ai_tool_outcome_scan");
+            r.context().run(c -> {
                 assertNull(c.getStartupFailure());
-                assertTrue(c.getBeansOfType(ToolOutcomeWorker.class).isEmpty());
+                assertFalse(c.getBean(ToolOutcomeWorker.class).isRunning());
             });
         }
     }

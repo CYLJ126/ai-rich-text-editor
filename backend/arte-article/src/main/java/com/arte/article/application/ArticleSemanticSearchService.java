@@ -2,6 +2,7 @@ package com.arte.article.application;
 
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.application.ArticleFeedCursor.ScoreCursor;
+import com.arte.article.application.ArticleReadData.Cursor;
 import com.arte.article.application.TiptapJsonParser.Chunk;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch;
@@ -13,7 +14,6 @@ import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
 import com.arte.article.infrastructure.ArticleJdbcStore.FeedRow;
 import com.arte.article.infrastructure.ArticleJdbcStore.Head;
 import com.arte.article.infrastructure.ArticleSearchStore;
@@ -458,7 +458,7 @@ public final class ArticleSemanticSearchService {
 
     private Match render(Summary article, Hit hit, Query query) {
         Target target = new Target(article.scope(), article.articleId());
-        ArticleJdbcStore.RevisionData revision = articles.revision(target, article.revisionNo()).orElse(null);
+        ArticleReadData.RevisionData revision = articles.revision(target, article.revisionNo()).orElse(null);
         if (revision == null) return null;
         if (query.filters() != null && !articles.matchesFacets(target, revision, query.filters())) return null;
         return renderCurrent(article, hit, query, revision.view().metadata(), new Document(

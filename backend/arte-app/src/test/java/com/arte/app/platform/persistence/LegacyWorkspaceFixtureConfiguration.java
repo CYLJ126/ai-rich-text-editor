@@ -87,7 +87,7 @@ class LegacyWorkspaceFixtureConfiguration {
     @Bean
     com.arte.app.platform.identity.PlatformAuthenticatedExecutor platformAuthenticatedExecutor(
             RbacIdentityProvider identities, PlatformPersistenceExecutor executor) {
-        return new com.arte.app.platform.identity.PlatformAuthenticatedExecutor(identities, executor);
+        return new com.arte.app.platform.identity.SynchronousPlatformAuthenticatedExecutor(identities, executor);
     }
 
     @Bean

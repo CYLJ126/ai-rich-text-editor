@@ -73,7 +73,7 @@ public final class R2dbcRbacIdentityService {
                 })).filter(current -> current.actor().principal().status() == PrincipalStatusEnum.ACTIVE);
     }
 
-    private Mono<RbacAccountReader.Account> account(String name, boolean lock) {
+    private Mono<RbacIdentityRules.Account> account(String name, boolean lock) {
         return database.sql("""
                         SELECT id, user_name, status, create_time FROM arte_rbac_user WHERE user_name = :name
                         """ + (lock ? " FOR UPDATE" : "")).bind("name", name).map((row, metadata) -> account(row)).one()
@@ -131,28 +131,28 @@ public final class R2dbcRbacIdentityService {
     private <T> Mono<T> withSnapshot(Authentication authentication, Function<Authentication, Mono<T>> work) {
         final Authentication snapshot;
         try {
-            snapshot = PlatformAuthenticatedExecutor.capture(authentication);
+            snapshot = RbacIdentityRules.capture(authentication);
         } catch (PlatformException rejected) {
             return Mono.error(rejected);
         }
         return work.apply(snapshot);
     }
 
-    private Mono<RbacAccountReader.Account> authenticatedAccount(Authentication snapshot, boolean lock) {
+    private Mono<RbacIdentityRules.Account> authenticatedAccount(Authentication snapshot, boolean lock) {
         var online = ((JwtUserDto) snapshot.getPrincipal()).userOnlineInfo();
         return account(online.getId(), lock)
                 .filter(account -> account.active() && account.name().equals(snapshot.getName())
                         && account.createdAt().equals(online.getAccountCreatedAt()))
-                .switchIfEmpty(Mono.error(() -> RbacIdentityProvider.failure(PlatformErrorCodeEnum.UNAUTHENTICATED)));
+                .switchIfEmpty(Mono.error(() -> RbacIdentityRules.failure(PlatformErrorCodeEnum.UNAUTHENTICATED)));
     }
 
-    private Mono<RbacAccountReader.Account> account(long id, boolean lock) {
+    private Mono<RbacIdentityRules.Account> account(long id, boolean lock) {
         return database.sql(ACCOUNT_SELECT + (lock ? " FOR UPDATE" : "")).bind("id", id)
                 .map((row, metadata) -> account(row)).one();
     }
 
-    private static RbacAccountReader.Account account(Row row) {
-        return new RbacAccountReader.Account(row.get("id", Long.class), row.get("user_name", String.class),
+    private static RbacIdentityRules.Account account(Row row) {
+        return new RbacIdentityRules.Account(row.get("id", Long.class), row.get("user_name", String.class),
                 StatusEnum.DOING.getValue().toString().equals(row.get("status", String.class)) ? StatusEnum.DOING : null,
                 row.get("create_time", LocalDateTime.class));
     }
@@ -169,11 +169,11 @@ public final class R2dbcRbacIdentityService {
                 .one();
     }
 
-    private Mono<CurrentActor> resolveLocked(RbacAccountReader.Account account, String expectedSubject) {
+    private Mono<CurrentActor> resolveLocked(RbacIdentityRules.Account account, String expectedSubject) {
         return accountBinding(account.id(), true).map(binding -> {
                     RbacIdentityRules.validateBinding(binding, account);
                     if (expectedSubject != null && !expectedSubject.equals(binding.identity().subjectId())) {
-                        throw RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
+                        throw RbacIdentityRules.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
                     }
                     return actor(binding.identity(), account);
                 })
@@ -181,13 +181,13 @@ public final class R2dbcRbacIdentityService {
     }
 
     private Mono<Principal> lockRelated(String subject) {
-        return boundAccount(subject, null, true, (binding, account) -> RbacIdentityProvider.principal(binding.identity(), account));
+        return boundAccount(subject, null, true, (binding, account) -> RbacIdentityRules.principal(binding.identity(), account));
     }
 
     public Mono<Principal> requireCurrentExecutionPrincipal(ExecutionPrincipal expected) {
         return transactions.requireWritable().then(Mono.defer(() -> expected.kind() == ExecutionPrincipal.Kind.USER
                         ? boundAccount(expected.subjectId(), expected.subjectName(), true, (binding, account) ->
-                                RbacIdentityProvider.principal(binding.identity(), account)) : Mono.empty()))
+                        RbacIdentityRules.principal(binding.identity(), account)) : Mono.empty()))
                 .filter(principal -> expected.sameIdentityAs(principal) && principal.status() == PrincipalStatusEnum.ACTIVE)
                 .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Execution principal is no longer active")));
     }
@@ -200,7 +200,7 @@ public final class R2dbcRbacIdentityService {
 
     public Mono<String> displayName(String subject) {
         return transactions.requireActive().then(boundAccount(subject, null, false, (binding, account) ->
-                        RbacIdentityProvider.principal(binding.identity(), account).status() == PrincipalStatusEnum.ACTIVE
+                        RbacIdentityRules.principal(binding.identity(), account).status() == PrincipalStatusEnum.ACTIVE
                                 ? Optional.of(account.name()) : Optional.<String>empty()))
                 .flatMap(Mono::justOrEmpty);
     }
@@ -219,7 +219,7 @@ public final class R2dbcRbacIdentityService {
     }
 
     private <T> Mono<T> boundAccount(String subject, String accountName, boolean lock,
-                                     java.util.function.BiFunction<RbacIdentityRules.AccountBinding, RbacAccountReader.Account, T> map) {
+                                     java.util.function.BiFunction<RbacIdentityRules.AccountBinding, RbacIdentityRules.Account, T> map) {
         return database.sql("""
                         SELECT external_user_id FROM arte_platform_principal_identity WHERE subject_id = :subject AND provider = :provider
                         """).bind("subject", subject).bind("provider", RbacIdentityRules.PROVIDER)
@@ -228,13 +228,13 @@ public final class R2dbcRbacIdentityService {
                 .flatMap(account -> accountBinding(account.id(), lock).map(binding -> {
                     RbacIdentityRules.validateBinding(binding, account);
                     if (!subject.equals(binding.identity().subjectId())) {
-                        throw RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
+                        throw RbacIdentityRules.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
                     }
                     return map.apply(binding, account);
                 }));
     }
 
-    private Mono<CurrentActor> bindLocked(RbacAccountReader.Account account, String expectedSubject) {
+    private Mono<CurrentActor> bindLocked(RbacIdentityRules.Account account, String expectedSubject) {
         String subject = expectedSubject == null ? UUID.randomUUID().toString() : expectedSubject;
         var identity = new PrincipalIdentity(subject, RbacIdentityRules.PROVIDER,
                 Long.toString(account.id()), clock.instant(), null, 0);
@@ -247,16 +247,16 @@ public final class R2dbcRbacIdentityService {
                 .bind("accountId", identity.externalUserId()).bind("birth", account.createdAt())
                 .bind("created", identity.createdAt()).fetch().rowsUpdated()
                 .filter(changed -> changed == 1)
-                .switchIfEmpty(Mono.error(() -> RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT)))
+                .switchIfEmpty(Mono.error(() -> RbacIdentityRules.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT)))
                 .onErrorMap(DuplicateKeyException.class,
-                        failure -> RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT))
+                        failure -> RbacIdentityRules.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT))
                 .map(changed -> actor(identity, account));
     }
 
-    private CurrentActor actor(PrincipalIdentity identity, RbacAccountReader.Account account) {
-        var principal = RbacIdentityProvider.principal(identity, account);
+    private CurrentActor actor(PrincipalIdentity identity, RbacIdentityRules.Account account) {
+        var principal = RbacIdentityRules.principal(identity, account);
         if (principal.status() != PrincipalStatusEnum.ACTIVE) {
-            throw RbacIdentityProvider.failure(PlatformErrorCodeEnum.UNAUTHENTICATED);
+            throw RbacIdentityRules.failure(PlatformErrorCodeEnum.UNAUTHENTICATED);
         }
         return new CurrentActor(new TrustedActor(principal, clock.instant()), account.name());
     }

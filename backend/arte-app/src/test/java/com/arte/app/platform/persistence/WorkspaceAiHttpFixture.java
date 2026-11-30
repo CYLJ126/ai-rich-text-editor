@@ -19,9 +19,7 @@ import reactor.util.function.Tuples;
 import java.util.List;
 import java.util.function.Function;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -61,6 +59,15 @@ final class WorkspaceAiHttpFixture {
         when(configuration.updateEgress(any(), any(), anyLong(), any())).thenAnswer(call ->
                 actor.execute(call.getArgument(0), current -> service.updateEgressPolicy(current, call.getArgument(1),
                         call.getArgument(2), call.getArgument(3))));
+        when(configuration.publishModelPlan(any(), any(), anyLong(), any(), anyBoolean())).thenAnswer(call ->
+                actor.execute(call.getArgument(0), current -> service.publishModelPlan(current, call.getArgument(1),
+                        call.getArgument(2), call.getArgument(3), call.getArgument(4))));
+        when(configuration.setModelPlanEnabled(any(), any(), anyLong(), any(), anyBoolean())).thenAnswer(call ->
+                actor.execute(call.getArgument(0), current -> service.setModelPlanEnabled(current, call.getArgument(1),
+                        call.getArgument(2), call.getArgument(3), call.getArgument(4))));
+        when(configuration.updateDefaultAiPolicy(any(), any(), anyLong(), anyBoolean(), any())).thenAnswer(call ->
+                actor.execute(call.getArgument(0), current -> service.updateDefaultAiPolicy(current, call.getArgument(1),
+                        call.getArgument(2), call.getArgument(3), call.getArgument(4))));
 
         var workspace = mock(R2dbcWorkspaceAiGovernance.class);
         when(workspace.updateConfiguration(any(), any(), any(), anyLong(), anyLong(), anyBoolean(), any())).thenAnswer(call ->

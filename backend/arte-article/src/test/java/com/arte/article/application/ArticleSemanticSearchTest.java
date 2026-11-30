@@ -1,5 +1,6 @@
 package com.arte.article.application;
 
+import com.arte.article.application.ArticleReadData.RevisionData;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.Filters;
@@ -8,7 +9,6 @@ import com.arte.article.contract.ArticleSearch.Query;
 import com.arte.article.contract.ArticleWriting.*;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.Head;
-import com.arte.article.infrastructure.ArticleJdbcStore.RevisionData;
 import com.arte.article.infrastructure.ArticleSemanticStore;
 import com.arte.article.infrastructure.ArticleSemanticStore.Applied;
 import com.arte.article.spi.ArticleEmbeddingPort;

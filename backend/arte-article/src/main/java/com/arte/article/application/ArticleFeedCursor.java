@@ -1,7 +1,7 @@
 package com.arte.article.application;
 
+import com.arte.article.application.ArticleReadData.Cursor;
 import com.arte.article.contract.ArticleContracts;
-import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.platform.Scope;
 

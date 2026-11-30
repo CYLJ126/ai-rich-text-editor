@@ -435,7 +435,7 @@ public final class ArticleFileExchangeService {
     }
 
     private byte[] render(Export job) {
-        ArticleJdbcStore.RevisionData revision = revision(job.target(), job.revisionNo());
+        ArticleReadData.RevisionData revision = revision(job.target(), job.revisionNo());
         return renderExport(job, revision.view().summary().title(), revision.view().document().canonicalJson(),
                 revision.plainText(), id -> attachments.requireReference(job.target(), id, job.revisionNo(), null));
     }
@@ -598,7 +598,7 @@ public final class ArticleFileExchangeService {
         return ids;
     }
 
-    private ArticleJdbcStore.RevisionData revision(Target target, long version) {
+    private ArticleReadData.RevisionData revision(Target target, long version) {
         return articles.revision(target, version).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }
 

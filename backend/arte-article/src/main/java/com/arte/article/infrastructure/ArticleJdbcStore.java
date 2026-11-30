@@ -3,6 +3,9 @@ package com.arte.article.infrastructure;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleDocumentCodec.MetadataSnapshot;
 import com.arte.article.application.ArticleOrganizationService;
+import com.arte.article.application.ArticleReadData.Cursor;
+import com.arte.article.application.ArticleReadData.KeywordRevision;
+import com.arte.article.application.ArticleReadData.RevisionData;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleSearch.Filters;
@@ -107,19 +110,6 @@ public final class ArticleJdbcStore {
     public record Folder(Scope scope, String id, String state, long version, String createdBy) {
     }
 
-    /**
-     * 固定修订及其内容摘要。
-     *
-     * @param view 当前记录对调用方可见的业务信息
-     * @param digest 内容或原操作的校验摘要
-     * @param plainText 从正文提取的纯文本
-     */
-    public record RevisionData(Revision view, String digest, String plainText) {
-        public int characterCount() {
-            return ArticleDocumentCodec.characterCount(plainText);
-        }
-    }
-
     private record FacetRow(String author, String folderId, Instant updatedAt, Instant createdAt, String tagId,
                             String tagName, long tagVersion) {
     }
@@ -185,15 +175,6 @@ public final class ArticleJdbcStore {
         if (search == null) return;
         search.enqueueForTagRename(new Scope(event.scope().tenantId(), event.scope().workspaceId()),
                 event.attributes().get("tagId"), event.occurredAt());
-    }
-
-    /**
-     * 文章列表排序的续读位置。
-     *
-     * @param updatedAt 最近更新时间
-     * @param articleId 文章标识
-     */
-    public record Cursor(Instant updatedAt, String articleId) {
     }
 
     /**
@@ -529,18 +510,6 @@ public final class ArticleJdbcStore {
                         WHERE d.state='ACTIVE' AND
                         """ + textMatch + " AND (d.tenant_id,d.workspace_id,d.id,d.current_revision) IN (" + slots + ")",
                 String.class, args.toArray()));
-    }
-
-    /**
-     * 参与关键词检索的一份固定修订。
-     *
-     * @param articleId 文章标识
-     * @param revisionNo 文章正文修订号
-     * @param title 文章标题或目标副本标题
-     * @param bodyOffset 正文片段在检索文本中的起始偏移
-     * @param excerpt 命中位置附近的正文片段
-     */
-    public record KeywordRevision(String articleId, long revisionNo, String title, int bodyOffset, String excerpt) {
     }
 
     public List<KeywordRevision> publicKeywords(Scope scope, List<ArticleDeliveryStore.Item> items, String keyword) {

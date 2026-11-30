@@ -7,7 +7,6 @@ import com.arte.ai.pojo.tool.ToolOutcomeEvidence;
 import com.arte.ai.pojo.tool.ToolResult;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.adapter.ToolOutcomeQueryAdapter;
-import com.arte.ai.spi.persistence.ToolOutcomeStore;
 import com.arte.app.platform.ai.R2dbcToolOutcomeEvidenceStore;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -19,7 +18,6 @@ import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.pojo.workspace.WorkspaceViews;
-import com.arte.core.spi.platform.CommandReceiptStore;
 import org.springframework.beans.factory.ObjectProvider;
 import reactor.core.publisher.Mono;
 
@@ -35,18 +33,14 @@ import java.util.Map;
 public final class LocalWorkspaceOutcomeQuery implements ToolOutcomeQueryAdapter {
 
     private final LocalWorkspaceTools contract;
-    private final CommandReceiptStore receipts;
-    private final ObjectProvider<ToolOutcomeStore> outcomes;
-    private final ObjectProvider<R2dbcToolOutcomeEvidenceStore> reactiveOutcomes;
-    private final ObjectProvider<R2dbcCommandReceiptStore> reactiveReceipts;
+    private final ObjectProvider<R2dbcToolOutcomeEvidenceStore> outcomes;
+    private final R2dbcCommandReceiptStore receipts;
 
-    public LocalWorkspaceOutcomeQuery(LocalWorkspaceTools contract, CommandReceiptStore receipts, ObjectProvider<ToolOutcomeStore> outcomes,
-                                      ObjectProvider<R2dbcToolOutcomeEvidenceStore> reactiveOutcomes, ObjectProvider<R2dbcCommandReceiptStore> reactiveReceipts) {
+    public LocalWorkspaceOutcomeQuery(LocalWorkspaceTools contract, ObjectProvider<R2dbcToolOutcomeEvidenceStore> outcomes,
+                                      R2dbcCommandReceiptStore receipts) {
         this.contract = contract;
-        this.receipts = receipts;
         this.outcomes = outcomes;
-        this.reactiveOutcomes = reactiveOutcomes;
-        this.reactiveReceipts = reactiveReceipts;
+        this.receipts = receipts;
     }
 
     public DefinitionRef tool() {
@@ -66,20 +60,8 @@ public final class LocalWorkspaceOutcomeQuery implements ToolOutcomeQueryAdapter
         return Mono.defer(() -> {
             if (!supports(claim.snapshot()) || !operationKey(claim.snapshot()).equals(claim.work().operationKey()))
                 return Mono.error(new IllegalArgumentException("Unreviewed cleanup contract"));
-            var reactive = reactiveOutcomes.getIfAvailable();
-            if (reactive != null) return reactive.query(claim, () -> readEvidenceInReactiveTransaction(claim));
-            var store = outcomes.getIfAvailable();
-            if (store == null) return Mono.error(new IllegalStateException("Current outcome authority required"));
-            return store.query(claim, () -> read(claim));
+            return outcomes.getObject().query(claim, () -> readEvidenceInReactiveTransaction(claim));
         });
-    }
-
-    @Override
-    public ToolOutcomeEvidence readEvidenceInCurrentTransaction(ToolOutcomeCheck.Claim claim) {
-        if (!supports(claim.snapshot()) || !operationKey(claim.snapshot()).equals(claim.work().operationKey()))
-            throw new IllegalArgumentException("Unreviewed domain evidence contract");
-        // 领域 SPI 要求同一物理事务；工作项与操作身份由人工 Store 在此事务锁定并授权。
-        return read(claim);
     }
 
     @Override
@@ -87,28 +69,12 @@ public final class LocalWorkspaceOutcomeQuery implements ToolOutcomeQueryAdapter
         return Mono.defer(() -> {
             if (!supports(claim.snapshot()) || !operationKey(claim.snapshot()).equals(claim.work().operationKey()))
                 return Mono.error(new IllegalArgumentException("Unreviewed domain evidence contract"));
-            var store = reactiveReceipts.getIfAvailable();
-            if (store == null) return Mono.error(new IllegalStateException("Current domain receipts unavailable"));
             var identity = identity(claim);
-            return store.findCurrent(identity).onErrorMap(IllegalStateException.class,
+            return receipts.findCurrent(identity).onErrorMap(IllegalStateException.class,
                             corrupt -> new IllegalArgumentException("Invalid original command receipt", corrupt))
                     .map(saved -> evidence(claim, identity, saved))
                     .switchIfEmpty(Mono.fromSupplier(() -> ToolOutcomeEvidence.unknown(claim)));
         });
-    }
-
-    private ToolOutcomeEvidence read(ToolOutcomeCheck.Claim claim) {
-        if (receipts == null) throw new IllegalStateException("Current JDBC receipt authority unavailable");
-        var identity = identity(claim);
-        java.util.Optional<StoredCommandReceipt> found;
-        try {
-            found = receipts.findCurrent(identity);
-        } catch (IllegalStateException corrupt) {
-            // 宿主回执的投影／信封冲突是证据异常，不能按临时网络故障反复查询。
-            throw new IllegalArgumentException("Invalid original command receipt", corrupt);
-        }
-        if (found.isEmpty()) return ToolOutcomeEvidence.unknown(claim); // 查无回执不证明未执行，不能补调 rename。
-        return evidence(claim, identity, found.orElseThrow());
     }
 
     private static CommandIdentity identity(ToolOutcomeCheck.Claim claim) {

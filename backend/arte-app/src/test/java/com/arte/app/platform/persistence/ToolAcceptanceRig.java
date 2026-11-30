@@ -28,11 +28,7 @@ import com.arte.core.i18n.MessageUtils;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import io.r2dbc.h2.H2ConnectionConfiguration;
-import io.r2dbc.h2.H2ConnectionFactory;
-import io.r2dbc.spi.ConnectionFactories;
-import io.r2dbc.spi.ConnectionFactory;
-import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.r2dbc.spi.Connection;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -41,8 +37,8 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.r2dbc.core.ExecuteFunction;
 import org.springframework.security.access.AccessDeniedException;
@@ -56,8 +52,8 @@ import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -70,37 +66,37 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/10/19 11:18 ✾
  */
 final class ToolAcceptanceRig implements AutoCloseable {
+    static final Duration DB_WAIT = Duration.ofSeconds(15);
+
     final DatabaseAiControlIntegrationTest base = new DatabaseAiControlIntegrationTest();
     final JsonMapper json = JsonMapper.builder().build();
     final Scope scope;
-    final LocalDateTime accountCreatedAt;
+    final AiR2dbcTestDatabase database;
     final Connection ddl;
     final LocalTextTools tools = new LocalTextTools(Clock.systemUTC());
     private final List<ManagementHttpHarness> clients = new ArrayList<>();
 
     ToolAcceptanceRig() throws Exception {
         base.f.setup();
-        accountCreatedAt = base.f.jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=1",
-                (row, index) -> row.getObject(1, LocalDateTime.class));
-        ddl = base.f.source.getConnection();
+        database = AiR2dbcTestDatabase.connect(base.f.source);
+        ddl = Mono.from(database.client().getConnectionFactory().create()).block(DB_WAIT);
         // H2 约束表达式持有建表会话；验收期间保持此连接存活，MySQL 仍执行原始 DDL。
         for (String file : List.of("../arte-ai/scripts/arte-ai-ddl-mysql.sql", "scripts/arte-platform-ai-control-ddl-mysql.sql", "scripts/arte-ai-model-egress-policy-ddl-mysql.sql")) {
             String sql = Files.readString(Path.of(file));
             if (base.f.mysql == null) sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
                     .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
-            ScriptUtils.executeSqlScript(ddl,
-                    new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
+            new ResourceDatabasePopulator(new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)))
+                    .populate(ddl).block(DB_WAIT);
         }
-        var jdbc = base.f.jdbc;
         if (base.f.mysql == null) {
-            jdbc.execute("ALTER TABLE arte_rbac_user ALTER COLUMN status VARCHAR(4)");
-            jdbc.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN created_at TIMESTAMP(6) WITH TIME ZONE");
-            jdbc.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN retired_at TIMESTAMP(6) WITH TIME ZONE");
+            database.execute("ALTER TABLE arte_rbac_user ALTER COLUMN status VARCHAR(4)");
+            database.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN created_at TIMESTAMP(6) WITH TIME ZONE");
+            database.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN retired_at TIMESTAMP(6) WITH TIME ZONE");
         }
-        jdbc.execute("CREATE TABLE arte_rbac_relation(id BIGINT AUTO_INCREMENT PRIMARY KEY,source VARCHAR(64),binding_type VARCHAR(32),target VARCHAR(64), UNIQUE(source,binding_type,target))");
-        jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(64) PRIMARY KEY,status VARCHAR(4))");
+        database.execute("CREATE TABLE arte_rbac_relation(id BIGINT AUTO_INCREMENT PRIMARY KEY,source VARCHAR(64),binding_type VARCHAR(32),target VARCHAR(64), UNIQUE(source,binding_type,target))");
+        database.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(64) PRIMARY KEY,status VARCHAR(4))");
         for (var permission : List.of("aiTool:list", "aiTool:invoke", "aiTool:manage", "aiConfiguration:manage"))
-            jdbc.update("INSERT INTO arte_rbac_relation(source,binding_type,target) VALUES('alice','user_to_operation',?)", permission);
+            database.execute("INSERT INTO arte_rbac_relation(source,binding_type,target) VALUES('alice','user_to_operation',?)", permission);
         scope = base.f.initialize().value().workspace().scope();
         setAiEnabled(true);
         var messages = new ResourceBundleMessageSource();
@@ -117,21 +113,20 @@ final class ToolAcceptanceRig implements AutoCloseable {
     }
 
     ApplicationContextRunner context(DataSource source, ExecuteFunction observationQueries) {
-        var discoveryDatabase = AiR2dbcTestDatabase.connect(base.f.source);
         return base.context(source).withUserConfiguration(ToolAuthorizationJdbcFixtures.class,
                         PlatformToolExecutionConfiguration.class, AiReactiveTestStorageConfiguration.Tools.class, ManualDispatch.class)
                 .withBean(ToolObservationStore.class, () -> {
-                    var connection = observationConnection();
+                    var connection = database.client().getConnectionFactory();
                     return new R2dbcToolObservationStore(DatabaseClient.builder().connectionFactory(connection).executeFunction(observationQueries).build(),
                             new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(connection), 10),
                             new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec());
                 })
-                .withBean(AiR2dbcTestDatabase.class, () -> discoveryDatabase)
+                .withBean(AiR2dbcTestDatabase.class, () -> database)
                 .withBean(ToolDiscoveryManagementStore.class, () -> {
                     var codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
                     var clock = Clock.systemUTC();
-                    var catalog = new R2dbcToolCatalogStore(discoveryDatabase.client(), discoveryDatabase.transactions(), codec, clock);
-                    return new R2dbcToolDiscoveryManagementStore(discoveryDatabase.client(), discoveryDatabase.transactions(), catalog, codec, clock);
+                    var catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
+                    return new R2dbcToolDiscoveryManagementStore(database.client(), database.transactions(), catalog, codec, clock);
                 })
                 .withConfiguration(AutoConfigurations.of(AiToolConfiguration.class, AiToolGatewayConfiguration.class,
                         AiToolExecutionConfiguration.class, AiToolManagementConfiguration.class, AiExecutionConfiguration.class))
@@ -157,8 +152,8 @@ final class ToolAcceptanceRig implements AutoCloseable {
 
     String manifest(StaticToolRegistry.Registration... extra) {
         var registrations = new ArrayList<>(tools.registry().registrations());
-        var writes = new LocalWorkspaceTools(new LocalToolWriteProperties(true), null, null, null, null, null,
-                null, null, null, Clock.systemUTC());
+        var writes = new LocalWorkspaceTools(new LocalToolWriteProperties(true), new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec(),
+                (call, command, result) -> reactor.core.publisher.Mono.error(new IllegalStateException("Manifest fixture cannot execute writes")));
         registrations.add(writes.registration());
         registrations.addAll(List.of(extra));
         var definitions = registrations.stream().map(registration -> registration.source().discover().block()).toList();
@@ -168,28 +163,15 @@ final class ToolAcceptanceRig implements AutoCloseable {
                 definitions.stream().flatMap(value -> value.tools().stream()).toList()));
     }
 
-    private ConnectionFactory observationConnection() {
-        var source = base.f.source;
-        String url = source.getUrl();
-        if (url.startsWith("jdbc:h2:")) {
-            return new H2ConnectionFactory(H2ConnectionConfiguration.builder().url(url.substring("jdbc:h2:".length()))
-                    .username(source.getUsername()).password(source.getPassword()).build());
-        }
-        var options = ConnectionFactoryOptions.parse("r2dbc:" + url.substring("jdbc:".length())).mutate()
-                .option(ConnectionFactoryOptions.USER, source.getUsername())
-                .option(ConnectionFactoryOptions.PASSWORD, source.getPassword()).build();
-        return ConnectionFactories.get(options);
-    }
-
     void setAiEnabled(boolean enabled) {
         var value = new AiControlData.WorkspaceConfiguration(scope, enabled, List.of(), 1, 0);
-        if (base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_budget_rule WHERE tenant_id=? AND workspace_id=?", Integer.class, scope.tenantId(), scope.workspaceId()) == 0) {
-            base.f.jdbc.update("INSERT INTO arte_ai_workspace_budget_rule(tenant_id,workspace_id,payload,version) VALUES(?,?,?,0)", scope.tenantId(), scope.workspaceId(), base.f.json.write(new AiControlData.BudgetRules(scope, List.of(), 0)));
+        if (database.scalar("SELECT COUNT(*) FROM arte_ai_workspace_budget_rule WHERE tenant_id=? AND workspace_id=?", Long.class, scope.tenantId(), scope.workspaceId()) == 0) {
+            database.execute("INSERT INTO arte_ai_workspace_budget_rule(tenant_id,workspace_id,payload,version) VALUES(?,?,?,0)", scope.tenantId(), scope.workspaceId(), base.f.json.write(new AiControlData.BudgetRules(scope, List.of(), 0)));
         }
-        int rows = base.f.jdbc.update("UPDATE arte_ai_workspace_configuration SET payload=? WHERE tenant_id=? AND workspace_id=?",
-                base.f.json.write(value), scope.tenantId(), scope.workspaceId());
+        long rows = database.sql("UPDATE arte_ai_workspace_configuration SET payload=? WHERE tenant_id=? AND workspace_id=?",
+                base.f.json.write(value), scope.tenantId(), scope.workspaceId()).fetch().rowsUpdated().block(DB_WAIT);
         if (rows == 0)
-            base.f.jdbc.update("INSERT INTO arte_ai_workspace_configuration(tenant_id,workspace_id,payload,version) VALUES(?,?,?,0)",
+            database.execute("INSERT INTO arte_ai_workspace_configuration(tenant_id,workspace_id,payload,version) VALUES(?,?,?,0)",
                     scope.tenantId(), scope.workspaceId(), base.f.json.write(value));
     }
 
@@ -258,7 +240,8 @@ final class ToolAcceptanceRig implements AutoCloseable {
     }
 
     EntityExchangeResult<String> requestAs(ManagementHttpHarness client, String path, String body, String key, long userId, String userName) {
-        return client.execute("/ai/" + path, body, key, ManagementHttpHarness.login(base.f.jdbc, userId, userName));
+        var created = database.scalar("SELECT create_time FROM arte_rbac_user WHERE id=?", LocalDateTime.class, userId);
+        return client.execute("/ai/" + path, body, key, ManagementHttpHarness.login(userId, userName, created));
     }
 
     void publish(ManagementHttpHarness client) throws Exception {
@@ -286,8 +269,8 @@ final class ToolAcceptanceRig implements AutoCloseable {
     @Override
     public void close() throws Exception {
         clients.forEach(ManagementHttpHarness::close);
-        if (base.f.mysql == null) base.f.jdbc.execute("DROP ALL OBJECTS");
-        ddl.close();
+        if (base.f.mysql == null) database.execute("DROP ALL OBJECTS");
+        Mono.from(ddl.close()).block(DB_WAIT);
         base.cleanup();
     }
 }

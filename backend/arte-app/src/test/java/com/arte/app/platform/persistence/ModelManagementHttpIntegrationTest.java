@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import cn.hutool.json.JSONObject;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.identity.SynchronousPlatformAuthenticatedExecutor;
 import com.arte.app.web.controller.platform.ModelResourceController;
 import com.arte.app.web.controller.platform.ResourceAccessController;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
@@ -52,7 +53,7 @@ class ModelManagementHttpIntegrationTest {
     void setup() throws Exception {
         f.setup();
         scheduler = Schedulers.newBoundedElastic(3, 64, "management-http");
-        PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(f.f.identity, new PlatformPersistenceExecutor(scheduler, f.f.f.tx));
+        PlatformAuthenticatedExecutor executor = new SynchronousPlatformAuthenticatedExecutor(f.f.identity, new PlatformPersistenceExecutor(scheduler, f.f.f.tx));
         http = new ManagementHttpHarness(new ModelResourceController(executor, f.f.models, f.migration), new ResourceAccessController(executor, f.f.platform.resources(), f.f.platform.authorization()));
         alice = ManagementHttpHarness.login(f.f.f.jdbc, 1, "alice");
         f.f.f.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-30 10:00:00"));

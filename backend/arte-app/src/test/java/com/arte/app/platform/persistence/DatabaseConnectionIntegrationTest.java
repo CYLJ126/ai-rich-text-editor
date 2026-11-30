@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ai.infrastructure.http.GenerationException;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.DatabaseAiControlStartupSafety;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
@@ -126,8 +127,8 @@ class DatabaseConnectionIntegrationTest {
                 });
     }
 
-    DatabaseAiControlService.ConnectionSettings settings(String path) {
-        return new DatabaseAiControlService.ConnectionSettings("reviewed-deepseek", "deepseek",
+    AiControlData.ConnectionSettings settings(String path) {
+        return new AiControlData.ConnectionSettings("reviewed-deepseek", "deepseek",
                 URI.create("https://api.deepseek.com/" + path), 5, 120, 1048576);
     }
 
@@ -300,7 +301,7 @@ class DatabaseConnectionIntegrationTest {
         context().run(c -> {
             var db = c.getBean(DatabaseAiControlService.class);
             assertThrows(IllegalArgumentException.class, () -> db.publishConnection(f.f.actor, f.meta("origin"), 0,
-                    new DatabaseAiControlService.ConnectionSettings("denied", "deepseek", URI.create("https://example.invalid/v1"), 5, 120, 1024)));
+                    new AiControlData.ConnectionSettings("denied", "deepseek", URI.create("https://example.invalid/v1"), 5, 120, 1024)));
             Object effects = ReflectionTestUtils.getField(db, "effects");
             ReflectionTestUtils.setField(effects, "audit", (AuditSink) entry -> {
                 throw new IllegalStateException("audit unavailable");

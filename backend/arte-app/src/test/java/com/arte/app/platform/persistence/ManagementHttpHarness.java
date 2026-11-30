@@ -80,8 +80,12 @@ final class ManagementHttpHarness implements AutoCloseable {
     }
 
     static Authentication login(JdbcTemplate jdbc, long id, String name) {
-        UserOnlineInfo online = new UserOnlineInfo().setId(id).setUserName(name).setAccountCreatedAt(jdbc.queryForObject(
-                "SELECT create_time FROM arte_rbac_user WHERE id=?", (row, index) -> row.getObject(1, LocalDateTime.class), id));
+        return login(id, name, jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=?",
+                (row, index) -> row.getObject(1, LocalDateTime.class), id));
+    }
+
+    static Authentication login(long id, String name, LocalDateTime createdAt) {
+        UserOnlineInfo online = new UserOnlineInfo().setId(id).setUserName(name).setAccountCreatedAt(createdAt);
         return UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(online), null, List.of());
     }
 

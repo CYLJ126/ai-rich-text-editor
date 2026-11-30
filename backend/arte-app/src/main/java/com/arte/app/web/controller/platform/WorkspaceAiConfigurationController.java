@@ -2,8 +2,11 @@ package com.arte.app.web.controller.platform;
 
 import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.pojo.model.ModelSelection;
+import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.AiControlData.*;
-import com.arte.app.platform.ai.*;
+import com.arte.app.platform.ai.R2dbcAiConfigurationService;
+import com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance;
+import com.arte.app.platform.ai.ReviewedModelSettings;
 import com.arte.app.web.platform.*;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
@@ -100,7 +103,7 @@ public class WorkspaceAiConfigurationController {
     }
 
     @PostMapping("/getConfigurationCapabilities")
-    public Mono<ResultContext<DatabaseAiControlService.ConfigurationCapabilities>> capabilities(Authentication auth,
+    public Mono<ResultContext<AiControlData.ConfigurationCapabilities>> capabilities(Authentication auth,
                                                                                                 @Valid @RequestBody CapabilitiesRequest request,
                                                                                                 Locale locale) {
         return reactiveConfig.capabilities(auth).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
@@ -205,8 +208,8 @@ public class WorkspaceAiConfigurationController {
             this(id, providerId, endpoint, connectTimeoutSeconds, responseTimeoutSeconds, maxResponseBytes, null);
         }
 
-        DatabaseAiControlService.ConnectionSettings settings() {
-            return new DatabaseAiControlService.ConnectionSettings(id, providerId, endpoint, connectTimeoutSeconds,
+        AiControlData.ConnectionSettings settings() {
+            return new AiControlData.ConnectionSettings(id, providerId, endpoint, connectTimeoutSeconds,
                     responseTimeoutSeconds, maxResponseBytes, protocol);
         }
     }

@@ -1,6 +1,7 @@
 package com.arte.article.application;
 
 import com.arte.ai.serialization.CanonicalJson;
+import com.arte.article.application.ArticleReadData.RevisionData;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
@@ -13,7 +14,6 @@ import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleGovernanceStore.Versioned;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.Head;
-import com.arte.article.infrastructure.ArticleJdbcStore.RevisionData;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
@@ -43,7 +43,6 @@ import java.util.regex.Pattern;
 
 import static com.arte.article.application.ArticleOrganizationCommands.expect;
 import static com.arte.article.contract.ArticleErrorCode.*;
-import static com.arte.article.contract.ArticleGovernance.CHANGE_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;

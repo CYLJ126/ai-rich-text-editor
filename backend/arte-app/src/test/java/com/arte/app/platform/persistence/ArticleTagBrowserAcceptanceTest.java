@@ -102,7 +102,7 @@ class ArticleTagBrowserAcceptanceTest {
                         Clock.systemUTC());
                 var scheduler = Schedulers.newBoundedElastic(4, 32, "tag-browser");
                 try {
-                    var executor = new PlatformAuthenticatedExecutor(identity, new PlatformPersistenceExecutor(scheduler, fixture.tx));
+                    var executor = new SynchronousPlatformAuthenticatedExecutor(identity, new PlatformPersistenceExecutor(scheduler, fixture.tx));
                     var tagService = articles.getBean(ResourceTagService.class);
                     var tags = new ResourceTagController(ResourceTagIntegrationTest.queryFixture(executor, tagService),
                             ResourceTagIntegrationTest.commandFixture(executor, tagService), ResourceTagIntegrationTest.bindingFixture(executor, tagService));

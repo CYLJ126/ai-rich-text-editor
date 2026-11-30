@@ -17,7 +17,7 @@ import com.arte.ai.spi.model.*;
 import com.arte.app.platform.ai.ModelManagementProperties;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
 import com.arte.app.platform.ai.Sm4ModelCredentialCipher;
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.identity.SynchronousPlatformAuthenticatedExecutor;
 import com.arte.app.service.platform.ModelDraftStoreServiceImpl;
 import com.arte.app.web.controller.platform.ModelDraftController;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -401,7 +401,7 @@ class ModelDraftIntegrationTest {
         ModelResource last = candidates.stream()
                 .max(Comparator.comparing(candidate -> DefaultModelDraftService.resourceKey(candidate.resource()))).orElseThrow();
         var scheduler = Schedulers.newBoundedElastic(2, 16, "model-filter-test");
-        var executor = new PlatformAuthenticatedExecutor(f.identity, new PlatformPersistenceExecutor(scheduler, f.f.tx));
+        var executor = new SynchronousPlatformAuthenticatedExecutor(f.identity, new PlatformPersistenceExecutor(scheduler, f.f.tx));
         try (var http = new ManagementHttpHarness(new ModelDraftController(executor, service,
                 probe -> Mono.error(new AssertionError("Browsing must not probe")), f.models))) {
             var auth = ManagementHttpHarness.login(f.f.jdbc, 1, "alice");
@@ -464,7 +464,7 @@ class ModelDraftIntegrationTest {
     void httpPreparationUsesNormalUserAndDoesNetworkOutsideTransactionWithSafeViews() {
         var scheduler = Schedulers.newBoundedElastic(3, 32, "draft-http-test");
         var calls = new AtomicInteger();
-        var executor = new PlatformAuthenticatedExecutor(f.identity, new PlatformPersistenceExecutor(scheduler, f.f.tx));
+        var executor = new SynchronousPlatformAuthenticatedExecutor(f.identity, new PlatformPersistenceExecutor(scheduler, f.f.tx));
         var validator = (ModelConnectionValidator) probe -> Mono.fromCallable(() -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             calls.incrementAndGet();

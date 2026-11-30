@@ -1,0 +1,39 @@
+package com.arte.app.platform.ai;
+
+import com.arte.ai.spi.model.ModelAclAccess;
+import com.arte.ai.spi.model.ModelAclScopeStore;
+import com.arte.ai.spi.model.ModelResourceStore;
+import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.spi.platform.IdentityProvider;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.workspace.*;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import reactor.core.scheduler.Scheduler;
+
+import java.time.Clock;
+
+/**
+ * 模型执行 ACL 的对照测试装配。
+ * <p>
+ * 原始资源描述提供者仍独立于执行门控，避免授权图循环。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/10/31 12:00 ✾
+ */
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
+public class PlatformModelAclConfiguration {
+
+    @Bean
+    ModelAclAccess modelAclAccess(ModelAclScopeStore scopes, ModelResourceStore models, IdentityProvider identity,
+                                  @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                  TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members, PreferenceStore preferences,
+                                  @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
+                                  ObjectProvider<com.arte.ai.spi.model.ModelPublicationRuntime> personal,
+                                  ObjectProvider<R2dbcModelDispatchEligibility> reactive) {
+        return new PlatformModelAclAccess(scopes, models, identity, tx, authorization, tenants, workspaces, tenantMembers, members, preferences, scheduler, clock)
+                .resourceRuntime(personal::getIfAvailable).reactive(reactive::getIfAvailable);
+    }
+}

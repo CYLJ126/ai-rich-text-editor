@@ -15,40 +15,27 @@ import com.arte.ai.serialization.ToolCatalogDigests;
 import com.arte.ai.spi.adapter.BusinessToolAdapter;
 import com.arte.ai.spi.adapter.StaticToolDefinitionSource;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
-import com.arte.ai.spi.persistence.ToolApprovalStore;
-import com.arte.app.platform.ai.PlatformToolManagementAccess;
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.workspace.WorkspaceService;
-import com.arte.core.application.access.DefaultAuthorizationService;
-import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 
 import java.io.Serial;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
-
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
 
 /**
  * 本地工具：当前工作空间改名与说明更新
@@ -75,15 +62,7 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
     public static final DefinitionRef ADAPTER = ref("tool-adapter", "arte-workspace-details");
     private static final StructuredValue.ObjectValue EMPTY = object(Map.of());
     private final LocalToolWriteProperties properties;
-    private final WorkspaceService workspaces;
-    private final PlatformToolManagementAccess platform;
-    private final RbacIdentityProvider identities;
-    private final AuthorizationService authorization;
-    private final WorkspaceGovernanceLocks locks;
-    private final JdbcTransactionRunner transactions;
-    private final ObjectProvider<ToolApprovalStore> approvals;
     private final ExecutionRecordCodec codec;
-    private final Clock clock;
     private final ReactiveWrite reactiveWrite;
     private final ToolProviderDefinition provider = new ToolProviderDefinition(ref("tool-provider", "arte.local-workspace"),
             ToolProviderDefinition.Kind.LOCAL, ref("tool-provider-adapter", "arte-workspace-source"), null);
@@ -97,31 +76,10 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
     private final ToolSchemaDefinition configuration = schema("arte-workspace-details-configuration", Map.of());
     private final ToolDefinitionRevision revision;
 
-    public LocalWorkspaceTools(LocalToolWriteProperties properties, WorkspaceService workspaces, PlatformToolManagementAccess platform,
-                               RbacIdentityProvider identities, AuthorizationService authorization, WorkspaceGovernanceLocks locks,
-                               JdbcTransactionRunner transactions, ObjectProvider<ToolApprovalStore> approvals, ExecutionRecordCodec codec, Clock clock) {
-        this(properties, workspaces, platform, identities, authorization, locks, transactions, approvals, codec, clock, null);
-    }
-
     public LocalWorkspaceTools(LocalToolWriteProperties properties, ExecutionRecordCodec codec, ReactiveWrite reactiveWrite) {
-        this(properties, null, null, null, null, null, null, null, codec, null, reactiveWrite);
-    }
-
-    private LocalWorkspaceTools(LocalToolWriteProperties properties, WorkspaceService workspaces, PlatformToolManagementAccess platform,
-                                RbacIdentityProvider identities, AuthorizationService authorization, WorkspaceGovernanceLocks locks,
-                                JdbcTransactionRunner transactions, ObjectProvider<ToolApprovalStore> approvals, ExecutionRecordCodec codec,
-                                Clock clock, ReactiveWrite reactiveWrite) {
         this.properties = properties;
-        this.workspaces = workspaces;
-        this.platform = platform;
-        this.identities = identities;
-        this.authorization = authorization;
-        this.locks = locks;
-        this.transactions = transactions;
-        this.approvals = approvals;
-        this.codec = codec;
-        this.clock = clock;
-        this.reactiveWrite = reactiveWrite;
+        this.codec = java.util.Objects.requireNonNull(codec);
+        this.reactiveWrite = java.util.Objects.requireNonNull(reactiveWrite);
         var unsigned = new ToolDefinition(TOOL, provider.definition().id(), "更新当前工作空间名称与说明",
                 "仅修改本次已选择工作空间的名称与说明，不改变成员、权限、归属或 AI 配置。须当前空间管理资格、原版本及人工确认。说明为空将清空。",
                 Set.of("工作空间", "业务写入"), ref("capability", "arte-workspace-details"), input.definition(), output.definition(), configuration.definition(), EMPTY,
@@ -158,22 +116,7 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
     @Override
     public void requireResource(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
         requireFree(input, binding);
-        if (reactiveWrite != null) throw new AccessDeniedException("Workspace write admission requires a reactive transaction");
-        transactions.required(() -> {
-            requireActor(context);
-            return null;
-        });
-    }
-
-    private TrustedActor requireActor(ExecutionContext context) {
-        transactions.requireWritable();
-        var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
-        locks.scopes(context.authorization().principal().subjectId(), List.of(scope));
-        var principal = identities.findCurrentExecutionPrincipal(context.authorization().principal())
-                .orElseThrow(() -> new AccessDeniedException("Current workspace writer unavailable"));
-        var actor = new TrustedActor(principal, clock.instant());
-        authorization.requireInCurrentTransaction(actor, DefaultAuthorizationService.workspaceRequest(scope, WORKSPACE_UPDATE, "tool-workspace-details"));
-        return actor;
+        throw new AccessDeniedException("Workspace write admission requires a reactive transaction");
     }
 
     private BusinessToolAdapter adapter() {
@@ -190,23 +133,8 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
                     var scope = new Scope(call.runtime().execution().authorization().tenantId(), call.runtime().execution().authorization().workspaceId());
                     var command = new WorkspaceCommands.RenameWorkspace(new CommandMeta(operationKey(call), call.request().context().traceId()),
                             scope, args.version(), args.name(), args.description());
-                    var write = reactiveWrite != null
-                            ? reactiveWrite.execute(call, command, receipt -> checkedResult(call, scope, receipt))
-                            : Mono.fromCallable(() -> transactions.required(() -> {
-                            var store = approvals.getIfAvailable();
-                            if (store == null)
-                                throw new AccessDeniedException("Transactional approval fence unavailable");
-                            // 先锁原调用与 Attempt，再进入既有公共治理锁；锁持续到领域写入和回执一起提交。
-                            store.requireApprovedInCurrentTransaction(call);
-                            platform.requireUseInCurrentTransaction(call.runtime().execution(), Set.of(AdmissionAuthorization.INVOKE));
-                            var actor = requireActor(call.runtime().execution());
-                            store.requireCurrentBindingInCurrentTransaction(call);
-                            var result = checkedResult(call, scope, workspaces.rename(actor, command));
-                            // 版本冲突／取消／失租／到期导致本事务整体回滚，不留下孤立领域写入或回执。
-                            store.requireApprovedInCurrentTransaction(call);
-                            return result;
-                            })).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
-                    return write.onErrorResume(OutputLimit.class, error -> Mono.just(failed(call, "TOOL_OUTPUT_LIMIT")))
+                    return reactiveWrite.execute(call, command, receipt -> checkedResult(call, scope, receipt))
+                            .onErrorResume(OutputLimit.class, error -> Mono.just(failed(call, "TOOL_OUTPUT_LIMIT")))
                         .onErrorResume(AccessDeniedException.class, error -> Mono.just(failed(call, "TOOL_RESOURCE_ACCESS_DENIED")))
                         .onErrorResume(PlatformException.class, error -> switch (error.getCode()) {
                             case VERSION_CONFLICT -> Mono.just(failed(call, "TOOL_RESOURCE_VERSION_CONFLICT"));

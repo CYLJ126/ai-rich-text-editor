@@ -564,7 +564,7 @@ public final class ArticleOrganizationService {
                     if (destination != null) {
                         sharing.verifyJoin(actor, scope, ARTICLE_FOLDER, destination, sharingConfirmation);
                     }
-                    ArticleJdbcStore.RevisionData original = articles.revision(source, revision)
+                    ArticleReadData.RevisionData original = articles.revision(source, revision)
                             .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                     if (governance != null && articles.head(scope.tenantId(), source.articleId(), true)
                             .filter(head -> head.view().scope().equals(scope) && "UNRESTRICTED".equals(head.restriction())).isEmpty()) {

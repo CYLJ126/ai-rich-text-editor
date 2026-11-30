@@ -110,7 +110,8 @@ class ToolManifestCalculatorTest {
         var clock = Clock.systemUTC();
         var text = new LocalTextTools(clock);
         var writeProperties = new LocalToolWriteProperties(true);
-        var writes = new LocalWorkspaceTools(writeProperties, null, null, null, null, null, null, null, null, clock);
+        var writes = new LocalWorkspaceTools(writeProperties, new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec(),
+                (call, command, result) -> reactor.core.publisher.Mono.error(new IllegalStateException("Manifest fixture cannot execute writes")));
         var beans = new DefaultListableBeanFactory();
         if (environment.containsProperty("arte.ai-tool-http.endpoint")) {
             var properties = binder.bind("arte.ai-tool-http", Bindable.of(HttpHealthToolProperties.class)).get();

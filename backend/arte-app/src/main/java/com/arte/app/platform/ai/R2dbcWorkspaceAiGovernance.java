@@ -36,6 +36,7 @@ import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -124,10 +125,10 @@ public final class R2dbcWorkspaceAiGovernance {
                     return platform.flatMap(canUseCatalog -> R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current -> {
                         var catalog = current.getT2();
                         if (current.getT1() == 0) {
-                            return Mono.just(WorkspaceAiGovernanceService.connectionOptions(tenantId, scope, ceiling, null, List.of(), canUseCatalog));
+                            return Mono.just(WorkspaceAiGovernanceRules.connectionOptions(tenantId, scope, ceiling, null, List.of(), canUseCatalog));
                         }
                         return R2dbcModelDispatchEligibility.egress(database, json, false).map(egress ->
-                                WorkspaceAiGovernanceService.connectionOptions(tenantId, scope, ceiling, catalog,
+                                WorkspaceAiGovernanceRules.connectionOptions(tenantId, scope, ceiling, catalog,
                                         egress.origins().stream().map(URI::create).toList(), canUseCatalog));
                     }));
                 })));
@@ -249,10 +250,10 @@ public final class R2dbcWorkspaceAiGovernance {
                                 .flatMap(current -> modelCandidates(snapshot, state.configuration()).map(values -> {
                                     String subject = actor.actor().principal().subjectId();
                                     long revision = current.getT1();
-                                    int offset = WorkspaceAiGovernanceService.optionsOffset(json, cursorSecret, subject, scope, "models", revision, values, cursor);
+                                    int offset = WorkspaceAiGovernanceRules.optionsOffset(json, cursorSecret, subject, scope, "models", revision, values, cursor);
                                     int end = Math.min(offset + 100, values.size());
                                     String next = end < values.size()
-                                            ? WorkspaceAiGovernanceService.optionsCursor(json, cursorSecret, subject, scope, "models", revision, values, end)
+                                            ? WorkspaceAiGovernanceRules.optionsCursor(json, cursorSecret, subject, scope, "models", revision, values, end)
                                             : null;
                                     return new ModelOptions(values.subList(offset, end), next);
                                 }))))));
@@ -279,7 +280,7 @@ public final class R2dbcWorkspaceAiGovernance {
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
                 .flatMap(model -> acl.allows(model.descriptor(), snapshot, List.of(MODEL_READ)).filter(Boolean::booleanValue)
                         .flatMap(allowed -> operations.lockedPublicationVersion(release).map(version ->
-                                WorkspaceAiGovernanceService.modelCandidate(model, release, ModelPublicationRules.requireVersion(release, version),
+                                WorkspaceAiGovernanceRules.modelCandidate(model, release, ModelPublicationRules.requireVersion(release, version),
                                         snapshot.tenant().policy().rules(), snapshot.policy().rules(), selections)))), 1)
                 .filter(model -> !model.versionDisabled() || model.enabled())
                 .sort(Comparator.comparing(Model::resourceId).thenComparing(model -> model.binding().version())).collectList().map(List::copyOf);
@@ -289,7 +290,7 @@ public final class R2dbcWorkspaceAiGovernance {
         return configurationState(scope).flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json)
                 .flatMap(current -> templateCaps(state.configuration()).map(template ->
                         new BudgetRulesView(scope, state.rules(), workspace.workspace().version(), true, canRaise,
-                                WorkspaceAiGovernanceService.approvedCaps(template, current.getT2().defaults().budgets(), state.rules())))));
+                                WorkspaceAiGovernanceRules.approvedCaps(template, current.getT2().defaults().budgets(), state.rules())))));
     }
 
     public Mono<CommandReceipt<BudgetRulesView>> updateRules(Authentication auth, CommandMeta meta, Scope scope,
@@ -330,8 +331,8 @@ public final class R2dbcWorkspaceAiGovernance {
             return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
                     templateCaps(state.configuration()).flatMap(template -> {
                         var catalog = current.getT2();
-                        DatabaseAiControlService.validateCatalog(catalog, new Preset(false, List.of(), proposed.rules()), infrastructure);
-                        var caps = WorkspaceAiGovernanceService.approvedCaps(template, catalog.defaults().budgets(), state.rules());
+                        AiCatalogRules.validateCatalog(catalog, new Preset(false, List.of(), proposed.rules()), infrastructure);
+                        var caps = WorkspaceAiGovernanceRules.approvedCaps(template, catalog.defaults().budgets(), state.rules());
                         boolean exceedsCap = proposed.rules().stream().anyMatch(rule -> rule.limit().amount().compareTo(caps.stream()
                                 .filter(cap -> cap.rate().equals(rule.rate())).map(cap -> cap.limit().amount()).findFirst().orElse(BigDecimal.ZERO)) > 0);
                         if (exceedsCap && !canRaise) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
@@ -358,7 +359,7 @@ public final class R2dbcWorkspaceAiGovernance {
                         proposed.version(), ids, outbox, Map.of("workspaceEpoch", Long.toString(epoch), "operationId", operation))))
                 .then(Mono.defer(() -> acl.saveApplied(receipts, identity, RULES_SCHEMA, digest, operation, accepted,
                         new BudgetRulesView(scope, proposed, workspaceVersion, true, canRaise,
-                                WorkspaceAiGovernanceService.approvedCaps(template, catalog.defaults().budgets(), proposed)), proposed.version())));
+                                WorkspaceAiGovernanceRules.approvedCaps(template, catalog.defaults().budgets(), proposed)), proposed.version())));
     }
 
     private Mono<Void> advanceWorkspace(Workspace old) {
@@ -389,8 +390,8 @@ public final class R2dbcWorkspaceAiGovernance {
 
     private Mono<Void> adjustAccount(Budget definition, long version, BudgetPreset rule) {
         var owner = definition.owner();
-        String key = DatabaseAiControlService.hash(definition.budgetRef());
-        String ownerKey = DatabaseAiControlService.hash(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String key = ContentDigests.key(definition.budgetRef());
+        String ownerKey = ContentDigests.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
         return database.sql("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id AND owner_key = :owner FOR UPDATE")
                 .bind("id", key).bind("owner", ownerKey).mapValue(String.class).one()
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
@@ -445,11 +446,11 @@ public final class R2dbcWorkspaceAiGovernance {
                         .flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json).map(current -> {
                             String subject = actor.actor().principal().subjectId();
                             long revision = current.getT1();
-                            var values = WorkspaceAiGovernanceService.rateValues(json, current.getT2(), state.rules());
-                            int offset = WorkspaceAiGovernanceService.optionsOffset(json, cursorSecret, subject, scope, "rates", revision, values, cursor);
+                            var values = WorkspaceAiGovernanceRules.rateValues(json, current.getT2(), state.rules());
+                            int offset = WorkspaceAiGovernanceRules.optionsOffset(json, cursorSecret, subject, scope, "rates", revision, values, cursor);
                             int end = Math.min(offset + 100, values.size());
                             String next = end < values.size()
-                                    ? WorkspaceAiGovernanceService.optionsCursor(json, cursorSecret, subject, scope, "rates", revision, values, end)
+                                    ? WorkspaceAiGovernanceRules.optionsCursor(json, cursorSecret, subject, scope, "rates", revision, values, end)
                                     : null;
                             return new BudgetRateOptions(values.subList(offset, end), next, scope, workspace.workspace().version(),
                                     state.rules() == null ? null : state.rules().version(), revision);

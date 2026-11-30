@@ -8,6 +8,7 @@ import com.arte.ai.pojo.model.ModelResourceVersion;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.SynchronousPlatformAuthenticatedExecutor;
 import com.arte.app.web.controller.platform.ModelResourceController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.enums.access.AccessReasonEnum;
@@ -57,7 +58,7 @@ class ModelConfigurationM5IntegrationTest {
                         "Denied", ModelResourceCommands.ModelKind.TENANT)));
                 assertEquals(resources, fixture.f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_model_resource", Integer.class));
                 assertEquals(receipts, fixture.f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_platform_command", Integer.class));
-                PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(context.getBean(RbacIdentityProvider.class),
+                PlatformAuthenticatedExecutor executor = new SynchronousPlatformAuthenticatedExecutor(context.getBean(RbacIdentityProvider.class),
                         new PlatformPersistenceExecutor(context.getBean("aiPersistenceScheduler", Scheduler.class), fixture.f.f.f.f.tx));
                 try (ManagementHttpHarness http = new ManagementHttpHarness(new ModelResourceController(executor, models,
                         context.getBean(ModelAclMigrationService.class)))) {

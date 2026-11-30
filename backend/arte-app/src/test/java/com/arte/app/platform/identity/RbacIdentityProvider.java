@@ -1,11 +1,11 @@
 package com.arte.app.platform.identity;
 
 import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.app.platform.identity.RbacIdentityRules.Account;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
-import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.PrincipalIdentity;
@@ -20,6 +20,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import static com.arte.app.platform.identity.RbacIdentityRules.failure;
+
 /**
  * 登录账户提供账号状态，数据库身份映射提供稳定主体标识。
  *
@@ -29,6 +31,7 @@ import java.util.function.Supplier;
 public final class RbacIdentityProvider implements IdentityProvider {
 
     private final RbacAccountReader accounts;
+
     public interface IdentityBindings {
         Optional<RbacIdentityRules.AccountBinding> findAccountBinding(String subjectId, boolean currentRead);
 
@@ -125,7 +128,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
                 return Optional.empty();
             }
             long id = Long.parseLong(binding.identity().externalUserId());
-            return (current ? accounts.findCurrentById(id) : accounts.findById(id)).map(RbacAccountReader.Account::name);
+            return (current ? accounts.findCurrentById(id) : accounts.findById(id)).map(Account::name);
         });
     }
 
@@ -147,7 +150,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
             }
             return accounts.findCurrentById(userId).filter(account -> account.name().equals(expected.subjectName())).map(account -> {
                 RbacIdentityRules.validateBinding(binding, account);
-                return principal(binding.identity(), account);
+                return RbacIdentityRules.principal(binding.identity(), account);
             }).filter(expected::sameIdentityAs);
         });
     }
@@ -160,15 +163,15 @@ public final class RbacIdentityProvider implements IdentityProvider {
                 .map(this::resolve).filter(principal -> principal.status() == PrincipalStatusEnum.ACTIVE);
     }
 
-    private Principal resolve(RbacAccountReader.Account account) {
+    private Principal resolve(Account account) {
         return resolve(account, false);
     }
 
-    private Principal resolve(RbacAccountReader.Account account, boolean currentRead) {
+    private Principal resolve(Account account, boolean currentRead) {
         var existing = identities.findAccountBindingByExternalId(String.valueOf(account.id()), currentRead);
         if (existing.isPresent()) {
             RbacIdentityRules.validateBinding(existing.get(), account);
-            return principal(existing.get().identity(), account);
+            return RbacIdentityRules.principal(existing.get().identity(), account);
         }
         if (!account.active()) {
             throw failure(PlatformErrorCodeEnum.UNAUTHENTICATED);
@@ -183,7 +186,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
             var winner = identities.findAccountBindingByExternalId(String.valueOf(current.id()), false);
             if (winner.isPresent()) {
                 RbacIdentityRules.validateBinding(winner.get(), current);
-                return principal(winner.get().identity(), current);
+                return RbacIdentityRules.principal(winner.get().identity(), current);
             }
             String subjectId = UUID.randomUUID().toString();
             var identity = new PrincipalIdentity(subjectId, RbacIdentityRules.PROVIDER,
@@ -214,15 +217,6 @@ public final class RbacIdentityProvider implements IdentityProvider {
             return new Principal(identity.subjectId(), PrincipalKindEnum.USER, PrincipalStatusEnum.DELETED);
         }
         RbacIdentityRules.validateBinding(binding, account.get());
-        return principal(identity, account.get());
-    }
-
-    static Principal principal(PrincipalIdentity identity, RbacAccountReader.Account account) {
-        return new Principal(identity.subjectId(), PrincipalKindEnum.USER, identity.retiredAt() != null
-                ? PrincipalStatusEnum.DELETED : account.active() ? PrincipalStatusEnum.ACTIVE : PrincipalStatusEnum.SUSPENDED);
-    }
-
-    static PlatformException failure(PlatformErrorCodeEnum code) {
-        return new PlatformException(code, UUID.randomUUID().toString());
+        return RbacIdentityRules.principal(identity, account.get());
     }
 }

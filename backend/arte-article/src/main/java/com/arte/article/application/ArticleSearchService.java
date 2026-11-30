@@ -1,5 +1,6 @@
 package com.arte.article.application;
 
+import com.arte.article.application.ArticleReadData.Cursor;
 import com.arte.article.contract.ArticleCollaboration;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch;
@@ -9,7 +10,6 @@ import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
 import com.arte.article.infrastructure.ArticleJdbcStore.FeedRow;
 import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.spi.ArticleSearchIndex;
@@ -309,9 +309,9 @@ public final class ArticleSearchService {
                 if (current.isEmpty()) {
                     continue;
                 }
-                List<ArticleJdbcStore.KeywordRevision> matches = articles.publicKeywords(view.source().scope(), current, keyword);
+                List<ArticleReadData.KeywordRevision> matches = articles.publicKeywords(view.source().scope(), current, keyword);
                 for (ArticleDeliveryStore.Item item : current) {
-                    Optional<ArticleJdbcStore.KeywordRevision> matched = matches.stream().filter(revision -> revision.articleId().equals(item.articleId())
+                    Optional<ArticleReadData.KeywordRevision> matched = matches.stream().filter(revision -> revision.articleId().equals(item.articleId())
                             && (revision.bodyOffset() > 0 || ArticleSearchText.offset(revision.title(), keyword) >= 0)).findFirst();
                     if (matched.isPresent()) {
                         result.add(publicMatch(view.id(), matched.get()));
@@ -341,7 +341,7 @@ public final class ArticleSearchService {
         }
     }
 
-    public static PublicMatch publicMatch(String publicationId, ArticleJdbcStore.KeywordRevision revision) {
+    public static PublicMatch publicMatch(String publicationId, ArticleReadData.KeywordRevision revision) {
         String excerpt = revision.excerpt() == null ? null : revision.excerpt().strip();
         return new PublicMatch(publicationId, revision.articleId(), revision.revisionNo(), revision.title(), excerpt);
     }
@@ -380,7 +380,7 @@ public final class ArticleSearchService {
 
     private Match render(Summary article, Query query) {
         Target target = target(article);
-        ArticleJdbcStore.RevisionData revision = articles.revision(target, article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+        ArticleReadData.RevisionData revision = articles.revision(target, article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         if (query.filters() != null && !articles.matchesFacets(target, revision, query.filters())) return null;
         return formatMatch(article, revision.view().metadata(), revision.view().document().canonicalJson(), revision.plainText(), query);
     }

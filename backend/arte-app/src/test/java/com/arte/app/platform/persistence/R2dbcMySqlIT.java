@@ -7878,8 +7878,8 @@ class R2dbcMySqlIT {
         var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.RulesRequest(scope, 0L, 0L, List.of(proposedRate));
         String key = RUN + "-rule-write";
         var codec = new JacksonExecutionRecordCodec();
-        String accountKey = DatabaseAiControlService.hash(before.budgetRef());
-        String ownerKey = DatabaseAiControlService.hash(scope.tenantId(), scope.workspaceId(), subject);
+        String accountKey = com.arte.core.utils.ContentDigests.key(before.budgetRef());
+        String ownerKey = com.arte.core.utils.ContentDigests.key(scope.tenantId(), scope.workspaceId(), subject);
         var command = http.updateBudgetRules(auth, request, key, exchange, locale).map(result -> result.getData());
         try {
             seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
@@ -8061,7 +8061,7 @@ class R2dbcMySqlIT {
                 Set.of(template.protocol().id()), Set.of(template.providerId()), Set.of(template.endpoint().getHost()),
                 base.exportTypes(), base.egressTypes(), base.shareTargetKinds());
         var budgetOwner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
-        String budgetRef = "ws-budget-" + DatabaseAiControlService.hash(scope.tenantId(), scope.workspaceId(), subject, rate.definition().id(), rate.definition().version());
+        String budgetRef = "ws-budget-" + com.arte.core.utils.ContentDigests.key(scope.tenantId(), scope.workspaceId(), subject, rate.definition().id(), rate.definition().version());
         var budget = new ControlConfiguration.Budget(budgetRef, budgetOwner, price, rate.definition());
         var zero = new Money(BigDecimal.ZERO, price.currency());
         var account = new BudgetCommands.Account(budgetRef, budgetOwner, price, zero, zero, rate.definition(), 0);
@@ -8178,7 +8178,7 @@ class R2dbcMySqlIT {
                                 .bind("budget", budgetRef).mapValue(String.class).one().switchIfEmpty(Mono.error(new AssertionError("Missing budget definition")))
                                 .doOnNext(payload -> assertEquals(budget, json.read(payload, ControlConfiguration.Budget.class))))
                         .then(db.sql("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id")
-                                .bind("id", DatabaseAiControlService.hash(budgetRef)).mapValue(String.class).one()
+                                .bind("id", com.arte.core.utils.ContentDigests.key(budgetRef)).mapValue(String.class).one()
                                 .switchIfEmpty(Mono.error(new AssertionError("Missing ledger account")))
                                 .doOnNext(payload -> assertEquals(account, codec.decode(payload, BudgetCommands.Account.class))))
                         .then(db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
@@ -8268,7 +8268,7 @@ class R2dbcMySqlIT {
                         .then(Mono.error(new IllegalStateException("workspace AI configuration fixture rollback")))).block(FIXTURE_DEADLINE));
         assertEquals("workspace AI configuration fixture rollback", rollback.getMessage());
         assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_account WHERE id_key = :id")
-                .bind("id", DatabaseAiControlService.hash(budgetRef)).mapValue(Long.class).one().block(DEADLINE));
+                .bind("id", com.arte.core.utils.ContentDigests.key(budgetRef)).mapValue(Long.class).one().block(DEADLINE));
     }
 
     @Test

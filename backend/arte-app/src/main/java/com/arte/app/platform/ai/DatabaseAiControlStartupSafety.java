@@ -48,9 +48,9 @@ public final class DatabaseAiControlStartupSafety implements SmartInitializingSi
                 .flatMap(version -> version == 0 ? Mono.just(AiControlData.Catalog.empty())
                         : database.sql("SELECT payload FROM arte_ai_control_revision WHERE version = :version")
                                 .bind("version", version).mapValue(String.class).one()
-                                .map(payload -> DatabaseAiControlService.readCatalog(json, version, payload)))
+                        .map(payload -> AiCatalogRules.readCatalog(json, version, payload)))
                 .switchIfEmpty(Mono.error(() -> new IllegalStateException("AI catalog head or referenced revision is missing")))
-                .doOnNext(catalog -> DatabaseAiControlService.nonGenerationDefinitions(catalog, properties))
+                .doOnNext(catalog -> AiCatalogRules.nonGenerationDefinitions(catalog, properties))
                 .then(database.sql("SELECT COUNT(*) FROM arte_ai_workspace_budget_rule WHERE 1 = 0").mapValue(Long.class).one())
                 .then(R2dbcModelDispatchEligibility.egress(database, json, false)).then();
     }

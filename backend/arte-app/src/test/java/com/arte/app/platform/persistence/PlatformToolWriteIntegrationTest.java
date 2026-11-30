@@ -1,11 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.ai.application.tool.discovery.StaticToolRegistry;
-import com.arte.app.platform.ai.tool.LocalToolWriteProperties;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
-import com.arte.core.api.workspace.WorkspaceService;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.workspace.WorkspaceCommands;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -22,12 +18,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
 
     @Test
-    void writeToolIsAbsentByDefaultAndReadOnlyManifestIsUnchanged() throws Exception {
+    void startupRegistersTheWorkspaceContractWithoutPublishingOrWritingToIt() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
             r.context().run(c -> {
                 assertNull(c.getStartupFailure());
-                assertTrue(c.getBean(StaticToolRegistry.class).findAdapter(LocalWorkspaceTools.ADAPTER).isEmpty());
-                assertFalse(c.getBean(LocalToolWriteProperties.class).enabled());
+                assertTrue(c.getBean(StaticToolRegistry.class).findAdapter(LocalWorkspaceTools.ADAPTER).isPresent());
+                assertEquals(0L, c.getBean(AiR2dbcTestDatabase.class).scalar("SELECT COUNT(*) FROM arte_ai_tool_release", Long.class));
+                assertEquals(0, receipts(r));
             });
         }
     }
@@ -35,12 +32,12 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void resourceRevocationAfterApprovalStopsWriteAndReplayCannotRestoreIt() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.NONE).run(c -> {
+            r.context().run(c -> {
                 assertNull(c.getStartupFailure());
                 var client = r.client(c);
                 var p = submit(r, client, publish(r, c, client), "0", "Denied writer");
                 approve(r, client, p);
-                r.base.f.jdbc.update("UPDATE arte_platform_workspace_member SET role=2,version=version+1 WHERE workspace_id=?", r.scope.workspaceId());
+                r.database.execute("UPDATE arte_platform_workspace_member SET role=2,version=version+1 WHERE workspace_id=?", r.scope.workspaceId());
                 run(c);
                 assertNotEquals("SUCCEEDED", status(r, client, p.id()).get("state").asString());
                 assertEquals(0, version(r));
@@ -53,12 +50,12 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void directAdapterCannotBypassUnapprovedInvocationFence() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.NONE).run(c -> {
+            r.context().run(c -> {
                 assertNull(c.getStartupFailure());
                 var client = r.client(c);
                 var p = submit(r, client, publish(r, c, client), "0", "Forged direct call");
                 var codec = c.getBean(com.arte.ai.spi.persistence.ExecutionRecordCodec.class);
-                var snapshot = codec.decode(r.base.f.jdbc.queryForObject("SELECT snapshot FROM arte_ai_tool_execution_snapshot", String.class), com.arte.ai.pojo.tool.ToolExecutionSnapshot.class);
+                var snapshot = codec.decode(r.database.scalar("SELECT snapshot FROM arte_ai_tool_execution_snapshot", String.class), com.arte.ai.pojo.tool.ToolExecutionSnapshot.class);
                 var now = java.time.Instant.now();
                 var fake = new com.arte.ai.pojo.execution.Attempt("forged-attempt", p.id(), 1, "forged-worker", 1, now.plusSeconds(10), 0,
                         com.arte.ai.pojo.execution.Attempt.State.RUNNING, com.arte.ai.pojo.execution.Attempt.Dispatch.MAY_HAVE_EXECUTED, "forged-dispatch", null,
@@ -76,7 +73,7 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void insufficientOutputLimitRollsBackBusinessAndReceiptBeforeCommit() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.NONE).run(c -> {
+            r.context().run(c -> {
                 assertNull(c.getStartupFailure());
                 var client = r.client(c);
                 var p = submit(r, client, publish(r, c, client), "0", "Result must fit", 64);
@@ -92,14 +89,14 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void extraTargetAndNoncanonicalVersionCannotBeSubmitted() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.NONE).run(c -> {
+            r.context().run(c -> {
                 assertNull(c.getStartupFailure());
                 var client = r.client(c);
                 String binding = publish(r, c, client);
                 for (var args : List.of(Map.of("expectedVersion", "0", "name", "Name", "description", "", "workspaceId", "foreign"),
                         Map.of("expectedVersion", "9223372036854775808", "name", "Name", "description", ""), Map.of("expectedVersion", "0", "name", "  hidden trim  ", "description", "")))
                     r.post(client, "tool/previewInvocation", Map.of("scope", r.scope, "input", Map.of("bindingId", binding, "arguments", args)), null, args.containsKey("workspaceId") ? 409 : 400);
-                assertEquals(0, r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
+                assertEquals(0L, r.database.scalar("SELECT COUNT(*) FROM arte_ai_invocation", Long.class));
             });
         }
     }

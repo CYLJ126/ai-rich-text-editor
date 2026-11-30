@@ -8,6 +8,7 @@ import com.arte.ai.pojo.model.*;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.SynchronousPlatformAuthenticatedExecutor;
 import com.arte.app.web.controller.platform.ModelDraftController;
 import com.arte.app.web.controller.platform.ModelPublicationController;
 import com.arte.app.web.controller.platform.ReviewedModelPlanController;
@@ -97,7 +98,7 @@ class ModelConfigurationM2IntegrationTest {
         f.context().run(c -> {
             assertNull(c.getStartupFailure());
             f.prepare(c);
-            PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(c.getBean(RbacIdentityProvider.class),
+            PlatformAuthenticatedExecutor executor = new SynchronousPlatformAuthenticatedExecutor(c.getBean(RbacIdentityProvider.class),
                     new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", Scheduler.class), f.f.f.f.tx));
             ModelDraftService drafts = c.getBean(ModelDraftService.class);
             try (ManagementHttpHarness http = new ManagementHttpHarness(
@@ -137,7 +138,7 @@ class ModelConfigurationM2IntegrationTest {
                 assertEquals("TENANT", c.getBean(ModelDraftService.class).get(tenant.actor(), scope, value.resource()).credential().kind());
                 assertThrows(RuntimeException.class, () -> models.create(tenant.actor(), new ModelResourceCommands.Create(tenant.meta("tenant-preset"), scope,
                         "Tenant", ModelResourceCommands.ModelKind.PERSONAL)));
-                PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(c.getBean(RbacIdentityProvider.class),
+                PlatformAuthenticatedExecutor executor = new SynchronousPlatformAuthenticatedExecutor(c.getBean(RbacIdentityProvider.class),
                         new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", Scheduler.class), tenant.f.f.f.f.tx));
                 try (ManagementHttpHarness http = new ManagementHttpHarness(new com.arte.app.web.controller.platform.ModelResourceController(executor,
                         models, c.getBean(com.arte.ai.api.model.ModelAclMigrationService.class)))) {

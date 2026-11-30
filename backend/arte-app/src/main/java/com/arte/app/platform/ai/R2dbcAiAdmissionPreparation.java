@@ -249,7 +249,7 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
 
     private ControlConfiguration configuration(ExecutionAuthorization authorization, Set<String> grantScopes, AiControlData.Catalog catalog,
             R2dbcWorkspaceAiGovernance.ConfigurationState state, List<ControlConfiguration.Budget> budgets, List<ModelPublication> published) {
-        var base = DatabaseAiControlService.nonGenerationDefinitions(catalog, infrastructure);
+        var base = AiCatalogRules.nonGenerationDefinitions(catalog, infrastructure);
         var merged = ModelPublicationRules.mergeDefinitions(base, published);
         Set<DefinitionRef> allowedRates = state.rules().rules().stream().filter(rule -> rule.limit().amount().signum() > 0)
                 .map(AiControlData.BudgetPreset::rate).collect(Collectors.toSet());

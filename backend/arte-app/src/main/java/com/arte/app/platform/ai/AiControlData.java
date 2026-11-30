@@ -2,10 +2,7 @@ package com.arte.app.platform.ai;
 
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.pojo.budget.Money;
-import com.arte.ai.pojo.control.CapabilityDescriptor;
-import com.arte.ai.pojo.control.ConnectionDefinition;
-import com.arte.ai.pojo.control.ControlConfiguration;
-import com.arte.ai.pojo.control.ResolvedBinding;
+import com.arte.ai.pojo.control.*;
 import com.arte.ai.pojo.model.ModelResourceCommands.ModelKind;
 import com.arte.ai.pojo.model.ModelSelection;
 import com.arte.ai.pojo.model.ReviewedModelPlan;
@@ -28,6 +25,40 @@ import java.util.Set;
 public final class AiControlData {
 
     private AiControlData() {
+    }
+
+    public record ConfigurationCapabilities(boolean available, boolean manageConnections,
+                                            boolean managePlans, boolean manageDefaultTemplate, boolean manageEgress) {
+    }
+
+    public record ConnectionSettings(String id, String providerId, java.net.URI endpoint,
+                                     long connectTimeoutSeconds, long responseTimeoutSeconds, int maxResponseBytes,
+                                     DefinitionRef protocol) {
+        public ConnectionSettings(String id, String providerId, java.net.URI endpoint,
+                                  long connectTimeoutSeconds, long responseTimeoutSeconds, int maxResponseBytes) {
+            this(id, providerId, endpoint, connectTimeoutSeconds, responseTimeoutSeconds, maxResponseBytes, null);
+        }
+
+        public ConnectionSettings {
+            com.arte.core.utils.platform.PlatformChecks.id(id, "connectionId");
+            com.arte.ai.common.validation.ContractChecks.id(providerId, "providerId");
+            if (protocol != null) protocol.requireType("protocol");
+            if (endpoint == null || endpoint.toASCIIString().length() > 2048
+                    || connectTimeoutSeconds < 1 || connectTimeoutSeconds > 60
+                    || responseTimeoutSeconds < 1 || responseTimeoutSeconds > 900
+                    || maxResponseBytes < 1 || maxResponseBytes > 32 * 1024 * 1024)
+                throw new IllegalArgumentException("Unsupported connection limits");
+        }
+
+        ConnectionDefinition define(long expected, List<ModelRouteKey> routes) {
+            var matches = routes.stream().filter(route -> route.providerId().equals(providerId)
+                    && (protocol == null || route.protocol().equals(protocol))).toList();
+            if (matches.size() != 1)
+                throw new IllegalArgumentException("Connection requires one registered generation protocol");
+            return new ConnectionDefinition(new DefinitionRef("connection", id, "db-v" + Math.incrementExact(expected)),
+                    providerId, matches.getFirst().protocol(), endpoint, null, ConnectionDefinition.State.ENABLED,
+                    java.time.Duration.ofSeconds(connectTimeoutSeconds), java.time.Duration.ofSeconds(responseTimeoutSeconds), maxResponseBytes);
+        }
     }
 
     public record EgressPolicyView(long version, List<String> origins) {

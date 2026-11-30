@@ -361,7 +361,7 @@ public final class ArticleCollaborationService {
                 .filter(row -> row.view().scope().equals(target.scope())).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }
 
-    private ArticleJdbcStore.RevisionData revision(Target target, long revision) {
+    private ArticleReadData.RevisionData revision(Target target, long revision) {
         return articles.revision(target, revision).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }
 

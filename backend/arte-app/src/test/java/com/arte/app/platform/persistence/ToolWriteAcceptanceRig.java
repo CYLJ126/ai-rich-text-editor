@@ -1,26 +1,15 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.ai.application.execution.InvocationDispatchWorker;
-import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
-import com.arte.ai.application.tool.discovery.StaticToolRegistry;
-import com.arte.ai.spi.gateway.ToolGateway;
-import com.arte.ai.spi.persistence.ToolCatalogStore;
-import com.arte.app.platform.ai.tool.LocalToolWriteProperties;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
-import com.arte.core.api.workspace.WorkspaceService;
-import com.arte.core.enums.platform.PlatformErrorCodeEnum;
-import com.arte.core.exception.platform.PlatformException;
-import org.springframework.beans.factory.config.BeanPostProcessor;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
-import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
-import java.time.Clock;
 import java.time.Duration;
-import java.util.*;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,51 +24,7 @@ class ToolWriteAcceptanceRig {
 
     static final Duration WAIT = Duration.ofSeconds(15);
 
-    enum Fault {NONE, NO_RECEIPT, DOUBLE_CALL, LOSE_RESULT, ROLLBACK_AFTER_DOMAIN, EXPIRE_ATTEMPT_IN_DOMAIN}
-
     record Pending(String id, Map<String, Object> command, String key) {
-    }
-
-    ApplicationContextRunner context(ToolAcceptanceRig rig, Fault fault) {
-        // 只构造定义计算预期清单；实际执行、授权和事务全部使用正式容器 Bean。
-        var writes = new LocalWorkspaceTools(new LocalToolWriteProperties(true), null, null, null, null, null, null, null, null, Clock.systemUTC());
-        var text = rig.tools;
-        var schemas = new ArrayList<>(text.definitions().schemas());
-        schemas.addAll(writes.definitions().schemas());
-        var definitions = new ArrayList<>(text.definitions().tools());
-        definitions.addAll(writes.definitions().tools());
-        var providers = new ArrayList<>(text.registry().registrations().stream().map(StaticToolRegistry.Registration::provider).toList());
-        providers.add(writes.registration().provider());
-        String manifest = StaticToolDiscovery.manifest(new ToolCatalogStore.Batch(providers, schemas, definitions));
-        var context = rig.context().withPropertyValues(
-                "arte.ai-execution.scheduling.tool-manifest=" + manifest);
-        if (fault == Fault.NONE) return context;
-        return context.withBean("writeToolFault", BeanPostProcessor.class, () -> new BeanPostProcessor() {
-            public Object postProcessAfterInitialization(Object bean, String name) {
-                if (bean instanceof ToolGateway gateway && (fault == Fault.DOUBLE_CALL || fault == Fault.LOSE_RESULT || fault == Fault.NO_RECEIPT))
-                    return (ToolGateway) call -> fault == Fault.NO_RECEIPT ? Mono.error(new IllegalStateException("Injected transport uncertainty before receipt")) : gateway.invoke(call).flatMap(value -> fault == Fault.DOUBLE_CALL ? gateway.invoke(call)
-                            : Mono.error(new IllegalStateException("Injected result loss after domain commit")));
-                if (bean instanceof WorkspaceService service && (fault == Fault.ROLLBACK_AFTER_DOMAIN || fault == Fault.EXPIRE_ATTEMPT_IN_DOMAIN))
-                    return Proxy.newProxyInstance(WorkspaceService.class.getClassLoader(), new Class[]{WorkspaceService.class}, (proxy, method, args) -> {
-                        try {
-                            var value = method.invoke(service, args);
-                            if (method.getName().equals("rename")) {
-                                if (fault == Fault.ROLLBACK_AFTER_DOMAIN)
-                                    throw new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, "test-rollback");
-                                var codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
-                                var old = codec.decode(rig.base.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_attempt", String.class), com.arte.ai.pojo.execution.Attempt.class);
-                                var expired = new com.arte.ai.pojo.execution.Attempt(old.attemptId(), old.invocationId(), old.attemptNumber(), old.workerId(), old.fencingToken(),
-                                        old.createdAt().plusMillis(1), old.version(), old.state(), old.dispatch(), old.remoteRequestId(), old.budgetReservationId(), old.usage(), old.error(), old.createdAt(), old.updatedAt());
-                                rig.base.f.jdbc.update("UPDATE arte_ai_attempt SET workspace_snapshot=?", codec.encode(expired));
-                            }
-                            return value;
-                        } catch (InvocationTargetException e) {
-                            throw e.getCause();
-                        }
-                    });
-                return bean;
-            }
-        });
     }
 
     String publish(ToolAcceptanceRig r, ApplicationContext c, ManagementHttpHarness client) throws Exception {
@@ -125,11 +70,11 @@ class ToolWriteAcceptanceRig {
     }
 
     long version(ToolAcceptanceRig r) {
-        return r.base.f.jdbc.queryForObject("SELECT version FROM arte_platform_workspace WHERE id=?", Long.class, r.scope.workspaceId());
+        return r.database.scalar("SELECT version FROM arte_platform_workspace WHERE id=?", Long.class, r.scope.workspaceId());
     }
 
-    int receipts(ToolAcceptanceRig r) {
-        return r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_platform_command WHERE command_type='workspace:rename'", Integer.class);
+    long receipts(ToolAcceptanceRig r) {
+        return r.database.scalar("SELECT COUNT(*) FROM arte_platform_command WHERE command_type='workspace:rename'", Long.class);
     }
 
     void run(ApplicationContext c) {

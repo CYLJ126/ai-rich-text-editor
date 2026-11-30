@@ -221,7 +221,7 @@ public final class JdbcArticleProjectionFixture {
             if (!readable || !head.state().equals("ACTIVE")) {
                 return new Projection(scope, kind, id, version, revision, List.of(), null, articles.publicTags());
             }
-            ArticleJdbcStore.RevisionData data = articles.revision(target, revision).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            ArticleReadData.RevisionData data = articles.revision(target, revision).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
             Facets facets = articles.facets(target, data.characterCount());
             return new Projection(scope, kind, id, version, revision,
                     List.of(text(data, head.view().title(), true)), facets, articles.publicTags());
@@ -235,7 +235,7 @@ public final class JdbcArticleProjectionFixture {
             for (ArticleDeliveryStore.Item item : deliveries.items(publication)) {
                 if (!item.revoked()) {
                     Target target = new Target(scope, item.articleId());
-                    ArticleJdbcStore.RevisionData data = articles.revision(target, item.revisionNo())
+                    ArticleReadData.RevisionData data = articles.revision(target, item.revisionNo())
                             .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                     content.add(text(data, null, true));
                 }
@@ -244,7 +244,7 @@ public final class JdbcArticleProjectionFixture {
         return new Projection(scope, kind, id, publication.version(), publication.contentGeneration(), List.copyOf(content));
     }
 
-    private Text text(ArticleJdbcStore.RevisionData revision, String title, boolean includeBody) {
+    private Text text(ArticleReadData.RevisionData revision, String title, boolean includeBody) {
         return new Text(Objects.requireNonNullElse(title, revision.view().summary().title()),
                 includeBody ? Objects.toString(revision.plainText(), "") : "",
                 revision.view().metadata().summary());

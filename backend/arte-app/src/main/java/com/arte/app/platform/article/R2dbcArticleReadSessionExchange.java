@@ -3,6 +3,8 @@ package com.arte.app.platform.article;
 import com.arte.article.application.ArticleDeliveryService;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleFeedCursor;
+import com.arte.article.application.ArticleReadData.Cursor;
+import com.arte.article.application.ArticleReadData.KeywordRevision;
 import com.arte.article.application.ArticleSearchService;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.DeliveredArticle;
@@ -13,8 +15,6 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleSearch.PublicMatch;
 import com.arte.article.contract.ArticleSearch.PublicResults;
-import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
-import com.arte.article.infrastructure.ArticleJdbcStore.KeywordRevision;
 import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.article.spi.ArticleSearchIndex;
@@ -45,10 +45,6 @@ import java.util.*;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
-import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
-import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
-import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERATION;
 

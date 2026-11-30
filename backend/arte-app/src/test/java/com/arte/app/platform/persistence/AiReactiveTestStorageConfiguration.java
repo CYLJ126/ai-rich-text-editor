@@ -47,7 +47,7 @@ public class AiReactiveTestStorageConfiguration {
             R2dbcToolCatalogStore.class, R2dbcToolChatRunStore.class, R2dbcToolDispatchPreparation.class,
             R2dbcToolOutcomeClaimStore.class, R2dbcToolOutcomeRecoveryStore.class, R2dbcToolOutcomeRegistration.class, R2dbcToolOutcomeEvidenceStore.class,
             R2dbcToolReconciliationStore.class, R2dbcToolReleaseStore.class, R2dbcToolRecovery.class,
-            R2dbcToolUseAuthorization.class, R2dbcRbacIdentityService.class})
+            R2dbcToolUseAuthorization.class, R2dbcRbacIdentityService.class, R2dbcCommandReceiptStore.class})
     static class Tools {
     }
 }

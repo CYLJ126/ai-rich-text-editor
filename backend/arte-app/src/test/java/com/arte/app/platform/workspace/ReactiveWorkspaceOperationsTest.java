@@ -2,6 +2,7 @@ package com.arte.app.platform.workspace;
 
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.SynchronousPlatformAuthenticatedExecutor;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.api.access.AuthorizationService;
@@ -72,7 +73,7 @@ class ReactiveWorkspaceOperationsTest {
     }
 
     private PlatformAuthenticatedExecutor executor(reactor.core.scheduler.Scheduler scheduler) {
-        return new PlatformAuthenticatedExecutor(identities,
+        return new SynchronousPlatformAuthenticatedExecutor(identities,
                 new PlatformPersistenceExecutor(scheduler, interfaceMock(JdbcTransactionRunner.class)));
     }
 

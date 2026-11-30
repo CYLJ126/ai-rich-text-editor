@@ -174,7 +174,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                 value -> {
                 }, operation -> {
                     Head head = current(target);
-                    ArticleJdbcStore.RevisionData prior = revisionData(target, head.view().revisionNo());
+                    ArticleReadData.RevisionData prior = revisionData(target, head.view().revisionNo());
                     return saveRevision(actor, target, expected, title, metadata,
                             document(prior), "METADATA", null, false, operation);
                 });
@@ -187,7 +187,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         return write(actor, meta, target, "article:revision:restore", ArticleWriting.SAVE_RESULT_SCHEMA, SaveReceipt.class,
                 List.of(Long.toString(expected), Long.toString(source)), value -> {
                 }, operation -> {
-                    ArticleJdbcStore.RevisionData prior = revisionData(target, source);
+                    ArticleReadData.RevisionData prior = revisionData(target, source);
                     return saveRevision(actor, target, expected, prior.view().summary().title(), prior.view().metadata(),
                             document(prior), "RESTORE", source, true, operation);
                 });
@@ -325,7 +325,7 @@ public final class ArticleWritingService implements ArticleCommandService {
             List<String> fields = new ArrayList<>(List.of(subject(actor), view.name(), Objects.toString(tag, "")));
             ArticleTagAdapter.appendFilterIdentity(fields, selection);
             String cursorSubject = DefaultCommandExecutor.digest(fields);
-            ArticleJdbcStore.Cursor cursor = cursors.decode(query.cursor(), cursorSubject, query.workspaceFilters());
+            ArticleReadData.Cursor cursor = cursors.decode(query.cursor(), cursorSubject, query.workspaceFilters());
             ArrayList<Summary> items = new ArrayList<Summary>();
             for (int batch = 0; batch < 10; batch++) {
                 List<ArticleJdbcStore.FeedRow> rows = store.candidates(query.workspaceFilters(), cursor, 100, view, subject(actor), tag, selection);
@@ -333,7 +333,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                         .map(row -> request(new Target(row.head().view().scope(), row.head().view().articleId()), ARTICLE_READ)).toList());
                 for (int i = 0; i < rows.size(); i++) {
                     Summary summary = rows.get(i).head().view();
-                    cursor = new ArticleJdbcStore.Cursor(rows.get(i).orderTime(), summary.articleId());
+                    cursor = new ArticleReadData.Cursor(rows.get(i).orderTime(), summary.articleId());
                     if (decisions.get(i).allowed()) {
                         items.add(summary);
                     }
@@ -366,7 +366,7 @@ public final class ArticleWritingService implements ArticleCommandService {
             }
             List<Scope> filters = List.of(scope);
             String subject = (creating ? "create:" : "move:") + subject(actor);
-            ArticleJdbcStore.Cursor cursor = folderCursors.decode(next, subject, filters);
+            ArticleReadData.Cursor cursor = folderCursors.decode(next, subject, filters);
             String after = cursor == null ? "" : cursor.articleId();
             ArrayList<FolderOption> items = new ArrayList<FolderOption>();
             for (int batch = 0; batch < 5; batch++) {
@@ -388,7 +388,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                     }
                     if (items.size() == 30) {
                         String cursorValue = i + 1 < rows.size() || rows.size() == 50
-                                ? folderCursors.encode(new ArticleJdbcStore.Cursor(Instant.EPOCH, after), subject, filters)
+                                ? folderCursors.encode(new ArticleReadData.Cursor(Instant.EPOCH, after), subject, filters)
                                 : null;
                         return new FolderOptions(items, cursorValue);
                     }
@@ -398,7 +398,7 @@ public final class ArticleWritingService implements ArticleCommandService {
                 }
             }
             return new FolderOptions(items,
-                    folderCursors.encode(new ArticleJdbcStore.Cursor(Instant.EPOCH, after), subject, filters));
+                    folderCursors.encode(new ArticleReadData.Cursor(Instant.EPOCH, after), subject, filters));
         });
     }
 
@@ -475,7 +475,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         Head head = store.head(target.scope().tenantId(), target.articleId(), false)
                 .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         Summary view = head.view();
-        ArticleJdbcStore.RevisionData revision = revisionData(target, view.revisionNo());
+        ArticleReadData.RevisionData revision = revisionData(target, view.revisionNo());
         List<AccessDecision> permissions = authorization.batchCheck(actor, List.of(request(target, ARTICLE_EDIT),
                 request(target, ARTICLE_COMMENT), request(target, ARTICLE_SHARE), request(target, RESOURCE_ACCESS_MANAGE),
                 request(target, ARTICLE_EXPORT), request(target, ARTICLE_DELETE)));
@@ -518,7 +518,7 @@ public final class ArticleWritingService implements ArticleCommandService {
         if (head.articleVersion() != expected) {
             throw new ArticleFailure(VERSION_CONFLICT);
         }
-        ArticleJdbcStore.RevisionData previous = revisionData(target, head.revisionNo());
+        ArticleReadData.RevisionData previous = revisionData(target, head.revisionNo());
         if (metadata == null) {
             metadata = previous.view().metadata();
         }
@@ -586,11 +586,11 @@ public final class ArticleWritingService implements ArticleCommandService {
         return store.draft(target, draftId, subject(actor), lock).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }
 
-    private ArticleJdbcStore.RevisionData revisionData(Target target, long revision) {
+    private ArticleReadData.RevisionData revisionData(Target target, long revision) {
         return store.revision(target, revision).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }
 
-    private static ArticleDocumentCodec.Document document(ArticleJdbcStore.RevisionData prior) {
+    private static ArticleDocumentCodec.Document document(ArticleReadData.RevisionData prior) {
         return new ArticleDocumentCodec.Document(prior.view().document().canonicalJson(), prior.digest(), prior.plainText(),
                 prior.view().document().schemaVersion());
     }

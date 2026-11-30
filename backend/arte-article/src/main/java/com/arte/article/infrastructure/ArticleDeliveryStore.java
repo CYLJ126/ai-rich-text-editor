@@ -1,5 +1,6 @@
 package com.arte.article.infrastructure;
 
+import com.arte.article.application.ArticleReadData;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Delivery;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
@@ -147,7 +148,7 @@ public final class ArticleDeliveryStore {
     public record PublicFeedRow(Row publication, Instant publishedAt) {
     }
 
-    public List<PublicFeedRow> recentPublications(ArticleJdbcStore.Cursor after, int limit) {
+    public List<PublicFeedRow> recentPublications(ArticleReadData.Cursor after, int limit) {
         String sql = "SELECT * FROM arte_article_delivery WHERE kind='PUBLICATION' AND state='ACTIVE' AND published_at IS NOT NULL";
         String order = " ORDER BY published_at DESC,id DESC LIMIT ?";
         RowMapper<PublicFeedRow> mapper = (row, index) -> new PublicFeedRow(ROW.mapRow(row, index), time(row, "published_at"));

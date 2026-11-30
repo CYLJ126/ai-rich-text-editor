@@ -5,8 +5,6 @@ import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.ai.pojo.control.ModelRouteKey;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.AiControlData.*;
-import com.arte.app.platform.ai.DatabaseAiControlService.ConfigurationCapabilities;
-import com.arte.app.platform.ai.DatabaseAiControlService.ConnectionSettings;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -43,7 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
 
-import static com.arte.app.platform.ai.DatabaseAiControlService.MANAGE_EGRESS;
+import static com.arte.app.platform.ai.AiCatalogRules.MANAGE_EGRESS;
 
 /**
  * 通过 R2DBC 核验平台 AI 配置权限并管理模型出口策略。
@@ -108,7 +106,7 @@ public final class R2dbcAiConfigurationService {
     }
 
     public List<ModelRouteKey> generationRoutes() {
-        return DatabaseAiControlService.generationRoutes(gateways.getIfAvailable());
+        return AiCatalogRules.generationRoutes(gateways.getIfAvailable());
     }
 
     public Mono<CommandReceipt<CatalogView>> initializeCatalog(Authentication auth, CommandMeta meta) {
@@ -146,7 +144,7 @@ public final class R2dbcAiConfigurationService {
                                                                          DefinitionRef reference, boolean enabled) {
         reference.requireType("connection");
         return changeCatalog(auth, meta, expected, "ai:connection:version-state", reference + ":" + enabled,
-                (old, subject) -> Mono.fromSupplier(() -> DatabaseAiControlService.withConnectionVersionState(old, reference, enabled)));
+                (old, subject) -> Mono.fromSupplier(() -> AiCatalogRules.withConnectionVersionState(old, reference, enabled)));
     }
 
     public Mono<CommandReceipt<CatalogView>> publishModelPlan(Authentication auth, CommandMeta meta, long expected, ReviewedModelSettings settings) {
@@ -155,11 +153,11 @@ public final class R2dbcAiConfigurationService {
 
     public Mono<CommandReceipt<CatalogView>> publishModelPlan(Authentication auth, CommandMeta meta, long expected,
                                                               ReviewedModelSettings settings, boolean retireOtherVersions) {
-        var intent = DatabaseAiControlService.modelPlanPublishIntent(json, settings, retireOtherVersions);
+        var intent = AiCatalogRules.modelPlanPublishIntent(json, settings, retireOtherVersions);
         return changeCatalog(auth, meta, expected, "ai:model-plan:publish", intent, (old, subject) -> {
-            var connection = DatabaseAiControlService.reviewedConnection(old, settings);
+            var connection = AiCatalogRules.reviewedConnection(old, settings);
             return requireConnectionOrigin(connection.endpoint()).then(Mono.fromSupplier(() ->
-                    DatabaseAiControlService.appendReviewedPlan(old, expected, settings, connection, subject,
+                    AiCatalogRules.appendReviewedPlan(old, expected, settings, connection, subject,
                             PlatformTimes.businessNow(clock), gateways.getIfAvailable(), retireOtherVersions)));
         });
     }
@@ -167,14 +165,14 @@ public final class R2dbcAiConfigurationService {
     public Mono<CommandReceipt<CatalogView>> setModelPlanEnabled(Authentication auth, CommandMeta meta, long expected,
                                                                  DefinitionRef planRef, boolean enabled) {
         planRef.requireType("model-plan");
-        return changeCatalog(auth, meta, expected, "ai:model-plan:state", DatabaseAiControlService.modelPlanStateIntent(planRef, enabled),
-                (old, subject) -> Mono.fromSupplier(() -> DatabaseAiControlService.changeModelPlanState(old, planRef, enabled)));
+        return changeCatalog(auth, meta, expected, "ai:model-plan:state", AiCatalogRules.modelPlanStateIntent(planRef, enabled),
+                (old, subject) -> Mono.fromSupplier(() -> AiCatalogRules.changeModelPlanState(old, planRef, enabled)));
     }
 
     public Mono<CommandReceipt<CatalogView>> updateDefaultAiPolicy(Authentication auth, CommandMeta meta, long expected,
                                                                   boolean enabled, List<BudgetPreset> rateCaps) {
         var defaults = new Preset(enabled, List.of(), rateCaps);
-        return changeCatalog(auth, meta, expected, "ai:default-policy:update", DatabaseAiControlService.canonical(defaults), (old, subject) ->
+        return changeCatalog(auth, meta, expected, "ai:default-policy:update", AiCatalogRules.canonical(defaults), (old, subject) ->
                 Mono.just(new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
                         defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions())));
     }
@@ -222,7 +220,7 @@ public final class R2dbcAiConfigurationService {
     }
 
     private Mono<CommandReceipt<CatalogView>> appendCatalog(CommandIdentity identity, String digest, long expected, Catalog catalog) {
-        DatabaseAiControlService.validateCatalog(catalog, catalog.defaults(), infrastructure);
+        AiCatalogRules.validateCatalog(catalog, catalog.defaults(), infrastructure);
         long version = Math.incrementExact(expected);
         String operation = ids.nextId();
         var accepted = PlatformTimes.businessNow(clock);

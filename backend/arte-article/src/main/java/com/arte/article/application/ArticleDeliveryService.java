@@ -546,13 +546,13 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
             return;
         }
         Target target = new Target(view.source().scope(), view.source().resource().resourceId());
-        List<ArticleJdbcStore.RevisionData> interval = tx.readOnly(() -> {
+        List<ArticleReadData.RevisionData> interval = tx.readOnly(() -> {
             Item prior = store.items(view).stream().filter(item -> !item.revoked()).findFirst()
                     .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
             if (candidate.revisionNo() <= prior.revisionNo() || candidate.revisionNo() - prior.revisionNo() > 100) {
                 throw new ArticleFailure(VERSION_CONFLICT);
             }
-            List<ArticleJdbcStore.RevisionData> revisions = new ArrayList<>();
+            List<ArticleReadData.RevisionData> revisions = new ArrayList<>();
             for (long revision = prior.revisionNo() + 1; revision <= candidate.revisionNo(); revision++) {
                 revisions.add(revision(target, revision));
             }
@@ -570,7 +570,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                 deliveryRules(target.scope(), view.kind(), DeliveryMode.FOLLOW, view.expiresAt(), true, false);
                 checkSource(follower, view.source(), view.kind(), true, false);
                 Item item = checkItem(follower, view.source(), view.kind(), new ItemSelection(target.articleId(), candidate.revisionNo(), null), true);
-                for (ArticleJdbcStore.RevisionData revision : interval) {
+                for (ArticleReadData.RevisionData revision : interval) {
                     if (!isFollowOrigin(revision.view().summary().origin())) {
                         throw new ArticleFailure(ACCESS_DENIED);
                     }
@@ -723,7 +723,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
             expect(ArticleSharingStore.relation(organization, source, item.articleId(), current)
                     .filter(generation -> generation.equals(item.relationGeneration())).isPresent());
         }
-        ArticleJdbcStore.RevisionData revision = revision(target, item.revisionNo());
+        ArticleReadData.RevisionData revision = revision(target, item.revisionNo());
         if (governance != null && kind == DeliveryKind.PUBLICATION) {
             governance.requirePublicReview(target, item.revisionNo(), current);
         }
@@ -775,7 +775,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
 
     private DeliveredArticle render(Scope scope, Item item, Delivery delivery) {
         Target target = new Target(scope, item.articleId());
-        ArticleJdbcStore.RevisionData revision = revision(target, item.revisionNo());
+        ArticleReadData.RevisionData revision = revision(target, item.revisionNo());
         String canonical = revision.view().document().canonicalJson();
         List<String> manifest = delivery == null
                 ? ArticleAttachmentService.references(canonical).stream().map(Reference::attachmentId).distinct().toList()
@@ -836,7 +836,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         return new PolicyView(tenant, workspace, EffectiveRules.intersect(tenant, workspace));
     }
 
-    private ArticleJdbcStore.RevisionData revision(Target target, long version) {
+    private ArticleReadData.RevisionData revision(Target target, long version) {
         return articles.revision(target, version).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }
 

@@ -72,7 +72,7 @@ class WorkspaceHttpIntegrationTest {
         scheduler = Schedulers.newBoundedElastic(2, 16, "workspace-http");
         var services = fixture.services;
         var executor = new PlatformPersistenceExecutor(scheduler, fixture.tx);
-        var authenticated = new PlatformAuthenticatedExecutor(identities, executor);
+        var authenticated = new SynchronousPlatformAuthenticatedExecutor(identities, executor);
         var directory = PlatformServiceTestFactory.workspaceDirectoryFixture(services.workspaces(), executor, authenticated);
         var creation = PlatformServiceTestFactory.tenantGovernanceFixture(authenticated, executor, services.tenantQueries(), services.tenantGovernance());
         var acceptance = mock(R2dbcMembershipAcceptanceService.class);

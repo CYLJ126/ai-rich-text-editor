@@ -1,7 +1,5 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.identity.RbacToolPermissionFixture;
-
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.BudgetAccountQueryService;
 import com.arte.ai.common.execution.ExecutionAuthorization;
@@ -12,6 +10,7 @@ import com.arte.ai.pojo.budget.BudgetCommands;
 import com.arte.ai.pojo.budget.Money;
 import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
 import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.enums.access.GrantSourceEnum;
@@ -64,7 +63,7 @@ class BudgetAccountAccessIntegrationTest {
         var owner = new ExecutionOwner(f.scope.tenantId(), f.scope.workspaceId(), "alice");
         var zero = new Money(BigDecimal.ZERO, Currency.getInstance("CNY"));
         account = new BudgetCommands.Account("alice-budget", owner, new Money(BigDecimal.TEN, zero.currency()), zero, zero, new DefinitionRef("rate", "text", "v1"), 0);
-        f.jdbc.update("INSERT INTO arte_ai_account VALUES(?,?)", com.arte.app.platform.ai.DatabaseAiControlService.hash(account.budgetRef()), new JacksonExecutionRecordCodec().encode(account));
+        f.jdbc.update("INSERT INTO arte_ai_account VALUES(?,?)", com.arte.core.utils.ContentDigests.key(account.budgetRef()), new JacksonExecutionRecordCodec().encode(account));
         var identities = org.mockito.Mockito.mock(RbacIdentityProvider.class);
         org.mockito.Mockito.when(identities.findBySubjectId(org.mockito.ArgumentMatchers.anyString()))
                 .thenAnswer(call -> f.identity.findBySubjectId(call.getArgument(0)));

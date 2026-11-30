@@ -1,28 +1,17 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ai.application.auth.AdmissionAuthorization;
-import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
-import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.config.AiToolApprovalProperties;
 import com.arte.ai.pojo.tool.ToolApproval;
 import com.arte.ai.pojo.tool.ToolExecutionPolicy;
 import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ai.spi.auth.ToolApprovalAccess;
 import com.arte.app.platform.ai.tool.ToolUsagePolicy;
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
-import com.arte.core.enums.platform.PrincipalStatusEnum;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Scheduler;
 
-import java.time.Clock;
 import java.util.Set;
-import java.util.TreeSet;
-import java.util.function.Supplier;
 
 /**
  * 复用公共治理锁、当前稳定身份与既有工具资格；审批名单不授予角色，跨主体审批不替换执行身份。
@@ -32,53 +21,19 @@ import java.util.function.Supplier;
  */
 public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
 
-    private final PlatformToolManagementAccess platform;
-    private final RbacIdentityProvider identities;
-    private final WorkspaceGovernanceLocks locks;
-    private final JdbcTransactionRunner transactions;
+    private final R2dbcToolUseAuthorization reactive;
     private final ToolUsagePolicy tools;
     private final AiToolApprovalProperties properties;
-    private final Scheduler scheduler;
-    private final Clock clock;
-    private final R2dbcToolUseAuthorization reactive;
-
-    public PlatformToolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
-                                      WorkspaceGovernanceLocks locks, JdbcTransactionRunner transactions, ToolUsagePolicy tools,
-                                      AiToolApprovalProperties properties, Scheduler scheduler, Clock clock) {
-        this(platform, identities, locks, transactions, tools, properties, scheduler, clock, null);
-    }
 
     PlatformToolApprovalAccess(R2dbcToolUseAuthorization reactive, ToolUsagePolicy tools, AiToolApprovalProperties properties) {
-        this(null, null, null, null, tools, properties, null, null, java.util.Objects.requireNonNull(reactive));
-    }
-
-    private PlatformToolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
-                                       WorkspaceGovernanceLocks locks, JdbcTransactionRunner transactions, ToolUsagePolicy tools,
-                                       AiToolApprovalProperties properties, Scheduler scheduler, Clock clock, R2dbcToolUseAuthorization reactive) {
-        this.platform = platform;
-        this.identities = identities;
-        this.locks = locks;
-        this.transactions = transactions;
+        this.reactive = reactive;
         this.tools = tools;
         this.properties = properties;
-        this.scheduler = scheduler;
-        this.clock = clock;
-        this.reactive = reactive;
-    }
-
-    private <T> Mono<T> io(ExecutionContext context, Supplier<T> work) {
-        return Mono.defer(() -> Mono.fromCallable(() -> transactions.required(work)).subscribeOn(scheduler)
-                        .timeout(java.time.Duration.between(clock.instant(), context.deadline())))
-                .onErrorMap(com.arte.core.exception.platform.PlatformException.class, error -> switch (error.getCode()) {
-                    case UNAUTHENTICATED, ACCESS_DENIED, POLICY_DENIED, NOT_FOUND, SPACE_READ_ONLY, SPACE_CLOSING,
-                         CAPABILITY_NOT_ENABLED, IDENTITY_CONFLICT, TENANT_INACTIVE -> denied();
-                    default -> error;
-                });
     }
 
     @Override
     public Mono<PlanPermit> authorizePlan(ToolExecutionSnapshot snapshot, ToolApproval.Plan plan, ExecutionContext requester) {
-        if (reactive != null) return Mono.defer(() -> {
+        return Mono.defer(() -> {
             validatePlan(snapshot, plan, requester);
             return reactive.checkApprovalPlan(requester, snapshot, plan).thenReturn(new PlanPermit() {
                 public void requireInCurrentTransaction(ToolExecutionSnapshot actual, ToolApproval.Plan fixed) {
@@ -97,30 +52,6 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
                 }
             });
         });
-        return io(requester, () -> {
-            checkPlan(snapshot, plan, requester);
-            return (actual, fixed) -> checkPlan(actual, fixed, requester);
-        });
-    }
-
-    private void checkPlan(ToolExecutionSnapshot snapshot, ToolApproval.Plan plan, ExecutionContext current) {
-        transactions.requireWritable();
-        validatePlan(snapshot, plan, current);
-        // 必须先按全局顺序锁全部主体，之后才进入任何租户／空间门控；不能在 requester 已持父锁后追加审批人主体锁。
-        var subjects = new TreeSet<>(plan.approverSubjectIds());
-        subjects.add(snapshot.binding().owner().subjectId());
-        subjects.forEach(locks::subject);
-        platform.requireUseInCurrentTransaction(current, snapshot.binding().tool().tool().risk().requiredScopes());
-        for (var subject : plan.approverSubjectIds()) {
-            var approver = identities.findCurrentBySubjectId(subject).filter(p -> p.status() == PrincipalStatusEnum.ACTIVE)
-                    .orElseThrow(PlatformToolApprovalAccess::denied);
-            var name = identities.currentSubjectName(subject).orElseThrow(PlatformToolApprovalAccess::denied);
-            var actor = new ExecutionContext(current.executionId(), current.traceId(), new ExecutionAuthorization(
-                    ExecutionPrincipal.from(approver, name), snapshot.binding().owner().tenantId(),
-                    snapshot.binding().owner().workspaceId(), Set.of(AdmissionAuthorization.READ), "tool-approval-policy"),
-                    current.deadline(), null, null, current.releaseRef(), current.idempotencyKey());
-            platform.requireApprovalReadInCurrentTransaction(actor, true);
-        }
     }
 
     private void validatePlan(ToolExecutionSnapshot snapshot, ToolApproval.Plan plan, ExecutionContext current) {
@@ -133,7 +64,7 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
 
     @Override
     public Mono<Permit> authorize(ToolApproval approval, ToolExecutionSnapshot snapshot, ExecutionContext actor, boolean deciding) {
-        if (reactive != null) return Mono.defer(() -> {
+        return Mono.defer(() -> {
             boolean requester = checkActor(approval, snapshot, actor, deciding);
             return reactive.checkApproval(actor, requester, deciding, snapshot.binding().tool().tool().risk().requiredScopes())
                     .thenReturn(new Permit() {
@@ -153,19 +84,6 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
                         }
                     });
         });
-        return io(actor, () -> {
-            check(approval, snapshot, actor, deciding);
-            return (Permit) (actual, fixed) -> check(actual, fixed, actor, deciding);
-        });
-    }
-
-    private void check(ToolApproval approval, ToolExecutionSnapshot snapshot, ExecutionContext actor, boolean deciding) {
-        transactions.requireWritable();
-        boolean requester = checkActor(approval, snapshot, actor, deciding);
-        locks.subject(actor.authorization().principal().subjectId());
-        if (!requester) platform.requireApprovalReadInCurrentTransaction(actor, true);
-        else if (deciding) platform.requireConfirmationInCurrentTransaction(actor, snapshot.binding().tool().tool().risk().requiredScopes());
-        else platform.requireApprovalReadInCurrentTransaction(actor, false);
     }
 
     private boolean checkActor(ToolApproval approval, ToolExecutionSnapshot snapshot, ExecutionContext actor, boolean deciding) {

@@ -29,6 +29,7 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -120,7 +121,7 @@ public final class R2dbcModelUsagePreparation {
                 .map(reactor.util.function.Tuple2::getT2);
         if (publication.source() != ModelPublication.Source.RESOURCE) {
             return governance.configurationState(scope).map(state -> {
-                String selection = WorkspaceAiGovernanceService.selectionBlocker(state.configuration(), ref.resourceId(), binding);
+                String selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
                 return checkView(snapshot, ref, binding, false, spaceUse, modelUse, false,
                         "RESOURCE_PUBLICATION_REQUIRED", null, null, selection, null, null, null);
             });
@@ -128,7 +129,7 @@ public final class R2dbcModelUsagePreparation {
         return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(state ->
                 currentCatalog.singleOptional().flatMap(catalog -> publicationFacts(model, release, catalog.orElseGet(AiControlData.Catalog::empty)).flatMap(facts -> {
                     var rate = publication.rate().definition();
-                    String selection = WorkspaceAiGovernanceService.selectionBlocker(state.configuration(), ref.resourceId(), binding);
+                    String selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
                     String rule = catalog.isEmpty() ? "CATALOG_NOT_INITIALIZED"
                             : budgetRuleBlocker(approvedRule(state.rules(), rate, catalog.orElseThrow()));
                     boolean canConfigure = read && canManage(snapshot) && state.rules() != null && model.versionEnabled(binding);
@@ -169,7 +170,8 @@ public final class R2dbcModelUsagePreparation {
         boolean checkBudget = checkCredential && credential == null && adapter == null && policy == null && selection == null && rule == null;
         var actions = new LinkedHashSet<String>();
         for (String reason : new String[]{selection, rule, budget}) {
-            if (reason != null) actions.addAll(WorkspaceAiGovernanceService.usageActions(reason, () -> canManage(snapshot)));
+            if (reason != null)
+                actions.addAll(WorkspaceAiGovernanceRules.usageActions(reason, () -> canManage(snapshot)));
         }
         return new ModelUsageChecks(snapshot.workspace().scope(), ref, binding, List.of(
                 evaluated(PUBLICATION, publication),
@@ -255,7 +257,7 @@ public final class R2dbcModelUsagePreparation {
                 return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED, "RESOURCE_PUBLICATION_REQUIRED", List.of(), null));
             }
             return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(state -> {
-                var selection = WorkspaceAiGovernanceService.selectionBlocker(state.configuration(), ref.resourceId(), binding);
+                var selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
                 if (selection != null) return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED, selection, List.of(), null));
                 return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current -> {
                     if (current.getT1() == 0) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
@@ -367,11 +369,11 @@ public final class R2dbcModelUsagePreparation {
                     if (defined.size() > 1) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
                     var definition = defined.isEmpty() ? null : defined.getFirst();
                     String budgetRef = definition == null
-                            ? "ws-budget-" + DatabaseAiControlService.hash(owner.tenantId(), owner.workspaceId(), owner.subjectId(), rate.id(), rate.version())
+                            ? "ws-budget-" + ContentDigests.key(owner.tenantId(), owner.workspaceId(), owner.subjectId(), rate.id(), rate.version())
                             : definition.budgetRef();
-                    String ownerKey = DatabaseAiControlService.hash(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+                    String ownerKey = ContentDigests.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
                     return database.sql("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id AND owner_key = :owner FOR UPDATE")
-                            .bind("id", DatabaseAiControlService.hash(budgetRef)).bind("owner", ownerKey).mapValue(String.class).one()
+                            .bind("id", ContentDigests.key(budgetRef)).bind("owner", ownerKey).mapValue(String.class).one()
                             .map(payload -> codec.decode(payload, Account.class)).singleOptional().flatMap(current -> {
                                 if (definition == null && current.isEmpty()) {
                                     if (!prepare) return Mono.just(view(snapshot, ref, binding, rate,
@@ -414,8 +416,8 @@ public final class R2dbcModelUsagePreparation {
                         """).bind("budget", definition.budgetRef()).bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId())
                         .bind("subject", owner.subjectId()).bind("payload", json.write(definition)))
                 .then(inserted(database.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :snapshot)")
-                        .bind("id", DatabaseAiControlService.hash(definition.budgetRef()))
-                        .bind("owner", DatabaseAiControlService.hash(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                        .bind("id", ContentDigests.key(definition.budgetRef()))
+                        .bind("owner", ContentDigests.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
                         .bind("snapshot", codec.encode(account))))
                 .then(Mono.defer(() -> governance.registerAccount(account)));
     }
@@ -427,7 +429,7 @@ public final class R2dbcModelUsagePreparation {
 
     private static ModelUsagePreparation view(WorkspaceSnapshot snapshot, ResourceRef ref, DefinitionRef binding, DefinitionRef rate,
                                               ModelUsagePreparation.State state, String reason, List<String> budgets, Money limit) {
-        var actions = WorkspaceAiGovernanceService.usageActions(reason, () -> canManage(snapshot));
+        var actions = WorkspaceAiGovernanceRules.usageActions(reason, () -> canManage(snapshot));
         return new ModelUsagePreparation(snapshot.workspace().scope(), ref, binding, rate, state, reason, budgets, limit, actions);
     }
 

@@ -29,7 +29,6 @@ import com.arte.article.contract.ArticleOrganization.*;
 import com.arte.article.contract.ArticleSearch.*;
 import com.arte.article.contract.ArticleWriting.*;
 import com.arte.article.infrastructure.ArticleCanvasStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogCandidate;
 import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.infrastructure.ArticleSemanticStore.Applied;
@@ -196,7 +195,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private Mono<Feed> feedPage(Principal principal, HomeQuery query, FeedView view, String tag, TagSelection selection,
-                                String cursorSubject, ArticleJdbcStore.Cursor after, int batch, List<Summary> selected) {
+                                String cursorSubject, ArticleReadData.Cursor after, int batch, List<Summary> selected) {
         return feedCandidates(query.workspaceFilters(), view, principal.subjectId(), tag, selection, null, after, FEED_BATCH).flatMap(rows -> {
             if (rows.isEmpty()) return feedResult(selected, null);
             return readableFeed(principal, rows).take(query.limit() - selected.size()).collectList()
@@ -205,7 +204,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         boolean filled = selected.size() == query.limit();
                         boolean fullBatch = rows.size() == FEED_BATCH;
                         var last = filled ? readable.getLast() : rows.getLast();
-                        var next = new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId());
+                        var next = new ArticleReadData.Cursor(last.time(), last.summary().articleId());
                         if (!filled && fullBatch && batch + 1 < FEED_SCAN_BATCHES) {
                             return feedPage(principal, query, view, tag, selection, cursorSubject, next, batch + 1, selected);
                         }
@@ -226,12 +225,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private Mono<List<FeedCandidate>> feedCandidates(List<Scope> scopes, FeedView view, String subject, String tag, TagSelection selection,
-                                                      Filters filters, ArticleJdbcStore.Cursor after, int limit) {
+                                                     Filters filters, ArticleReadData.Cursor after, int limit) {
         return feedCandidates(scopes, view, subject, tag, selection, filters, after, limit, Set.of());
     }
 
     private Mono<List<FeedCandidate>> feedCandidates(List<Scope> scopes, FeedView view, String subject, String tag, TagSelection selection,
-                                                      Filters filters, ArticleJdbcStore.Cursor after, int limit, Set<Target> targets) {
+                                                     Filters filters, ArticleReadData.Cursor after, int limit, Set<Target> targets) {
         String order = switch (view) {
             case RECENT -> "p.read_at";
             case FAVORITES -> "p.favorite_at";
@@ -349,12 +348,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                 .flatMap(readable -> identities.displayName(author).defaultIfEmpty(author).map(name -> new AuthorOption(author, name)));
     }
 
-    private Mono<Boolean> hasReadableAuthoredArticle(Principal principal, List<Scope> scopes, Filters filters, ArticleJdbcStore.Cursor after) {
+    private Mono<Boolean> hasReadableAuthoredArticle(Principal principal, List<Scope> scopes, Filters filters, ArticleReadData.Cursor after) {
         return feedCandidates(scopes, FeedView.ALL, principal.subjectId(), null, null, filters, after, SEARCH_BATCH)
                 .flatMap(rows -> readableFeed(principal, rows).hasElements().flatMap(found -> {
                     if (found || rows.size() < SEARCH_BATCH) return Mono.just(found);
                     var last = rows.getLast();
-                    return hasReadableAuthoredArticle(principal, scopes, filters, new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId()));
+                    return hasReadableAuthoredArticle(principal, scopes, filters, new ArticleReadData.Cursor(last.time(), last.summary().articleId()));
                 }));
     }
 
@@ -406,7 +405,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private Mono<Results> indexedPage(Principal principal, Query query, ArticleSearchIndex index, String binding,
-                                      ArticleJdbcStore.Cursor after, int batch, List<Match> selected) {
+                                      ArticleReadData.Cursor after, int batch, List<Match> selected) {
         return snapshot(principal, () -> requireSearchFilters(principal, query)
                 .then(searchCandidates(principal, query, after, SEARCH_BATCH, Set.of()))
                 .flatMap(rows -> indexWindow(principal, rows)))
@@ -419,7 +418,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                                 boolean filled = selected.size() == query.limit();
                                 boolean fullBatch = window.rows().size() == SEARCH_BATCH;
                                 var last = filled ? matches.getLast().getKey() : window.rows().getLast();
-                                var next = new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId());
+                                var next = new ArticleReadData.Cursor(last.time(), last.summary().articleId());
                                 if (!filled && fullBatch && batch + 1 < SEARCH_SCAN_BATCHES)
                                     return indexedPage(principal, query, index, binding, next, batch + 1, selected);
                                 boolean hasMore = fullBatch || filled && !last.equals(window.rows().getLast());
@@ -486,7 +485,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         })));
     }
 
-    private Mono<List<FeedCandidate>> searchCandidates(Principal principal, Query query, ArticleJdbcStore.Cursor after, int limit, Set<Target> targets) {
+    private Mono<List<FeedCandidate>> searchCandidates(Principal principal, Query query, ArticleReadData.Cursor after, int limit, Set<Target> targets) {
         return feedCandidates(query.workspaceFilters(), query.view(), principal.subjectId(), normalizedTag(query), query.tagSelection(),
                 query.filters(), after, limit, targets);
     }
@@ -568,12 +567,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                     .map(ScopeBatch::ids);
         }
 
-        private Mono<ScopeBatch> readScopeBatch(int size, ArticleJdbcStore.Cursor after) {
+        private Mono<ScopeBatch> readScopeBatch(int size, ArticleReadData.Cursor after) {
             return snapshot(principal, () -> searchCandidates(principal, query, after, size, Set.of())
                     .flatMap(rows -> readableFeed(principal, rows).map(row -> row.summary().articleId()).collectList().map(ids -> {
                         if (rows.size() < size) return new ScopeBatch(ids, null);
                         var last = rows.getLast();
-                        return new ScopeBatch(ids, new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId()));
+                        return new ScopeBatch(ids, new ArticleReadData.Cursor(last.time(), last.summary().articleId()));
                     })));
         }
 
@@ -595,7 +594,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 13:22 ✾
      */
-    private record ScopeBatch(List<String> ids, ArticleJdbcStore.Cursor next) {
+    private record ScopeBatch(List<String> ids, ArticleReadData.Cursor next) {
     }
 
     private Mono<Results> searchSql(Principal principal, Query query) {
@@ -626,7 +625,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         return folder.then(requireFeedTag(principal, query.tagSelection()));
     }
 
-    private Mono<Results> searchPage(Principal principal, Query query, String tag, String binding, ArticleJdbcStore.Cursor after,
+    private Mono<Results> searchPage(Principal principal, Query query, String tag, String binding, ArticleReadData.Cursor after,
                                      int batch, List<Match> selected) {
         var scopes = query.workspaceFilters();
         return feedCandidates(scopes, query.view(), principal.subjectId(), tag, query.tagSelection(), query.filters(), after, SEARCH_BATCH)
@@ -640,7 +639,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         boolean filled = selected.size() == query.limit();
                         boolean fullBatch = rows.size() == SEARCH_BATCH;
                         var last = filled ? matches.getLast().getKey() : rows.getLast();
-                        var next = new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId());
+                        var next = new ArticleReadData.Cursor(last.time(), last.summary().articleId());
                         if (!filled && fullBatch && batch + 1 < SEARCH_SCAN_BATCHES) {
                             return searchPage(principal, query, tag, binding, next, batch + 1, selected);
                         }
@@ -1265,7 +1264,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private String folderCursor(Scope scope, String subject, String id) {
-        return folderCursors.encode(new ArticleJdbcStore.Cursor(Instant.EPOCH, id), subject, List.of(scope));
+        return folderCursors.encode(new ArticleReadData.Cursor(Instant.EPOCH, id), subject, List.of(scope));
     }
 
     @Override
@@ -1392,7 +1391,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         var saved = ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class));
         var revision = new Revision(summary(row, saved.title(), List.of()), saved.metadata(),
                 new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class)));
-        var data = new ArticleJdbcStore.RevisionData(revision, row.get("content_digest", String.class), row.get("plain_text", String.class));
+        var data = new ArticleReadData.RevisionData(revision, row.get("content_digest", String.class), row.get("plain_text", String.class));
         var article = new Summary(target.scope(), target.articleId(), row.get("title", String.class), row.get("author_display", String.class),
                 row.get("updated_by", String.class), row.get("version", Long.class), row.get("current_revision", Long.class),
                 row.get("article_updated", Instant.class), null).withMetadata(saved.metadata());

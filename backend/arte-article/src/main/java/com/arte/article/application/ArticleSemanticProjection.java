@@ -1,9 +1,9 @@
 package com.arte.article.application;
 
 import com.arte.article.application.ArticleDocumentCodec.Document;
+import com.arte.article.application.ArticleReadData.RevisionData;
 import com.arte.article.application.TiptapJsonParser.Chunk;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleJdbcStore.RevisionData;
 import com.arte.article.infrastructure.ArticleSemanticStore.Cleanup;
 import com.arte.article.infrastructure.ArticleSemanticStore.Work;
 import com.arte.article.spi.ArticleEmbeddingPort;

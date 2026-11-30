@@ -33,6 +33,7 @@ import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.LegacyModelDraftConfiguration;
 import com.arte.app.platform.ai.LegacyModelPublicationConfiguration;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.identity.SynchronousPlatformAuthenticatedExecutor;
 import com.arte.app.web.controller.platform.ModelPublicationController;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -294,7 +295,7 @@ class PersonalModelPublicationIntegrationTest {
         context().run(c -> {
             assertNull(c.getStartupFailure());
             prepare(c);
-            PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(c.getBean(com.arte.app.platform.identity.RbacIdentityProvider.class),
+            PlatformAuthenticatedExecutor executor = new SynchronousPlatformAuthenticatedExecutor(c.getBean(com.arte.app.platform.identity.RbacIdentityProvider.class),
                     new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", reactor.core.scheduler.Scheduler.class), f.f.f.tx));
             ModelPublicationController controller = JdbcModelManagementFixture.publicationController(executor, c.getBean(ModelPublicationService.class));
             String scopeJson = f.f.f.json.write(f.scope);

@@ -1,11 +1,11 @@
 package com.arte.article.application;
 
+import com.arte.article.application.ArticleReadData.RevisionData;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Revision;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleJdbcStore.RevisionData;
 import com.arte.article.infrastructure.ArticleSemanticStore.Work;
 import com.arte.article.spi.ArticleEmbeddingPort;
 import com.arte.article.spi.ArticleSemanticIndex;

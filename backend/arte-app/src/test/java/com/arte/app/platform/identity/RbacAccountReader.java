@@ -1,12 +1,11 @@
 package com.arte.app.platform.identity;
 
+import com.arte.app.platform.identity.RbacIdentityRules.Account;
 import com.arte.app.pojo.rbac.UserDto;
-import com.arte.core.enums.StatusEnum;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.sql.DataSource;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -33,12 +32,6 @@ public class RbacAccountReader {
         List<UserDto> selectIdentityById(long id);
 
         List<UserDto> selectCurrentIdentityById(long id);
-    }
-
-    public record Account(long id, String name, StatusEnum status, LocalDateTime createdAt) {
-        public boolean active() {
-            return StatusEnum.isNormal(status);
-        }
     }
 
     public Optional<Account> findByName(String name) {

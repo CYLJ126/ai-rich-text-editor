@@ -80,7 +80,7 @@ public final class JdbcPrincipalIdentityStore implements PrincipalIdentityStore,
         return result;
     }
 
-    public boolean matchesAccount(PrincipalIdentity identity, RbacAccountReader.Account account) {
+    public boolean matchesAccount(PrincipalIdentity identity, RbacIdentityRules.Account account) {
         return jdbc.queryForObject("SELECT external_created_at FROM arte_platform_principal_identity WHERE subject_id = ?",
                 (rs, n) -> rs.getObject(1, LocalDateTime.class), identity.subjectId()).equals(account.createdAt());
     }
