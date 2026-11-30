@@ -5,12 +5,14 @@ ARG BUILD_PROXY_URL
 ARG BUILD_NPM_REGISTRY=https://registry.npmjs.org
 ARG TARGETARCH
 
-COPY frontend/package.json frontend/yarn.lock ./
 RUN --mount=type=cache,target=/root/.npm \
-    if [ -n "$BUILD_PROXY_URL" ]; then \
-      export HTTP_PROXY="$BUILD_PROXY_URL" HTTPS_PROXY="$BUILD_PROXY_URL"; \
-    fi \
-    && npm install --global --force yarn@1.22.22 --registry="$BUILD_NPM_REGISTRY"
+    if [ "$(yarn --version 2>/dev/null)" != "1.22.22" ]; then \
+      if [ -n "$BUILD_PROXY_URL" ]; then \
+        export HTTP_PROXY="$BUILD_PROXY_URL" HTTPS_PROXY="$BUILD_PROXY_URL"; \
+      fi \
+      && npm install --global --force yarn@1.22.22 --registry="$BUILD_NPM_REGISTRY"; \
+    fi
+COPY frontend/package.json frontend/yarn.lock ./
 # Isolate architecture builds and serialize writers to each Yarn v1 cache.
 RUN --mount=type=cache,id=arte-frontend-yarn-${TARGETARCH},target=/usr/local/share/.cache/yarn,sharing=locked \
     yarn install --frozen-lockfile --ignore-scripts

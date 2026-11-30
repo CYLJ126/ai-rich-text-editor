@@ -5,6 +5,7 @@ ARG BUILD_PROXY_HOST
 ARG BUILD_PROXY_PORT=3128
 
 COPY backend/ ./
+# arte-app 依赖 arte-ai 的测试 JAR，构建时只跳过测试执行。
 RUN --mount=type=cache,target=/root/.m2 \
     cp profile/app.properties.example profile/app.properties \
     && if [ -n "$BUILD_PROXY_HOST" ]; then \
