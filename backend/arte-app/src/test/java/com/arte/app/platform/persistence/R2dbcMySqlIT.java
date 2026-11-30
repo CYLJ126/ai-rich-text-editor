@@ -10786,9 +10786,8 @@ class R2dbcMySqlIT {
                     new com.arte.ai.api.entry.ActionConfigurations.Enable("3", false)).block(DEADLINE);
             assertEquals(ResultCodeEnum.AI_CAPABILITY_DISABLED,
                     assertThrows(AdmissionException.class, () -> service.requireEnabled(owner, entry).block(DEADLINE)).getResultCode());
-            var jdbc = new com.arte.ai.persistence.jdbc.JdbcActionConfigurationStore(context.getBean(DataSource.class));
-            assertEquals(jdbc.revision(id, entry, second.savedRevision().ref()), second.savedRevision());
-            assertEquals(jdbc.command(id, "action-select").receipt(), activation);
+            assertEquals(second.savedRevision(), store.revision(id, entry, second.savedRevision().ref()).block(DEADLINE));
+            assertEquals(activation, store.command(id, "action-select").block(DEADLINE).receipt());
         } finally {
             db.sql("DELETE FROM arte_ai_action_command WHERE configuration_id = :id").bind("id", id).then()
                     .then(db.sql("DELETE FROM arte_ai_action_revision WHERE configuration_id = :id").bind("id", id).then())

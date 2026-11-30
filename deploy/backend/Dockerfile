@@ -5,13 +5,13 @@ ARG BUILD_PROXY_HOST
 ARG BUILD_PROXY_PORT=3128
 
 COPY backend/ ./
-# arte-app 依赖 arte-ai 的测试 JAR，构建时只跳过测试执行。
+# 部署镜像跳过测试编译和执行；测试应在独立验证中运行。
 RUN --mount=type=cache,target=/root/.m2 \
     cp profile/app.properties.example profile/app.properties \
     && if [ -n "$BUILD_PROXY_HOST" ]; then \
          export MAVEN_OPTS="-Dhttp.proxyHost=$BUILD_PROXY_HOST -Dhttp.proxyPort=$BUILD_PROXY_PORT -Dhttps.proxyHost=$BUILD_PROXY_HOST -Dhttps.proxyPort=$BUILD_PROXY_PORT"; \
        fi \
-    && mvn -B -ntp -pl arte-app -am package -DskipTests
+    && mvn -B -ntp -pl arte-app -am package -Dmaven.test.skip=true
 
 COPY deploy/backend/DeploymentSecrets.java /workspace/DeploymentSecrets.java
 RUN --mount=type=cache,target=/root/.m2 \

@@ -46,7 +46,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import static com.arte.ai.pojo.tool.ToolBindingResult.Rejection.*;
 import static com.arte.ai.pojo.tool.ToolBindingSettings.VersionPolicy.FOLLOW_COMPATIBLE;
 import static com.arte.ai.pojo.tool.ToolBindingSettings.VersionPolicy.PINNED;
-import static com.arte.ai.tool.binding.ToolBindingConstraintsTest.policy;
 import static com.arte.ai.tool.discovery.LocalToolFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -57,6 +56,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/10/18 10:41
  */
 public class ToolBindingStoreTest {
+    private static ToolExecutionPolicy policy(int timeout, int attempts, int backoff, long in, long out,
+                                              ToolExecutionPolicy.ApprovalMode approval) {
+        return new ToolExecutionPolicy(Duration.ofSeconds(timeout), attempts, Duration.ofSeconds(backoff), in, out, approval);
+    }
     private static final Duration WAIT = Duration.ofSeconds(20);
     private static final Instant START = Instant.parse("2026-10-18T02:00:00.123456Z");
     private final AtomicReference<Instant> now = new AtomicReference<>(START);

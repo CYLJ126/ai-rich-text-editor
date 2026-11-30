@@ -3,40 +3,38 @@ package com.arte.app.platform.ai;
 import com.arte.ai.api.entry.ActionConfigurations.Activate;
 import com.arte.ai.api.entry.ActionConfigurations.Save;
 import com.arte.ai.api.entry.ActionConfigurations.Selection;
-import com.arte.ai.api.entry.ActionPresetDefinition;
 import com.arte.ai.api.entry.ActionMessageTemplate;
+import com.arte.ai.api.entry.ActionPresetDefinition;
 import com.arte.ai.application.entry.ActionConfigurationService;
 import com.arte.ai.application.support.AdmissionException;
-import com.arte.ai.persistence.jdbc.JdbcActionConfigurationStore;
 import com.arte.ai.spi.auth.ActionConfigurationAccess.Session;
 import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.controller.AiActionConfigurationController;
-import com.arte.app.platform.persistence.JdbcPublicTransactionRunner;
+import com.arte.app.platform.persistence.R2dbcPublicTransactionRunner;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.h2.jdbcx.JdbcDataSource;
+import io.r2dbc.h2.H2ConnectionConfiguration;
+import io.r2dbc.h2.H2ConnectionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Scheduler;
-import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.node.JsonNodeFactory;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -49,23 +47,22 @@ class ActionConfigurationIntegrationTest {
     private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
     private static final Session ALICE = owner("alice");
     private static final Session BOB = owner("bob");
-    private Scheduler scheduler;
-    private JdbcDataSource source;
+    private H2ConnectionFactory source;
+    private R2dbcPublicTransactionRunner transactions;
     private ActionConfigurationService service;
 
     @BeforeEach
     void setup() {
-        source = new JdbcDataSource();
-        source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
-        new ResourceDatabasePopulator(new FileSystemResource("../arte-ai/scripts/arte-ai-action-configuration-migration.sql")).execute(source);
-        scheduler = Schedulers.newBoundedElastic(4, 100, "action-config-test");
+        source = new H2ConnectionFactory(H2ConnectionConfiguration.builder()
+                .url("mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1").username("sa").build());
+        new ResourceDatabasePopulator(new FileSystemResource("../arte-ai/scripts/arte-ai-action-configuration-migration.sql")).populate(source).block(WAIT);
+        transactions = new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(source), 10);
         service = service();
     }
 
     @AfterEach
     void cleanup() {
-        scheduler.dispose();
-        new org.springframework.jdbc.core.JdbcTemplate(source).execute("SHUTDOWN");
+        DatabaseClient.create(source).sql("SHUTDOWN").then().block(WAIT);
     }
 
     @Test
@@ -150,9 +147,9 @@ class ActionConfigurationIntegrationTest {
     void upgradedRowsAndCommandsRemainReadableAndTemplateErrorsLocateTheirField() {
         var legacy = new Save("0", BASE, null, null, Map.of("instruction", NODES.stringNode("原写作要求")));
         var saved = service.save(ALICE, SPACE, "continue", "old-command", legacy).block(WAIT);
-        new org.springframework.jdbc.core.JdbcTemplate(source).execute("ALTER TABLE arte_ai_action_revision DROP COLUMN message_template_json");
+        DatabaseClient.create(source).sql("ALTER TABLE arte_ai_action_revision DROP COLUMN message_template_json").then().block(WAIT);
         new ResourceDatabasePopulator(new FileSystemResource("../arte-ai/scripts/arte-ai-action-message-template-upgrade-mysql.sql"))
-                .execute(source);
+                .populate(source).block(WAIT);
         assertEquals(saved, service.save(ALICE, SPACE, "continue", "old-command", legacy).block(WAIT));
         assertNull(service.detail(ALICE, SPACE, "continue", null).block(WAIT).history().records().getFirst().messageTemplate());
 
@@ -197,15 +194,15 @@ class ActionConfigurationIntegrationTest {
                 "maxCharacters", new ActionPresetDefinition.Field("最多字数", integer, NODES.numberNode(500), 1, 800),
                 "instruction", new ActionPresetDefinition.Field("个人写作要求", ActionPresetDefinition.Kind.TEXT, NODES.stringNode(""), 0, 4096)),
                 List.of(new ActionPresetDefinition.Range("minCharacters", "maxCharacters")), editor);
-        return new ActionConfigurationService(List.of(definition), new JdbcActionConfigurationStore(source),
-                new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 10), scheduler);
+        return new ActionConfigurationService(List.of(definition),
+                new R2dbcActionConfigurationStore(DatabaseClient.create(source), transactions), transactions);
     }
 
     private static Session owner(String subject) {
         return new Session() {
             @Override
-            public <T> T inCurrentTransaction(Scope scope, Function<ExecutionOwner, T> operation) {
-                return operation.apply(new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject));
+            public Mono<ExecutionOwner> requireInReactiveTransaction(Scope scope) {
+                return Mono.just(new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject));
             }
         };
     }

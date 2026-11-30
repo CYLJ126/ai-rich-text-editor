@@ -13,13 +13,6 @@
 
     <dependencies>
         <dependency>
-            <groupId>com.arte</groupId>
-            <artifactId>arte-ai</artifactId>
-            <version>${project.version}</version>
-            <type>test-jar</type>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
             <groupId>io.r2dbc</groupId>
             <artifactId>r2dbc-h2</artifactId>
             <scope>test</scope>
@@ -130,6 +123,25 @@
     </dependencies>
 
     <build>
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <!-- 应用层集成测试直接使用 AI 模块维护的测试数据和数据库脚本。 -->
+            <testResource>
+                <directory>../arte-ai/src/test/resources</directory>
+                <includes>
+                    <include>search-s5/**</include>
+                </includes>
+            </testResource>
+            <testResource>
+                <directory>../arte-ai/scripts</directory>
+                <includes>
+                    <include>arte-ai-ddl-mysql.sql</include>
+                    <include>arte-ai-*-migration.sql</include>
+                </includes>
+            </testResource>
+        </testResources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
