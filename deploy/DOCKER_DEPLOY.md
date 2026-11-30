@@ -45,7 +45,8 @@ SQL under its adjacent `backend/arte-*/scripts` paths. Preserve that layout when
 bundle. SQL errors stop initialization. The bundled MySQL service creates the database and application user from
 `MYSQL_DATABASE` and `MYSQL_USER`. The backend connection uses the same defaults.
 
-Assign `aiConfiguration:manage` to model catalog operators and `aiSecurity:manageEgress` to model egress policy operators before configuring models.
+Fresh initialization grants `aiConfiguration:manage` and `aiSecurity:manageEgress` directly to the built-in `admin`
+account for initial AI setup. Assign these operations separately when delegating catalog or egress management.
 
 Compose uses the packaged BGE Small model for local embeddings when AI is enabled.
 Chat model connections, credentials,

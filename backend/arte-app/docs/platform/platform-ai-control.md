@@ -8,8 +8,8 @@
 
 ## 平台模型出口策略
 
-全新部署用 [当前初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)创建策略表并登记操作权限。为治理者显式授予
-`aiSecurity:manageEgress` 及「环境配置」「模型配置」菜单。到「环境配置 → 模型配置 → 平台出口策略」维护模型供应商的 origin。
+全新部署用 [当前初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)创建策略表，并直接授予默认 `admin` 账号
+`aiSecurity:manageEgress`。向其他账号委派策略维护时，分配该操作及「环境配置」「模型配置」菜单。到「环境配置 → 模型配置 → 平台出口策略」维护模型供应商的 origin。
 
 名单按协议、主机及端口匹配，最多 64 项。填写 origin，例如 `https://api.deepseek.com`。HTTPS origin 省略业务路径，HTTP
 只允许显式登记的受支持回环地址。初始空名单阻止新的模型发送及受该策略约束的连接操作。策略变更后尚未外发的请求照常复核。HTTP

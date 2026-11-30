@@ -91,11 +91,7 @@ VALUES (40, 'menuOperation', 'list', '菜单操作列表', 1, '查看菜单操�
         sysdate());
 INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
                                       create_by, create_time, update_by, update_time)
-VALUES (41, 'menuOperation', 'update', '修改菜单操作', 1, '修改菜单操作权限', 0, 'system', sysdate(), 'system',
-        sysdate());
-INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
-                                      create_by, create_time, update_by, update_time)
-VALUES (42, 'menuOperation', 'delete', '删除菜单操作', 1, '删除菜单操作权限', 0, 'system', sysdate(), 'system',
+VALUES (41, 'menuOperation', 'update', '修改菜单操作', 1, '修改、启用或停用菜单操作', 0, 'system', sysdate(), 'system',
         sysdate());
 INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
                                       create_by, create_time, update_by, update_time)
@@ -412,7 +408,7 @@ WHERE binding.target = 'Chat'
                     AND existing.binding_type = binding.binding_type);
 
 -- section: model-egress-permissions
--- Assign this operation explicitly to platform security operators.
+-- Define the egress operation. The built-in admin receives it for initial setup below.
 INSERT INTO arte_rbac_menu_operation
 (menu_code, operation_code, operation_name, status, description, row_version,
  create_by, create_time, update_by, update_time)
@@ -451,7 +447,6 @@ SELECT 'aiTool',
 
 -- section: tool-permissions
 -- AI TOOL S1-08: 仅登记操作定义，不授予角色／用户，不创建前端菜单。
--- 新环境执行 RBAC 基线 DML 已包含此段；已有环境执行本脚本。
 -- 部署时暂停 RBAC 定义写入；已有同码定义（包括停用状态）原样保留。
 
 INSERT INTO arte_rbac_menu_operation
@@ -545,23 +540,6 @@ SELECT 'aiTool',
        'system',
        CURRENT_TIMESTAMP WHERE NOT EXISTS(SELECT 1 FROM arte_rbac_menu_operation WHERE menu_code='aiTool' AND operation_code='reconcile');
 
--- section: tool-approval-permission
--- S3-02：只补审批操作定义，不授予角色／用户；保留已有同码定义。
-INSERT INTO arte_rbac_menu_operation
-(menu_code, operation_code, operation_name, status, description, row_version,
- create_by, create_time, update_by, update_time)
-SELECT 'aiTool',
-       'approve',
-       '审批 AI 工具调用',
-       1,
-       '仅按当前空间成员与固定审批名单决定工具调用；不授予执行资格',
-       0,
-       'system',
-       CURRENT_TIMESTAMP,
-       'system',
-       CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM arte_rbac_menu_operation
-                  WHERE menu_code = 'aiTool' AND operation_code = 'approve');
-
 -- section: budget-reconciliation-permission
 -- ER-5：只登记独立 ai:budget:admin 操作定义，不授予用户、角色或具体账户权限。
 -- menu_code 与 operation_code 拼接后的完整操作码为 ai:budget:admin。
@@ -601,3 +579,15 @@ WHERE NOT EXISTS (SELECT 1
                   FROM arte_rbac_menu_operation existing
                   WHERE existing.menu_code = menu.menu_code
                     AND existing.operation_code = wanted.operation_code);
+
+-- section: tenant-model-permission
+INSERT INTO arte_rbac_menu_operation
+(menu_code, operation_code, operation_name, status, description, create_by, create_time)
+VALUES ('tenantModel', 'create', '创建租户模型', 1, '另须当前租户治理资格和目标管理空间的模型创建权限',
+        'system', CURRENT_TIMESTAMP);
+
+-- section: initial-ai-configuration-permissions
+-- AI 首次配置由默认 admin 账号负责，操作直接授予账号。
+INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
+VALUES ('admin', 'aiConfiguration:manage', 'user_to_operation', 'system', CURRENT_TIMESTAMP),
+       ('admin', 'aiSecurity:manageEgress', 'user_to_operation', 'system', CURRENT_TIMESTAMP);

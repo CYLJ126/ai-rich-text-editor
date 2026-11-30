@@ -108,7 +108,7 @@ arte.article.attachments.qiniu.domain=
 # Maven 将本段过滤到 classpath:ai/config/application.properties，由应用的 spring.config.import 导入。
 # 修改部署配置后重新构建运行资源。
 # 1. 启动前按 deploy/mysql/sql/arte-current-schema.sql 对空库初始化，包含 AI 执行、控制面、模型和出站权限。
-# 2. 显式授予平台安全人员 aiSecurity:manageEgress，并分配「环境配置」和「模型配置」菜单。
+# 2. 默认 admin 负责 AI 首次配置，空库初始化直接授予其模型目录和出口策略操作。
 #    启动后在「环境配置 → 模型配置 → 平台出口策略」保存供应商 origin，例如 https://api.deepseek.com。
 #    初始名单为空，供应商连接发布、连接测试和模型外发均需匹配白名单。
 # 3. 由平台配置人员在「供应商连接」发布审核连接，再到「模型方案与费率」发布审核方案。

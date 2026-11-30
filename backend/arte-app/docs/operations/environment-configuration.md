@@ -20,12 +20,13 @@
 ## 初始化与权限配置
 
 1. 全新数据库按 [当前初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)
-   建表并登记环境菜单、租户治理、模型出口和工具操作。
+   建表并登记环境菜单、租户治理、模型出口和工具操作。默认 `admin` 账号直接获得
+   `aiConfiguration:manage` 和 `aiSecurity:manageEgress`，负责 AI 首次配置。
 2. 为负责配置的账号分配 `Environment` 和所需子菜单。环境菜单脚本给已存在且启用的 `admin`
    角色分配入口。其他角色和直接用户关系通过系统管理分配。每个子菜单及业务操作分别授权。
-3. 按职责授予租户创建或名称维护所需的 `EnvironmentTenants:create`、`EnvironmentTenants:update`，以及模型目录管理所需的
-   `aiConfiguration:manage`。组织租户的创建还要满足部署开关及版本化初始政策模板。
-4. 为负责模型出口的账号单独授予 `aiSecurity:manageEgress`。在「环境配置 → 模型配置 → 平台出口策略」保存允许的供应商
+3. 按职责授予租户创建或名称维护所需的 `EnvironmentTenants:create`、`EnvironmentTenants:update`。单独委派租户模型创建时，可授予
+   `tenantModel:create`，该操作仍须满足租户治理和管理空间的模型创建资格。组织租户的创建还要满足部署开关及版本化初始政策模板。
+4. 向其他账号委派目录管理或出口策略时，分别授予 `aiConfiguration:manage` 或 `aiSecurity:manageEgress`。在「环境配置 → 模型配置 → 平台出口策略」保存允许的供应商
    origin。初始空名单会阻止连接发布、模型连接测试和新模型外发。填写规则及生效范围见 [平台模型出口策略](../platform/platform-ai-control.md#平台模型出口策略)。
 
 ## 租户与空间政策的选择方式

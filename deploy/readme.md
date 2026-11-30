@@ -48,7 +48,8 @@ Compose 默认使用镜像自带的 BGE Small，开启 AI 时装配本地 Embedd
 数据卷执行，脚本出错立即停止。已有数据库由使用者按自己的数据处置方案准备，应用启动不会删除数据或自动导入历史内容。
 内置 MySQL 从 `MYSQL_DATABASE` 和 `MYSQL_USER` 创建数据库和应用账号，后端默认使用同一组值连接。
 
-首次配置模型时，通过角色管理为负责人员分配模型目录操作 `aiConfiguration:manage` 和模型出口策略操作 `aiSecurity:manageEgress`。
+空库初始化会直接向默认 `admin` 账号授予 `aiConfiguration:manage` 和 `aiSecurity:manageEgress`，由该账号完成 AI 首次配置。
+将相关工作交给其他账号时，通过系统管理按职责分配模型目录或出口策略操作。
 
 ## SM2 / JWT 密钥自动生成
 
