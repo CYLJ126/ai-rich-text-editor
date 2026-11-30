@@ -1,5 +1,5 @@
 import java.nio.file.*;
-import java.sql.*;
+import io.r2dbc.spi.R2dbcException;
 import java.util.*;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -13,12 +13,12 @@ import tools.jackson.databind.json.JsonMapper;
 public class AiMysqlLockSampler {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    private static Map<String, Long> counters(Connection connection) throws SQLException {
+    private static Map<String, Long> counters(MysqlProbeConnection connection) {
         var values = new TreeMap<String, Long>();
-        try (var query = connection.createStatement(); var rows = query.executeQuery(
-                "SHOW GLOBAL STATUS WHERE Variable_name IN ('Innodb_row_lock_time','Innodb_row_lock_waits','Innodb_row_lock_current_waits')")) {
-            while (rows.next()) values.put(rows.getString(1), Long.parseLong(rows.getString(2)));
-        }
+        connection.query(
+                "SHOW GLOBAL STATUS WHERE Variable_name IN ('Innodb_row_lock_time','Innodb_row_lock_waits','Innodb_row_lock_current_waits')",
+                row -> Map.entry(row.get(0, String.class), Long.parseLong(row.get(1, String.class))))
+                .forEach(entry -> values.put(entry.getKey(), entry.getValue()));
         return values;
     }
 
@@ -31,20 +31,17 @@ public class AiMysqlLockSampler {
         if (args.length < 1) throw new IllegalArgumentException("Output directory required");
         var folder = Path.of(args[0]);
         Files.createDirectories(folder);
-        String url = System.getenv("ARTE_PROBE_JDBC_URL");
-        if (url == null || !url.startsWith("jdbc:mysql:")) {
-            throw new IllegalArgumentException("ARTE_PROBE_JDBC_URL must be a MySQL JDBC URL");
+        String url = System.getenv("ARTE_PROBE_R2DBC_URL");
+        if (url == null || !url.startsWith("r2dbc:mysql://")) {
+            throw new IllegalArgumentException("ARTE_PROBE_R2DBC_URL must be a MySQL R2DBC URL");
         }
         long deadline = System.nanoTime() + (args.length > 1 ? Long.parseLong(args[1]) : 600) * 1_000_000_000L;
-        try (var connection = DriverManager.getConnection(url, System.getenv("ARTE_PROBE_JDBC_USERNAME"),
-                System.getenv("ARTE_PROBE_JDBC_PASSWORD"));
+        try (var connection = MysqlProbeConnection.open(url, System.getenv("ARTE_PROBE_R2DBC_USERNAME"),
+                System.getenv("ARTE_PROBE_R2DBC_PASSWORD"));
              var writer = Files.newBufferedWriter(folder.resolve("mysql-lock-samples.jsonl"))) {
-            connection.setReadOnly(true);
-            boolean performanceSchema;
-            try (var query = connection.createStatement(); var rows = query.executeQuery("SELECT @@performance_schema")) {
-                rows.next();
-                performanceSchema = rows.getBoolean(1);
-            }
+            connection.execute("SET SESSION TRANSACTION READ ONLY");
+            boolean performanceSchema = connection.query("SELECT @@performance_schema",
+                    row -> row.get(0, Integer.class) != 0).getFirst();
             write(writer, Map.of("kind", "ready", "performanceSchemaEnabled", performanceSchema, "atEpochMs", System.currentTimeMillis()));
             System.out.println("MySQL lock sampler ready");
             for (String group : List.of("single", "concurrent")) {
@@ -57,18 +54,16 @@ public class AiMysqlLockSampler {
                 int samples = 0, waitingRows = 0;
                 String access = "available";
                 while (!Files.exists(folder.resolve(group + "-end.marker")) && System.nanoTime() < deadline) {
-                    try (var query = connection.createStatement()) {
-                        query.setQueryTimeout(5);
-                        var waiting = new ArrayList<Long>();
-                        try (var rows = query.executeQuery("SELECT trx_mysql_thread_id FROM information_schema.innodb_trx WHERE trx_state='LOCK WAIT'")) {
-                            while (rows.next()) waiting.add(rows.getLong(1));
-                        }
+                    try {
+                        var waiting = connection.query(
+                                "SELECT trx_mysql_thread_id FROM information_schema.innodb_trx WHERE trx_state='LOCK WAIT'",
+                                row -> row.get(0, Long.class));
                         samples++;
                         waitingRows += waiting.size();
                         if (!waiting.isEmpty())
                             write(writer, Map.of("kind", "wait", "group", group, "atEpochMs", System.currentTimeMillis(), "mysqlConnectionIds", waiting));
-                    } catch (SQLException denied) {
-                        access = denied.getSQLState();
+                    } catch (R2dbcException denied) {
+                        access = denied.getSqlState();
                     }
                     Thread.sleep(100);
                 }
@@ -80,8 +75,8 @@ public class AiMysqlLockSampler {
                         "globalDelta", difference, "samples", samples, "waitingSamples", waitingRows, "transactionAccess", access));
                 Files.writeString(folder.resolve(group + "-lock-end.ready"), "ready");
             }
-        } catch (SQLException failure) {
-            System.err.println("MySQL observation unavailable, sqlState=" + failure.getSQLState() + ", vendorCode=" + failure.getErrorCode());
+        } catch (R2dbcException failure) {
+            System.err.println("MySQL observation unavailable, sqlState=" + failure.getSqlState() + ", vendorCode=" + failure.getErrorCode());
             System.exit(2);
         }
     }

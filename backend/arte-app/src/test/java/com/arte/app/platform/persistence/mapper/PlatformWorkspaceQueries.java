@@ -1,14 +1,17 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.article.infrastructure.ArticleSql.RowMapper;
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.pojo.platform.PlatformWorkspaceDto;
 import com.arte.core.pojo.platform.Scope;
 
 import java.util.List;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformWorkspaceQueries {
     private final PlatformFixtureSql queries;
 
@@ -16,7 +19,7 @@ public class PlatformWorkspaceQueries {
         this.queries = queries;
     }
 
-    private static final org.springframework.jdbc.core.RowMapper<PlatformWorkspaceDto> CANDIDATE = (row, index) -> {
+    private static final RowMapper<PlatformWorkspaceDto> CANDIDATE = (row, index) -> {
         var value = new PlatformWorkspaceDto();
         value.setId(row.getString("workspace_id"));
         value.setTenantId(row.getString("tenant_id"));
@@ -25,7 +28,7 @@ public class PlatformWorkspaceQueries {
     };
 
     public PlatformWorkspaceDto selectScoped(Scope scope, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("scope_tenantId", queries.value(scope.tenantId()));
         args.addValue("scope_workspaceId", queries.value(scope.workspaceId()));
         var statement = new StringBuilder("SELECT * FROM arte_platform_workspace WHERE tenant_id=:scope_tenantId AND id=:scope_workspaceId");
@@ -36,7 +39,7 @@ public class PlatformWorkspaceQueries {
     }
 
     public int replaceCas(PlatformWorkspaceDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_name", queries.value(row.getName()));
         args.addValue("row_description", queries.value(row.getDescription()));
         args.addValue("row_state", queries.value(row.getState()));
@@ -59,7 +62,7 @@ public class PlatformWorkspaceQueries {
 
     public List<PlatformWorkspaceDto> selectScopes(List<Scope> scopes) {
         if (scopes.isEmpty()) return List.of();
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         var statement = new StringBuilder("SELECT * FROM arte_platform_workspace WHERE");
         var terms = new java.util.StringJoiner(" OR ", " (", ")");
         for (int index = 0; index < scopes.size(); index++) {
@@ -72,19 +75,18 @@ public class PlatformWorkspaceQueries {
     }
 
     public List<PlatformWorkspaceDto> scanCandidates(String subject, String digest, PlatformWorkspaceDto key, int limit, String tenantId) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("digest", queries.value(digest));
         args.addValue("subject", queries.value(subject));
-        args.addValue("tenantId", queries.value(tenantId));
-        args.addValue("key_createdAt", queries.value(key == null ? null : key.getCreatedAt()));
-        args.addValue("key_tenantId", queries.value(key == null ? null : key.getTenantId()));
-        args.addValue("key_id", queries.value(key == null ? null : key.getId()));
         args.addValue("limit", queries.value(limit));
         var statement = new StringBuilder("SELECT m.tenant_id,m.workspace_id,m.workspace_created_at FROM arte_platform_workspace_member m WHERE m.subject_digest=:digest AND m.subject_id=:subject");
         if (tenantId != null) {
+            args.addValue("tenantId", tenantId);
             statement.append(" AND m.tenant_id=:tenantId");
         }
         if (key != null) {
+            args.addValue("key_createdAt", key.getCreatedAt())
+                    .addValue("key_tenantId", key.getTenantId()).addValue("key_id", key.getId());
             statement.append(" AND (m.workspace_created_at<:key_createdAt OR (m.workspace_created_at=:key_createdAt AND (m.tenant_id>:key_tenantId OR (m.tenant_id=:key_tenantId AND m.workspace_id>:key_id))))");
         }
         statement.append(" ORDER BY m.workspace_created_at DESC,m.tenant_id,m.workspace_id LIMIT :limit");

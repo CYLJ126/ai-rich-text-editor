@@ -4,8 +4,8 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxQueries;
 import com.arte.app.pojo.platform.PlatformOutboxDto;
 import com.arte.core.pojo.platform.PublicEvent;
-import com.arte.core.spi.platform.JdbcOutboxStore;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousOutboxStore;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestComponent;
@@ -16,20 +16,20 @@ import java.util.Objects;
 /**
  * 事务事件发件箱服务
  * <p>
- * 尚未迁移的 JDBC 命令在原物理库事务内追加事件。
+ * 同步测试命令在原物理库事务内追加事件。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:28 ✾
  */
 @TestComponent
 @Service("publicOutboxStoreService")
-public class PublicOutboxStoreServiceImpl extends PlatformStoreSupport<PlatformOutboxQueries, PlatformOutboxDto> implements JdbcOutboxStore {
+public class PublicOutboxStoreServiceImpl extends PlatformStoreSupport<PlatformOutboxQueries, PlatformOutboxDto> implements SynchronousOutboxStore {
 
     private final PlatformJson json;
 
     public PublicOutboxStoreServiceImpl(
             @Qualifier("platformOutboxQueries") PlatformOutboxQueries mapper,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+            @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx,
             @Qualifier("platformJson") PlatformJson json) {
         super(mapper, tx);
         this.json = Objects.requireNonNull(json);

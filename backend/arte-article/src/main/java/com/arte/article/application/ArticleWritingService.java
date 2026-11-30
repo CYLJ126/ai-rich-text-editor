@@ -7,8 +7,8 @@ import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleWriting.*;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleJdbcStore.Head;
+import com.arte.article.infrastructure.ArticleDocumentStore;
+import com.arte.article.infrastructure.ArticleDocumentStore.Head;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
@@ -39,16 +39,16 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
  */
 public final class ArticleWritingService implements ArticleCommandService {
 
-    private final ArticleJdbcStore store;
+    private final ArticleDocumentStore store;
     private final ArticleDocumentCodec codec;
     private final ArticleResourceAccess resources;
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
     private final ResourceRegistrationService registration;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final DefaultCommandExecutor commands;
     private final CommandReceiptStore receipts;
-    private final JdbcOutboxStore outbox;
+    private final SynchronousOutboxStore outbox;
     private final AuditSink audit;
     private final PlatformIdGenerator ids;
     private final Clock clock;
@@ -59,37 +59,37 @@ public final class ArticleWritingService implements ArticleCommandService {
     private final ArticleFeedCursor cursors = new ArticleFeedCursor();
     private final ArticleFeedCursor folderCursors = new ArticleFeedCursor();
 
-    public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
+    public ArticleWritingService(ArticleDocumentStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                 ResourceRegistrationService registration, JdbcTransactionRunner tx,
-                                 IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
+                                 ResourceRegistrationService registration, SynchronousTransactionRunner tx,
+                                 IdentityProvider identities, CommandReceiptStore receipts, SynchronousOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox, audit, ids, clock, null);
     }
 
-    public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
+    public ArticleWritingService(ArticleDocumentStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                 ResourceRegistrationService registration, JdbcTransactionRunner tx,
-                                 IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
+                                 ResourceRegistrationService registration, SynchronousTransactionRunner tx,
+                                 IdentityProvider identities, CommandReceiptStore receipts, SynchronousOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing) {
         this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox,
                 audit, ids, clock, sharing, null, null);
     }
 
-    public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
+    public ArticleWritingService(ArticleDocumentStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                 ResourceRegistrationService registration, JdbcTransactionRunner tx,
-                                 IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
+                                 ResourceRegistrationService registration, SynchronousTransactionRunner tx,
+                                 IdentityProvider identities, CommandReceiptStore receipts, SynchronousOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing,
                                  ArticleAttachmentService attachments, ArticleDeliveryStore deliveries) {
         this(store, codec, resources, authorization, guard, registration, tx, identities, receipts, outbox,
                 audit, ids, clock, sharing, attachments, deliveries, null);
     }
 
-    public ArticleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
+    public ArticleWritingService(ArticleDocumentStore store, ArticleDocumentCodec codec, ArticleResourceAccess resources,
                                  AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                 ResourceRegistrationService registration, JdbcTransactionRunner tx,
-                                 IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
+                                 ResourceRegistrationService registration, SynchronousTransactionRunner tx,
+                                 IdentityProvider identities, CommandReceiptStore receipts, SynchronousOutboxStore outbox,
                                  AuditSink audit, PlatformIdGenerator ids, Clock clock, ArticleSharingService sharing,
                                  ArticleAttachmentService attachments, ArticleDeliveryStore deliveries, ArticleCanvasStore canvases) {
         this.attachments = attachments;
@@ -328,7 +328,7 @@ public final class ArticleWritingService implements ArticleCommandService {
             ArticleReadData.Cursor cursor = cursors.decode(query.cursor(), cursorSubject, query.workspaceFilters());
             ArrayList<Summary> items = new ArrayList<Summary>();
             for (int batch = 0; batch < 10; batch++) {
-                List<ArticleJdbcStore.FeedRow> rows = store.candidates(query.workspaceFilters(), cursor, 100, view, subject(actor), tag, selection);
+                List<ArticleDocumentStore.FeedRow> rows = store.candidates(query.workspaceFilters(), cursor, 100, view, subject(actor), tag, selection);
                 List<AccessDecision> decisions = authorization.batchCheck(actor, rows.stream()
                         .map(row -> request(new Target(row.head().view().scope(), row.head().view().articleId()), ARTICLE_READ)).toList());
                 for (int i = 0; i < rows.size(); i++) {

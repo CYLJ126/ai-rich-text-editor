@@ -21,7 +21,7 @@ import org.springframework.context.annotation.Import;
 import java.time.Clock;
 
 /**
- * JDBC 模型持久化的对照测试装配。
+ * 同步模型发布契约的测试装配。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/21 22:07 ✾
@@ -33,11 +33,11 @@ public class LegacyModelPublicationConfiguration {
 
     @Bean
     ModelPublicationStore modelPublicationStore(PlatformModelResourceQueries resources, PlatformModelPublicationQueries mapper,
-                                                @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
+                                                @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx, PlatformJson json,
                                                 AiProperties properties, ModelManagementProperties management,
                                                 ObjectProvider<ModelSharingStore> sharing, ModelResourceStore models) {
         if (!properties.enabled()) {
-            throw new IllegalStateException("Personal model publication requires enabled model management and DATABASE AI on appDataSource");
+            throw new IllegalStateException("Personal model publication requires enabled model management and DATABASE AI on the same platform database");
         }
         ModelPublicationStoreServiceImpl store = new ModelPublicationStoreServiceImpl(resources, mapper, tx, json);
         store.sharing(sharing.getIfAvailable(), models);
@@ -47,11 +47,11 @@ public class LegacyModelPublicationConfiguration {
     @Bean
     DefaultModelPublicationService modelPublicationService(ModelResourceStore models, ModelDraftStore drafts, ModelPublicationStore releases,
                                                            ModelConnectionTemplates templates, ReviewedModelPlanSource plans,
-                                                           @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+                                                           @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx,
                                                            IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
                                                            TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                                            PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                           CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
+                                                           CommandReceiptStore receipts, SynchronousOutboxStore outbox, AuditSink audit,
                                                            PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
                                                            ObjectProvider<ModelGateway> gateway, ObjectProvider<ModelSharingStore> sharing) {
         DefaultModelPublicationService service = new DefaultModelPublicationService(models, drafts, releases, templates,

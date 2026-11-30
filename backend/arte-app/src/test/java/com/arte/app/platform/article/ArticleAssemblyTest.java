@@ -17,7 +17,6 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
-import javax.sql.DataSource;
 import java.time.Duration;
 import java.util.List;
 
@@ -55,13 +54,13 @@ class ArticleAssemblyTest {
     }
 
     @Test
-    void articleSchemaConfigurationDoesNotCreateJdbcInfrastructure() {
+    void articleSchemaConfigurationAloneDoesNotCreateDatabaseInfrastructure() {
         try (var ctx = new AnnotationConfigApplicationContext()) {
             ctx.register(ArticlePersistenceConfiguration.class);
             ctx.refresh();
             assertTrue(ctx.getBeansOfType(ArticlePersistenceContext.class).isEmpty());
-            assertTrue(ctx.getBeansOfType(DataSource.class).isEmpty());
-            assertTrue(ctx.getBeansOfType(com.arte.core.spi.platform.JdbcTransactionRunner.class).isEmpty());
+            assertTrue(ctx.getBeansOfType(io.r2dbc.spi.ConnectionFactory.class).isEmpty());
+            assertTrue(ctx.getBeansOfType(org.springframework.transaction.ReactiveTransactionManager.class).isEmpty());
         }
     }
 }

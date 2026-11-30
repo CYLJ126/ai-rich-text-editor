@@ -73,7 +73,8 @@ SPI／基础设施会启动失败，不以空服务或内存存储降级。开�
 
 ## 同步与响应式调用
 
-同步调用通过 `RbacIdentityProvider.actor(authentication)` 核验可信登录会话后调用 core API。JDBC 为阻塞实现，必须在允许阻塞的线程执行；写命令由
+同步调用通过 `RbacIdentityProvider.actor(authentication)` 核验可信登录会话后调用 core API。旧同步 SQL
+为阻塞实现，必须在允许阻塞的线程执行；写命令由
 core 开启／加入本地事务。HTTP 请求不能绑定 TrustedActor、subjectId 或权限声明。
 
 响应式调用注入 `ReactiveWorkspaceOperations`：
@@ -89,13 +90,14 @@ create(authentication,
 
 该适配支持初始化、目录、读取、创建、改名、偏好及政策读写、Scope 验证、单项／批量授权及命令回执查询。调用时复制账户
 ID、名称和账户创建时间，拒绝未认证或不完整会话；不保留 Token、密码、原可变在线用户对象或菜单角色。订阅后在已有
-`platformPersistenceScheduler` 上进行身份数据库核验和完整公共调用；不在入口线程访问 JDBC，不读取切线程后的 UserContext。
+`platformPersistenceScheduler` 上进行身份数据库核验和完整公共调用；不在入口线程访问 旧同步 SQL，不读取切线程后的
+UserContext。
 
 Mono 惰性执行，每次订阅重新核验当前数据库身份与授权，不 cache 允许结果，不自动 retry，不新建 operationKey。普通读不外包长事务；普通写由
 core 控制事务。队列饱和返回 AUTHORITY_UNAVAILABLE，后续 HTTP 适配为 503。线程和队列上限、查询和事务超时沿用持久化配置，并按连接池余量设置；响应式调度不把
-JDBC 变成非阻塞驱动。
+旧同步 SQL 变成非阻塞驱动。
 
-订阅取消不能证明 JDBC 命令已经回滚，也不能替代业务取消。提交结果不确定时使用原 operationKey 和原字段幂等重试；已知
+订阅取消不能证明 旧同步 SQL 命令已经回滚，也不能替代业务取消。提交结果不确定时使用原 operationKey 和原字段幂等重试；已知
 operationId 时可查询回执。 第 4 批已增加 HTTP 回执查询，只支持首批 4 种命令的成功结果，且重检原主体及历史结果范围的当前读取资格；不重复执行命令。
 
 ## 组合写入与分布式边界
@@ -115,7 +117,8 @@ update(...);
 Publisher 或 CompletionStage 明确拒绝并回滚，不能把尚未执行的异步工作视为已提交。回调不能切线程、block 或等待外部网络。基础
 WriteGuard 当前仅支持已实现的租户／空间目标，不能借此宣称文章正文或模型 ACL 已接入。
 
-响应式入口不会传播调用线程上已有的 JDBC 事务。已有同步业务事务应直接调用 core API／WriteGuard，并确保是物理 appDataSource
+响应式入口不会传播调用线程上已有的 旧同步 SQL 事务。已有同步业务事务应直接调用 core API／WriteGuard，并确保是物理
+appDataSource
 的同一事务；不能在旧路由事务中订阅 Mono 并声称原子提交。
 
 跨实例唯一性、版本和授权线性化由既有数据库门控、联合约束、CAS 及回执保证，不新增 JVM 锁或 Redis 锁代替数据库提交。Redis

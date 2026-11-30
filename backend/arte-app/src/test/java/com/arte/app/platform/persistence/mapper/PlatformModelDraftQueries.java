@@ -1,9 +1,13 @@
 package com.arte.app.platform.persistence.mapper;
+
+import com.arte.app.platform.fixture.FixtureSql;
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformModelDraftQueries {
     private final PlatformFixtureSql queries;
 
@@ -15,14 +19,14 @@ public class PlatformModelDraftQueries {
     }
 
     public Row draft(String key) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         String statement = "SELECT version,payload FROM arte_ai_model_draft WHERE resource_key=:key FOR UPDATE";
-        return DataAccessUtils.singleResult(queries.sql().query(statement, args, new org.springframework.jdbc.core.DataClassRowMapper<>(Row.class)));
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, FixtureSql.mapping(new org.springframework.r2dbc.core.DataClassRowMapper<>(Row.class))));
     }
 
     public int insertDraft(String key, long version, String payload) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         args.addValue("version", queries.value(version));
         args.addValue("payload", queries.value(payload));
@@ -31,7 +35,7 @@ public class PlatformModelDraftQueries {
     }
 
     public int replaceDraft(String key, long expected, long version, String payload) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("version", queries.value(version));
         args.addValue("payload", queries.value(payload));
         args.addValue("key", queries.value(key));
@@ -41,14 +45,14 @@ public class PlatformModelDraftQueries {
     }
 
     public Row credential(String key) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         String statement = "SELECT version,payload FROM arte_ai_model_credential WHERE resource_key=:key FOR UPDATE";
-        return DataAccessUtils.singleResult(queries.sql().query(statement, args, new org.springframework.jdbc.core.DataClassRowMapper<>(Row.class)));
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, FixtureSql.mapping(new org.springframework.r2dbc.core.DataClassRowMapper<>(Row.class))));
     }
 
     public int insertCredential(String key, long version, String payload) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         args.addValue("version", queries.value(version));
         args.addValue("payload", queries.value(payload));
@@ -57,7 +61,7 @@ public class PlatformModelDraftQueries {
     }
 
     public int replaceCredential(String key, long expected, long version, String payload) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("version", queries.value(version));
         args.addValue("payload", queries.value(payload));
         args.addValue("key", queries.value(key));
@@ -67,14 +71,14 @@ public class PlatformModelDraftQueries {
     }
 
     public Row validation(String id) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("id", queries.value(id));
         String statement = "SELECT version,payload FROM arte_ai_model_validation WHERE id=:id FOR UPDATE";
-        return DataAccessUtils.singleResult(queries.sql().query(statement, args, new org.springframework.jdbc.core.DataClassRowMapper<>(Row.class)));
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, FixtureSql.mapping(new org.springframework.r2dbc.core.DataClassRowMapper<>(Row.class))));
     }
 
     public int insertValidation(String id, String key, long version, String payload) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("id", queries.value(id));
         args.addValue("key", queries.value(key));
         args.addValue("version", queries.value(version));
@@ -84,7 +88,7 @@ public class PlatformModelDraftQueries {
     }
 
     public int replaceValidation(String id, long expected, long version, String payload) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("version", queries.value(version));
         args.addValue("payload", queries.value(payload));
         args.addValue("id", queries.value(id));

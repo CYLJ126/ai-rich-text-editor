@@ -31,7 +31,6 @@ backend/arte-ai/src/main/java/com/arte/ainew/application/tool/discovery/ToolStar
 backend/arte-ai/src/main/java/com/arte/ainew/application/tool/discovery/ToolStartupDiscovery.java	后台或生命周期	3,14
 backend/arte-ai/src/main/java/com/arte/ainew/application/tool/outcome/ToolOutcomeWorker.java	后台或生命周期	8,27,88
 backend/arte-ai/src/main/java/com/arte/ainew/application/tool/release/StaticToolPublicationValidator.java	同步等待/桥接	64
-backend/arte-ai/src/main/java/com/arte/ainew/application/workspace/JdbcWorkspaceRetentionInspector.java	同步 SQL/事务	15,33,40
 backend/arte-ai/src/main/java/com/arte/ainew/config/ChatCommandExpiry.java	后台或生命周期	5,19,40
 backend/arte-ai/src/main/java/com/arte/ainew/config/ConversationSearchScanLifecycle.java	后台或生命周期	122,125
 backend/arte-ai/src/main/java/com/arte/ainew/config/NewAiAdmissionConfiguration.java	线程上下文	66,215
@@ -45,7 +44,6 @@ backend/arte-ai/src/main/java/com/arte/ainew/config/NewAiSearchSyncConfiguration
 backend/arte-ai/src/main/java/com/arte/ainew/config/NewAiToolChatConfiguration.java	同步等待/桥接	55
 backend/arte-ai/src/main/java/com/arte/ainew/context/ExecutionContextFactory.java	线程上下文	17,57,60,76,116,169
 backend/arte-ai/src/main/java/com/arte/ainew/context/ReactiveExecutionContext.java	线程上下文	17
-backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/automation/JdbcAutomationStore.java	同步 SQL/事务	9,10,12,33,34,37,38
 backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/control/ConfigurationAiAdmissionAuthorizationGuard.java	同步等待/桥接	139
 backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/control/ControlConfigurationReader.java	同步等待/桥接	65
 backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/control/ControlConfigurationReader.java	线程上下文	30
@@ -61,11 +59,7 @@ backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/search/Elasticsearch
 backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/search/ElasticsearchConversationSearchIndex.java	同步等待/桥接	124
 backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/search/ElasticsearchConversationSearchWriter.java	ES	3,26,30
 backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/search/RedisConversationSearchSessions.java	Redis	11,12,30,35,60
-backend/arte-ai/src/main/java/com/arte/ainew/persistence/jdbc/JdbcActionConfigurationStore.java	同步 SQL/事务	9,33,36
-backend/arte-ai/src/main/java/com/arte/ainew/persistence/jdbc/JdbcPreparedActionStore.java	同步 SQL/事务	11,30,59
 backend/arte-ai/src/main/java/com/arte/ainew/persistence/mybatis/ExecutionSqlSessionFactory.java	同步 SQL/事务	27,31
-backend/arte-ai/src/main/java/com/arte/ainew/persistence/mybatis/JdbcChatCommandStore.java	同步 SQL/事务	13,15,16,42,43,50,51
-backend/arte-ai/src/main/java/com/arte/ainew/persistence/mybatis/JdbcChatCommandStore.java	同步等待/桥接	374
 backend/arte-ai/src/main/java/com/arte/ainew/persistence/mybatis/MybatisConversationSearchReads.java	同步 SQL/事务	26,28,51,63
 backend/arte-ai/src/main/java/com/arte/ainew/persistence/mybatis/MybatisConversationSearchReads.java	同步等待/桥接	88
 backend/arte-ai/src/main/java/com/arte/ainew/persistence/mybatis/MybatisConversationSearchSource.java	同步等待/桥接	118
@@ -173,14 +167,9 @@ backend/arte-app/src/main/java/com/arte/app/platform/article/ArticleIdentityConf
 backend/arte-app/src/main/java/com/arte/app/platform/article/ArticlePersistenceConfiguration.java	同步 SQL/事务	4,25
 backend/arte-app/src/main/java/com/arte/app/platform/assistant/PlatformAssistantConfiguration.java	同步 SQL/事务	45,55,69
 backend/arte-app/src/main/java/com/arte/app/platform/assistant/PlatformAssistantExecutionAccess.java	同步 SQL/事务	33,58,67
-backend/arte-app/src/main/java/com/arte/app/platform/identity/JdbcPrincipalIdentityStore.java	同步 SQL/事务	6,24,28
 backend/arte-app/src/main/java/com/arte/app/platform/identity/PlatformIdentityConfiguration.java	同步 SQL/事务	8,9,37
 backend/arte-app/src/main/java/com/arte/app/platform/identity/RbacIdentityProvider.java	同步 SQL/事务	17,35,41
 backend/arte-app/src/main/java/com/arte/app/platform/identity/RbacToolPermissionReader.java	线程上下文	21
-backend/arte-app/src/main/java/com/arte/app/platform/persistence/JdbcAssistantStore.java	同步 SQL/事务	10,11,33,34,37,38
-backend/arte-app/src/main/java/com/arte/app/platform/persistence/JdbcMembershipInvitationStore.java	同步 SQL/事务	10,14,33,34,36,37
-backend/arte-app/src/main/java/com/arte/app/platform/persistence/JdbcPublicTransactionRunner.java	同步 SQL/事务	3,5,9,23,26,27,36,42,44
-backend/arte-app/src/main/java/com/arte/app/platform/persistence/JdbcWorkspaceClosureStore.java	同步 SQL/事务	10,14,37,39,50,51
 backend/arte-app/src/main/java/com/arte/app/platform/persistence/PlatformMybatisSession.java	同步 SQL/事务	3,14,17,26
 backend/arte-app/src/main/java/com/arte/app/platform/persistence/PlatformPersistenceConfiguration.java	同步 SQL/事务	12,44
 backend/arte-app/src/main/java/com/arte/app/platform/persistence/PlatformPersistenceConfiguration.java	Redis	5,66,76
@@ -201,7 +190,6 @@ backend/arte-app/src/main/java/com/arte/app/platform/persistence/mapper/Platform
 backend/arte-app/src/main/java/com/arte/app/platform/persistence/mapper/PlatformWorkspaceMapper.java	同步 SQL/事务	5,18
 backend/arte-app/src/main/java/com/arte/app/platform/persistence/mapper/PlatformWorkspaceMemberMapper.java	同步 SQL/事务	5,16
 backend/arte-app/src/main/java/com/arte/app/platform/persistence/mapper/PlatformWorkspacePreferenceMapper.java	同步 SQL/事务	4,15
-backend/arte-app/src/main/java/com/arte/app/platform/tag/JdbcResourceTagStore.java	同步 SQL/事务	11,14,45,46,48,49
 backend/arte-app/src/main/java/com/arte/app/platform/tag/PlatformTagConfiguration.java	同步 SQL/事务	32
 backend/arte-app/src/main/java/com/arte/app/platform/workspace/PlatformWorkspaceConfiguration.java	同步 SQL/事务	25,103,135,136
 backend/arte-app/src/main/java/com/arte/app/platform/workspace/ReactiveWorkspaceOperations.java	线程上下文	25
@@ -320,8 +308,6 @@ backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleCollab
 backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleDeliveryStore.java	同步 SQL/事务	14,48,56
 backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleExportStore.java	同步 SQL/事务	7,28,31
 backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleGovernanceStore.java	同步 SQL/事务	8,28,31
-backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleJdbcStore.java	同步 SQL/事务	14,39,56
-backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleJdbcStore.java	同步等待/桥接	298,313,386,523,552
 backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleOrganizationStore.java	同步 SQL/事务	11,42,45
 backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleOrganizationStore.java	同步等待/桥接	126
 backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticlePersistenceContext.java	同步 SQL/事务	3,18

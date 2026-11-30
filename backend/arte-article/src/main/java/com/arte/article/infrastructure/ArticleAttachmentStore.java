@@ -1,10 +1,10 @@
 package com.arte.article.infrastructure;
 
+import com.arte.article.infrastructure.ArticleSql.Row;
+import com.arte.article.infrastructure.ArticleSql.RowMapper;
 import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 
 import java.time.Instant;
 import java.util.List;
@@ -26,10 +26,10 @@ public final class ArticleAttachmentStore {
             new Scope(row.getString("tenant_id"), row.getString("workspace_id")), row.getString("id"),
             row.getString("file_name"), row.getString("media_type"), row.getLong("byte_size"), row.getString("digest"),
             row.getString("state"), row.getLong("version"), time(row, "expires_at")), row.getString("owner_id"));
-    private final JdbcTemplate jdbc;
+    private final ArticleSql database;
 
     public ArticleAttachmentStore(ArticlePersistenceContext context) {
-        jdbc = new JdbcTemplate(context.dataSource());
+        database = context.sql();
     }
 
     /**
@@ -80,12 +80,12 @@ public final class ArticleAttachmentStore {
     }
 
     public Optional<Row> get(String tenant, String id, boolean current) {
-        return jdbc.query("SELECT " + HEAD + " FROM arte_article_attachment WHERE tenant_id=? AND id=?" + lock(current),
+        return database.query("SELECT " + HEAD + " FROM arte_article_attachment WHERE tenant_id=? AND id=?" + lock(current),
                 METADATA, tenant, id).stream().findFirst();
     }
 
     public void create(Attachment attachment, String owner, Instant now) {
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_attachment(id,tenant_id,workspace_id,owner_id,file_name,media_type,byte_size,
                         digest,state,version,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,'UPLOADING',0,?,?)
                         """, attachment.id(), attachment.scope().tenantId(), attachment.scope().workspaceId(), owner,
@@ -102,45 +102,45 @@ public final class ArticleAttachmentStore {
     }
 
     private boolean ready(Scope scope, String id, byte[] payload, Instant retentionDeadline, String storage) {
-        return jdbc.update("UPDATE arte_article_attachment SET state='READY',version=version+1,payload=?,expires_at=?,storage_state=? WHERE "
+        return database.update("UPDATE arte_article_attachment SET state='READY',version=version+1,payload=?,expires_at=?,storage_state=? WHERE "
                         + SCOPE + "id=? AND state='UPLOADING' AND version=0", payload, timestamp(retentionDeadline), storage,
                 scope.tenantId(), scope.workspaceId(), id) == 1;
     }
 
     public void appendPart(String id, int part, String digest, byte[] bytes) {
-        jdbc.update("INSERT INTO arte_article_attachment_part(attachment_id,part_no,digest,payload) VALUES(?,?,?,?)",
+        database.update("INSERT INTO arte_article_attachment_part(attachment_id,part_no,digest,payload) VALUES(?,?,?,?)",
                 id, part, digest, bytes);
     }
 
     public Optional<Part> part(String id, int part) {
-        return jdbc.query("SELECT digest,payload FROM arte_article_attachment_part WHERE attachment_id=? AND part_no=?",
+        return database.query("SELECT digest,payload FROM arte_article_attachment_part WHERE attachment_id=? AND part_no=?",
                 (row, index) -> new Part(row.getString(1), row.getBytes(2)), id, part).stream().findFirst();
     }
 
     public Optional<String> externalPartDigest(String id, int part) {
-        return jdbc.queryForList("SELECT digest FROM arte_article_attachment_part WHERE attachment_id=? AND part_no=? AND payload IS NULL",
+        return database.queryForList("SELECT digest FROM arte_article_attachment_part WHERE attachment_id=? AND part_no=? AND payload IS NULL",
                 String.class, id, part).stream().findFirst();
     }
 
     public Optional<Content> content(Scope scope, String id) {
-        return jdbc.query("SELECT file_name,media_type,byte_size,digest,storage_state FROM arte_article_attachment WHERE "
+        return database.query("SELECT file_name,media_type,byte_size,digest,storage_state FROM arte_article_attachment WHERE "
                         + SCOPE + "id=? AND state='READY'", (row, index) -> new Content(row.getString(1), row.getString(2),
                         row.getLong(3), row.getString(4), row.getString(5)), scope.tenantId(), scope.workspaceId(), id)
                 .stream().findFirst();
     }
 
     private void deleteParts(String id) {
-        jdbc.update("DELETE FROM arte_article_attachment_part WHERE attachment_id=?", id);
+        database.update("DELETE FROM arte_article_attachment_part WHERE attachment_id=?", id);
     }
 
     public boolean referenced(String id) {
-        return !jdbc.queryForList("SELECT attachment_id FROM arte_article_attachment_link WHERE attachment_id=? LIMIT 1 FOR UPDATE",
+        return !database.queryForList("SELECT attachment_id FROM arte_article_attachment_link WHERE attachment_id=? LIMIT 1 FOR UPDATE",
                 String.class, id).isEmpty();
     }
 
     public boolean retire(Scope scope, String id, long expected, Instant now, String actor) {
         boolean parts = content(scope, id).map(item -> item.storage().endsWith("_PARTS")).orElse(false);
-        boolean updated = jdbc.update("""
+        boolean updated = database.update("""
                 UPDATE arte_article_attachment SET state='RETIRED',version=version+1,payload=NULL,retired_at=?,retired_by=?,
                    storage_retry_at=CASE WHEN storage_state IN ('PENDING','EXTERNAL','PENDING_PARTS','EXTERNAL_PARTS') THEN ? ELSE NULL END,
                    storage_state=CASE WHEN storage_state IN ('PENDING','EXTERNAL') THEN 'DELETE_PENDING'
@@ -152,24 +152,24 @@ public final class ArticleAttachmentStore {
     }
 
     public Optional<Stored> bytes(Scope scope, String id) {
-        return jdbc.query("SELECT file_name,media_type,byte_size,digest,payload,storage_state FROM arte_article_attachment WHERE "
+        return database.query("SELECT file_name,media_type,byte_size,digest,payload,storage_state FROM arte_article_attachment WHERE "
                         + SCOPE + "id=? AND state='READY'", ArticleAttachmentStore::stored, scope.tenantId(), scope.workspaceId(), id)
                 .stream().findFirst();
     }
 
-    private static Stored stored(java.sql.ResultSet row, int index) throws java.sql.SQLException {
+    private static Stored stored(ArticleSql.Row row, int index) {
         return new Stored(row.getString(1), row.getString(2), row.getLong(3), row.getString(4), row.getBytes(5), row.getString(6));
     }
 
     public boolean contains(Target target, String kind, String reference, long version, String attachment, boolean current) {
-        return !jdbc.queryForList("SELECT attachment_id FROM arte_article_attachment_link WHERE " + SCOPE
+        return !database.queryForList("SELECT attachment_id FROM arte_article_attachment_link WHERE " + SCOPE
                         + "article_id=? AND reference_kind=? AND reference_id=? AND reference_version=? AND attachment_id=? LIMIT 1"
                         + lock(current), String.class, target.scope().tenantId(), target.scope().workspaceId(),
                 target.articleId(), kind, reference, version, attachment).isEmpty();
     }
 
     public void link(Target target, String kind, String reference, long version, Reference attachment) {
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_attachment_link(tenant_id,workspace_id,article_id,attachment_id,
                         reference_kind,reference_id,reference_version,node_id) VALUES(?,?,?,?,?,?,?,?)
                         """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), attachment.attachmentId(),
@@ -177,7 +177,7 @@ public final class ArticleAttachmentStore {
     }
 
     public boolean canvasReferenced(Target target, String attachment) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM arte_article_attachment_link WHERE "
+        return Boolean.TRUE.equals(database.queryForObject("SELECT EXISTS(SELECT 1 FROM arte_article_attachment_link WHERE "
                         + SCOPE + "article_id=? AND attachment_id=? AND reference_kind IN ('CANVAS_DRAFT','CANVAS_VERSION'))",
                 Boolean.class, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), attachment));
     }
@@ -185,9 +185,9 @@ public final class ArticleAttachmentStore {
     public void clearCanvasLinks(Target target, String kind, String reference, Long keepVersion) {
         String sql = "DELETE FROM arte_article_attachment_link WHERE " + SCOPE + "article_id=? AND reference_kind=? AND reference_id=?";
         if (keepVersion == null) {
-            jdbc.update(sql, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), kind, reference);
+            database.update(sql, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), kind, reference);
         } else {
-            jdbc.update(sql + " AND reference_version<>?", target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), kind, reference, keepVersion);
+            database.update(sql + " AND reference_version<>?", target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), kind, reference, keepVersion);
         }
     }
 }

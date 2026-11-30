@@ -38,53 +38,53 @@ HTTP 调用，采用可组合、可取消、受控并发的非阻塞访问。
 
 ### 2.1 当前依赖基线
 
-| 组件                             | 当前实际版本/状态                  | 主要差距                                                |
-|----------------------------------|------------------------------------|---------------------------------------------------------|
-| Java                             | 21                                 | 可以保留                                                |
-| Spring Boot                      | 4.1.1                              | 升级配套补丁版本                                        |
-| Spring Framework                 | 7.0.9，MVC 与 WebFlux 模块同时存在 | HTTP 入口、过滤器和异步写出配置以 Servlet/MVC 为主      |
-| Spring Security                  | 7.1.1                              | HttpSecurity、SecurityFilterChain、OncePerRequestFilter |
-| Reactor Core                     | 3.8.7                              | 已用于 AI 业务，但部分下游仍为阻塞访问                  |
-| Reactor Netty HTTP / Netty       | 1.3.7 / 4.2.17.Final               | 已用于模型 HTTP 客户端                                  |
-| MyBatis-Plus / JDBC 驱动 / Druid | 3.5.16 / 8.0.33 / 1.2.28           | 持久层和事务需迁移；旧双数据源配置及动态路由直接移除    |
-| Redisson                         | 4.3.0                              | 同步、异步适配和响应式接口需要统一梳理                  |
-| Spring Data Elasticsearch        | 6.1.1                              | 当前业务注入同步客户端或直接同步调用 Rest5Client        |
-| ES Java Client / Rest5Client     | 9.4.5                              | 与部署的 ES 8.13.4 不在目标同主版本基线上               |
-| 旧 ES RestClient                 | 9.3.2                              | 与 Rest5Client 并存，应核查并移除                       |
-| Spring AI / MCP WebMVC           | 2.0.0                              | MCP 工具同步，传输层绑定 MVC                            |
-| Jackson                          | core 3.1.0、databind 3.1.5         | 已存在版本混用，先消除手工覆盖                          |
-| OkHttp / 七牛 SDK                | 4.12.0 / 7.18.0                    | 远程图片、对象下载等业务封装存在同步 execute            |
+| 组件                                          | 当前实际版本/状态                  | 主要差距                                                |
+|-----------------------------------------------|------------------------------------|---------------------------------------------------------|
+| Java                                          | 21                                 | 可以保留                                                |
+| Spring Boot                                   | 4.1.1                              | 升级配套补丁版本                                        |
+| Spring Framework                              | 7.0.9，MVC 与 WebFlux 模块同时存在 | HTTP 入口、过滤器和异步写出配置以 Servlet/MVC 为主      |
+| Spring Security                               | 7.1.1                              | HttpSecurity、SecurityFilterChain、OncePerRequestFilter |
+| Reactor Core                                  | 3.8.7                              | 已用于 AI 业务，但部分下游仍为阻塞访问                  |
+| Reactor Netty HTTP / Netty                    | 1.3.7 / 4.2.17.Final               | 已用于模型 HTTP 客户端                                  |
+| MyBatis-Plus / 旧同步 SQL 驱动 / 旧数据库组件 | 3.5.16 / 8.0.33 / 1.2.28           | 持久层和事务需迁移；旧双数据源配置及动态路由直接移除    |
+| Redisson                                      | 4.3.0                              | 同步、异步适配和响应式接口需要统一梳理                  |
+| Spring Data Elasticsearch                     | 6.1.1                              | 当前业务注入同步客户端或直接同步调用 Rest5Client        |
+| ES Java Client / Rest5Client                  | 9.4.5                              | 与部署的 ES 8.13.4 不在目标同主版本基线上               |
+| 旧 ES RestClient                              | 9.3.2                              | 与 Rest5Client 并存，应核查并移除                       |
+| Spring AI / MCP WebMVC                        | 2.0.0                              | MCP 工具同步，传输层绑定 MVC                            |
+| Jackson                                       | core 3.1.0、databind 3.1.5         | 已存在版本混用，先消除手工覆盖                          |
+| OkHttp / 七牛 SDK                             | 4.12.0 / 7.18.0                    | 远程图片、对象下载等业务封装存在同步 execute            |
 
 ### 2.2 关键文件与处理方向
 
 以下路径均相对仓库根目录：
 
-| 文件/目录                                                                                            | 当前职责                                | 改造方向                                                                                |
-|------------------------------------------------------------------------------------------------------|-----------------------------------------|-----------------------------------------------------------------------------------------|
-| backend/pom.xml                                                                                      | BOM、版本和插件管理                     | 统一 Boot、Spring AI、Redisson；删除冲突覆盖                                            |
-| backend/arte-core/pom.xml                                                                            | 传递引入 Web MVC、MyBatis、Druid 等     | 去除基础模块对服务端启动栈的绑定                                                        |
-| backend/arte-app/src/main/java/com/arte/app/config/WebConfig.java                                    | MVC、序列化、Redisson 混合配置          | 拆分 WebFlux codecs、Redis 和基础 Bean 配置                                             |
-| backend/arte-app/src/main/java/com/arte/app/config/WebSecurityConfig.java                            | Servlet 安全链                          | 替换为响应式安全配置                                                                    |
-| backend/arte-app/src/main/java/com/arte/app/web/filter/AuthenticationTokenFilter.java                | Token 与账号校验                        | WebFilter/响应式认证管理器，保留失效与依赖故障语义                                      |
-| backend/arte-app/src/main/java/com/arte/app/config/McpServerConfiguration.java                       | 自建 MVC MCP Transport、提取身份        | WebFlux Transport 与异步上下文，优先官方扩展点                                          |
-| backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java          | 同步文章 MCP 工具                       | Mono 返回值和 McpAsyncRequestContext                                                    |
-| backend/arte-ai/src/main/java/com/arte/ai/web/AiSseWebConfiguration.java                             | MVC SSE 阻塞写线程池                    | 最终移除，迁移为 WebFlux SSE                                                            |
-| backend/arte-core/src/main/java/com/arte/core/datasource/dynamic/                                    | ThreadLocal + AbstractRoutingDataSource | 删除 DbContextHolder、DynamicDataSource、MultipleDataSourceHelper，直接使用框架单数据源 |
-| backend/arte-app/src/main/java/com/arte/app/config/DataSourceConfig.java                             | app/chlorophyll 双库与动态数据源 Bean   | 删除旧配置；R2DBC 单数据源由 Boot 原生配置装配                                          |
-| backend/arte-app/src/main/java/com/arte/app/web/aspect/DataSourceSwitchAspect.java                   | AOP 切换数据源                          | 删除切面及关联调用，不新增响应式路由替代物                                              |
-| backend/arte-core/src/main/java/com/arte/core/spi/platform/PublicTransactionRunner.java              | 同线程事务协作接口                      | 迁移为基于响应式事务状态的协作契约                                                      |
-| backend/arte-app/src/main/java/com/arte/app/platform/persistence/                                    | JDBC 平台存储、Redis 游标及 Outbox      | R2DBC 存储、响应式 Redis、短事务领取与确认                                              |
-| backend/arte-ai/src/main/java/com/arte/ai/persistence/                                               | AI 执行、预算、工具等持久化             | 保留 SPI 和业务语义，替换底层 Mapper/JDBC                                               |
-| backend/arte-article/src/main/java/com/arte/article/infrastructure/*Store.java                       | 文章 JDBC 存储                          | DatabaseClient/R2dbcEntityTemplate 或定制响应式 SQL                                     |
-| backend/arte-core/src/main/java/com/arte/core/cache/                                                 | 同步 Cache/CacheManager                 | 调整为响应式缓存契约并迁移调用方                                                        |
-| backend/arte-ai/src/main/java/com/arte/ai/infrastructure/search/RedisConversationSearchSessions.java | Lua 后 Future.get 阻塞等待              | Reactive Lua 或延迟创建 Future 的非阻塞适配                                             |
-| backend/arte-app/src/main/java/com/arte/app/platform/persistence/RedisOutboxPublisher.java           | 已有异步锁、Stream 与 Mono 桥接         | 保留有效逻辑，补齐取消/租约/资源释放测试，不机械重写                                    |
-| backend/arte-ai/src/main/java/com/arte/ai/application/execution/RedisExecutionEventBroadcast.java    | Pub/Sub 与生命周期                      | 保留耐久重放、监听器清理及代际隔离                                                      |
-| backend/arte-app/src/main/java/com/arte/app/config/ElasticsearchConfig.java                          | 同步 ES Bean、兼容请求头                | Spring Data 响应式配置、9.x 正常协议头                                                  |
-| backend/arte-article/src/main/java/com/arte/article/infrastructure/search/                           | Rest5Client.performRequest              | 响应式 ES 操作；必要的低层调用采用异步 transport                                        |
-| backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleRemoteImages.java          | 同步下载及地址校验                      | WebClient 流式访问，保留地址固定、出口与大小限制                                        |
-| backend/arte-article/src/main/java/com/arte/article/configuration/ArticleQiniuConfiguration.java     | 对象 SDK 与同步下载                     | 非阻塞传输或有界 SDK 边界，保留上传下载协议                                             |
-| deploy/elasticsearch/Dockerfile                                                                      | ES 8.13.4 与对应 IK                     | 迁移为 ES 9，锁定匹配插件                                                               |
+| 文件/目录                                                                                            | 当前职责                                   | 改造方向                                                                                |
+|------------------------------------------------------------------------------------------------------|--------------------------------------------|-----------------------------------------------------------------------------------------|
+| backend/pom.xml                                                                                      | BOM、版本和插件管理                        | 统一 Boot、Spring AI、Redisson；删除冲突覆盖                                            |
+| backend/arte-core/pom.xml                                                                            | 传递引入 Web MVC、MyBatis、旧数据库组件 等 | 去除基础模块对服务端启动栈的绑定                                                        |
+| backend/arte-app/src/main/java/com/arte/app/config/WebConfig.java                                    | MVC、序列化、Redisson 混合配置             | 拆分 WebFlux codecs、Redis 和基础 Bean 配置                                             |
+| backend/arte-app/src/main/java/com/arte/app/config/WebSecurityConfig.java                            | Servlet 安全链                             | 替换为响应式安全配置                                                                    |
+| backend/arte-app/src/main/java/com/arte/app/web/filter/AuthenticationTokenFilter.java                | Token 与账号校验                           | WebFilter/响应式认证管理器，保留失效与依赖故障语义                                      |
+| backend/arte-app/src/main/java/com/arte/app/config/McpServerConfiguration.java                       | 自建 MVC MCP Transport、提取身份           | WebFlux Transport 与异步上下文，优先官方扩展点                                          |
+| backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java          | 同步文章 MCP 工具                          | Mono 返回值和 McpAsyncRequestContext                                                    |
+| backend/arte-ai/src/main/java/com/arte/ai/web/AiSseWebConfiguration.java                             | MVC SSE 阻塞写线程池                       | 最终移除，迁移为 WebFlux SSE                                                            |
+| backend/arte-core/src/main/java/com/arte/core/datasource/dynamic/                                    | ThreadLocal + AbstractRoutingDataSource    | 删除 DbContextHolder、DynamicDataSource、MultipleDataSourceHelper，直接使用框架单数据源 |
+| backend/arte-app/src/main/java/com/arte/app/config/DataSourceConfig.java                             | app/chlorophyll 双库与动态数据源 Bean      | 删除旧配置；R2DBC 单数据源由 Boot 原生配置装配                                          |
+| backend/arte-app/src/main/java/com/arte/app/web/aspect/DataSourceSwitchAspect.java                   | AOP 切换数据源                             | 删除切面及关联调用，不新增响应式路由替代物                                              |
+| backend/arte-core/src/main/java/com/arte/core/spi/platform/PublicTransactionRunner.java              | 同线程事务协作接口                         | 迁移为基于响应式事务状态的协作契约                                                      |
+| backend/arte-app/src/main/java/com/arte/app/platform/persistence/                                    | 旧同步 SQL 平台存储、Redis 游标及 Outbox   | R2DBC 存储、响应式 Redis、短事务领取与确认                                              |
+| backend/arte-ai/src/main/java/com/arte/ai/persistence/                                               | AI 执行、预算、工具等持久化                | 保留 SPI 和业务语义，替换底层 Mapper/旧同步 SQL                                         |
+| backend/arte-article/src/main/java/com/arte/article/infrastructure/*Store.java                       | 文章 旧同步 SQL 存储                       | DatabaseClient/R2dbcEntityTemplate 或定制响应式 SQL                                     |
+| backend/arte-core/src/main/java/com/arte/core/cache/                                                 | 同步 Cache/CacheManager                    | 调整为响应式缓存契约并迁移调用方                                                        |
+| backend/arte-ai/src/main/java/com/arte/ai/infrastructure/search/RedisConversationSearchSessions.java | Lua 后 Future.get 阻塞等待                 | Reactive Lua 或延迟创建 Future 的非阻塞适配                                             |
+| backend/arte-app/src/main/java/com/arte/app/platform/persistence/RedisOutboxPublisher.java           | 已有异步锁、Stream 与 Mono 桥接            | 保留有效逻辑，补齐取消/租约/资源释放测试，不机械重写                                    |
+| backend/arte-ai/src/main/java/com/arte/ai/application/execution/RedisExecutionEventBroadcast.java    | Pub/Sub 与生命周期                         | 保留耐久重放、监听器清理及代际隔离                                                      |
+| backend/arte-app/src/main/java/com/arte/app/config/ElasticsearchConfig.java                          | 同步 ES Bean、兼容请求头                   | Spring Data 响应式配置、9.x 正常协议头                                                  |
+| backend/arte-article/src/main/java/com/arte/article/infrastructure/search/                           | Rest5Client.performRequest                 | 响应式 ES 操作；必要的低层调用采用异步 transport                                        |
+| backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleRemoteImages.java          | 同步下载及地址校验                         | WebClient 流式访问，保留地址固定、出口与大小限制                                        |
+| backend/arte-article/src/main/java/com/arte/article/configuration/ArticleQiniuConfiguration.java     | 对象 SDK 与同步下载                        | 非阻塞传输或有界 SDK 边界，保留上传下载协议                                             |
+| deploy/elasticsearch/Dockerfile                                                                      | ES 8.13.4 与对应 IK                        | 迁移为 ES 9，锁定匹配插件                                                               |
 
 ## 3. 目标架构与边界
 
@@ -192,7 +192,7 @@ flowchart TD
 3. 将 Spring AI BOM 从 arte-ai 移到父 POM，删除子模块重复 BOM 和 MCP 的 2.0.0 硬编码。
 4. Redisson 默认仅引入 org.redisson:redisson；继续使用 Spring @Configuration 装配，不引入额外 Redisson Starter、Lettuce
    或另一组连接池。清理未使用的 redisson-spring-boot-starter 管理项。
-5. 迁移完成后删除 MyBatis、Druid、JDBC 运行时依赖及相关管理项。确有独立生成工具或迁移脚本需求时，放入独立工具模块/专用
+5. 迁移完成后删除 MyBatis、旧数据库组件、旧同步 SQL 运行时依赖及相关管理项。确有独立生成工具或迁移脚本需求时，放入独立工具模块/专用
    profile，不传递到生产运行时。
 6. Spring Boot Maven Plugin 与 BOM 同步为 4.1.2；编译保留 Java 21 和参数名信息。
 7. 保留统一 Log4j2 的 exclusions/管理设置；新增 Starter 后检查无 Logback 或日志桥冲突。
@@ -201,12 +201,12 @@ flowchart TD
 
 下列版本均省略，由父 POM/BOM 管理。表格表达最终目标，迁移阶段可以保留被标记的临时依赖。
 
-| 模块         | 保留/新增                                                                                                                                     | 删除/迁出                                                                          |
-|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
-| arte-core    | reactor-core；实际使用的 spring-core、spring-context、spring-tx、spring-security-core、序列化及工具依赖；缓存实现使用 redisson                | 服务端 Web Starter、MyBatis、Druid、javax.servlet-api；模板生成工具迁出运行时      |
-| arte-ai      | spring-webflux、reactor-netty-http、reactor-core、spring-r2dbc、实际使用的 spring-data-elasticsearch、redisson、spring-ai-transformers        | spring-jdbc、MyBatis 运行时实现；将阻塞存储替换后删除相应代码                      |
-| arte-article | spring-r2dbc；按使用情况 spring-data-r2dbc；spring-ai-mcp-annotations；实际使用的 spring-data-elasticsearch、redisson；保留本地处理和必要 SDK | spring-jdbc、MCP WebMVC Starter；应用层不再负责服务端启动                          |
-| arte-app     | WebFlux、R2DBC、Security、Elasticsearch、Actuator Starter；MCP WebFlux Starter；redisson；r2dbc-mysql                                         | Web MVC/Servlet WebSocket Starter、mysql-connector-j 运行时依赖、MVC MCP Transport |
+| 模块         | 保留/新增                                                                                                                                     | 删除/迁出                                                                            |
+|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| arte-core    | reactor-core；实际使用的 spring-core、spring-context、spring-tx、spring-security-core、序列化及工具依赖；缓存实现使用 redisson                | 服务端 Web Starter、MyBatis、旧数据库组件、javax.servlet-api；模板生成工具迁出运行时 |
+| arte-ai      | spring-webflux、reactor-netty-http、reactor-core、spring-r2dbc、实际使用的 spring-data-elasticsearch、redisson、spring-ai-transformers        | 旧数据库组件、MyBatis 运行时实现；将阻塞存储替换后删除相应代码                       |
+| arte-article | spring-r2dbc；按使用情况 spring-data-r2dbc；spring-ai-mcp-annotations；实际使用的 spring-data-elasticsearch、redisson；保留本地处理和必要 SDK | 旧数据库组件、MCP WebMVC Starter；应用层不再负责服务端启动                           |
+| arte-app     | WebFlux、R2DBC、Security、Elasticsearch、Actuator Starter；MCP WebFlux Starter；redisson；r2dbc-mysql                                         | Web MVC/Servlet WebSocket Starter、旧数据库组件 运行时依赖、MVC MCP Transport        |
 
 目标 app 的关键声明：
 
@@ -272,7 +272,7 @@ Jupiter/Platform 6.0.3，子模块不单独覆盖版本。
 - Web 入口使用 spring-boot-starter-webflux-test、spring-security-test 和 WebTestClient，版本随 Boot。
 - 数据库、Redis、ES 关键契约在外部启动的真实服务上执行，镜像版本与部署一致；不为此次修订新增 Testcontainers 依赖。
 - R2DBC H2 只用于适合的快速测试，不能替代 MySQL 的行锁、隔离级别、JSON 和 SQL 方言验证。
-- 合并 arte-ai 中重复的 H2 声明，移除不再需要的 MVC 测试与 JDBC 测试装配。
+- 合并 arte-ai 中重复的 H2 声明，移除不再需要的 MVC 测试与 旧同步 SQL 测试装配。
 
 旧测试具体调整：
 
@@ -509,7 +509,7 @@ SQL、类型处理、审计字段、分页、生成键与 JSON 映射需要重�
 
 本次按新环境单库结构初始化，不实施旧物理库合并、历史数据导入或旧环境处置；不增加分库分表、读写分离或动态路由。继续保留的业务能力须有完整的单库实现。
 
-迁移顺序先覆盖身份/授权依赖，再覆盖业务读写；登录/权限仍访问 JDBC 时，不得宣称请求已全链路非阻塞。
+迁移顺序先覆盖身份/授权依赖，再覆盖业务读写；登录/权限仍访问 旧同步 SQL 时，不得宣称请求已全链路非阻塞。
 
 #### 5.3.1 单库结构与空环境初始化
 
@@ -550,7 +550,7 @@ PublicTransactionRunner 当前包含 required、readOnly、resource、markRollba
    或事务引擎。
 2. required 仍参与当前实际事务；嵌套服务和实例共享同一事务范围的协作资源，而不是共享某个线程。
 3. readOnly 仅允许在当前没有事务的入口调用，建立独立、readOnly、REPEATABLE_READ 的一致快照；已有任意事务时直接报错，不挂起外层事务再申请连接。此规则来自
-   JdbcPublicTransactionRunner.readOnly 的现有检查，纠正本文此前将它表述为 REQUIRES_NEW 的不准确之处。只读 flag
+   旧同步实现 PublicTransactionRunner.readOnly 的现有检查，纠正本文此前将它表述为 REQUIRES_NEW 的不准确之处。只读 flag
    不能单独视为数据库已禁止写入，保留写门控检查。
 4. resource 绑定真实响应式事务生命周期、物理工厂和挂起/恢复状态；事务提交、回滚、取消后清理。
 5. markRollbackOnly 作用于真实事务；业务捕获异常后也不能继续提交已标记回滚的事务。
@@ -898,7 +898,7 @@ evict/multiEvict 接口内改为能证明完整覆盖的键级失效并重新验
     验证、协议协商、授权与预算，不盲目合并到服务端自动配置。
 
 临时阻塞服务迁移时可以在受控 Scheduler 上延迟执行，但最终业务数据链路必须迁移到响应式存储，不能永久依赖 Mono.fromCallable
-包住整段 JDBC。
+包住整段 旧同步 SQL。
 
 ### 5.8 模型 HTTP、文件上传下载与本地计算
 
@@ -978,7 +978,7 @@ spring:
 说明：
 
 - 将 server.servlet.context-path 的有效路径迁移到 spring.webflux.base-path，或由统一网关承担，二选一并保持旧外部 URL。
-- 删除 spring.servlet.multipart.* 和 Druid Servlet 监控配置。
+- 删除 spring.servlet.multipart.* 和 旧数据库组件 Servlet 监控配置。
 - 上述大小为示例初值；multipart.max-disk-usage-per-part 不等于业务总请求上限，PartEvent 流式处理也不能依赖此落盘限制。
 - 业务层、反向代理、请求累计字节、分块协议、临时磁盘配额和并发上传数共同约束实际上传。每个客户端专用 codec 上限仍在对应连接配置生效。
 - Netty 连接数、空闲超时、请求取消与优雅停机使用 Boot 原生属性及 Reactor Netty 扩展；线程数依部署 CPU/压测确定，不复制
@@ -1012,12 +1012,13 @@ ARTE_DB_R2DBC_URL 形式为 r2dbc:mysql://host:3306/arte，凭据不得拼入可
 
 - 仅保留 spring.r2dbc. *；不新增 arte.r2dbc.chlorophyll.*、数据源名称列表或路由键配置。
 - 从 application.yml、profile/common.properties、profile/app.properties、测试配置、部署环境与文档中移除
-  spring.datasource.druid.chlorophyll.* 及其他第二数据源配置；不要求启动环境继续提供旧库连接和凭据。
-- 将原 spring.datasource.druid.app.* 的有效连接参数映射到唯一 spring.r2dbc.*；R2DBC 全面接入后删除 Druid/JDBC 残留配置。
+  spring.datasource.旧数据库组件* 及其他第二数据源配置；不要求启动环境继续提供旧库连接和凭据。
+- 将原 spring.datasource.旧数据库组件* 的有效连接参数映射到唯一 spring.r2dbc.*；R2DBC 全面接入后删除 旧数据库组件/旧同步
+  SQL 残留配置。
 - 由 Boot 自动装配一个池、DatabaseClient 和响应式事务管理器；需要定制时优先原生扩展点，不能额外创建另一个同目标连接池。
 - 清除按 app/chlorophyll Bean 名区分的注入和事务管理器选择、切换数据源的 AOP/注解及 ThreadLocal。测试夹具、CI 和部署脚本同步修改。
 - 应用运行账户仅配置单库所需权限，启动时无旧库网络探测；事务、健康检查、迁移与连接池指标指向同一业务数据库。
-- 数据库结构/迁移工具可在独立启动前步骤使用 JDBC；不把它们重新带入生产业务请求链。
+- 数据库结构/迁移工具可在独立启动前步骤使用 旧同步 SQL；不把它们重新带入生产业务请求链。
 
 ### 6.3 Redisson 配置
 
@@ -1127,13 +1128,14 @@ R0 出口当成容量已验收。
 - 清除 Jackson 覆盖、旧 ES RestClient、重复 H2 和无用管理项。
 - 将旧测试迁移为 JUnit 6 Jupiter，移除 JUnit 4/Vintage 依赖；用例发现数、执行数和跳过数与迁移清单逐项核对。
 - 将 Redis、序列化、Web 和数据连接配置拆分，避免后续删除 WebConfig 时丢失其他 Bean。
-- 核查并迁移原 chlorophyll 业务依赖，移除第二数据源配置、动态数据源与切换切面。R1 如仍需 JDBC，也只保留新环境 arte 库的单
-  JDBC 数据源；R2—R4 的开发阶段切换遵循下方完整事务链规则，不同时上线两套权威业务写路径。
-- 暂保留必要 MVC/JDBC 实现，保持原有接口可运行；不提前把 MCP 改为 ASYNC 导致工具丢失。
+- 核查并迁移原 chlorophyll 业务依赖，移除第二数据源配置、动态数据源与切换切面。R1 如仍需 旧同步 SQL，也只保留新环境 arte 库的单
+  旧同步 SQL 数据源；R2—R4 的开发阶段切换遵循下方完整事务链规则，不同时上线两套权威业务写路径。
+- 暂保留必要 MVC/旧同步 SQL 实现，保持原有接口可运行；不提前把 MCP 改为 ASYNC 导致工具丢失。
 
 出口：依赖收敛，旧行为回归通过；明确没有把版本升级认作响应式完成。
 
-阶段记录（2026-11-19）：目标版本已解析，单 JDBC 数据源、基础 Bean 拆分及 Jupiter 迁移已在工作区实施。既有定向 verify 通过 116
+阶段记录（2026-11-19）：目标版本已解析，单 旧同步 SQL 数据源、基础 Bean 拆分及 Jupiter 迁移已在工作区实施。既有定向 verify 通过
+116
 例，14 个实时网站样本按条件跳过。拼音排序恢复使用 Hutool 支持的运行期组件 io.github.biezhi:TinyPinyin:
 2.0.3.RELEASE。包边界测试与现有 TenantDirectoryViews.ViewLevel 及三个缺少适配器实现时明确拒绝的存储默认方法对齐，其余边界检查保持有效。R1
 处于验收中。
@@ -1150,12 +1152,13 @@ R0 出口当成容量已验收。
 - 完成回滚、只读快照、嵌套资源、取消、行锁与提交失败验证，确认所有业务使用同一数据源。
 - 迁移过程中只允许一种权威写路径；不对预算/幂等账本增加无协调双写。
 
-迁移单位是完整数据库事务调用链，而不是单个 Mapper。一条链只允许 JDBC 或 R2DBC 其中一种事务访问方式，不能让响应式事务内的下游回调继续调用
-JDBC，也不能通过线程池桥接声称加入同一事务。R2—R4 尚未迁移的独立流程可暂留同一 arte 库的单 JDBC
+迁移单位是完整数据库事务调用链，而不是单个 Mapper。一条链只允许 旧同步 SQL 或 R2DBC 其中一种事务访问方式，不能让响应式事务内的下游回调继续调用
+旧同步 SQL，也不能通过线程池桥接声称加入同一事务。R2—R4 尚未迁移的独立流程可暂留同一 arte 库的单 旧同步 SQL
 路径；这只限开发阶段，不是最终双客户端/双事务管理器标准，更不能对同一业务命令双写。
 
-R2 接入 R2DBC 后，过渡期若还存在 JDBC 池，两者合计连接和入口并发纳入同一数据库预算，并在阶段清单明确各自唯一的业务归属。相关
-JDBC 事务链整体切换后才删除旧存储；跨模块调用涉及同一原子操作时整条一起迁移。R4 结束删除全部业务 JDBC 池/事务管理器，最终
+R2 接入 R2DBC 后，过渡期若还存在 旧同步 SQL 池，两者合计连接和入口并发纳入同一数据库预算，并在阶段清单明确各自唯一的业务归属。相关
+旧同步 SQL 事务链整体切换后才删除旧存储；跨模块调用涉及同一原子操作时整条一起迁移。R4 结束删除全部业务 旧同步 SQL
+池/事务管理器，最终
 D5/D6 不允许例外。
 
 出口：5.4 的 SPI 行为与至少一条完整受权事务调用链通过真实 MySQL 的原子性、并发和提交验证；readOnly
@@ -1166,16 +1169,17 @@ D5/D6 不允许例外。
 - Spring Boot 原生装配单个 R2DBC MySQL 连接池、DatabaseClient 与 R2dbcTransactionManager。停用用户接口的数据库调用由 R2DBC
   独立负责，在同一事务内锁定并复核操作者账号的主键、名称、创建时间和状态，再更新目标状态与审计字段。HTTP
   成功在提交后返回，既有账号缓存也在提交后失效。
-- 其余独立账号、平台、文章与 AI 数据库调用继续使用过渡 JDBC 事务接口，由 R4 整条迁移。启动时校验两种访问方式指向同一个 MySQL
-  主机、端口和 arte 库。启动环境通过 ARTE_DB_R2DBC_URL 或 spring.r2dbc.url 提供连接，用户名和密码默认沿用同库 JDBC
+- 其余独立账号、平台、文章与 AI 数据库调用继续使用过渡 旧同步 SQL 事务接口，由 R4 整条迁移。启动时校验两种访问方式指向同一个
+  MySQL 主机、端口和 arte 库。启动环境通过 ARTE_DB_R2DBC_URL 或 spring.r2dbc.url 提供连接，用户名和密码默认沿用同库 旧同步
+  SQL
   配置。过渡期两种访问方式须使用同一会话时区。
-- 过渡期每进程的连接池默认上限为 JDBC 6 和 R2DBC 4，保持现有开发配置上限 10。ARTE_DB_JDBC_MAX_SIZE 与
+- 过渡期每进程的连接池默认上限为 旧同步 SQL 6 和 R2DBC 4，保持现有开发配置上限 10。ARTE_DB_旧同步 SQL_MAX_SIZE 与
   ARTE_DB_R2DBC_MAX_SIZE 如需覆盖，合计纳入同一 MySQL 连接预算。R7 用目标混合负载决定发布上限。
 - 停用用户入口从 Spring Security Authentication 显式提取身份，SQL 审计直接绑定操作者，事务状态使用 Spring
   响应式事务上下文。DbContextHolder 和动态路由已于 R1 删除。MyBatis 审计、RbacAuthorizationReads、同步配置快照与线程池复制身份的剩余
-  JDBC 调用随 R4 迁移。Servlet 认证过滤器、 PermissionCheckService、WebAspect、文章身份接入与 ExecutionContextFactory
+  旧同步 SQL 调用随 R4 迁移。Servlet 认证过滤器、 PermissionCheckService、WebAspect、文章身份接入与 ExecutionContextFactory
   的同步安全上下文使用随 R6 迁移。
-- R0 隔离 MySQL 8.4 上的 R2dbcMySqlIT 通过 8 例，验证 JDBC 登录时间戳与响应式复核一致、事务跨线程参与、资源随事务挂起与恢复、
+- R0 隔离 MySQL 8.4 上的 R2dbcMySqlIT 通过 8 例，验证 旧同步 SQL 登录时间戳与响应式复核一致、事务跨线程参与、资源随事务挂起与恢复、
   拒绝不同工厂的现有事务、只读可重复快照及禁止写入、异常与标记回滚、取消与行锁、实际连接被关闭时无成功信号。另有 14
   例包边界与装配回归通过。
 
@@ -1198,7 +1202,7 @@ D5/D6 不允许例外。
   R7。
 - 空间与租户目录游标、资讯 Redis 读写、注销会话删除已使用响应式命令。目录 SQL 和资讯查询仍在有界工作线程执行；网站抓取仍保留既有阻塞解析器。
   资讯分组和新闻列表使用各自的集合类型 codec，避免由泛型集合外壳推断 Redis 反序列化类型。
-- 停用用户在同一 R2DBC 事务内锁定复核直接权限和启用角色的继承权限，同时追加用户缓存失效事件。继续使用 JDBC 的 RBAC
+- 停用用户在同一 R2DBC 事务内锁定复核直接权限和启用角色的继承权限，同时追加用户缓存失效事件。继续使用 旧同步 SQL 的 RBAC
   写入在原事务内记录失效， 同一事务对同名命名空间只记录一次。全局 RBAC 事件使用显式命令命名空间。投递器仅清理白名单缓存，并在清理成功后以数据库租约令牌确认。
 - 在线状态的写入、读取、续期、单个会话撤销和同账号旧会话清理通过真实 Redis 验证。注销入口已接入。现有 Servlet 请求的认证与续期仍按
   R6 出口验收。
@@ -1212,16 +1216,16 @@ D5/D6 不允许例外。
 - 迁移平台、文章、AI 执行/预算/工具/恢复/自动化持久层。
 - 保留同库事务、版本 CAS、审计、幂等回执、Outbox、耐久事件。
 - 迁移 SQL 投影、读写门控和配置快照，不破坏此前资源授权与预算治理。
-- 逐步移除各模块 JDBC/MyBatis 适配器及对应调度桥。
+- 逐步移除各模块 旧同步 SQL/MyBatis 适配器及对应调度桥。
 - 按 5.8.1 矩阵验证现有 AI 终态、取消、UNKNOWN、账本与恢复，保存外呼计数和真实数据库状态。
 
-出口：所有业务 SQL 存储均为 R2DBC，业务 JDBC 池/事务管理器及跨方式事务桥已清除，AI 矩阵通过真实数据库验收；ES、HTTP/MCP
+出口：所有业务 SQL 存储均为 R2DBC，业务 旧同步 SQL 池/事务管理器及跨方式事务桥已清除，AI 矩阵通过真实数据库验收；ES、HTTP/MCP
 的最终出口分别在 R5/R6，不提前宣称端到端完成。
 
 阶段记录（2026-11-19，部分验收）
 
 - Outbox 领取、确认和重试使用 R2DBC。领取以数据库时钟和 `FOR UPDATE SKIP LOCKED` 管理租约，事务提交后才执行 Redis 操作。
-  确认与重试使用独立短事务，校验租约令牌。仍在 JDBC 事务执行的业务命令继续在原事务追加 Outbox，随命令迁移切换追加入口。
+  确认与重试使用独立短事务，校验租约令牌。仍在 旧同步 SQL 事务执行的业务命令继续在原事务追加 Outbox，随命令迁移切换追加入口。
 - 用户、角色、菜单和菜单操作四类展示缓存的数据库回源使用 R2DBC。用户展示查询排除密码列，保留原有的启用角色和菜单筛选。
   角色与菜单操作按原筛选条件执行详情查询。展示缓存的读写与失效沿用 R3 的约定。
 - 资讯站点配置查询和图标缓存未命中时的 SQL 查询切换到 R2DBC，删除该服务的 MyBatis Mapper。既有外部站点加载仍按 5.8.2 验收。
@@ -1229,7 +1233,8 @@ D5/D6 不允许例外。
   已有记录空内容更新、重复更新，以及外层事务回滚。该子步骤单独定向 verify 通过 20 例。
 - 创建组织租户和创建资格查询使用 R2DBC。账户、稳定主体关联和权限在事务中锁定复核，新租户、负责人、初始策略、审计、Outbox
   和命令回执原子提交。回执保留既有摘要和 JSON 结构。定向 verify 通过 158 例，`arte_verify` 验证并发同键只写一次、同键异参拒绝、
-  撤权后重放拒绝、回执主键冲突全部回滚，以及既有 JDBC 身份查询能读取同一个稳定主体。开启工作区后的正式 Spring Boot 装配探针返回
+  撤权后重放拒绝、回执主键冲突全部回滚，以及既有 旧同步 SQL 身份查询能读取同一个稳定主体。开启工作区后的正式 Spring Boot
+  装配探针返回
   HTTP 2xx。
 - `POST /workspace/updateTenant` 的租户名称更新使用 R2DBC。事务复核当前租户治理角色和 `EnvironmentTenants:update`
   ，按版本更新租户并 原子保存审计、Outbox 及回执。`arte_verify` 验证并发同键应用一次、同键异参和旧版本拒绝、撤权后重放拒绝，以及回执主键冲突时租户更新、
@@ -1239,17 +1244,17 @@ D5/D6 不允许例外。
   verify 通过 135 例，包含执行组装、HTTP/SSE、隔离 Redis 和真实 MySQL。
 - 生成和付费工具的自动预算结算使用 R2DBC。保持同库锁序、结算键去重和预留版本 CAS，原子保存账户、Run 预算、分配与预留、结算事实、
   耐久事件及 Outbox，提交后唤醒发布器。定向 verify 通过 13 例。`arte_verify` 覆盖欠缺证据时拒绝释放、未知费用保持预留、并发同键只写
-  一次、外层回滚后不唤醒、实际超额记账及阻断、Run 分配同步和既有 JDBC 账本查询的兼容。
+  一次、外层回滚后不唤醒、实际超额记账及阻断、Run 分配同步和既有 旧同步 SQL 账本查询的兼容。
 - 自动结算使用的 `BudgetService` 账户、预留和最终账单查询使用 R2DBC。独立查询使用同库只读快照，调用方已有 R2DBC 事务时读取该事务的
   当前视图。装配及结构检查通过 12 例。`arte_verify` 的预算用例通过，覆盖跨归属查询返回空、待核对时无最终账单、事务内读取尚未提交的结算及
   回滚后读取结果。首次运行在验收账号播种触发 15 秒等待上限，独立复验使用 `-Darte.reactive.it.fixture-timeout-seconds=45`。
 - 独立调用的 `BudgetService.reserve` 使用 R2DBC。事务核验调用归属、Attempt 版本及租约、币种、费率和余额，原子更新账户、Attempt、
   预留、耐久事件和 Outbox，在提交后唤醒发布器。145 个定向回归通过。首轮实库夹具混用了应用进程和 MySQL 时钟，改用数据库时钟后
-  `arte_verify` 的预留、结算和快照三例均通过，覆盖高精度金额、同键并发只扣留一次、回滚不唤醒和 JDBC 账本互读。
+  `arte_verify` 的预留、结算和快照三例均通过，覆盖高精度金额、同键并发只扣留一次、回滚不唤醒和 旧同步 SQL 账本互读。
 - 独立工具的派发准备使用 R2DBC，在提交派发标记前复核 Outbox 租约和冻结报价。同一事务创建 Attempt、保存运行事件及必要的账户预留。
   免费工具不使用预算账户，余额不足只提交未发送的 Attempt。65 项工具派发、调度及装配定向回归通过。 首次合并实库复验中，免费和余额不足夹具耗尽
   30 秒截止时间，既有预留和结算回归遇到 MySQL 10 秒锁等待上限。 派发夹具使用数据库时钟和验收专用工具契约单独复验，
-  `arte_verify` 三例均通过，覆盖免费、收费、余额不足、旧租约拒绝、外层回滚、 回滚时无事件唤醒，以及 JDBC 读取同一派发标记和账本。
+  `arte_verify` 三例均通过，覆盖免费、收费、余额不足、旧租约拒绝、外层回滚、 回滚时无事件唤醒，以及 旧同步 SQL 读取同一派发标记和账本。
 - Run 子工具的派发准备使用 R2DBC，锁定父 Run 并校验取消回执、当前检查点、冻结步骤和计费计划。在同一事务按币种预留 Run 和账户余额，
   保存分配、Attempt、运行事件和派发标记。30 项定向回归和 2 项 `arte_verify` 用例通过，覆盖父 Run 取消后拒绝、CNY 预留不改动
   USD、 Run 触顶时账户仍有余额但不派发，以及外层回滚。模型派发仍依赖原事务内配置和资源授权门控。
@@ -1257,7 +1262,7 @@ D5/D6 不允许例外。
   独立账户与 Run 限额、并发 Run 限额三项失败，对应用例为 `differentCurrenciesRemainSeparateInRunAndAccountLedgers`、
   `paidRunChargesSeparateAccountAndSharesCurrencyLimit`、`simultaneousRunChargesCannotOverdrawSharedRunLimit`。
 - AI 执行与工具聊天的 `EVENT`、`RUN_EVENT` 通知 Outbox 使用 R2DBC 领取、核验、续租、延后和确认。领取沿用数据库时钟、锁键和
-  fencing token，通知在领取事务提交后发送。`arte_verify` 验证了与现有 JDBC 消费者并发只领取一次、续租互认、错误归属和旧
+  fencing token，通知在领取事务提交后发送。`arte_verify` 验证了与现有 旧同步 SQL 消费者并发只领取一次、续租互认、错误归属和旧
   token 拒绝、 延后、租约到期重领及确认回滚与重放。定向 verify 通过 80 例，其中真实 MySQL 21 例，包含隔离 Redis 上的 HTTP/SSE
   测试。 Outbox 消息产生随原业务事务写入。
 - 普通 AI 派发的 `DISPATCH` Outbox 领取、核验、续租、延后、确认及限流许可使用 R2DBC。使用同库锁键、数据库时钟和 fencing token，
@@ -1266,10 +1271,10 @@ D5/D6 不允许例外。
   独立通过， 覆盖跨适配器领取与确认、重复申请、并发限流、续租、回滚及旧 token 拒绝。
 - 分类派发 Worker 通过 R2DBC 领取和核验租约，沿用配置指纹、数据库时钟、类别及空间／供应商容量、空间轮转和 fencing token。
   Outbox 租约、分类许可和轮转游标原子写入，核验、续租、延后和确认同时约束 Outbox 与许可。80 个定向回归和 3 个
-  `arte_verify` 用例通过，覆盖与既有 JDBC Worker 相互接续、回滚、旧 token 拒绝及已终态消息的清理。
+  `arte_verify` 用例通过，覆盖与既有 旧同步 SQL Worker 相互接续、回滚、旧 token 拒绝及已终态消息的清理。
 - 分类队列超时由 R2DBC Worker 写入终态。锁定原调用和消息后再次比较数据库时钟，只结束从未派发的调用或具备已知无副作用证据的
   排队重试。终态、在途 Attempt 的 fencing、队列容量释放、会话占用、事件和 Outbox 随同一事务提交。122 项定向回归及 2 项
-  `arte_verify` 用例通过，覆盖二次扫描、外层回滚、原 JDBC 查询读取终态及分类领取回归。其余入队和执行终态随对应业务链迁移。
+  `arte_verify` 用例通过，覆盖二次扫描、外层回滚、原 旧同步 SQL 查询读取终态及分类领取回归。其余入队和执行终态随对应业务链迁移。
 - 已持久化且结果已知的工具终态由 R2DBC 恢复。事务复核领取、过期 Attempt、结果归属及原始字节摘要，原子更新旧 Attempt 的令牌、
   Invocation、终态证据、事件与 Outbox，无需重新调用工具。55 项定向回归及 2 项 `arte_verify` 用例通过，覆盖旧租约、伪造摘要、外层回滚、
   原账本读取兼容及排队超时回归。
@@ -1280,7 +1285,7 @@ D5/D6 不允许例外。
   采用原 Attempt 时间确定核对窗口。47 项定向回归通过，最终代码在 `arte_verify` 串行复验 5 项通过，覆盖结果存在时拒绝无结果恢复、
   UNKNOWN 与核对工作项原子提交、回滚不产生核对工作项及原恢复状态回归。
 - 本人账户的待核对分页和历史回执使用 R2DBC 只读快照。按结构化状态筛选，保留原分页次序和最早待核对时间。29 项定向回归及
-  `arte_verify` 的核对查询用例通过，覆盖分页总数、跨归属拒绝、最早待核对时间和 JDBC 确认后读取同一回执。
+  `arte_verify` 的核对查询用例通过，覆盖分页总数、跨归属拒绝、最早待核对时间和 旧同步 SQL 确认后读取同一回执。
 - 人工账单确认、代办查询及代办回执在实际 R2DBC 事务内锁定并复核账号、两级成员、账户 ACL 和提交权限。首次确认原子保存费用、
   预留、执行终态、Attempt 令牌、事件、回执与独立审计。29 项定向回归和 3 项 `arte_verify` 用例通过，覆盖关闭中空间、工具与模型
   账单、旧权限拒绝重放、外层回滚及租户权限回归。
@@ -1300,7 +1305,8 @@ D5/D6 不允许例外。
   ACL 用例按配置跳过。
 - 文章治理的个人写作偏好和空间术语保存使用 R2DBC，同一事务复核工作区权限，按版本保存设置和幂等回执。兼容既有设置行键、JSON 和
   命令摘要。领域、装配及 ACL 回归通过 63 例，另有 2 个独立 MySQL 建表夹具用例跳过。合并运行的 `R2dbcMySqlIT` 在初始化首批
-  SQL 时 触发 15 秒等待上限，单独在 `arte_verify` 复验设置用例通过，覆盖并发重放、版本冲突、撤权后拒绝、JDBC 读取同表 JSON
+  SQL 时 触发 15 秒等待上限，单独在 `arte_verify` 复验设置用例通过，覆盖并发重放、版本冲突、撤权后拒绝、旧同步 SQL 读取同表
+  JSON
   和外层回滚。
 - 正式文章修订的命名检查点使用 R2DBC。在同一事务复核两级政策、文章读写 ACL 和容器授权代次，并原子保存检查点、审计和幂等回执。
   定向回归通过 62 例，其中 `arte_verify` 验证不存在修订拒绝、外层回滚、同键异参、回执重放和目录关系代次失效后拒绝重放。
@@ -1315,7 +1321,7 @@ D5/D6 不允许例外。
 - `POST /workspace/renameWorkspace` 的业务写事务切换到 R2DBC。事务按现有顺序锁定账户、身份、租户、空间与成员，复用策略和角色校验，
   用版本条件更新后原子保存审计、Outbox 和命令回执。`arte_verify` 验证了并发同键应用一次、同键异参和旧版本拒绝、降权后仅允许重放、
   撤销成员后隐藏回执、归档拒写、回执主键冲突全部回滚。定向 verify 通过 196 例，其中 `R2dbcMySqlIT` 20 例。
-  `LocalWorkspaceTools` 中在 JDBC 事务内组合调用的改名随工具事务迁移。
+  `LocalWorkspaceTools` 中在 旧同步 SQL 事务内组合调用的改名随工具事务迁移。
 - `POST /workspace/createWorkspace` 使用 R2DBC。在同一事务复核租户创建资格，保存空间、负责人和继承策略，递增租户版本与授权代次，
   执行响应式初始化并原子保存审计、Outbox 与回执。`arte_verify` 验证普通成员需租户策略允许、并发同键只创建一次、同键异参拒绝、
   初始化失败整体回滚及成员撤销后拒绝重放。定向 verify 通过 121 例，其中 `R2dbcMySqlIT` 22 例。首次合并运行在本机 TLS 握手后
@@ -1354,7 +1360,8 @@ D5/D6 不允许例外。
 - 租户和工作区的成员移除与负责人交接入口使用 R2DBC。交接在同一事务内降级原负责人、提升接任者并更新授权代次。
   租户移除保护仍拥有空间的成员，成功移除时原子撤销名下空间资格及待处理邀请。工作区移除仅撤销本空间资格和邀请。 平台定向回归
   73 例通过，`arte_verify` 合并复跑 4 例通过，覆盖交接回滚、移除保护和级联撤销，以及角色、邀请接受、退出的相关回归。
-- 验收库 `arte_verify` 在 MySQL 8.0.46 上按 5.3.1 的顺序执行 43 个初始化脚本，创建 175 张表。过渡期启动校验比较 JDBC 和
+- 验收库 `arte_verify` 在 MySQL 8.0.46 上按 5.3.1 的顺序执行 43 个初始化脚本，创建 175 张表。过渡期启动校验比较 旧同步 SQL
+  和
   R2DBC 的实际配置库名与地址；部署仍配置 `arte`。定向 Maven `verify -Pdev,arte-reactive-it` 通过 94 例，无失败或跳过。
   `R2dbcMySqlIT` 使用 `arte_verify` 和隔离 Redis 验证四类展示详情、资讯图标回源、Outbox 锁跳过及旧租约拒绝，并验证 Redis
   访问前领取事务已提交、清理失败可重试、成功后按令牌确认。
@@ -1363,13 +1370,14 @@ D5/D6 不允许例外。
 - `DispatchIntegrationTest` 在隔离 MySQL 8.4.11 的独立临时库上使用本地 HTTP/SSE 模型端点通过 7 例。派发前取消及预留后发送前取消的外呼次数为
   0；发送后取消和流中断保持 UNKNOWN、待核对预算和部分结果；两类租约过期恢复分别验证释放及保留预留，外呼次数均为 0；
   终态后的结算失败恢复验证外呼 1 次、结算记录 1 条。复验使用 `ARTE_R4_AI_MYSQL_ADMIN_URL`、`ARTE_R4_MYSQL_ADMIN_PASSWORD`，
-  并通过 `-Dmaven.test.additionalClasspath` 提供项目已有的 MySQL JDBC 驱动给测试 JVM。
+  并通过 `-Dmaven.test.additionalClasspath` 提供项目已有的 MySQL 旧同步 SQL 驱动给测试 JVM。
 - MySQL 8.4.11 上另有 7 例平台治理与工具用例通过，覆盖工具派发前取消、重启找回、同键并发幂等、人工核对审计回滚、
   权限撤销复核和预算版本冲突。用例为 `DatabaseAiControlIntegrationTest`、`PlatformToolExecutionIntegrationTest` 和
   `PlatformToolReviewIntegrationTest` 的相关场景。
 - 真实 DeepSeek 的 `deepseek-flash` 和 `deepseek-v4-pro` 各执行一次 Chat Completions 流式直连探针，均返回 HTTP 200、文本、
   stop、usage 和 [DONE]。这是供应商协议探针。Arte 的模型配置、取消和计费仍按业务链路单独验收。
-- R4 出口待通过。平台工作区的其余命令、文章业务事务及 AI 执行/预算仍包含 JDBC 或 MyBatis 存储，业务 JDBC 连接池和事务桥仍有调用方。
+- R4 出口待通过。平台工作区的其余命令、文章业务事务及 AI 执行/预算仍包含 旧同步 SQL 或 MyBatis 存储，业务 旧同步 SQL
+  连接池和事务桥仍有调用方。
   上述 AI 情景是迁移前业务行为基线。5.8.1 中观察者断开、停止与完成双向竞态、结果持久化提交失败、审批派发等剩余矩阵场景，
   随对应事务链迁移后复验。
 - 工作区归档和恢复的 HTTP 写入使用 R2DBC。沿用原预期版本、两级负责人规则和默认个人空间保护，同一事务更新状态、授权代次、
@@ -1390,7 +1398,7 @@ D5/D6 不允许例外。
   物理字段具有可空类型，修正映射后复跑通过。
 - 通用工作区回执入口中的归档、恢复和关闭回执使用 R2DBC。按操作 ID 定位后，在同一事务中确认原请求人、当前负责人资格、
   回执范围和结果结构，原回执只读重放。27 项应用回归、22 项既有 HTTP 用例及 2 项 `arte_verify` 用例通过，覆盖归档和关闭回执、
-  他人不可读及原操作者失权后不可读。两项实库用例合计 522.9 秒，包含 JDBC 夹具、SQL 往返和清理，仅作为本次验收耗时记录。
+  他人不可读及原操作者失权后不可读。两项实库用例合计 522.9 秒，包含 旧同步 SQL 夹具、SQL 往返和清理，仅作为本次验收耗时记录。
 - 私有草稿创建、同步和丢弃的 HTTP 写入使用 R2DBC。草稿归属、编辑实例、基线和草稿版本与幂等回执在同一事务校验，附件及画布
   引用按原规则继承。57 项文章 ACL 回归通过，2 项旧升级用例缺少专用 MySQL 参数并跳过。1 项 `arte_verify` 用例覆盖正式修订回归、
   草稿创建重放、撤销附件授予后的原草稿引用继承、同步回滚、旧草稿版本拒绝和丢弃后正式正文不受影响。
@@ -1410,32 +1418,35 @@ D5/D6 不允许例外。
 - 含素材的手绘白板草稿保存使用 R2DBC，先在短事务内核验文章及素材权限并读取快照，事务外校验字节摘要及图像尺寸，
   写事务再次核验状态、版本、元数据和权限并固定引用。原键重放不重复读取对象。3 项画布回归及 1 项 `arte_verify` 用例通过，
   实库用受控异步对象读取器验证跨事务边界及引用持久化。七牛回调适配已接入，真实存储及外部分片组合仍待实测。
-- 含素材的白板提交及复制沿用事务外校验、落库复核和固定版本引用。已移除画布写入 HTTP 入口的 JDBC 调用， 3 项画布回归及 1 项
+- 含素材的白板提交及复制沿用事务外校验、落库复核和固定版本引用。已移除画布写入 HTTP 入口的 旧同步 SQL 调用， 3 项画布回归及
+  1 项
   `arte_verify` 用例通过，覆盖带素材提交、固定源版本复制、撤销直接授予后按已有引用复制、素材引用落库，
   以及回执重放不重复读取对象。附件、目录、集合、交付及文章内部调用方仍经同步事务。
 - 模型派发、续租后的状态复核及结算恢复使用 R2DBC 按归属读取 Invocation 和 Attempt。17 项 AI 回归通过，Redis HTTP 节点用例
-  因缺少隔离 Redis 跳过。1 项 `arte_verify` 用例通过，覆盖与 JDBC 快照一致、其他主体不可见、Attempt 与错误 Invocation 组合不可见。
+  因缺少隔离 Redis 跳过。1 项 `arte_verify` 用例通过，覆盖与 旧同步 SQL 快照一致、其他主体不可见、Attempt 与错误 Invocation
+  组合不可见。
 - 独立模型调用的 Attempt 创建使用 R2DBC，与工具路径复用序号、fencing、耐久事件和 Outbox 写入，创建后的 Attempt 保持
   `NOT_STARTED`。19 项 AI 回归通过，Redis HTTP 节点用例跳过。4 项 `arte_verify` 用例通过，覆盖旧调用版本拒绝、外层回滚、
-  已有外发副作用可能时禁止重试、已知无副作用时递增序号和 fencing，以及原工具派发回归。模型派发标记仍在 JDBC 写事务内复核授权后提交。
+  已有外发副作用可能时禁止重试、已知无副作用时递增序号和 fencing，以及原工具派发回归。模型派发标记仍在 旧同步 SQL
+  写事务内复核授权后提交。
 - 模型 Attempt 续租使用 R2DBC，在同一事务核验调用与尝试版本、当前 worker、fencing 和数据库租约时钟。11 项 AI 回归通过， Redis
   HTTP 节点用例跳过。4 项 `arte_verify` 用例通过，覆盖错误 fencing、旧版本、续租回滚、续租后 fencing 保持，以及三类租约过期恢复。
 - 模型派发按原归属和快照 ID 通过 R2DBC 读取不可变输入内容，校验存储摘要与解码身份。17 项 AI 回归通过，Redis HTTP 节点
-  用例跳过。1 项 `arte_verify` 用例通过，覆盖与 JDBC 写入的输入快照互读、跨归属隔离、缺失和摘要错误拒绝。
+  用例跳过。1 项 `arte_verify` 用例通过，覆盖与 旧同步 SQL 写入的输入快照互读、跨归属隔离、缺失和摘要错误拒绝。
 - 模型 Worker 通过 R2DBC 轮询耐久取消事实，按原归属与取消键读取。11 项 AI 回归通过，Redis HTTP 节点用例跳过。 1 项
-  `arte_verify` 用例通过，覆盖取消前后、未知执行、跨归属隔离和现有 JDBC 标记互读。
+  `arte_verify` 用例通过，覆盖取消前后、未知执行、跨归属隔离和现有 旧同步 SQL 标记互读。
 - 模型延迟派发的入队状态通过 R2DBC 更新，原子写入耐久状态事件和 Outbox，保持原限流退避。11 项 AI 回归通过， Redis HTTP
   节点用例跳过。1 项 `arte_verify` 用例通过，覆盖外层回滚、当前版本重放、已有尝试时拒绝入队，以及随后创建和重试尝试。
 - 模型的已知无副作用重试及未外发的租约过期重试使用 R2DBC。在同一事务核验版本、租约、旧尝试证据和取消事实，保存旧尝试、
   入队事件、Outbox 和耐久退避时间。5 项 `arte_verify` 用例通过，覆盖回滚、带副作用时拒绝重试、过期后 fencing 递增、 退避记录和
-  JDBC 互读，以及原租约恢复回归。使用隔离 Redis 的 18 项 AI 回归全部通过，无跳过。
+  旧同步 SQL 互读，以及原租约恢复回归。使用隔离 Redis 的 18 项 AI 回归全部通过，无跳过。
 - 模型派发预检通过 R2DBC 核验固定文章资料，校验当前成员、租户与工作区政策、ACL、受限名单和容器共享规则，并校验正式修订、
   本人草稿或画布资料的固定摘要。最终资料复核可加入调用方的响应式写事务，固定模板示例继续核对内存中的精确引用。 52 项文章资料及
   AI 装配回归通过。`arte_verify` 通过 1 项实库用例，覆盖正式文章摘要不匹配、事务外调用被拒绝、同事务撤销外发
   授权后立即拒绝以及外层回滚后恢复。草稿、集合、画布资料及真实模型的合并派发仍待实库矩阵。模型资格和预算规则切换前，实际派发标记仍走原门控。
 - 独立模型的 R2DBC 派发标记已具备同事务授权回调。授权复核后，锁定 Invocation、Attempt、取消事实及预算预留，按数据库当前时间检查
   租约、期限和预留有效期，再写入 `MAY_HAVE_EXECUTED`。3 项 `arte_verify` 用例通过，验证预留前拒绝、版本冲突、授权拒绝、
-  只对同一事务可见的取消、外层回滚、提交后与 JDBC 互读及重复标记拒绝，同时复验原工具预留与文章资料复核。22 项 AI 回归通过。
+  只对同一事务可见的取消、外层回滚、提交后与 旧同步 SQL 互读及重复标记拒绝，同时复验原工具预留与文章资料复核。22 项 AI 回归通过。
   模型资格和预算规则的当前读接入后才能切换工作器入口。
 - 派发事务内可通过 R2DBC 复核主体、工作区 AI 动作与开关、本人预算定义、正额度费率规则及当前审核目录。3 项 `arte_verify`
   用例通过， 覆盖事务外拒绝、在同一事务读取新预算及新审核修订、撤销规则后立即拒绝、夹具整体回滚，并复验原预留及派发标记。15 项
@@ -1454,7 +1465,7 @@ D5/D6 不允许例外。
   5 项 `arte_verify` 用例通过，覆盖派发前失败、普通文本 UNKNOWN、供应商部分输出的证据拒绝及提交、成功重答、事务回滚和新旧存储重放，
   并复验派发门控。12 项 AI 回归通过。完整状态竞态和真实模型仍待复验。
 - 模型及工具结果字节改由 R2DBC 保存，常规结果读取及批量读取也接入同一端口。保留“先保存结果字节，再提交终态”的恢复契约。 6 项
-  `arte_verify` 用例通过，覆盖写入回滚、JDBC 双向互读及重放、同键异内容拒绝、跨主体隔离、过期工具只允许重放原字节、
+  `arte_verify` 用例通过，覆盖写入回滚、旧同步 SQL 双向互读及重放、同键异内容拒绝、跨主体隔离、过期工具只允许重放原字节、
   以及此前的模型终态与工具恢复。28 项 AI 回归通过。
 - 工具工作器通过 R2DBC 读取并续租当前尝试，使用与常规模型共用的终态事务。UNKNOWN 终态与核对工作项同事务保存，工具完成及恢复共用
   结果证据核验。8 项 `arte_verify` 用例通过，覆盖工具成功、UNKNOWN、过期恢复、错误 fencing、结果引用不匹配、事务回滚和重放，
@@ -1468,7 +1479,7 @@ D5/D6 不允许例外。
 - AI 派发路由、运行状态、预算状态和事件回放的执行读取改用 R2DBC。输出结果与输入快照以各自读取端口装配，继承工具结果的会话回放仍会读取
   原输入快照并复核工具使用资格。2 项 `arte_verify` 用例通过，覆盖旧快照互读、归属与摘要，以及工具撤权后立即拒绝回放。52 项 AI
   HTTP、装配及工作器回归通过。
-- 在早期合并复跑的 7 个 AI 派发场景中，隔离 MySQL 8.4 曾等待超过 8 分钟。线程栈记录了旧 JDBC 执行 SQL 和临时库建表的等待。
+- 在早期合并复跑的 7 个 AI 派发场景中，隔离 MySQL 8.4 曾等待超过 8 分钟。线程栈记录了旧 旧同步 SQL 执行 SQL 和临时库建表的等待。
   中止时停在 `DispatchIntegrationTest#cancelBeforeDispatchNeverCallsProviderAndWorkerCanRecover` 的建表阶段，未取得本轮结论。
   此前独立实库通过记录保留，临时库已清理。下一轮可按上文的 MySQL 夹具配置单独复验，完整矩阵仍以写事务切换后的结果为准。
 - 分离上述夹具后，合并回归通过 189 例。随后 `R2dbcMySqlIT` 的 `@BeforeAll` 首次访问 `arte_verify` 时， 在连接池的 3
@@ -1482,20 +1493,20 @@ D5/D6 不允许例外。
   同键不同内容、摘要损坏及继承工具资料授权。35 项受理、资料及装配回归通过。受理入口切换时将调用、快照与发件箱接入同一事务。
 - 普通独立模型受理复用 R2DBC 模型资格、预算和资料授权的当前读。输入快照、调用、幂等回执、首条状态事件、事件及派发 Outbox
   在同一事务提交。 已启用分类调度时，同一事务计入全局、类别、工作区与主体队列配额。仅已提交的新受理唤醒派发。2 项
-  `arte_verify` 用例覆盖原子回滚、 事务内授权、JDBC 回执互读、幂等重放及冲突。35 项受理、资料及装配回归通过。
+  `arte_verify` 用例覆盖原子回滚、 事务内授权、旧同步 SQL 回执互读、幂等重放及冲突。35 项受理、资料及装配回归通过。
 - 普通模型聊天受理将会话占用、轮次、候选、用户消息统计及已登记聊天命令一并纳入 R2DBC 写事务。继续校验会话版本、轮次序号和替换来源，
   并保留老入口的聊天命令门禁及默认设置约束。7 项 `arte_verify` 用例覆盖独立与会话受理、命令回滚和确认、候选替换及模型终态。
   64 项受理、会话、聊天命令和装配回归通过。
 - 模型及直接工具调用的控制回执、事件、取消标记、未外发终态、Attempt 围栏、分类队列释放和会话解占用由同一 R2DBC 事务保存。
   可能已外发时保存取消标记，后续由原执行流程收尾。直接工具取消在调用控制事务内重验当前空间与工具菜单操作权限，重放也复核。 7
-  项 `arte_verify` 用例覆盖回滚、未外发及可能已外发、跨归属拒绝、JDBC 回执互读、重复和迟到请求、撤权及聊天受理复跑。 154
+  项 `arte_verify` 用例覆盖回滚、未外发及可能已外发、跨归属拒绝、旧同步 SQL 回执互读、重复和迟到请求、撤权及聊天受理复跑。 154
   项执行、工具审批、装配与宿主权限回归通过。启用审批的工具取消、完整停止与完成竞态仍需组合实库验收。
 - 普通会话、初始列表元数据及创建幂等回执在同一 R2DBC 事务写入。会话归属、轮次分页版本、候选轮次序号和活动执行投影使用
   响应式查询，组合查询在同一读快照内完成。7 项 `arte_verify` 用例覆盖会话创建回滚及双向回执互读、版本冲突、跨归属读取和模型会话状态；
   47 项会话 HTTP、受理、聊天命令和装配回归通过。当前启动包连接 `arte_verify` 和隔离 Redis 后，认证公钥接口返回 HTTP 200。
   活动工具 Run 投影仍待组合实库覆盖。
 - 普通聊天历史、重新生成预检、幂等回执和结果证据读取接入 R2DBC 的调用、快照及结果查询。继承工具结果仍逐项复核当前读取权限。
-  工具 Run 自身查询及文章采纳时同事务核对结果的 JDBC 路径仍待迁移。
+  工具 Run 自身查询及文章采纳时同事务核对结果的 旧同步 SQL 路径仍待迁移。
 - 助手试用的草稿核验、快照冻结、试用记录和原键恢复迁至 R2DBC。冻结事务内再次核对成员与助手编辑、使用授权，以及草稿修订和实际系统消息。
   冻结后沿用固定执行编号走模型受理。2 项 `arte_verify` 用例覆盖冻结及回滚、原键恢复、模型资格复核，18 项受理与装配回归通过。
   `AssistantExecutionIntegrationTest` 的 H2 夹具因缺少 `R2dbcTenantGovernanceService` 无法启动，未取得发布后试用的全链路结果。
@@ -1510,17 +1521,18 @@ D5/D6 不允许例外。
   Attempt、查询次数及有效窗。
   `arte_verify` 在工具常规终态和恢复终态的两项 UNKNOWN 用例中复验缺失工作项补建、重复扫描和游标回滚。
 - 固定工具绑定的受理重放、派发和网关预检改用 R2DBC 读取。按原顺序锁定绑定与工具发布身份，复核归属、固定快照、启停状态及服务器上限。
-  `arte_verify` 用例验证 JDBC 写入互读、跨归属拒绝、事务外拒绝和事务内撤销发布，绑定、审批、工具执行与装配回归通过。
+  `arte_verify` 用例验证 旧同步 SQL 写入互读、跨归属拒绝、事务外拒绝和事务内撤销发布，绑定、审批、工具执行与装配回归通过。
 - 新工具受理的只读预览与当前生效绑定核验改用 R2DBC，保留原审核兼容链、配置合并、Schema 校验和固定方案摘要。
-  `arte_verify` 用例覆盖与 JDBC 解析一致、只读预览不留固定记录、未生效拒绝及生效版本互读。66 项绑定、审批及装配回归通过。
+  `arte_verify` 用例覆盖与 旧同步 SQL 解析一致、只读预览不留固定记录、未生效拒绝及生效版本互读。66 项绑定、审批及装配回归通过。
 - 独立、免费、无需审批的工具受理通过 R2DBC 保存固定方案、执行快照、受理回执、状态事件及分类派发 Outbox。 提交时复核当前空间权限、AI
   开关、工具资格和生效绑定。5 项 `arte_verify` 用例通过，覆盖权限撤销、不同存储读取同一固定绑定、 缓存计划重验、同键重放、事务回滚及派发配额，另有
   124 项工具、审批及宿主权限回归通过。
 - 工具审批决定及审批详情的宿主资格复核切换到 R2DBC。按调用、审批及当前资格的既有顺序锁读，批准原子落库状态、待办、事件和分类派发，
-  拒绝复用无 Attempt 的终态事务。5 项 `arte_verify` 用例覆盖 JDBC 待审批记录的批准、拒绝和回滚，拒绝并发同键重放、权限撤销及审批到期处理。
+  拒绝复用无 Attempt 的终态事务。5 项 `arte_verify` 用例覆盖 旧同步 SQL 待审批记录的批准、拒绝和回滚，拒绝并发同键重放、权限撤销及审批到期处理。
   60 项审批、宿主权限和装配回归通过。真实工具外发及过期与批准的压力竞态随 R4 组合验收复验。
 - 免费工具的待审批受理通过 R2DBC 原子保存待审批调用、固定方案、审批人与待办、受理和待审批事件。审批期间不占用分类队列。
-  宿主按稳定主体顺序锁定请求人与审批人，再复核当前空间权限。5 项 `arte_verify` 用例覆盖本人确认待办、JDBC 读取新回执、窗口冲突、重放撤权、
+  宿主按稳定主体顺序锁定请求人与审批人，再复核当前空间权限。5 项 `arte_verify` 用例覆盖本人确认待办、旧同步 SQL
+  读取新回执、窗口冲突、重放撤权、
   回滚及后续批准和拒绝，90 项审批、工具执行、宿主权限和装配回归通过。独立审批从 HTTP 受理至真实工具完成的组合场景仍待验收。
 - 独立付费工具受理使用 R2DBC 复核空间预算规则、按次费率、费率封锁与账户，受理事务只记载预算引用，继续由派发事务预留。 6 项
   `arte_verify` 用例覆盖受理及回滚、费率封锁、预算规则撤销和账本复验，另有 29 项付费、审批及装配回归通过。
@@ -1586,7 +1598,7 @@ D5/D6 不允许例外。
 - 邀请目标查询改用 R2DBC。先复核发起人的邀请资格，再精确匹配启用账户并取得稳定主体。`arte_verify`
   定向用例覆盖两种范围、首尾空白、拒绝大小写变体及无成员资格，另有 24 项回归通过。
 - 租户和工作区的治理邀请列表、本人邀请箱改用 R2DBC。两个 `arte_verify` 用例覆盖原排序、页码与总数、待接受和过期筛选、治理与本人视图字段，以及无治理权限时拒绝读取。
-  24 项工作区装配及模块边界回归通过。成员治理 HTTP 控制器移除了原 JDBC 服务、持久化执行器和直接存储依赖。
+  24 项工作区装配及模块边界回归通过。成员治理 HTTP 控制器移除了原 旧同步 SQL 服务、持久化执行器和直接存储依赖。
 - 工作区创建与改名回执改用 R2DBC。通过当前范围门控锁定并复核回执，仍以原版本和时间返回原主体。两个 `arte_verify`
   用例覆盖原主体、归档读取、匿名化撤权响应和无副作用重读。 45 项回归通过，包括响应式入口立即捕获身份、订阅后才查询数据库的约束。
 - 租户和工作区策略回执改用 R2DBC。三个 `arte_verify` 用例覆盖原始历史策略、治理权限撤销、两级治理隔离，以及创建与生命周期回执的兼容回归。45
@@ -1597,7 +1609,7 @@ D5/D6 不允许例外。
   用例复验两级范围、本人读取、无成员关系的拒绝回执、逻辑过期、当前治理权限撤销、再次加入后旧退出回执失效及工作区改名回归。45
   项工作区与模块边界回归通过。
 - 接受邀请、成员改角色、移除及负责人交接回执改用 R2DBC。实库覆盖本人和跨主体、接受邀请后的成员版本变化、成员角色变化、移除回执为空以及原交接结果。工作区
-  HTTP 通用回执入口已移除 JDBC 回退。
+  HTTP 通用回执入口已移除 旧同步 SQL 回退。
 - 文章目录创建和详情改用 R2DBC。两个 `arte_verify` 用例复验创建策略、父级权限和目录环路、目录与初始 ACL、审计和 Outbox
   的原子提交、并发幂等重放，以及父目录撤权后隐藏父标识。另有 59 项资源 ACL 和模块边界回归通过，2 项沿用既有前置条件跳过。
 - 新建文章与移动目标的目录候选改用 R2DBC。每批最多 50 个目录，按当前工作区成员代次批量检查目录读写授权。实库以 250 个不可见候选和
@@ -1638,8 +1650,8 @@ D5/D6 不允许例外。
   65 项回归通过，2 项旧版流程沿用既有前置条件跳过。
 - 文章公共标签绑定的读取、替换以及标签关联资源列表改用 R2DBC。实库复验归档标签拒绑、绑定与文章版本及检索工作项的回滚、逐资源过滤分页，以及仅保留读权限时可读取原回执。平台公共标签
   HTTP 路由已全部改用 R2DBC。两个实库用例及 65 项回归通过，2 项旧版流程沿用既有前置条件跳过。
-- 公共标签的 JDBC 配置与存储已移至测试源码。应用启动时由 Spring 使用 R2DBC 工厂核验两张公共标签表。启动包已移除公共标签
-  JDBC 适配器。
+- 公共标签的 旧同步 SQL 配置与存储已移至测试源码。应用启动时由 Spring 使用 R2DBC 工厂核验两张公共标签表。启动包已移除公共标签
+  旧同步 SQL 适配器。
 - 租户和工作区的展示型权限检查改用 R2DBC。每批在同一读快照查询去重后的范围，保留最多 100
   项及输入顺序。实库复验不存在与撤权、个人默认空间保护、租户更新所需的数据库 RBAC 权限，以及关闭中的常规动作与核对动作。3
   项实库检查和 62 项回归通过。
@@ -1656,7 +1668,7 @@ D5/D6 不允许例外。
 - 文章还原改用 R2DBC。同一事务校验还原和目标目录权限并推进文章版本、目录关系代次及 ACL
   版本。实库复验整体回滚、位置变更、幂等、撤权后限制回执，以及历史交付与条目维持撤销。2 项实库用例和 89 项回归通过，2
   项旧版流程沿用既有前置条件跳过。
-- 移除旧批注和回收服务的 JDBC Bean。协作能力从实际控制器装配判断，原协作表的启动检查由 Spring 使用应用的 R2DBC
+- 移除旧批注和回收服务的 旧同步 SQL Bean。协作能力从实际控制器装配判断，原协作表的启动检查由 Spring 使用应用的 R2DBC
   工厂执行。附件、交付及导入导出的旧存储仍在迁移范围内。
 - 文章变更事件查询改用 R2DBC，保留私有响应头、初始水位和每页最多 50 条的续读契约。实库复验批注写入后可续读、空页水位保持、分页、非法游标及成员撤权后的不可见性。2
   项实库用例和 61 项回归通过，2 项旧版流程沿用既有前置条件跳过。
@@ -1692,7 +1704,8 @@ D5/D6 不允许例外。
 - 文章审阅发起改用 R2DBC。在事务中复核固定修订、发起编辑资格以及审阅人的当前读取和批注资格，审阅、按设置生成的站内通知、审计、Outbox
   和回执一同提交。实库复验拒绝自审、归一化说明、通知、回执重放和失败回滚。2 项实库用例和 61 项回归通过，2 项旧版流程沿用既有前置条件跳过。
 - 文章审阅退回、批准、改派、取消及意见写入改用 R2DBC。同一事务执行当前权限、参与者、状态和版本校验，写入审阅、意见、通知、审计、Outbox
-  与回执。实库复验非审阅者审批、错误版本、通知接收范围、回执重放和整笔回滚。文章治理 HTTP 入口已移除 JDBC 事务桥注入。2 项实库用例和
+  与回执。实库复验非审阅者审批、错误版本、通知接收范围、回执重放和整笔回滚。文章治理 HTTP 入口已移除 旧同步 SQL 事务桥注入。2
+  项实库用例和
   61 项回归通过，2 项旧版流程沿用既有前置条件跳过。
 - 普通文章复制改用
   R2DBC。同一事务处理固定修订、传播限制、目标目录授权及共享确认，保存新文章、固定修订元数据、来源记录、资产绑定、传播决定、投影、审计与回执。实库复验传播拒绝、固定标题摘要、继承已授权封面、来源引用、重放与原子回滚。2
@@ -1738,7 +1751,8 @@ D5/D6 不允许例外。
   项旧版流程沿用既有前置条件跳过。
 - 共享规则更新和撤销改用 R2DBC。替换排除项时保留当前不可见的记录，自动转固定时停用已离开容器的共享来源，归档后仍允许撤减。实库复验无变化回执、隐藏排除项保留、版本冲突、归档撤销、重放和回滚。2
   项实库用例和 61 项回归通过，2 项旧版流程沿用既有前置条件跳过。
-- 共享任务重试改用 R2DBC，规则版本、当前成员代次、任务入队、审计、Outbox 和回执在一个事务处理。文章组织 HTTP 控制器已移除 JDBC
+- 共享任务重试改用 R2DBC，规则版本、当前成员代次、任务入队、审计、Outbox 和回执在一个事务处理。文章组织 HTTP 控制器已移除 旧同步
+  SQL
   事务桥和同步身份注入。实库复验版本冲突、拒绝撤销规则的重试、回滚及幂等入队。2 项实库用例和 61 项回归通过，2
   项旧版流程沿用既有前置条件跳过。
 - 自动共享的定时消费者改用 R2DBC。在事务中重取可信主体、规则与成员代次，保护并发尝试号，原子保存授权来源、ACL、审计、Outbox
@@ -1818,10 +1832,11 @@ D5/D6 不允许例外。
 - 存量会话权限刷新改用
   R2DBC。在当前只读快照校验账号主键、精确用户名、创建时间和启用状态，再加载直接权限及启用角色的继承菜单与权限。新的在线记录不写入密码散列。实库验证状态刷新、继承权限、改名、停用、缺少主键及创建时间和代次不匹配拒绝。4
   项实库用例和 25 项回归通过，无跳过。同步 Servlet 和 Redis 入口在 R6 切换。
-- 移除用户服务继承的通用 Mapper 接口、角色与菜单及其权限关系的旧 Mapper，以及 RBAC 缓存失效的 JDBC 路径。存量 JDBC
+- 移除用户服务继承的通用 Mapper 接口、角色与菜单及其权限关系的旧 Mapper，以及 RBAC 缓存失效的 旧同步 SQL 路径。存量 旧同步
+  SQL
   事务中的账号身份锁仍由现有身份 Mapper 提供。清理构建后用 `arte_verify` 和隔离 Redis 复跑全部 104 项实库用例，另有 210
   项回归通过，2 项旧版流程沿用测试前置条件跳过。
-- 附件外部存储定时任务改用 R2DBC，删除旧 JDBC
+- 附件外部存储定时任务改用 R2DBC，删除旧 旧同步 SQL
   任务及其存储方法。回读校验通过后清除本地字节，失败保留原数据并写入重试时间，已确认分片可在下次任务中续跑。附件行锁与停用互斥，分片按单块释放连接。回读复用现有异步接口，SDK
   写入和删除仍以有界调度器隔离。最终代码通过 1 项 `arte_verify` 实库和 11
   项回归，覆盖校验失败、退避、并发处理、分片续跑和删除。对象存储使用本地替身，真实七牛及任务饱和、取消和关闭的组合验证待按
@@ -1862,7 +1877,7 @@ D5/D6 不允许例外。
   限制和旧回执的请求摘要。实库复验缺失修订、整笔回滚、幂等重放与冲突、唯一入队事件，以及禁止后拒绝重放。1 项 `arte_verify` 实库和
   61 项回归通过，旧版流程跳过 2 项。
 - 导出后台任务使用 R2DBC 读取固定修订和附件，等待读取事务完成后在有界资源中生成文件。终态写入前再次复核主体与导出权限，以
-  PENDING 条件提交结果。保留原四条扫描上限与 ZIP 字节限制，移除旧 JDBC 定时调用。实库用带图文章校验 ZIP
+  PENDING 条件提交结果。保留原四条扫描上限与 ZIP 字节限制，移除旧 旧同步 SQL 定时调用。实库用带图文章校验 ZIP
   清单和原字节、重复处理保留已提交结果、政策收紧后进入 DENIED。首次实库夹具遗漏附件 Schema 开关，修正后 1 项 `arte_verify`
   实库和 61 项回归通过，旧版流程跳过 2 项。
 - 发布和分享预览、固定修订选项改用 R2DBC 只读快照。复核两级交付规则、当前内容权限、固定修订、目录或集合成员代次及发布所需的审阅状态。选项保留最多扫描
@@ -1884,7 +1899,7 @@ D5/D6 不允许例外。
   R2DBC。按作用域和预期版本替换快照，推进内容代次和模式代次，保留分享凭据与复制许可，交付指针、条目、派生图及公开投影同事务提交。实库验证回滚后旧附件可读、提交后旧附件代次拒绝、旧会话可读新快照、投影进度和重放。1
   项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。该实库运行中 SQL 响应较慢，耗时只作为验收记录。
 - 自动跟随消费者使用 R2DBC 扫描原每批 12 条候选。复核连续正式修订、当前跟随者与贡献者、策略及候选状态，整笔提交快照、候选终态、投影、审计和
-  Outbox。移除 JDBC 定时入口，实库验证自动应用、贡献主体失去绑定时保留原内容并进入待确认、切回固定模式后取消旧候选。验收夹具按本次登记的事件
+  Outbox。移除 旧同步 SQL 定时入口，实库验证自动应用、贡献主体失去绑定时保留原内容并进入待确认、切回固定模式后取消旧候选。验收夹具按本次登记的事件
   ID 批量清理。1 项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。
 - 批量 Markdown 导出在 R2DBC 只读快照中先复核所有条目的读与导出权限，再按请求顺序读取固定修订并在有界资源中生成正文。沿用原数量、去重和总字节限制。实库复验顺序、固定标题和正文、重复项、缺失修订及政策收紧拒绝。1
   项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。
@@ -1896,7 +1911,7 @@ D5/D6 不允许例外。
   项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。
 - 公开发布另存改用 R2DBC，按租户、空间顺序锁定来源和目的范围，读取固定公开修订及派生图。目标私有附件、文章、来源记录、审计、Outbox
   和回执同事务提交。实库覆盖无源空间成员关系的读者另存、旧代次拒绝、目标内容与私有附件、关闭复制后的新请求拒绝及旧回执重放。文章协作
-  HTTP 控制器的 JDBC 事务桥注入已移除。1 项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。
+  HTTP 控制器的 旧同步 SQL 事务桥注入已移除。1 项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。
 - 编辑计划预览与确认提交改用
   R2DBC，保留正文摘要、选定节点和预览确认值。正式修订或私有草稿基准在提交事务内重新读取、校验后写入，和原幂等回执一并提交。实库覆盖错误确认、正式修订回滚与重放、旧基准拒绝、仅更新私有草稿。1
   项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。
@@ -1909,17 +1924,17 @@ D5/D6 不允许例外。
 - 文章搜索的作者筛选改用 R2DBC，保留可读文章范围、目录校验、作者 ID、名称匹配、分页顺序及游标绑定。实库验证读取授权前后同一作者的可见性、当前账户名匹配和缺失目录处理。1
   项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。
 - 站内文章关键词的 SQL 查询改用 R2DBC。在只读快照中先复核文章权限，再匹配标题或固定正式修订，保留目录、作者、标签、字数和时间筛选以及分页。实库覆盖无权限时无结果、节点定位、仅标题、Unicode
-  字数和公共标签。2 项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。索引模式下的源数据复核仍有 JDBC 调用。
-- 移除工作区关闭的 JDBC 存储、资源保留检查和同步回执装配，历史测试夹具移至测试源码。`clean verify` 在 `arte_verify`
+  字数和公共标签。2 项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。索引模式下的源数据复核仍有 旧同步 SQL 调用。
+- 移除工作区关闭的 旧同步 SQL 存储、资源保留检查和同步回执装配，历史测试夹具移至测试源码。`clean verify` 在 `arte_verify`
   通过关闭预览、关闭与回执原子性、进度分页和后台租约的 4 项实库用例，24 项回归通过。启动包排除上述旧类，启用文章协作、搜索和
-  AI 后公钥入口返回 HTTP 200。启动日志仍记录 Druid 初始化。
+  AI 后公钥入口返回 HTTP 200。启动日志仍记录 旧数据库组件 初始化。
 - 公开文章的近期列表和 SQL 搜索改用 R2DBC，按当前发布状态、作用域及可交付条目复核，保留发布时间及检索游标、标题与摘录。实库确认修改编辑正文不会提前改变公开搜索结果，发布新代次后使用新的固定修订。1
   项 `arte_verify` 实库和 61 项回归通过，旧版流程跳过 2 项。显式启用索引的查询仍走现有索引路径。
 - AI 文章检索从 R2DBC 快照取得候选，先校验同空间的读取与外发权限，再返回固定修订摘要、排序、检索水位和覆盖范围。实库验证撤销外发权后候选消失，允许回放的历史引用仍可复核。2
   项 `arte_verify` 实库和 91 项回归通过，旧版流程跳过 2 项。
-- 工作区文章保留检查按现有文章功能开关启用 R2DBC 实现，移除 JDBC 检查装配。实库覆盖启用时的保留计数和后台收尾，以及缺少文章能力时阻止关闭。2
+- 工作区文章保留检查按现有文章功能开关启用 R2DBC 实现，移除 旧同步 SQL 检查装配。实库覆盖启用时的保留计数和后台收尾，以及缺少文章能力时阻止关闭。2
   项 `arte_verify` 实库和 66 项回归通过，旧版流程跳过 2 项。重新打包确认旧检查类仅在测试源码，启用文章搜索及 AI 启动后公钥入口返回
-  HTTP 200。Druid 仍初始化，启动期间既有 ES 客户端连接探测出现连接重置，ES 验收归 R5。
+  HTTP 200。旧数据库组件 仍初始化，启动期间既有 ES 客户端连接探测出现连接重置，ES 验收归 R5。
 - 模型管理详情及版本分页改用 R2DBC，在管理空间事务中复核模型读取资格、动作权限和版本摘要，沿用原有安全响应字段和分页顺序。实库验证仅有使用权限时拒绝详情、授权后的可用动作、精确版本与页末总数。1
   项 `arte_verify` 实库和 32 项回归通过。
 - 模型创建选项及 ACL 范围查询改用 R2DBC，复核租户、工作区策略与当前 RBAC 操作权限后返回原选项和清单。实库覆盖个人与租户模型选项、未授权拒绝、空清单和已存清单。1
@@ -1938,7 +1953,7 @@ D5/D6 不允许例外。
   和回执一并提交。实库覆盖未知空间拒绝、清空范围、索引回滚、重放和同键异参拒绝。1 项 `arte_verify` 实库和 46 项回归通过。
 - 租户凭据消费者更新改用 R2DBC，按稳定主体顺序加锁，复核责任主体、凭据版本和租户成员代次后与策略、索引、审计及回执同事务提交。实库覆盖旧凭据版本拒绝、记录真实成员代次、回滚及撤销凭据后拒绝重放。1
   项 `arte_verify` 实库和 46 项回归通过。模型共享生产控制器只注入响应式服务。
-- 移除租户模型共享的同步应用服务及 JDBC 控制器桥，旧 H2 契约夹具移至测试源码。`clean verify` 在 `arte_verify`
+- 移除租户模型共享的同步应用服务及 旧同步 SQL 控制器桥，旧 H2 契约夹具移至测试源码。`clean verify` 在 `arte_verify`
   通过共享范围、消费者及初始化的 2 项实库用例，另有 46 项回归通过。重新打包确认旧共享服务类未进入运行产物。
 - 模型共享启动检查改用 R2DBC 读取当前 MySQL 库的表结构及共享记录。已有租户模型时，关闭共享门控会阻止启动。启动检查不执行
   DDL，并在 Spring 初始化线程限时等待。消费者事务用例在 `arte_verify` 同时覆盖开启和关闭门控的结果，1 项实库及 19 项回归通过，1
@@ -1949,7 +1964,7 @@ D5/D6 不允许例外。
   项 `arte_verify` 实库及 50 项回归通过，1 项按原前置条件跳过。草稿写入、模板与验证仍使用旧事务。
 - 模型管理列表改用 R2DBC 扫描当前空间的候选记录，使用原候选上限和签名游标，在事务内核验模型的读取权限及可用动作。实库复验跳过隐藏模型、续页及查询条件变更后拒绝原游标。1
   项 `arte_verify` 实库和 39 项回归通过。
-- 旧模型资源管理和 ACL 清单管理的 JDBC 应用服务退出生产装配，旧契约用例继续使用测试夹具。重新构建确认两项实现及夹具未进入启动包或嵌入的
+- 旧模型资源管理和 ACL 清单管理的 旧同步 SQL 应用服务退出生产装配，旧契约用例继续使用测试夹具。重新构建确认两项实现及夹具未进入启动包或嵌入的
   AI 模块。`clean verify` 通过 1 项 `arte_verify` 实库及 55 项回归，1 项按原前置条件跳过。运行时使用的资源描述适配和模型发布业务存储仍在迁移范围内。
 - 模型凭据撤销改用 R2DBC。持有主体和范围锁后核验责任人及凭据版本，在同一事务清除密文、追加事件与审计并保存脱敏回执。实库验证退组责任人仍能撤销、其他主体被拒绝、外层回滚恢复密文且撤销重放只返回原回执。1
   项 `arte_verify` 实库及 33 项回归通过，1 项按原前置条件跳过。
@@ -1965,7 +1980,7 @@ D5/D6 不允许例外。
   `arte_verify` 用例覆盖待领取记录的持久化、重放与回滚，另有 36 项回归通过，1 项按原前置条件跳过。
 - 模型验证领取、终态与状态查询改用 R2DBC。实库覆盖只领取一次、领取时受控解密、模拟成功结果提交、出口策略撤销后的失效及重放原受理回执。1
   项 `arte_verify` 用例和 37 项回归通过，含本地 HTTP 模型探测测试。1 项按原前置条件跳过。实际网络探测的动态出口策略及真实供应商验收仍待迁移和验证。
-- 清理旧模型草稿应用服务及其 JDBC 装配。启动包检验确认旧服务和 H2 夹具只存在于测试源码，生产继续复用游标、凭据关联数据和方案核对规则。
+- 清理旧模型草稿应用服务及其 旧同步 SQL 装配。启动包检验确认旧服务和 H2 夹具只存在于测试源码，生产继续复用游标、凭据关联数据和方案核对规则。
   `clean verify` 通过 1 项 `arte_verify` 组合用例与 64 项回归，1 项按原前置条件跳过。模型发布仍使用草稿及验证的兼容存储。
 - 模型发布状态查询改用 R2DBC，核验精确发布证据、管理空间权限、凭据代次和当前审核目录。实库覆盖发布有效、模板停用和凭据撤销三种状态。1
   项 `arte_verify` 实库和 39 项回归通过，1 项按原前置条件跳过。发布提交与实际聊天使用资格仍需各自复验。
@@ -1999,7 +2014,7 @@ D5/D6 不允许例外。
   用例验证租约已取得后撤权时请求没有发送，连接租约正常释放。1 项 `arte_verify` 实库与 77 项定向回归通过。修正连接治理 H2
   夹具中的重复建表和控制器重复注册后，另有 12 项回归通过。
 - 聊天及文章 AI 报价从同一次 R2DBC 查询取得出口许可和策略代次。实库复验覆盖代次变更后使用新值、撤销出口后拒绝报价与发送，并确认没有调用旧
-  JDBC 读源。1 项 `arte_verify` 实库与 87 项定向回归通过。
+  旧同步 SQL 读源。1 项 `arte_verify` 实库与 87 项定向回归通过。
 - AI 控制面启动核验通过 R2DBC 读取当前目录、独立预算规则表和出口策略。实库覆盖合法空目录、当前修订可读及拒绝缺少审核方案字段的旧载荷，拒绝时保留原数据。1
   项 `arte_verify` 实库与 48 项定向回归通过。
 - 个人模型使用状态通过一个 R2DBC 事务核验当前成员、模型使用授权、精确发布与凭据代次、空间选择和两级出口策略，并读取当前主体的兼容预算账本。实库用例覆盖出口受限、需要自行准备预算及已有兼容账户三种状态。1
@@ -2009,8 +2024,8 @@ D5/D6 不允许例外。
   `arte_verify` 实库与 51 项定向回归通过。
 - 模型使用条件明细改用 R2DBC，并复用当前发布、出口、凭据用途和预算规则的核验。实库验证仅读权限只可见空间条件，凭据与个人账户保持未核验。资格齐全时检查通过且响应不包含预算引用和凭据标识，完整撤权后不返回明细。1
   项 `arte_verify` 实库与 51 项定向回归通过。
-- 个人模型使用的状态、准备和明细入口已直接依赖 R2DBC 服务。原 JDBC 实现移到测试源集，用于现有 H2 回归。清洁构建验证启动包不含该
-  JDBC 实现，1 项 `arte_verify` 实库与 50 项定向回归通过，1 项原有模型发布用例按前置条件跳过。
+- 个人模型使用的状态、准备和明细入口已直接依赖 R2DBC 服务。原 旧同步 SQL 实现移到测试源集，用于现有 H2 回归。清洁构建验证启动包不含该
+  旧同步 SQL 实现，1 项 `arte_verify` 实库与 50 项定向回归通过，1 项原有模型发布用例按前置条件跳过。
 - AI 执行授权的账号到稳定主体解析改用 R2DBC，按当前空间状态和 AI 开关校验范围，并独立核验预算管理权限。实库验证关闭 AI
   后仍可执行授权读取、预算权限需独立授予、关闭中的空间仅接受允许的人工核对范围。1 项 `arte_verify` 实库与 36 项定向回归通过。
 - AI 受理前的执行准备改用 R2DBC，在同一事务生成当前授权、审核目录代次、空间选定的精确发布及本人兼容预算。实库复验确认授权范围、资源绑定、批准预算和目录代次一致。1
@@ -2037,7 +2052,7 @@ D5/D6 不允许例外。
   项 `arte_verify` 实库与 88 项定向回归通过。
 - 文章 AI 准备记录和模板试用来源使用 R2DBC
   保存与读取。保存时复核当前文章基准或固定资料授权，在同一事务清理有限数量的过期记录。实库覆盖新记录直接供动作登记使用、试用标题取固定修订、来源往返以及过期来源不可读取。1
-  项 `arte_verify` 实库与 88 项定向回归通过。准备入口固定选区和写作约定的读取仍有 JDBC 调用。
+  项 `arte_verify` 实库与 88 项定向回归通过。准备入口固定选区和写作约定的读取仍有 旧同步 SQL 调用。
 - 普通文章会话关联、关联标识列表和会话来源文章读取使用 R2DBC。实库覆盖同键重放、空间隔离、当前文章标题和关联回滚。1 项
   `arte_verify` 实库与 88 项定向回归通过。
 - 公开文章会话首次创建在同一 R2DBC 事务复核资格、写入会话与元数据、初始化默认设置并关联文章。实库覆盖原键重放、默认设置与关联同提交，以及关联完成后主动回滚时没有留存记录。1
@@ -2053,7 +2068,7 @@ D5/D6 不允许例外。
 - 聊天发送在同一 R2DBC 事务复核会话和默认设置版本及忙碌状态、领取确认凭证、更新确认范围并登记待发送回执。按原键、活动项和近期回执的查询使用
   R2DBC。实库覆盖领取与确认范围整体回滚、同键重放、异摘要拒绝、忙碌拒绝和待处理状态。2 项 `arte_verify` 实库与 129 项定向回归通过。
 - 聊天撤回和超时收口使用 R2DBC，关闭待处理命令时释放活动槽位并清除输入。过期扫描逐会话事务收口并批量删除过期凭证。实库覆盖未到期保留、撤回回滚、重复关闭、超时收口和凭证清理。2
-  项 `arte_verify` 实库与 129 项定向回归通过。工具 Run 的旧受理路径仍装配 JDBC 聊天命令门控。
+  项 `arte_verify` 实库与 129 项定向回归通过。工具 Run 的旧受理路径仍装配 旧同步 SQL 聊天命令门控。
 - 绑定助手或固定资料的会话创建使用
   R2DBC，在登记事务复核当前助手发布版本和资料授权。包含固定资料时，同键重放仍复核资料授权。实库覆盖最新助手放行、已替换版本拒绝新会话、已绑定会话仍可解析固定版本、资料撤权后拒绝重放及整体回滚。2
   项 `arte_verify` 实库与 136 项定向回归通过。
@@ -2076,7 +2091,7 @@ D5/D6 不允许例外。
   项定向回归通过。
 - 数据库发布模型的根 Run 在实际 R2DBC 写事务内按固定预算计划复核模型账户的当前资格。工具聊天使用 R2DBC
   查询轮次序号、子调用、结果及工具快照，并通过响应式调用控制端口向子调用传播停止命令。5 项 `arte_verify` 实库用例分两批通过，88
-  项定向回归通过。实库覆盖固定模型账户放行、缺失账户拒绝、子调用停止与租约围栏。同步模型许可的兼容适配仍依赖 JDBC。
+  项定向回归通过。实库覆盖固定模型账户放行、缺失账户拒绝、子调用停止与租约围栏。同步模型许可的兼容适配仍依赖 旧同步 SQL。
 - 启用工具聊天的应用使用 R2DBC 批量复核正文可读性。按当前归属和归档集合筛选会话，在同一只读快照核验可用会话、轮次候选和根
   Run 指向的最终子调用。1 项 `arte_verify` 实库与 74 项定向回归通过，覆盖归档、会话停用、跨归属隔离、排除中间子调用和拒绝损坏的根摘要。搜索命中回查与索引源的剩余
   SQL 仍待迁移。
@@ -2094,7 +2109,7 @@ D5/D6 不允许例外。
 - 画布 AI 后台扫描、领取、固定输入读取、主体核验和释放使用 R2DBC。领取检查当前状态、退避时间、原归属和围栏，释放只作用于本次领取。2
   项 `arte_verify` 实库与 109 项定向回归通过，旧版流程跳过 2
   项。实库覆盖并发领取唯一胜者、释放后退避、后继工作者领取、旧工作者无法读取或释放新租约，以及既有准备动作的租约校验。后台轮次更新仍使用
-  JDBC。
+  旧同步 SQL。
 - 画布 AI 轮次的取消登记和原键回执使用同一 R2DBC 写事务。按当前主体、文章读权限、分支及线程版本校验请求，更新轮次状态而保留线程版本及工作者围栏。1
   项 `arte_verify` 实库与 109 项定向回归通过，旧版流程跳过 2 项。实库覆盖状态与回执整体回滚、原键重放及同键异摘要拒绝。
 - 画布 AI 轮次受理在同一 R2DBC 事务重新校验主体、文章写权限、固定准备资料、草稿及线程版本，登记线程和轮次并提交审计、Outbox
@@ -2115,8 +2130,8 @@ D5/D6 不允许例外。
   项 `arte_verify` 实库与 110 项定向回归通过，旧版流程跳过 2 项。实库覆盖正式分支的历史摘要和固定引用、继承资料复核、预算不足裁剪及旧线程版本拒绝，并回归准备动作的派发门控。
 - 画布 AI 启动使用现有 R2DBC 连接工厂探测资料、线程、轮次、候选和采纳表，以及工作者租约列。启用新调用时缺表或缺列会拒绝启动，关闭新调用时缺表或缺列会隐藏历史能力。2
   项 `arte_verify` 实库及 109 项定向回归通过，旧版流程跳过 2 项。在同一验收库和隔离 Redis 上开启画布、AI 动作和画布
-  AI，应用包返回公钥 HTTP 200，日志确认装配 R2DBC 探测和画布 AI 服务，JDBC 画布 AI 存储未实例化。应用的其他 JDBC 使用方仍会初始化
-  Druid。
+  AI，应用包返回公钥 HTTP 200，日志确认装配 R2DBC 探测和画布 AI 服务，旧同步 SQL 画布 AI 存储未实例化。应用的其他 旧同步 SQL
+  使用方仍会初始化 旧数据库组件。
 - 正文章节摘要的独立查询和确认保存使用 R2DBC。读取时按当前正式章节摘要判断已保存内容是否陈旧，保存时在同一事务复核文章读写权限、修订和标题节点，并写入摘要及原键回执。1
   项 `arte_verify` 实库和 109 项定向回归通过，旧版流程跳过 2 项。实库覆盖整体回滚、同修订覆盖、同键异摘要拒绝、旧修订摘要标记陈旧，以及更新正文后仍能重放原回执。AI
   提案直接采纳时的摘要写入随采纳事务迁移。
@@ -2141,19 +2156,20 @@ D5/D6 不允许例外。
 
 - 文章 AI 启动时用应用 R2DBC 工厂核对会话关联、操作和章节摘要表。启用动作准备或公共会话提案时，继续检查相应表结构。1 项
   `arte_verify` 实库和 109 项定向回归通过，旧版流程跳过 2 项。实际启动包同时开启文章 AI、动作准备和公共会话提案，启动日志确认
-  `articleAiSchemaCheck` 使用 `connectionFactory`，公钥接口返回 HTTP 200。JDBC 兼容存储和应用 JDBC 池仍在。
+  `articleAiSchemaCheck` 使用 `connectionFactory`，公钥接口返回 HTTP 200。旧同步 SQL 兼容存储和应用 旧同步 SQL 池仍在。
 
 - AI 原键回执优先读取 R2DBC 受理存储，沿用主体、空间、动作或会话、请求摘要和当前资料权限校验。3 项 `arte_verify` 实库和 110
   项定向回归通过，旧版流程跳过 2 项。实库覆盖独立动作、普通会话和登记会话的提交回执，验证回滚后无回执、动作或会话错配时无记录、同键不同摘要时报冲突。
 
 - 文章自动化入口通过 R2DBC 读取文章和固定修订，确认结果时在同一写事务复核当前身份、读取、编辑、导出与固定来源，再复用私有草稿命令保存正文及回执。1
   项 `arte_verify` 实库和 115 项定向回归通过，旧版流程跳过 2 项。实库覆盖确认摘要及来源错配、草稿和回执一起回滚、原键重放，以及正式修订保持原摘要。开启自动化的实际启动包返回
-  HTTP 200，自动化任务和 Skill 检查点仍使用 JDBC。
+  HTTP 200，自动化任务和 Skill 检查点仍使用 旧同步 SQL。
 
 - AI 自动化任务检查点和 Skill 固定版本改用应用 R2DBC 工厂和事务。写入前在同一事务核验当前权限，保留版本比较、原意图重放与有效试用检查。1
-  项 `arte_verify` 实库和 116 项定向回归通过，旧版流程跳过 2 项。首次复验发现显式 UTC 转换与旧 JDBC
+  项 `arte_verify` 实库和 116 项定向回归通过，旧版流程跳过 2 项。首次复验发现显式 UTC 转换与旧 旧同步 SQL
   连接时区不同。改用驱动按连接时区读写时间后，跨驱动读取同一 Skill 时间和任务内容一致。实库覆盖事务回滚、重复登记、撤权拒绝、任务检查点版本冲突、Skill
-  试用和发布。启动包确认任务与 Skill 只装配 `r2dbcAutomationStateStore`，公钥接口返回 HTTP 200。JDBC 自动化存储仍供原 H2
+  试用和发布。启动包确认任务与 Skill 只装配 `r2dbcAutomationStateStore`，公钥接口返回 HTTP 200。旧同步 SQL 自动化存储仍供原
+  H2
   测试构造。
 
 - 文章检索增量工作由 R2DBC 领取并按来源版本、围栏和租约提交。同一只读快照读取活动与重建代次、正式文章或固定发布快照，事务结束后写索引。2
@@ -2175,16 +2191,18 @@ D5/D6 不允许例外。
 
 - 公开索引检索用 R2DBC 取得发布候选和活动索引代次，查询索引后在新的数据库快照内复核公开资格、当前内容代次和固定正文。索引失败沿用
   SQL 降级与原分页契约。2 项 `arte_verify` 实库和 109 项定向回归通过，旧版流程跳过 2
-  项。实库用测试索引覆盖有效发布、过时代次、索引查询期间切换发布代次，以及索引故障回退后复核正文。平台索引检索的剩余 JDBC
+  项。实库用测试索引覆盖有效发布、过时代次、索引查询期间切换发布代次，以及索引故障回退后复核正文。平台索引检索的剩余 旧同步
+  SQL
   路径仍待迁移。
 
 - 本地文章编辑工具用执行上下文在 R2DBC 只读快照复核主体、工作区及文章，并复用正式修订和私有草稿的编辑预览。1 项
   `arte_verify` 实库和 110 项定向回归通过，旧版流程跳过 2 项。实库比对工具和编辑器预览结果，覆盖跨空间拒绝和草稿版本过期。应用同时开启工具聊天、模型发布与本地编辑工具，日志确认工具注入
   R2DBC 修订服务，公钥接口返回 HTTP 200。
 
-- 自动化服务移除生产代码中的 JDBC 存储构造器和事务适配。旧格式互读保留在测试源码，AI 模块的真实动作受理测试沿用现有 H2
+- 自动化服务移除生产代码中的 旧同步 SQL 存储构造器和事务适配。旧格式互读保留在测试源码，AI 模块的真实动作受理测试沿用现有
+  H2
   库并使用内存检查点夹具。1 项 `arte_verify` 实库和 116 项定向回归通过，旧版流程跳过 2 项。检查启动包及内嵌 `arte-ai`
-  JAR，确认自动化 JDBC 类和测试适配均未打包。整包仍含其他业务使用的 JDBC、MyBatis 和 Druid。
+  JAR，确认自动化 旧同步 SQL 类和测试适配均未打包。整包仍含其他业务使用的 旧同步 SQL、MyBatis 和 旧数据库组件。
 
 - 平台通用资源 ACL 展示入口按输入顺序在同一 R2DBC 只读快照核对主体、空间和领域
   ACL，支持混合类型与重复输入。文章和附件使用领域现有的名单、有效授权来源及状态规则，助手由当前工作区治理者撤销授权，ACL
@@ -2256,7 +2274,8 @@ D5/D6 不允许例外。
   10 项 `arte_verify` 实库及 2 项包边界回归通过，无跳过。本批竞态使用固定结果和无预留调用。有预算且外呼状态不明时的组合竞态继续按
   5.8.1 验证。
 
-- 会话检索查询、内容可见性、投影、同步进度和代次维护使用宿主提供的原生端口。旧 JDBC 工厂、适配器、Mapper 与 XML 已移入兼容性测试，生产
+- 会话检索查询、内容可见性、投影、同步进度和代次维护使用宿主提供的原生端口。旧 旧同步 SQL 工厂、适配器、Mapper 与 XML
+  已移入兼容性测试，生产
   JAR 的内嵌 AI 模块已确认无这些文件。干净构建通过 2 项 `arte_verify` 实库及 97 项定向回归，无跳过。并开启查询和投影初始化的启动包用隔离
   ES 地址确认四个 R2DBC 存储端口完成装配，公钥接口返回 HTTP 200。
 
@@ -2324,61 +2343,75 @@ D5/D6 不允许例外。
 #### R4 门禁复验
 
 - 工具目录与绑定的管理许可、独立审批、历史查询和停止均使用响应式宿主授权。实际提交重查当前主体、空间及数据库 RBAC，独立审批仍要求明确的
-  `aiTool:approve` 和开启的空间 AI。原生许可禁止调用同步事务重验，兼容存储测试显式使用原 JDBC 构造。用 `arte_verify` 通过
+  `aiTool:approve` 和开启的空间 AI。原生许可禁止调用同步事务重验，兼容存储测试显式使用原 旧同步 SQL 构造。用 `arte_verify`
+  通过
   11 项实库测试，覆盖陈旧会话权限、撤权、管理员不可替代独立审批、审批续跑、工具写入和远程连接复核，另通过 64 项回归，无跳过。启用工具、计费及
   Run 的运行包启动成功，公钥接口返回 HTTP 200。
 
 2026-11-20 在 `arte_verify` 配合隔离 Redis 复跑 `R2dbcMySqlIT`，79 项全部通过，无跳过。包边界、AI 受理及资料、
-聊天命令、会话、取消、工具工作流、审批、核对迁移及宿主权限的 229 项回归通过。该组合验收包括新旧存储互读，仍需用清除 JDBC 后的产物完成
+聊天命令、会话、取消、工具工作流、审批、核对迁移及宿主权限的 229 项回归通过。该组合验收包括新旧存储互读，仍需用清除 旧同步 SQL
+后的产物完成
 R4 出口验收。 工具受理、审批和人工核对迁移后，在同一验收库复跑全量 `R2dbcMySqlIT`，84 项全部通过，无跳过。包边界、工具绑定、受理、审批、
 Run、计费、核对和装配的 160 项回归通过。其后文章读接口的实库定向复验记录见上节。 合并文章写作读取、导航偏好、策略及工作区读取后复跑，
 `R2dbcMySqlIT` 85 项、定向回归 205 项全部通过，无跳过。 启动包装配复验启用了模型发布、助手、工具审批、核对及文章 AI 资料，
 `POST /arte-verify/auth/getPubKey` 返回 HTTP 200。 工作区通用回执入口迁移后，`arte_verify` 配合隔离 Redis 的
 `R2dbcMySqlIT` 全量通过 88 项，无跳过。工作区 HTTP、装配、助手治理及模块边界回归通过 57 项。 画布回执、租户及工作区目录迁移后，
 `arte_verify` 与隔离 Redis 的 `R2dbcMySqlIT` 全量通过 88 项，无跳过。画布、文章 AI 资料、资源 ACL、 工作区 HTTP 及包边界回归实际通过
-141 项，旧版文章发版及导出授权升级仍按测试前置条件跳过 2 项。最新启动包仍含下表所列 JDBC 依赖。 画布详情和源校验迁移后，再次用
+141 项，旧版文章发版及导出授权升级仍按测试前置条件跳过 2 项。最新启动包仍含下表所列 旧同步 SQL 依赖。 画布详情和源校验迁移后，再次用
 `arte_verify` 启动应用包，同时启用文章组织、画布及 AI 工具审批和核对。`POST /arte-verify/auth/getPubKey` 返回 HTTP
-200，Druid 仍随应用启动。 合并画布、阅读收藏及助手读取后，`arte_verify` 和隔离 Redis 的 `R2dbcMySqlIT` 再次通过全部 88 项。另有
+200，旧数据库组件 仍随应用启动。 合并画布、阅读收藏及助手读取后，`arte_verify` 和隔离 Redis 的 `R2dbcMySqlIT` 再次通过全部
+88 项。另有
 167 项装配及业务回归通过，2 项旧版流程沿用既有前置条件跳过。 合并工作区回执、文章目录、批注读取及集合迁移后，`arte_verify`
 和隔离 Redis 的 `R2dbcMySqlIT` 通过全部 89 项，另有 114 项回归通过，2 项旧版流程沿用既有前置条件跳过。
-启用文章组织、画布、工具审批和核对启动同次构建的应用包，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。启动日志确认 Druid
-仍装配，启动包仍包含 MyBatis、Druid、MySQL JDBC 驱动和 Spring JDBC。 移除公共标签 JDBC 装配后，`arte_verify` 实库通过全部 90
-项，另有 120 项回归通过，2 项旧版流程沿用既有前置条件跳过。应用包启动并返回 HTTP 200，Druid 仍随应用启动。 合并工作区展示权限及批注读写后，
+启用文章组织、画布、工具审批和核对启动同次构建的应用包，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。启动日志确认
+旧数据库组件 仍装配，启动包仍包含 MyBatis、旧数据库组件、MySQL 旧同步 SQL 驱动和 Spring 旧同步 SQL。 移除公共标签 旧同步 SQL
+装配后，`arte_verify` 实库通过全部 90 项，另有 120 项回归通过，2 项旧版流程沿用既有前置条件跳过。应用包启动并返回 HTTP
+200，旧数据库组件 仍随应用启动。 合并工作区展示权限及批注读写后，
 `arte_verify` 配合隔离 Redis 的 `R2dbcMySqlIT` 通过全部 92 项，另有 155 项回归通过，2 项旧版流程沿用既有前置条件跳过。
 回收站读取构建的启动包开启文章协作、文章治理、工具审批和核对后，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。启动日志仍记录
-Druid 初始化，包内仍有下表的 JDBC 依赖。 移除旧批注和回收服务装配后，`arte_verify` 与隔离 Redis 的 `R2dbcMySqlIT` 通过全部
+旧数据库组件 初始化，包内仍有下表的 旧同步 SQL 依赖。 移除旧批注和回收服务装配后，`arte_verify` 与隔离 Redis 的
+`R2dbcMySqlIT` 通过全部
 92 项，另有 157 项回归通过，2 项旧版流程沿用既有前置条件跳过。开启协作和治理的启动包通过表结构检查，
-`POST /arte-verify/auth/getPubKey` 返回 HTTP 200，Druid 仍初始化。 合并文章索引管理及 RBAC 用户、角色和菜单查询后，同一 JVM
+`POST /arte-verify/auth/getPubKey` 返回 HTTP 200，旧数据库组件 仍初始化。 合并文章索引管理及 RBAC 用户、角色和菜单查询后，同一
+JVM
 的回归组合出现工作区装配和文章 AI 测试夹具失败。按测试类隔离 JVM 重跑，`arte_verify` 与隔离 Redis 的 92 项实库测试及 169
 项回归通过，2 项旧版流程沿用既有前置条件跳过。启动包已移除菜单树 Mapper XML。 合并 RBAC 绑定、角色、账号资料、菜单和操作权限写入后，按测试类隔离
 JVM 复验。`arte_verify` 与隔离 Redis 的 97 项实库测试通过，无跳过。应用回归通过 167 项，2 项旧版流程沿用既有前置条件跳过，核心模块另有
 2 项通过。启用文章组织、画布、协作、治理及 AI 工具审批和核对启动同次构建的应用包，`POST /arte-verify/auth/getPubKey` 返回
-HTTP 200，仍记录 Druid 初始化。 扩展 Maven 验收在 arte-ai 模块执行了 807 项，5 项断言失败、6 项错误、2 项跳过，应用实库阶段未启动。失败覆盖
+HTTP 200，仍记录 旧数据库组件 初始化。 扩展 Maven 验收在 arte-ai 模块执行了 807 项，5 项断言失败、6 项错误、2
+项跳过，应用实库阶段未启动。失败覆盖
 MyBatis Mapper 数量、工具分期脚本与基线、工具配置默认值、管理路由数量、AI 配置烟测装配时读取数据库，以及检索可见性夹具未初始化。文章与通知按定向组合复跑通过，全量
 Maven 验收仍待复查。 收件箱和维护任务迁移后的应用包用同一验收库与隔离 Redis 启动，公钥入口返回 HTTP 200，日志记录 R2DBC
-维护计划扫描及 Druid 初始化。 合并首页、收件箱、访问申请和维护计划后再用 `arte_verify` 与隔离 Redis 复跑整个 `R2dbcMySqlIT`
+维护计划扫描及 旧数据库组件 初始化。 合并首页、收件箱、访问申请和维护计划后再用 `arte_verify` 与隔离 Redis 复跑整个
+`R2dbcMySqlIT`
 ，97 项全部通过。应用回归通过 167 项、跳过 2 项，核心模块通过 2 项。后续引用读接口按上节实库定向验证。
-启用文章治理、协作和工具审批启动模板复制迁移后的应用包，公钥入口返回 HTTP 200。Druid 仍初始化。 移除文章治理 HTTP 的 JDBC
+启用文章治理、协作和工具审批启动模板复制迁移后的应用包，公钥入口返回 HTTP 200。旧数据库组件 仍初始化。 移除文章治理 HTTP 的
+旧同步 SQL
 事务桥注入后，再次启用文章治理和协作启动同次构建的应用包。公钥入口返回 HTTP 200。 合并文章复制、独立授权目录、访问限制与共享读取后，
 `arte_verify` 和隔离 Redis 的所有 97 项实库用例通过，无跳过，应用回归通过 167 项、跳过 2 项，核心模块通过 2
-项。直接授权迁移后的启动包启用文章和 AI 工具能力并返回 HTTP 200，包内仍有 MyBatis、Druid、MySQL JDBC 驱动和 Spring JDBC。
+项。直接授权迁移后的启动包启用文章和 AI 工具能力并返回 HTTP 200，包内仍有 MyBatis、旧数据库组件、MySQL 旧同步 SQL 驱动和
+Spring 旧同步 SQL。
 合并文章共享模式、管理查询、规则创建及更新、重试和自动共享消费者后，`arte_verify` 与隔离 Redis 的 97 项实库用例再次全部通过，业务回归通过
-169 项，2 项旧版流程沿用既有条件跳过。运行包仍有 MyBatis、Druid、MySQL JDBC 驱动和 Spring JDBC，D5、D6 尚未通过。
+169 项，2 项旧版流程沿用既有条件跳过。运行包仍有 MyBatis、旧数据库组件、MySQL 旧同步 SQL 驱动和 Spring 旧同步 SQL，D5、D6
+尚未通过。
 合并普通附件上传、停用及过期清理后，最新启动包启用文章组织和协作、AI 工具审批与人工核对，`POST /arte-verify/auth/getPubKey`
-返回 HTTP 200，启动日志仍记录 Druid 初始化。 合并普通附件、模型 ACL 查询与写入、模型授权展示后，`arte_verify` 配合隔离 Redis
+返回 HTTP 200，启动日志仍记录 旧数据库组件 初始化。 合并普通附件、模型 ACL 查询与写入、模型授权展示后，`arte_verify` 配合隔离
+Redis
 的 99 项实库用例全部通过，206 项业务回归通过，2 项旧版流程沿用既有条件跳过。跨空间模型生成使用本地模拟端点。 预算账户 ACL
-定向验收后，启用文章协作、治理、工具审批和核对的启动包以 `arte_verify` 返回 HTTP 200，启动日志仍记录 Druid 初始化。 RBAC
+定向验收后，启用文章协作、治理、工具审批和核对的启动包以 `arte_verify` 返回 HTTP 200，启动日志仍记录 旧数据库组件 初始化。
+RBAC
 Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 项实库用例和 210 项回归，构建成功，旧版文章流程按前置条件跳过 2
-项。 附件外部存储任务启用后的启动包在 `arte_verify` 返回 HTTP 200，仍装配 Druid。附件下载构建包继续包含 MyBatis、MyBatis
-Plus、Druid、Connector/J 和 Spring JDBC。 公开交付装配的首次启动探测在数据库表结构检查仍进行时达到探测时限，测试进程终止。延长探测等待后复跑，应用在
+项。 附件外部存储任务启用后的启动包在 `arte_verify` 返回 HTTP 200，仍装配 旧数据库组件。附件下载构建包继续包含
+MyBatis、MyBatis Plus、旧数据库组件、Connector/J 和 Spring 旧同步 SQL。
+公开交付装配的首次启动探测在数据库表结构检查仍进行时达到探测时限，测试进程终止。延长探测等待后复跑，应用在
 `articleCollaborationSchemaCheck` 获取 R2DBC 连接时触发配置中的 3 秒获取超时，两次均未取得公钥响应。导出后台任务迁移后，用默认连接获取配置和隔离
 Redis 再次启动，启用协作、治理、工具审批与核对。
-`POST /arte-verify/auth/getPubKey` 返回 HTTP 200，日志确认 Druid 初始化并在关闭时释放。此启动结果仍为双栈。
+`POST /arte-verify/auth/getPubKey` 返回 HTTP 200，日志确认 旧数据库组件 初始化并在关闭时释放。此启动结果仍为双栈。
 
 启用租户模型共享的整包探测未取得 HTTP 响应。首次在 `toolStartupDiscovery` 超过 30 秒，隔离复验仅关闭工具启动刷新后，
 `articleCollaborationSchemaCheck` 在获取 R2DBC 连接时触发默认 3 秒超时。保留两次结果供整包验收复查，当前共享 SQL
 事务已通过独立实库用例。 工作区 AI 治理和模型网关出口迁移后的整包，在 `arte_verify` 和隔离 Redis 下启用模型管理、模型发布、助手及文章
-AI 资料，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。同次启动仍装配 Druid。 公开文章会话迁移后的整包启用了文章
+AI 资料，`POST /arte-verify/auth/getPubKey` 返回 HTTP 200。同次启动仍装配 旧数据库组件。 公开文章会话迁移后的整包启用了文章
 AI、动作和聊天命令。第一次在 `articleCollaborationSchemaCheck` 遇到 R2DBC 连接获取 3 秒超时，使用验收启动参数延长到 30
 秒复验仍超时。应用包的该组合启动未取得公钥响应，待复验连接与完整装配。 工具 Run 停止迁移的扩展组合中，
 `toolCancellationRechecksWorkspaceAndCurrentPermissionInCallerTransaction` 在 `arte_verify` 执行约 202 秒，工具审批资格检查返回
@@ -2392,7 +2425,7 @@ AI、动作和聊天命令。第一次在 `articleCollaborationSchemaCheck` 遇�
 
 停止与模型终态竞争提交后，以 `arte_verify` 和隔离 Redis 再跑联合全量。168 项实库中通过 166 项，无跳过。模型发布和文章增量投影的两个
 Mockito 夹具再次在初始化阶段报断言，未进入 SQL 业务断言。此前对这两项的独立定向复验通过。本次另有 114
-项工作区、工具控制与包边界回归通过。随后清理会话检索 JDBC 适配，以本节上方的干净构建和原生装配复验为证。
+项工作区、工具控制与包边界回归通过。随后清理会话检索 旧同步 SQL 适配，以本节上方的干净构建和原生装配复验为证。
 
 2026-11-21 完成工具聊天子模型和付费停止竞态后，在 `arte_verify` 与隔离 Redis 全量复验，首次通过 169 项，模型发布与文章增量投影的同两处
 Mockito 夹具仍在初始化失败。将两组测试的接口夹具改用 Mockito 代理实现后，以相同环境复跑，171 项实库和 2
@@ -2404,8 +2437,8 @@ Mockito 夹具仍在初始化失败。将两组测试的接口夹具改用 Mocki
 
 | 门禁    | 结果 | 实际证据与剩余项                                                                                                                                                                                                                                                                                     |
 |---------|------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| D5      | 通过 | 构建的 `arte-app-boot.jar` 不含 MyBatis、MyBatis-Plus、Druid、Hikari、MySQL JDBC 驱动、Spring JDBC 或 JDBC 自动配置。以该启动包运行，未装配 JDBC 事务管理器、数据源或 MyBatis 会话工厂。                                                                                                             |
-| D6      | 通过 | 单池装配用例核对唯一的 ConnectionFactory、DatabaseClient 和响应式事务管理器共享同一池，关闭上下文后池释放。打包应用仅配置 `arte_verify` 的 R2DBC 连接，在执行与仅受理两种配置下启动，均未创建 JDBC 数据源、事务管理器或 MyBatis 会话工厂。                                                           |
+| D5      | 通过 | 构建的 `arte-app-boot.jar` 不含 MyBatis、MyBatis-Plus、旧数据库组件、Hikari、MySQL 旧同步 SQL 驱动、Spring 旧同步 SQL 或 旧同步 SQL 自动配置。以该启动包运行，未装配 旧同步 SQL 事务管理器、数据源或 MyBatis 会话工厂。                                                                              |
+| D6      | 通过 | 单池装配用例核对唯一的 ConnectionFactory、DatabaseClient 和响应式事务管理器共享同一池，关闭上下文后池释放。打包应用仅配置 `arte_verify` 的 R2DBC 连接，在执行与仅受理两种配置下启动，均未创建 旧同步 SQL 数据源、事务管理器或 MyBatis 会话工厂。                                                     |
 | 5.8.1   | 通过 | 同事务派发、模型和工具终态、UNKNOWN、租约恢复、写入回滚及停止／完成竞态均已复验。真实发布、共享模型、助手试用、外发后取消和 HTTP 审批至 Run 成功有实库证据。观看断开、到期和下游停止请求数据均验证了游标补读。真实 Worker 在终态写入提交成功、应用成功信号丢失后读取原调用并结算，外呼次数保持一次。 |
 | R4 出口 | 通过 | D5、D6 和 5.8.1 的实库与启动包证据齐备。                                                                                                                                                                                                                                                             |
 
@@ -2445,7 +2478,7 @@ Run 终态。
 
 真实审批复验通过。首轮文本计数工具的固定 30 秒策略无法同时满足审批及执行余量，Run 返回 `AI_TOOL_APPROVAL_WINDOW_INVALID`
 ，改用现有、已审核发布的 `workspace.updateDetails`。第二轮 `d5222ea4-6709-41f2-9121-b8b089ee69b9` 的审批已提交，网关仍按旧
-JDBC 审批 Bean 查找派发校验，工具进入前返回 `TOOL_ACCESS_DENIED`。网关已切换到现有 R2DBC 审批端口，使用同一数据库事务复核固定审批、绑定、当前
+旧同步 SQL 审批 Bean 查找派发校验，工具进入前返回 `TOOL_ACCESS_DENIED`。网关已切换到现有 R2DBC 审批端口，使用同一数据库事务复核固定审批、绑定、当前
 Attempt、租约和取消标记，工具写入事务保留提交前复核。3 项 `arte_verify` 定向用例和 43 项回归通过，无跳过。定向用例验证当前批准和
 Attempt 通过，fencing token 不匹配时拒绝派发。
 
@@ -2459,12 +2492,14 @@ R2DBC。配置列表、详情、修订历史、保存、启停、切换及回执
 项 `arte_verify` 定向用例和 24 项回归通过，无跳过，覆盖配置保存回滚、历史指向、幂等回执、试用票据与受理原子提交，以及存储互读。整包通过
 HTTP 验证 `canvas-drawio-generate` 的保存重放、个人修订切换及恢复系统版本。
 
-画布 HTTP 使用响应式读写端口，能力接口读取当前画布路由的实际开关。画布 AI 配置直接要求 R2DBC 历史与受理，不再装配 JDBC
+画布 HTTP 使用响应式读写端口，能力接口读取当前画布路由的实际开关。画布 AI 配置直接要求 R2DBC 历史与受理，不再装配 旧同步
+SQL
 画布服务或画布 AI 存储。3 项 `arte_verify` 实库和 10
 项回归通过，无跳过，覆盖准备事务、历史、采用、恢复和画布内容校验。打包应用在手绘关闭和启用两种配置下均通过文章能力接口复验，返回的画布、手绘及画布
 AI 状态与配置一致。
 
-助手管理、固定发布版本解析、会话受理和草稿试用直接使用 R2DBC 实现，旧助手 JDBC 装配移入 H2 对照测试。2 项 `arte_verify` 实库和
+助手管理、固定发布版本解析、会话受理和草稿试用直接使用 R2DBC 实现，旧助手 旧同步 SQL 装配移入 H2 对照测试。2 项
+`arte_verify` 实库和
 9 项回归通过，无跳过。打包应用以真实模型试用并发布验收助手，试用调用 `f3ccff7d-56c1-42d7-834a-79dc138ac1f1`
 ，随后用同一助手的精确发布版本建会话并完成调用 `2d5bfbe2-077b-409d-9600-a6371290770c`。两次均为 `SUCCEEDED`
 ，各一次外呼、Attempt、派发和结算。应用 HTTP 可回读试用关联及发布版本，启动时未装配旧助手存储、管理或执行授权 Bean。
@@ -2475,14 +2510,14 @@ HTTP 创建文章，读取可用任务，创建并回查文章会话，保存并
 
 正文、附件写入、共享及画布引用的旧同步写服务退出启动装配，原存储对照测试由测试夹具提供旧实现。6 项 `arte_verify` 实库和 61
 项回归通过，另有 2 项旧流程按原 MySQL 前置条件跳过。实库覆盖文章修订、初始 ACL、附件复制和存储、分享会话、撤权及回执原子性。全功能文章配置启动后再次通过文章
-HTTP 验收，启动时仍保留文章描述与兼容读取所需的 JDBC 存储。
+HTTP 验收，启动时仍保留文章描述与兼容读取所需的 旧同步 SQL 存储。
 
 公共 ACL 从已迁移的文章、模型、助手和预算权限链读取和写入，旧同步 ACL 管理和初始化服务退出生产装配。5 项 `arte_verify` 实库和
 30 项回归通过，无跳过，覆盖批量权限读取一致性、模型派发前撤权复核、模型及助手私有授权和文章初始 ACL
 同事务写入。整包启动检查文章与模型批量授权，按请求顺序返回允许、资源不存在、允许，并成功返回文章管理权限和授权列表。启动时未创建
 `platformResourceAccessService`。
 
-文章内部读取退出 JDBC 装配。文章来源适配器直接使用当前 R2DBC 端口，检索投影及语义投影使用响应式存储，公共标签能力取自实际文章路由。应用删除
+文章内部读取退出 旧同步 SQL 装配。文章来源适配器直接使用当前 R2DBC 端口，检索投影及语义投影使用响应式存储，公共标签能力取自实际文章路由。应用删除
 `ArticlePersistenceContext` 及旧文章描述、正文、附件、共享和检索存储的 Bean，对照测试显式创建所需的旧存储。4 项 `arte_verify`
 实库和 91 项回归通过，2 项旧版对照沿用原条件跳过。实库检查资料授权、候选权限及语义围栏、投影增量与重建。整包在启用文章组织、附件、手绘与
 AI 的配置下，复验文章创建、任务、会话关联及固定版本章节摘要。索引测试使用现有测试端口，真实 ES 验收仍归 R5。
@@ -2496,14 +2531,15 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 R2DBC 实库读取。6 项 `arte_verify` 实库和 52 项回归通过，无跳过，覆盖批量 ACL、派发撤权、当前主体及两类人工预算结算。整包启动复验文章与模型权限，确认已选用原生模型
 ACL 和预算核对授权，旧平台权限 Bean 未创建。
 
-平台公共 JDBC 事务桥、专用执行器、MyBatis 会话及存储移至显式对照测试。生产的工作区结果核对使用 R2DBC
+平台公共 旧同步 SQL 事务桥、专用执行器、MyBatis 会话及存储移至显式对照测试。生产的工作区结果核对使用 R2DBC
 回执。租户模型共享沿用响应式模型操作，启动继续核对发布开关、必需表以及关闭共享时已有的数据。7 项 `arte_verify` 实库和 71
 项回归通过，无跳过。全功能包成功完成登录与 ACL 查询，并将验收库中的待发 Outbox 投递到隔离
 Redis。初次并发租约用例因验收库中已有待发记录中止，应用正常投递后以同库复跑通过。启动日志确认创建响应式 Outbox，未创建旧平台事务桥、平台
 MyBatis 会话、审计存储和共享存储。
 
-上述平台迁移后，应用继续移除主源码的 Druid 池、JDBC 事务管理器、全局旧 Mapper 扫描与 Druid 监控。旧池和 Mapper
-仅由对照夹具启动，Druid 与 Connector/J 使用 Maven 测试范围。生产配置只提供 `ARTE_DB_R2DBC_URL`、`ARTE_DB_USERNAME` 和
+上述平台迁移后，应用继续移除主源码的 旧数据库组件 池、旧同步 SQL 事务管理器、全局旧 Mapper 扫描与 旧数据库组件 监控。旧池和
+Mapper 仅由对照夹具启动，旧数据库组件 与 Connector/J 使用 Maven 测试范围。生产配置只提供 `ARTE_DB_R2DBC_URL`、
+`ARTE_DB_USERNAME` 和
 `ARTE_DB_PASSWORD`；Compose 配置解析通过。
 
 - 工具目录登记、发布、发现管理和私有绑定业务入口已迁移。工具受理、审批、Run 与核对已切换原生装配，相关兼容适配源代码和测试互读仍使用
@@ -2513,12 +2549,13 @@ MyBatis 会话、审计存储和共享存储。
   治理和个人模型使用状态已迁移。
 - 文章的业务装配使用响应式端口，涵盖固定资料和编辑计划、检索与集合、公开发布与分享、导入导出、组织和治理、附件与批注。同步文章存储保留用于原始数据及契约对照测试。
 - 租户和工作区的展示型权限查询、RBAC 角色和菜单管理请求、账号新增及提交后的默认数据初始化、登录读取、存量会话核验与权限刷新已迁移。通用
-  ACL HTTP 展示检查及工作区写工具已迁移。稳定主体绑定由 R2DBC 使用原账号代次与已核对的配置规则完成，专用 JDBC 身份
+  ACL HTTP 展示检查及工作区写工具已迁移。稳定主体绑定由 R2DBC 使用原账号代次与已核对的配置规则完成，专用 旧同步 SQL 身份
   Mapper、存储和事务仅由对照测试装配。文章检索增量、重建、语义后台及站内和公开索引候选复核已走 R2DBC，AI
   会话检索候选回查、定位、扫描、回填、对账、同步账本及索引代次的数据库锁已走 R2DBC。ES 客户端及索引验收归 R5。
 
 稳定主体绑定切换生产装配后，在 `arte_verify` 复验登录、账户停用、会话代次、角色撤销、邀请锁定及文章会话主体。全功能包的登录和批量
-ACL 正常，启动只创建 R2DBC 身份服务，未创建身份 Mapper、旧身份提供者和 JDBC 身份存储。旧手工配置用例对不可达的本地 JDBC
+ACL 正常，启动只创建 R2DBC 身份服务，未创建身份 Mapper、旧身份提供者和 旧同步 SQL 身份存储。旧手工配置用例对不可达的本地 旧同步
+SQL
 测试端口持续重试后终止，保留专门的 71 项旧版身份、账号读取、工作区和 AI 控制面回归作为对照。
 
 单池改造后通过 6 项 `arte_verify` 实库及 38 项回归，1 项延用既有前置条件跳过。全功能包的已发布模型
@@ -2529,10 +2566,11 @@ Attempt、受理回执、派发和结算。仅受理配置关闭执行及依赖�
 
 启动包依赖收口后通过 8 项 `arte_verify` 实库和 81 项回归，1 项沿用对照测试原前置条件跳过。分页响应保留原字段和页数计算，便笺复核
 `orders`、`searchCount` 和读写权限。枚举已有值和旧表编码未改变。模型草稿、发布和旧空间出口规则的同步装配由对照测试显式启用。Maven
-保留对照测试的编译依赖，以可运行包的清单和实际启动作为 D5 证据。无 JDBC 库的启动包在 `arte_verify` 完成登录、发布模型读取、受理和
+保留对照测试的编译依赖，以可运行包的清单和实际启动作为 D5 证据。无 旧同步 SQL 库的启动包在 `arte_verify` 完成登录、发布模型读取、受理和
 Worker 执行，调用 `dd8be782-ecb9-4334-ad93-b806edd362b4` 外呼一次，返回 `SUCCEEDED/SETTLED`，HTTP 结果可读。
 
-最终无 JDBC 的启动包连接 `arte_verify`，启用当前 MCP Server 后，以验收账号复跑 `initialize` 和 `tools/list`，均为 HTTP 200，
+最终无 旧同步 SQL 的启动包连接 `arte_verify`，启用当前 MCP Server 后，以验收账号复跑 `initialize` 和 `tools/list`，均为
+HTTP 200，
 `notifications/initialized` 为 HTTP 202。目录只有 `article.v1.list_collections`、`article.v1.prepare_edit`、
 `article.v1.read_version` 和 `article.v1.search`。AI 工具审批现有入口为 HTTP `getApproval`、`decideApproval`
 等。按修订后的矩阵，前述审批经 Worker 至 Run 成功终态的实测通过审批项。
@@ -2593,14 +2631,15 @@ MySQL 的事件流先请求一条记录，停止新增下游需求，读取 MySQ
   验证元数据过滤、中文全文、向量维度与作用域、块位置字段和过期栅栏清扫。和 `arte_verify`
   联合复验用固定二维向量夹具驱动真实投影，正文、向量、混合三种请求都回到当前文章，改动数据库栅栏或撤销读取授权后原命中不再返回。定向验证
   15 项全部通过，其中 3 项文章 ES 测试、2 项联合实库测试。
-- 应用只装配一个 Spring 响应式 ES 客户端、一套异步传输和连接池。文章关键词和语义路径共用它，文章修订元数据编解码移出 JDBC
+- 应用只装配一个 Spring 响应式 ES 客户端、一套异步传输和连接池。文章关键词和语义路径共用它，文章修订元数据编解码移出 旧同步
+  SQL
   存储类。单个合集可含 30 篇文章。为兼容超过 8 MiB 的公开快照，公开投影逐份使用响应式单文档写入，保留 ES 原有请求大小限制；重建按数据库
   ID 游标逐份读取，整页完成后推进检查点。隔离 ES 实测超过 8 MiB 的合集仍可索引及命中。
 - 在 ES 对指定索引设写保护，真实 bulk 返回 429。工作项仍待重试，租约释放；解除写保护后，同一工作项成功投影到两代。从空物理索引使用
   `arte_verify` 重建，数据库只在刷新并复核工作水位后切换代次，公开请求复验通过。
 - 打包应用通过本地故障代理连接隔离 ES。首次启动在代理接收请求后不应答，ES 初始化探测按测试配置的 800 ms
   超时；恢复转发后原进程重试成功。第二次启动遇到连接中断，恢复转发后校验并沿用原读写别名。第三次启动直接通过，三次恢复或启动后公钥端点均返回
-  HTTP 200。验证启动包只装配响应式客户端，文章投影未再加载 JDBC 类。
+  HTTP 200。验证启动包只装配响应式客户端，文章投影未再加载 旧同步 SQL 类。
 - R5 出口通过。最终组合复验 72 项，无失败或跳过，含 4 项 `arte_verify` 实库测试、2 项 ES／Redis 基础设施测试和 3 项文章 ES
   测试。PIT 在返回 ID 前发生断线时，客户端没有可供关闭的 ID，这种情况由 ES 的 keep_alive 回收。生产容量、代理配置和资源峰值按
   8.8 执行。
@@ -2789,12 +2828,13 @@ Bucket 保留待验收。
 | 全新环境部署与发布验收 | 本机独立空卷初始化、首次部署及重部署通过 | 结果见 §9.5。七牛私有 Bucket 单独保留待验收。                                                                                                |
 
 - 认证和路由分类回归改用实际 WebFlux 安全链，删除旧 Servlet 认证配置、过滤器和 MVC SSE 写线程池夹具。会话检索取消或出错后继续使用响应式
-  Redis 和 ES 清理会话、租约与 PIT，移除该路径的专用线程池。旧平台 JDBC 事务实现移至测试源码。
-- 公共模块移除 MyBatis Starter。旧存储源码的编译兼容依赖使用 `provided`，MyBatis 自动配置、SQL 解析器、Druid、HikariCP 和 MVC
+  Redis 和 ES 清理会话、租约与 PIT，移除该路径的专用线程池。旧平台 旧同步 SQL 事务实现移至测试源码。
+- 公共模块移除 MyBatis Starter。旧存储源码的编译兼容依赖使用 `provided`，MyBatis 自动配置、SQL 解析器、旧数据库组件、HikariCP
+  和 MVC
   对照依赖仅供测试。移除无引用的 FreeMarker Starter 和 MyBatis 代码生成器，七牛的 Gson 继续通过 SDK 传递并使用 Boot BOM
   版本。现有旧存储和 MVC 对照用例仍有调用，保留其测试夹具。
 - 使用 JDK 21 完成定向回归，189 项通过，12 项按原前置条件跳过。本组覆盖 WebFlux 认证和路由、跨线程会话与 SSE、AI
-  调用和检索的关闭与取消，以及旧存储装配对照。Maven 运行时依赖树和最终启动包均核对无 MVC、JDBC、MyBatis 或旧连接池依赖。启动包仍包含
+  调用和检索的关闭与取消，以及旧存储装配对照。Maven 运行时依赖树和最终启动包均核对无 MVC、旧同步 SQL、MyBatis 或旧连接池依赖。启动包仍包含
   WebFlux、Reactor Netty、R2DBC、Redisson 4.8.0、MCP WebFlux 和七牛 SDK／Gson。
 
 R7 本机验收及发布回归已收尾。七牛私有 Bucket 保留待验收，历史偶发文章检索 400 保留待定位。
@@ -2811,13 +2851,14 @@ R7 本机验收及发布回归已收尾。七牛私有 Bucket 保留待验收，
 | D2   | 生产运行时无 spring-webmvc、Tomcat/Servlet WebSocket Starter、旧 ES RestClient；无通过隐藏 Bean 冲突勉强启动                                               |
 | D3   | Reactor Netty 为唯一 HTTP 服务端，响应式 Security 链和 MCP WebFlux 路由实际生效                                                                            |
 | D4   | Redisson 为 4.8.0；Spring/Reactor/Netty/Jackson 按目标 BOM 收敛，无重复日志实现                                                                            |
-| D5   | 最终业务运行时无 MyBatis、Druid、JDBC 驱动和 JDBC 事务管理器；独立迁移工具不计入此运行时                                                                   |
+| D5   | 最终业务运行时无 MyBatis、旧数据库组件、旧同步 SQL 驱动和 旧同步 SQL 事务管理器；独立迁移工具不计入此运行时                                                |
 | D6   | 客户端/池各有单一所有者和关闭路径；业务数据库只有一个 ConnectionFactory/Pool 和一个响应式事务管理器，无 chlorophyll、动态数据源或第二套手动池              |
 | D7   | 旧 UserContext/DbContextHolder 及无必要自定义 Context 工具已删除；认证和事务使用框架响应式机制，无同步 SecurityContextHolder 业务调用或全局身份镜像        |
 
 ### 8.2 非阻塞链路
 
-- HTTP/MCP、业务存储和后台组合链中无 block/blockFirst/blockLast、Future.get/join、Thread.sleep、同步 JDBC/Redis/ES 网络访问；非阻塞
+- HTTP/MCP、业务存储和后台组合链中无 block/blockFirst/blockLast、Future.get/join、Thread.sleep、同步 旧同步 SQL/Redis/ES
+  网络访问；非阻塞
   HTTP 统一按现有 WebClient/异步 transport 执行。
 - 5.8.2 已登记的最小同步 SDK、文件和计算边界可在指定有界资源中运行；这类调用不要求从源码消失，但不得占用事件循环或借机保留整段同步业务。未登记的同步
   HTTP/SDK 调用不通过。
@@ -2930,14 +2971,14 @@ QPS，不能因响应变慢而降低实际发压后仍称容量达标。使用�
 
 以下只用于检查数量级和确定待测参数，不代表实测值：
 
-| 资源               | 估算式与输入                                                                                                                                           | 冻结时必须验证                                                                                                                           |
-|--------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------|
-| 数据库连接         | 平均占用约为 Σ(每类 QPS × 每请求累计占连接秒数) + 后台占用；使用持有连接的时间，不把模型等待计入事务。另计峰值、长事务、过渡 JDBC 与其他传播方式的连接 | 目标混合负载下获取等待/持有时长分布，后台预留与入口并发，连接总量不超过 MySQL 配置及唯一目标池预算；禁止只用平均值定上限                 |
-| Redis 在途与回源   | 命令在途约为命令速率 × 响应时间；允许降级的展示查询正常回源约为 λ(1-h)，全 miss 时约为 λ，放大比为 1/(1-h)，h 来自实测命中率                           | 连接池大小不是命令并发上限；分别冻结命令在途、缓存失效扫描、回源并发/等待及拒绝，所有使用者共享数据库预算                                |
-| SSE 内存与网络     | 缓冲载荷上界按连接数 × 每连接字节上限估算，另计单帧、Netty/codec 缓冲、对象与连接开销；出口按活跃流帧数/秒 × 编码帧字节计算                            | 同时限制条数和字节，测量堆/直接内存及出口；编码前后大小不得混用，预览和耐久事件分开计量                                                  |
-| 上传/下载与临时盘  | 临时空间至少覆盖并发上传数 × 每请求累计落盘上限及清理中的在途文件；流式分块还要计入内存块和远端在途                                                    | 示例每 part 512MB、32 parts 相乘可达 16GB 量级，并非业务总请求许可。必须按原业务大小和总字节门控重新计算，PartEvent 不依赖该落盘配置兜底 |
-| 本地计算与同步 SDK | 常驻模型/原生内存 + 运行并发 × 工作内存 + 等待任务输入；CPU/吞吐按实测任务时长和并发计算                                                               | 各现有执行资源的线程、队列条数/字节、运行并发、最大等待期限；不可中断任务超时后仍按真实占用计入                                          |
-| ES bulk 与投影恢复 | 在途请求 × 批次编码字节，加读取页与响应缓冲；积压 B、产生速率 λ、恢复消费速率 μ 同单位时，追平时间至少约 B/(μ-λ)，且须 μ>λ                             | bulk 条数/字节/在途、PIT 数/存活期限；恢复与前台共同运行的实际 μ、错误率与追平期限。μ≤λ 时不能宣称能追平                                 |
+| 资源               | 估算式与输入                                                                                                                                                 | 冻结时必须验证                                                                                                                           |
+|--------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------|
+| 数据库连接         | 平均占用约为 Σ(每类 QPS × 每请求累计占连接秒数) + 后台占用；使用持有连接的时间，不把模型等待计入事务。另计峰值、长事务、过渡 旧同步 SQL 与其他传播方式的连接 | 目标混合负载下获取等待/持有时长分布，后台预留与入口并发，连接总量不超过 MySQL 配置及唯一目标池预算；禁止只用平均值定上限                 |
+| Redis 在途与回源   | 命令在途约为命令速率 × 响应时间；允许降级的展示查询正常回源约为 λ(1-h)，全 miss 时约为 λ，放大比为 1/(1-h)，h 来自实测命中率                                 | 连接池大小不是命令并发上限；分别冻结命令在途、缓存失效扫描、回源并发/等待及拒绝，所有使用者共享数据库预算                                |
+| SSE 内存与网络     | 缓冲载荷上界按连接数 × 每连接字节上限估算，另计单帧、Netty/codec 缓冲、对象与连接开销；出口按活跃流帧数/秒 × 编码帧字节计算                                  | 同时限制条数和字节，测量堆/直接内存及出口；编码前后大小不得混用，预览和耐久事件分开计量                                                  |
+| 上传/下载与临时盘  | 临时空间至少覆盖并发上传数 × 每请求累计落盘上限及清理中的在途文件；流式分块还要计入内存块和远端在途                                                          | 示例每 part 512MB、32 parts 相乘可达 16GB 量级，并非业务总请求许可。必须按原业务大小和总字节门控重新计算，PartEvent 不依赖该落盘配置兜底 |
+| 本地计算与同步 SDK | 常驻模型/原生内存 + 运行并发 × 工作内存 + 等待任务输入；CPU/吞吐按实测任务时长和并发计算                                                                     | 各现有执行资源的线程、队列条数/字节、运行并发、最大等待期限；不可中断任务超时后仍按真实占用计入                                          |
+| ES bulk 与投影恢复 | 在途请求 × 批次编码字节，加读取页与响应缓冲；积压 B、产生速率 λ、恢复消费速率 μ 同单位时，追平时间至少约 B/(μ-λ)，且须 μ>λ                                   | bulk 条数/字节/在途、PIT 数/存活期限；恢复与前台共同运行的实际 μ、错误率与追平期限。μ≤λ 时不能宣称能追平                                 |
 
 端到端预算逐路径分配给排队、池获取、实际 SQL/Redis/ES/HTTP、编码和必要重试/退避；串行段按实际关键路径累计，平行段不能简单求和，p95/p99
 也不能相加冒充端到端分位数。子操作预算不能超过剩余 deadline，连接建立与池获取存在包含关系时不重复计数。观看期限与模型执行期限独立，断开观看不借机延长或缩短执行。
@@ -3123,11 +3164,12 @@ ES 限流、SDK/附件、故障恢复积压和七牛仍待逐项实测。
 
 - 在原启动包只阻断四条新文章所在专用 ES 索引的写入。解除阻断后 69 秒仍为 3 条 `PENDING`、1 条过期 `RUNNING`，领取次数停在
   1。应用栈为
-  `R2dbcArticleProjectionWorker.finish → ArticleSearchStore.<clinit> → NoClassDefFoundError: org/springframework/jdbc/core/RowMapper`
-  。索引返回失败后，退避计算触发旧 JDBC 类的静态初始化，Reactor 将该链接错误视为 JVM
+  `R2dbcArticleProjectionWorker.finish → ArticleSearchStore.<clinit> → NoClassDefFoundError: org/springframework/旧同步 SQL/core/RowMapper`
+  。索引返回失败后，退避计算触发旧 旧同步 SQL 类的静态初始化，Reactor 将该链接错误视为 JVM
   fatal，定时订阅停在固定延迟轮询的等待点。固定延迟任务会等待本次响应式订阅结束后再开始下一轮。[Spring 定时任务契约](https://docs.spring.io/spring-framework/reference/integration/scheduling.html#scheduling-annotation-support-scheduled)
-- 增量投影和重建改用独立于存储实现的同一重试规则，保留最多 6 次和原退避序列。JDK 21 打包通过，检查最终启动包仍无 Spring
-  JDBC、MyBatis、Druid、Hikari 或 MySQL JDBC 驱动。部署新启动包后，原过期租约和同批其余 3 项均补入 ES，无需人工调整状态或租约。
+- 增量投影和重建改用独立于存储实现的同一重试规则，保留最多 6 次和原退避序列。JDK 21 打包通过，检查最终启动包仍无 Spring 旧同步
+  SQL、MyBatis、旧数据库组件、Hikari 或 MySQL 旧同步 SQL 驱动。部署新启动包后，原过期租约和同批其余 3 项均补入
+  ES，无需人工调整状态或租约。
 - 两轮各阻断约 12 秒并写入 4 篇文章。故障期间 R2DBC 写回 `PENDING/INDEX_UNAVAILABLE`，解除阻断后无需重启，两轮分别在 9、11
   秒采到全部 `DONE`，实际索引查询均返回 4 篇。另一次保持写阻断且 4 项都待重试时，通过 Compose 正常关停，Netty 记录完成排空，2.791
   秒退出 143 且无 OOM；解除阻断并启动后 12 秒采到全部完成，ES 写阻断设置已恢复。冻结该拓扑小批复验为解除写阻断后 15
@@ -4419,7 +4461,8 @@ mvn -f backend/pom.xml dependency:tree -Dscope=test
 - 应用层分批回归覆盖 418 项 Failsafe 用例，首次定向复验通过 409 项，修复后对另外 8 项逐一复验通过。剩余 1 项由外部模型条件控制。真实
   R2DBC 矩阵覆盖其中的 175 项，174 项通过。工具权限 33 项实库测试及全局异常与 WebFlux 安全链 14
   项定向单测通过。此处汇总分批证据，严格全量以一次不忽略失败的 `clean verify -Pdev,arte-reactive-it` 判定。
-- 运行时依赖树与启动包确认无 MVC、Spring JDBC、MyBatis、JDBC 驱动、Druid 或 HikariCP。测试树使用 JUnit Jupiter 6.0.3，没有
+- 运行时依赖树与启动包确认无 MVC、Spring 旧同步 SQL、MyBatis、旧同步 SQL 驱动、旧数据库组件 或 HikariCP。测试树使用 JUnit
+  Jupiter 6.0.3，没有
   JUnit 4 或 Vintage。
 - 修复应用集成回归发现的问题后再次执行默认 `clean verify`，共发现 1,439 项，通过 1,392 项，按条件跳过 47 项，无失败或错误。
 
@@ -4427,10 +4470,10 @@ mvn -f backend/pom.xml dependency:tree -Dscope=test
 
 - 执行 `clean verify -Pdev,arte-reactive-it`，Surefire 共 1,439 项，1,399 项通过、40 项按条件跳过。AI Failsafe 557 项全部通过。应用
   Failsafe 613 项，563 项通过、1 项按外部模型条件跳过、49 项未通过。
-- 失败涉及工具 HTTP 的 Servlet 夹具、预算对照表的 H2 专用 DDL、文章 AI 的接口替身及旧 JDBC 对照的 SQL 数量。共用工具夹具改用
+- 失败涉及工具 HTTP 的 Servlet 夹具、预算对照表的 H2 专用 DDL、文章 AI 的接口替身及旧 旧同步 SQL 对照的 SQL 数量。共用工具夹具改用
   WebTestClient、现行 WebFlux 错误处理和观测过滤器，仍通过真实 MySQL 校验调用权限、账本、审批与结果。预算夹具改用 MySQL 与 H2
   兼容的 `LONGTEXT`。文章 AI 保留实际事务，并显式使用接口代理进行校验。
-- 分组复验的 96 项 Failsafe 中有 95 项通过。剩余观测用例继续采样，在冷启动 JDBC 兼容夹具实测派发准备 33 条、受理提交写入阶段
+- 分组复验的 96 项 Failsafe 中有 95 项通过。剩余观测用例继续采样，在冷启动 旧同步 SQL 兼容夹具实测派发准备 33 条、受理提交写入阶段
   20 条 SQL。调整对照断言后，复验 HTTP 与 SQL 观测归因、原追踪及重放通过。工具基线 4 项 Surefire 通过。隔离 MySQL 摘要表曾达到
   10,000 条上限，重启同一隔离容器后重新采集，数据卷保留。
 - 严格复跑的固定语料再次通过搜索功能判据。默认扫描配置下，三类新鲜度 p95 为用户消息 59.385 秒、助手回复 3.230 秒、标题
@@ -4458,7 +4501,8 @@ mvn -f backend/pom.xml dependency:tree -Dscope=test
   项全过，应用通过 614 项，1 项按外部模型条件跳过。失败和错误均为 0。
 - 同次构建的固定语料复用 §9.5 的发布配置，`tick=100ms`、`idle-max=250ms`、`work-per-tick=20`。用户消息、助手回复和改名标题各取
   10 个样本，各组最大值分别为 26.363、1.648、27.470 秒，均达到原 30 秒判据。打包扫描确认 WebFlux、Reactor Netty、R2DBC、Redisson
-  4.8.0、ES Java Client 和 Spring AI MCP WebFlux 仍在运行包中，旧 MVC、Spring JDBC、MyBatis 和旧池依赖未进入运行包。测试结束后已恢复本机隔离发布栈并通过
+  4.8.0、ES Java Client 和 Spring AI MCP WebFlux 仍在运行包中，旧 MVC、Spring 旧同步 SQL、MyBatis
+  和旧池依赖未进入运行包。测试结束后已恢复本机隔离发布栈并通过
   HTTPS 公钥探针。
 
 **R7 点击发送至首段正文上屏补充实测（2026-11-26）**

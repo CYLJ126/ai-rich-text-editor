@@ -4,7 +4,7 @@ import com.arte.app.platform.persistence.mapper.PlatformAuditQueries;
 import com.arte.app.pojo.platform.PlatformAuditSinkDto;
 import com.arte.core.pojo.platform.AuditEntry;
 import com.arte.core.spi.platform.AuditSink;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestComponent;
@@ -26,11 +26,11 @@ import java.util.Objects;
 public class AuditSinkServiceImpl implements AuditSink {
 
     private final PlatformAuditQueries baseMapper;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
 
     public AuditSinkServiceImpl(
             @Qualifier("platformAuditQueries") PlatformAuditQueries mapper,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
+            @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx) {
         this.baseMapper = Objects.requireNonNull(mapper, "mapper");
         this.tx = Objects.requireNonNull(tx, "tx");
     }

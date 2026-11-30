@@ -379,7 +379,7 @@ S2-02 已实现内部本地只读网关：`GatewayCall<ToolInvocation>` → 当�
 
 - 使用类型化 Mono／Flux 端口及有界不可变值对象；不以 execute (Object) 或任意 Map 取代领域契约。
 - 输入参数、配置、策略、可信身份与运行资源分别表达；不可序列化线程、连接、Authentication 或取消句柄。
-- 阻塞 JDBC、领域命令和 Callback 进入相应专用有界调度器，不在 HTTP／Netty 事件循环 block。
+- 阻塞 旧同步 SQL、领域命令和 Callback 进入相应专用有界调度器，不在 HTTP／Netty 事件循环 block。
 - 应用边界使用现有 ResultContext、ResultCodeEnum 和安全错误事实；必要的 TOOL 业务码按既有机制增加，不按英文异常消息分支。
 - 内部快照使用受信类型别名和版本化 codec，不开放全局任意反序列化。新增类型及状态须补历史解码和往返测试。
 - 注释解释职责、授权／事务边界、生命周期和关键参数；Bean 注释说明资源所有者及关闭责任。
@@ -849,7 +849,7 @@ ACCEPTED 事件和 DISPATCH／EVENT Outbox 一起提交，任何写入失败全�
 
 受理优化仅复用同一阶段已经核验的事实：入口和最终写事务各自保留当前资格复核；事务内复用已验证的不可变目录材料，
 不跨事务缓存授权、绑定或发布状态。新 TOOL 的全局调度锁推迟至队列预留与分类前取得，队列满仍回滚全部受理写入。 HTTP
-超时或断开不等于数据库事务已经停止：已开始的 JDBC 事务完成最终期限检查并提交或回滚，迟到异常由该次订阅消费并安全记录，
+超时或断开不等于数据库事务已经停止：已开始的 旧同步 SQL 事务完成最终期限检查并提交或回滚，迟到异常由该次订阅消费并安全记录，
 不落入全局 onErrorDropped。未取得受理回执时，页面明确提示受理超时，保留原输入及原幂等键，由用户确认原调用。
 未确认提交不能永久占用当前操作入口：用户明确知悉原调用可能已受理后，可将完整原命令暂存并发起新的独立调用。
 暂存不取消原调用，也不把其标记为失败；恢复只展示原命令，须用户显式原键确认。当前浏览器会话按账号／空间隔离保留最多 20 条待确认提交，
@@ -2552,7 +2552,7 @@ ID。空间共享和团队发布另行设计。
    AI 任务入口并回退。记录模板校验耗时、准备延迟、预览和派发一致性、试跑成功率及费用对账。固定短示例的模板校验 p95 不超过
    100ms，限定同环境、至少 100 次请求并排除页面网络传输；准备性能单独记录资料读取和渲染耗时。至少在一套已授权真实模型上完成预览、试跑和正式续写的端到端验收。
 
-编码落点以 `ActionPresetDefinition`／`WritingActionDefinition` 注册模板契约，`ActionConfigurationService` 及 JDBC
+编码落点以 `ActionPresetDefinition`／`WritingActionDefinition` 注册模板契约，`ActionConfigurationService` 及 旧同步 SQL
 配置存储保存修订，`PreparedWritingContext` 组装实际消息，`PreparedActionService` 及通用控制器接入试跑准备和受理。前端从
 `ActionConfigurationPanel`、`services/arte-ai/actionConfiguration.ts` 扩展编辑和配置接口。宿主试跑入口复用公共准备服务，试跑采用独立用途标记及结果访问校验。
 

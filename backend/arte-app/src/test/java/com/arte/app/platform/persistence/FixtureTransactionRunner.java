@@ -1,44 +1,45 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.core.spi.platform.JdbcTransactionRunner;
-import org.springframework.jdbc.datasource.ConnectionHolder;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import com.arte.app.platform.fixture.FixtureDatabase;
+import com.arte.app.platform.fixture.FixtureTransactionManager;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import javax.sql.DataSource;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
- * Jdbc 事务实现类
+ * 同步业务契约测试的 R2DBC 事务入口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:03 ✾
  */
-public final class JdbcPublicTransactionRunner implements JdbcTransactionRunner {
+public final class FixtureTransactionRunner implements SynchronousTransactionRunner {
 
-    private final DataSource source;
+    private final FixtureDatabase source;
+    private final FixtureTransactionManager manager;
     private final TransactionTemplate template;
     private final TransactionTemplate readTemplate;
 
-    private record StateKey(DataSource source) {
+    private record StateKey(Object database) {
     }
 
     private final Object stateKey;
 
-    public JdbcPublicTransactionRunner(
-            DataSource source, PlatformTransactionManager manager, int timeoutSeconds) {
-        if (!(manager instanceof DataSourceTransactionManager jdbc)
-                || jdbc.getDataSource() != source)
+    public FixtureTransactionRunner(
+            FixtureDatabase source, PlatformTransactionManager manager, int timeoutSeconds) {
+        if (!(manager instanceof FixtureTransactionManager fixtureManager)
+                || !fixtureManager.owns(source))
             throw new IllegalArgumentException(
-                    "Platform transaction manager must own appDataSource");
+                    "Platform transaction manager must own platformFixtureDatabase");
         this.source = source;
-        this.stateKey = new StateKey(source);
+        this.manager = fixtureManager;
+        this.stateKey = new StateKey(source.transactionKey());
         template = new TransactionTemplate(manager);
         template.setTimeout(timeoutSeconds);
         readTemplate = new TransactionTemplate(manager);
@@ -74,7 +75,7 @@ public final class JdbcPublicTransactionRunner implements JdbcTransactionRunner 
     @Override
     public boolean isTransactionActive() {
         return TransactionSynchronizationManager.isActualTransactionActive()
-                && TransactionSynchronizationManager.hasResource(source);
+                && source.transactionActive();
     }
 
     @Override
@@ -119,7 +120,6 @@ public final class JdbcPublicTransactionRunner implements JdbcTransactionRunner 
     @Override
     public void markRollbackOnly() {
         requireActive();
-        ConnectionHolder resource = (ConnectionHolder) Objects.requireNonNull(TransactionSynchronizationManager.getResource(source));
-        resource.setRollbackOnly();
+        manager.markRollbackOnly();
     }
 }

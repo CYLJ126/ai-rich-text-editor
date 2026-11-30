@@ -13,8 +13,8 @@ import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleGovernanceStore.Versioned;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleJdbcStore.Head;
+import com.arte.article.infrastructure.ArticleDocumentStore;
+import com.arte.article.infrastructure.ArticleDocumentStore.Head;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
@@ -26,7 +26,7 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceMembershipStore;
 import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
@@ -62,21 +62,21 @@ public final class ArticleGovernanceService {
     private static final Pattern MENTION = Pattern.compile("@\\{([A-Za-z0-9_-]{1,128})}");
 
     private final ArticleGovernanceStore store;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final ArticleWritingService writing;
     private final ArticleDocumentCodec codec;
     private final ArticleOrganizationCommands commands;
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final IdentityProvider identities;
     private final WorkspaceMembershipStore members;
     private final ContainerGrantService grants;
     private String reminderCursor = "";
 
-    public ArticleGovernanceService(ArticleGovernanceStore store, ArticleJdbcStore articles, ArticleWritingService writing,
+    public ArticleGovernanceService(ArticleGovernanceStore store, ArticleDocumentStore articles, ArticleWritingService writing,
                                     ArticleDocumentCodec codec, ArticleOrganizationCommands commands, AuthorizationService authorization,
-                                    WorkspaceWriteGuard guard, JdbcTransactionRunner tx, IdentityProvider identities,
+                                    WorkspaceWriteGuard guard, SynchronousTransactionRunner tx, IdentityProvider identities,
                                     WorkspaceMembershipStore members, ContainerGrantService grants) {
         this.store = store;
         this.articles = articles;

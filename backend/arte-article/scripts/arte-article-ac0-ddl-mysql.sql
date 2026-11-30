@@ -1,4 +1,4 @@
--- AC0：在平台 DDL 之后，显式安装到 appDataSource 指向的 MySQL 8.0.16+ 数据库。
+-- AC0：在平台 DDL 之后，显式安装到应用 R2DBC 连接指向的 MySQL 8.0.16+ 数据库。
 -- 本脚本只创建新表，不迁移或修改旧文章、ACL 或 AI 数据。启动时不执行。
 -- scope／稳定主体按 core 的 utf8mb4_bin varchar(256)；新生成的文章域 ID 用 ascii_bin。
 -- 时间由应用写入 UTC。删除均由显式保留流程处理，关联外键默认 RESTRICT。

@@ -77,7 +77,7 @@ class PlatformToolChatAccessIntegrationTest {
                 var stop = access.authorize(control, true).block(Duration.ofSeconds(10));
                 assertTrue(stop.supportsReactiveTransaction());
                 transactions.required(() -> stop.requireInReactiveTransaction(fixed)).block(Duration.ofSeconds(10));
-                rig.base.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
+                rig.base.f.fixtureSql.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
                 assertThrows(RuntimeException.class, () -> transactions.required(() -> stop.requireInReactiveTransaction(fixed)).block(Duration.ofSeconds(10)));
                 assertThrows(RuntimeException.class, () -> access.authorize(control, true).block(Duration.ofSeconds(10)));
             });

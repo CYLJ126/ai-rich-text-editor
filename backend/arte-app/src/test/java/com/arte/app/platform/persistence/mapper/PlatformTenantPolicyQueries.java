@@ -1,12 +1,14 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.pojo.platform.PlatformTenantPolicyDto;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import java.util.List;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformTenantPolicyQueries {
     private final PlatformFixtureSql queries;
 
@@ -15,14 +17,14 @@ public class PlatformTenantPolicyQueries {
     }
 
     public PlatformTenantPolicyDto selectCurrent(String tenantId) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenantId", queries.value(tenantId));
         String statement = "SELECT * FROM arte_platform_tenant_policy WHERE tenant_id=:tenantId FOR UPDATE";
         return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.rows(PlatformTenantPolicyDto.class)));
     }
 
     public int replaceCas(PlatformTenantPolicyDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_rules", queries.value(row.getRules()));
         args.addValue("row_membersMayCreateWorkspace", queries.value(row.getMembersMayCreateWorkspace()));
         args.addValue("row_policySchemaVersion", queries.value(row.getPolicySchemaVersion()));
@@ -49,12 +51,12 @@ public class PlatformTenantPolicyQueries {
 
     public PlatformTenantPolicyDto selectById(String id) {
         return DataAccessUtils.singleResult(queries.sql().query("SELECT * FROM arte_platform_tenant_policy WHERE tenant_id = :id",
-                new MapSqlParameterSource("id", id), queries.rows(PlatformTenantPolicyDto.class)));
+                new SqlArguments("id", id), queries.rows(PlatformTenantPolicyDto.class)));
     }
 
     public List<PlatformTenantPolicyDto> selectByIds(java.util.Collection<String> ids) {
         if (ids.isEmpty()) return List.of();
         return queries.sql().query("SELECT * FROM arte_platform_tenant_policy WHERE tenant_id IN (:ids)",
-                new MapSqlParameterSource("ids", ids), queries.rows(PlatformTenantPolicyDto.class));
+                new SqlArguments("ids", ids), queries.rows(PlatformTenantPolicyDto.class));
     }
 }

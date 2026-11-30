@@ -9,7 +9,7 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelDraftQueries;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
 import com.arte.app.service.platform.ModelDraftStoreServiceImpl;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.PolicyStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -21,7 +21,7 @@ import org.springframework.context.annotation.Import;
 import java.util.List;
 
 /**
- * JDBC 模型草稿的对照测试装配。
+ * 同步模型草稿契约的测试装配。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/21 22:07 ✾
@@ -33,7 +33,7 @@ public class LegacyModelDraftConfiguration {
 
     @Bean
     ModelDraftStore modelDraftStore(PlatformModelDraftQueries mapper, PlatformModelResourceQueries resources,
-                                    @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
+                                    @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx, PlatformJson json) {
         return new ModelDraftStoreServiceImpl(resources, mapper, tx, json);
     }
 

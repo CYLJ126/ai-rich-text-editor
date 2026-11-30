@@ -11,7 +11,7 @@
 ## 环境和方法
 
 - JDK 21.0.8；专用临时 MySQL 8.4.11／Redis 7.4.9，同机 Docker，容器没有额外 CPU／内存配额。
-- 真实 Mapper、公共服务、RBAC 身份读取及 Redis 游标；Druid 池预建 8 条连接，8 个工作线程，每工作线程队列上限 128。
+- 真实 Mapper、公共服务、RBAC 身份读取及 Redis 游标；旧数据库组件 池预建 8 条连接，8 个工作线程，每工作线程队列上限 128。
 - 3 档合成空间数（100／1,000／10,000），另有 1 个初始化默认空间，实际候选数为 101／1,001／10,001。
 - 单租户／单主体，默认政策，种子成员的 100%／10% 有效，其余为已撤销成员；默认空间保持有效。 创建时间包含同时间并列，ID 使用短
   ASCII 合成值；不代表多租户、最长公开 ID、复杂政策或不断变化的成员关系。
@@ -74,7 +74,8 @@ exhausted 或候选 total 换取看似较快的响应。
 
 扩大验证遇到的现有问题单独记录：
 
-1. 普通 app 全量测试编译中，`AiRequestObservationTest` 调用 `AiJdbcObservationFilter.mysqlId`，但方法为 private。 使用专用
+1. 普通 app 全量测试编译中，`AiRequestObservationTest` 调用 `旧同步实现 AiObservationFilter.mysqlId`，但方法为 private。
+   使用专用
    workspace-baseline profile 完成相关测试，不改变普通构建配置，也不修复无关诊断代码。
 2. 包边界测试因已有 `PublicTransactionRunner.readOnly` 默认 UnsupportedOperationException 被通用文本规则拒绝；
    相同内容存在于本批开始前的 HEAD。相关 167 项命令不包含这一测试，不能因此宣布全量套件通过。
@@ -96,7 +97,7 @@ docker exec arte-workspace-baseline-mysql-20261014 mysqladmin -uroot -pplatform-
 mvn -o -Pworkspace-baseline -pl arte-app -am \
   -Dtest=WorkspaceDirectoryBaselineTest -Dsurefire.failIfNoSpecifiedTests=false \
   -Dplatform.workspace.baseline=true \
-  '-Dplatform.test.mysql=jdbc:mysql://127.0.0.1:13326/mysql?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true' \
+  '-Dplatform.test.mysql=r2dbc:mysql://127.0.0.1:13326/mysql?sslMode=REQUIRED' \
   -Dplatform.test.redis=redis://127.0.0.1:16399 \
   -Dplatform.workspace.baseline.output=target/workspace-directory-baseline.json test
 
@@ -107,7 +108,7 @@ python3 arte-app/scripts/summarize_workspace_baseline.py \
 mvn -o -Pworkspace-baseline -pl arte-app -am \
   '-Dtest=com.arte.core.application.workspace.*Test,PlatformContractTest,PlatformEnumSerializationTest,PlatformPersistenceIntegrationTest' \
   -Dsurefire.failIfNoSpecifiedTests=false \
-  '-Dplatform.test.mysql=jdbc:mysql://127.0.0.1:13326/mysql?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true' test
+  '-Dplatform.test.mysql=r2dbc:mysql://127.0.0.1:13326/mysql?sslMode=REQUIRED' test
 
 docker stop arte-workspace-baseline-mysql-20261014 arte-workspace-baseline-redis-20261014
 ```

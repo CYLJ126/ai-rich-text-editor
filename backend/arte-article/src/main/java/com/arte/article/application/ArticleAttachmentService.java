@@ -8,7 +8,7 @@ import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAttachmentStore;
 import com.arte.article.infrastructure.ArticleAttachmentStore.*;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -18,7 +18,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -97,23 +97,23 @@ public final class ArticleAttachmentService implements AutoCloseable {
      */
     private static final String COVER = "COVER";
     private final ArticleAttachmentStore store;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final ArticleOrganizationCommands commands;
     private final ArticleResourceAccess descriptors;
     private final ResourceRegistrationService registration;
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
     private final ArticlePrivateObjectStore objectStore;
     private final ArticleDownloadPrefetch downloadPrefetch = new ArticleDownloadPrefetch();
 
-    public ArticleAttachmentService(ArticleAttachmentStore store, ArticleJdbcStore articles, ArticleOrganizationCommands commands,
+    public ArticleAttachmentService(ArticleAttachmentStore store, ArticleDocumentStore articles, ArticleOrganizationCommands commands,
                                     ArticleResourceAccess descriptors, ResourceRegistrationService registration,
-                                    JdbcTransactionRunner transactions) {
+                                    SynchronousTransactionRunner transactions) {
         this(store, articles, commands, descriptors, registration, transactions, null);
     }
 
-    public ArticleAttachmentService(ArticleAttachmentStore store, ArticleJdbcStore articles, ArticleOrganizationCommands commands,
+    public ArticleAttachmentService(ArticleAttachmentStore store, ArticleDocumentStore articles, ArticleOrganizationCommands commands,
                                     ArticleResourceAccess descriptors, ResourceRegistrationService registration,
-                                    JdbcTransactionRunner transactions, ArticlePrivateObjectStore objectStore) {
+                                    SynchronousTransactionRunner transactions, ArticlePrivateObjectStore objectStore) {
         this.objectStore = objectStore;
         this.store = store;
         this.articles = articles;

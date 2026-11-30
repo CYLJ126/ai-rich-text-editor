@@ -58,7 +58,7 @@ class ToolLocalBaselineTest {
     private static Map<String, Long> sqlCounts(ToolAcceptanceRig rig) {
         var counts = new HashMap<String, Long>();
         // 只读取该随机测试库的归一化计数，不清空全局统计，不记录 SQL 参数。
-        rig.base.f.jdbc.query("SELECT DIGEST_TEXT,COUNT_STAR FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME=?",
+        rig.base.f.fixtureSql.forEachRow("SELECT DIGEST_TEXT,COUNT_STAR FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME=?",
                 rows -> {
                     String sql = rows.getString(1);
                     if (sql != null && sql.contains("`arte_") && !sql.contains("performance_schema"))
@@ -109,13 +109,13 @@ class ToolLocalBaselineTest {
                 });
                 var report = Map.of("sampleCount", 50, "warmupCount", 10, "coldMs", cold, "latency", measured,
                         "manifest", rig.tools.manifest(), "jvm", System.getProperty("java.version"), "os", System.getProperty("os.name"),
-                        "database", rig.base.f.jdbc.queryForObject("SELECT VERSION()", String.class));
+                        "database", rig.base.f.fixtureSql.queryForObject("SELECT VERSION()", String.class));
                 String content = rig.json.writerWithDefaultPrettyPrinter().writeValueAsString(report);
                 Files.writeString(Path.of("target/tool-s209-baseline.json"), content);
                 System.out.println("S209_BASELINE=" + content);
-                assertEquals(61, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class));
-                assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
-                assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_queue_capacity WHERE reservations<>0", Integer.class));
+                assertEquals(61, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class));
+                assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
+                assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_queue_capacity WHERE reservations<>0", Integer.class));
             });
         }
     }

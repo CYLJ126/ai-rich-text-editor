@@ -1,14 +1,16 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.pojo.platform.PlatformWorkspaceMemberDto;
 import com.arte.core.pojo.platform.Scope;
 
 import java.util.List;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformWorkspaceMemberQueries {
     private final PlatformFixtureSql queries;
 
@@ -17,7 +19,7 @@ public class PlatformWorkspaceMemberQueries {
     }
 
     public PlatformWorkspaceMemberDto selectMember(Scope scope, String subject, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("scope_tenantId", queries.value(scope.tenantId()));
         args.addValue("scope_workspaceId", queries.value(scope.workspaceId()));
         args.addValue("subject", queries.value(subject));
@@ -29,7 +31,7 @@ public class PlatformWorkspaceMemberQueries {
     }
 
     public PlatformWorkspaceMemberDto selectScopedId(Scope scope, String id) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("scope_tenantId", queries.value(scope.tenantId()));
         args.addValue("scope_workspaceId", queries.value(scope.workspaceId()));
         args.addValue("id", queries.value(id));
@@ -41,7 +43,7 @@ public class PlatformWorkspaceMemberQueries {
     }
 
     public long countMembers(Scope scope) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("scope_tenantId", queries.value(scope.tenantId()));
         args.addValue("scope_workspaceId", queries.value(scope.workspaceId()));
         String statement = "SELECT COUNT(*) FROM arte_platform_workspace_member WHERE tenant_id=:scope_tenantId AND workspace_id=:scope_workspaceId";
@@ -49,7 +51,7 @@ public class PlatformWorkspaceMemberQueries {
     }
 
     public List<PlatformWorkspaceMemberDto> pageMembers(Scope scope, long limit, long offset) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("scope_tenantId", queries.value(scope.tenantId()));
         args.addValue("scope_workspaceId", queries.value(scope.workspaceId()));
         args.addValue("limit", queries.value(limit));
@@ -62,7 +64,7 @@ public class PlatformWorkspaceMemberQueries {
     }
 
     public int replaceCas(PlatformWorkspaceMemberDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_role", queries.value(row.getRole()));
         args.addValue("row_state", queries.value(row.getState()));
         args.addValue("row_generation", queries.value(row.getGeneration()));
@@ -82,7 +84,7 @@ public class PlatformWorkspaceMemberQueries {
     }
 
     public int insertFromWorkspace(PlatformWorkspaceMemberDto row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_id", queries.value(row.getId()));
         args.addValue("row_subjectId", queries.value(row.getSubjectId()));
         args.addValue("row_subjectDigest", queries.value(row.getSubjectDigest()));
@@ -104,7 +106,7 @@ public class PlatformWorkspaceMemberQueries {
 
     public List<PlatformWorkspaceMemberDto> selectScopes(List<Scope> scopes, String subject) {
         if (scopes.isEmpty()) return List.of();
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("subject", queries.value(subject));
         var statement = new StringBuilder("SELECT * FROM arte_platform_workspace_member WHERE");
         var terms = new java.util.StringJoiner(" OR ", " (", ")");
@@ -119,7 +121,7 @@ public class PlatformWorkspaceMemberQueries {
     }
 
     public String findOwnedWorkspace(String tenant, String subject) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("subject", queries.value(subject));
         String statement = """
@@ -130,7 +132,7 @@ public class PlatformWorkspaceMemberQueries {
     }
 
     public int revokeTenantAccess(String tenant, String subject) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("subject", queries.value(subject));
         String statement = """

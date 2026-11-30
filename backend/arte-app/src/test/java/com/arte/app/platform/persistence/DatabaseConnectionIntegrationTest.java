@@ -1,5 +1,6 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
 import com.arte.ai.infrastructure.http.GenerationException;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.app.platform.ai.AiControlData;
@@ -46,7 +47,7 @@ class DatabaseConnectionIntegrationTest {
     void setup() throws Exception {
         f.setup();
         scope = f.f.initialize().value().workspace().scope();
-        f.f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
+        f.f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
     }
 
     @AfterEach
@@ -70,9 +71,9 @@ class DatabaseConnectionIntegrationTest {
             payload.put("reviewedPlans", null);
         }
         String encoded = f.f.json.write(payload);
-        f.f.jdbc.update("INSERT INTO arte_ai_control_revision(version,payload,published_by,published_at) VALUES(1,?,?,CURRENT_TIMESTAMP)",
+        f.f.fixtureSql.update("INSERT INTO arte_ai_control_revision(version,payload,published_by,published_at) VALUES(1,?,?,CURRENT_TIMESTAMP)",
                 encoded, f.f.actor.principal().subjectId());
-        f.f.jdbc.update("UPDATE arte_ai_control_head SET version=1 WHERE id=1");
+        f.f.fixtureSql.update("UPDATE arte_ai_control_head SET version=1 WHERE id=1");
         context().run(c -> {
             Throwable failure = c.getStartupFailure();
             assertNotNull(failure);
@@ -85,10 +86,10 @@ class DatabaseConnectionIntegrationTest {
             assertTrue(messages.stream().anyMatch(message -> message.contains("reviewedPlans")), messages.toString());
             assertTrue(messages.stream().anyMatch(message -> message.contains("修订 1")), messages.toString());
         });
-        assertEquals(encoded, f.f.jdbc.queryForObject("SELECT payload FROM arte_ai_control_revision WHERE version=1", String.class));
-        assertEquals(1, f.f.jdbc.queryForObject("SELECT version FROM arte_ai_control_head WHERE id=1", Integer.class));
-        assertEquals(0, f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration", Integer.class));
-        assertEquals(0, f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
+        assertEquals(encoded, f.f.fixtureSql.queryForObject("SELECT payload FROM arte_ai_control_revision WHERE version=1", String.class));
+        assertEquals(1, f.f.fixtureSql.queryForObject("SELECT version FROM arte_ai_control_head WHERE id=1", Integer.class));
+        assertEquals(0, f.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration", Integer.class));
+        assertEquals(0, f.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
     }
 
     @Test
@@ -97,7 +98,7 @@ class DatabaseConnectionIntegrationTest {
             assertNull(c.getStartupFailure());
             c.getBean(DatabaseAiControlService.class).initializeCatalog(f.f.actor, f.meta("current-empty-catalog"));
         });
-        assertTrue(f.f.jdbc.queryForObject("SELECT payload FROM arte_ai_control_revision WHERE version=1", String.class)
+        assertTrue(f.f.fixtureSql.queryForObject("SELECT payload FROM arte_ai_control_revision WHERE version=1", String.class)
                 .contains("\"reviewedPlans\":[]"));
         context().run(c -> {
             assertNull(c.getStartupFailure());
@@ -109,13 +110,13 @@ class DatabaseConnectionIntegrationTest {
     void emptyDatabaseStartsRealGenerationWithoutAnyFileModelDefinitions() {
         PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner()).withUserConfiguration(
                         com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class,
-                        com.arte.app.platform.identity.PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class,
+                        com.arte.app.platform.identity.PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class, LegacyPlatformFixtureConfiguration.class,
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class,
                         com.arte.ai.config.AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, DatabaseAiControlStartupSafety.class)
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.arte.ai.config.AiGenerationConfiguration.class, com.arte.ai.config.AiExecutionConfiguration.class))
                 .withBean(com.arte.ai.spi.credential.ConnectionCredentialResolver.class, () -> (secret, context) ->
                         reactor.core.publisher.Mono.error(new AssertionError("Assembly must not resolve credentials")))
-                .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.source)
+                .withBean("platformFixtureDatabase", FixtureDatabase.class, () -> f.f.source)
                 .withBean(AiR2dbcTestDatabase.class, () -> f.f.reactiveDatabase)
                 .withBean(com.arte.app.platform.identity.RbacAccountReader.class, () -> new com.arte.app.platform.identity.RbacAccountReader(
                         f.f.source, new com.arte.app.platform.identity.RbacAccountTestConfiguration().accountQueries(f.f.source)))
@@ -273,12 +274,12 @@ class DatabaseConnectionIntegrationTest {
                     Set.of(), catalog.reviewedPlans(), catalog.disabledModelPlans());
             String encoded = f.f.json.write(legacy).replace(",\"disabledConnectionVersions\":[]", "")
                     .replace(",\"enabledConnectionVersions\":[]", "");
-            f.f.jdbc.update("UPDATE arte_ai_control_revision SET payload=? WHERE version=1", encoded);
+            f.f.fixtureSql.update("UPDATE arte_ai_control_revision SET payload=? WHERE version=1", encoded);
             var enabled = db.setConnectionVersionEnabled(f.f.actor, f.meta("enable-legacy"), 1, original.definition(), true).value().catalog();
             assertFalse(enabled.connectionDisabled(enabled.connections().getFirst()));
             assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.DISABLED, enabled.connections().getFirst().state());
             assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.ENABLED, enabled.effectiveConnection(enabled.connections().getFirst()).state());
-            assertEquals(encoded, f.f.jdbc.queryForObject("SELECT payload FROM arte_ai_control_revision WHERE version=1", String.class));
+            assertEquals(encoded, f.f.fixtureSql.queryForObject("SELECT payload FROM arte_ai_control_revision WHERE version=1", String.class));
         });
     }
 
@@ -287,11 +288,11 @@ class DatabaseConnectionIntegrationTest {
         context().run(c -> {
             var db = c.getBean(DatabaseAiControlService.class);
             db.publishConnection(f.f.actor, f.meta("first"), 0, settings("v1"));
-            f.f.jdbc.update("DELETE FROM arte_rbac_relation");
+            f.f.fixtureSql.update("DELETE FROM arte_rbac_relation");
             assertThrows(PlatformException.class, () -> db.connectionCatalog(f.f.actor));
             assertThrows(PlatformException.class, () -> db.publishConnection(f.f.actor, f.meta("first"), 0, settings("v1")));
-            assertEquals(1, f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_control_revision", Integer.class));
-            f.f.jdbc.update("DELETE FROM arte_ai_control_head");
+            assertEquals(1, f.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_control_revision", Integer.class));
+            f.f.fixtureSql.update("DELETE FROM arte_ai_control_head");
             assertThrows(PlatformException.class, db::definitions);
         });
         context().run(c -> assertNotNull(c.getStartupFailure()));
@@ -308,8 +309,8 @@ class DatabaseConnectionIntegrationTest {
                 throw new IllegalStateException("audit unavailable");
             });
             assertThrows(IllegalStateException.class, () -> db.publishConnection(f.f.actor, f.meta("rollback"), 0, settings("v1")));
-            assertEquals(0, f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_control_revision", Integer.class));
-            assertEquals(0L, f.f.jdbc.queryForObject("SELECT version FROM arte_ai_control_head WHERE id=1", Long.class));
+            assertEquals(0, f.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_control_revision", Integer.class));
+            assertEquals(0L, f.f.fixtureSql.queryForObject("SELECT version FROM arte_ai_control_head WHERE id=1", Long.class));
         });
     }
 
@@ -327,7 +328,7 @@ class DatabaseConnectionIntegrationTest {
             assertThrows(GenerationException.class, () -> policy.validateOrigin(endpoint));
             assertThrows(IllegalArgumentException.class, () -> db.publishConnection(actor, f.meta("empty-denied"), 0, settings("v1")));
 
-            f.f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiSecurity:manageEgress')");
+            f.f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiSecurity:manageEgress')");
             assertTrue(db.configurationCapabilities(actor).manageEgress());
             assertThrows(IllegalArgumentException.class, () -> db.updateEgressPolicy(actor, f.meta("bad-origin"), 0,
                     List.of("https://api.deepseek.com/v1")));
@@ -356,7 +357,7 @@ class DatabaseConnectionIntegrationTest {
         context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class)
                 .run(c -> {
                     var mapper = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
-                    var online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.f.jdbc.queryForObject(
+                    var online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.f.fixtureSql.queryForObject(
                             "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
                     var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
                     try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
@@ -384,9 +385,9 @@ class DatabaseConnectionIntegrationTest {
                         var enabled = f.httpResponse(http, "setConnectionVersionEnabled", versionState, "version-enabled", auth, online, true);
                         assertEquals(200, enabled.getStatus().value(), enabled.getResponseBody());
                         assertTrue(mapper.readTree(enabled.getResponseBody()).path("data").path("value").path("connections").get(0).path("versionEnabled").asBoolean());
-                        f.f.jdbc.update("DELETE FROM arte_rbac_relation");
+                        f.f.fixtureSql.update("DELETE FROM arte_rbac_relation");
                         assertEquals(403, f.http(http, "publishConnection", request, "http-create", auth, online, true));
-                        f.f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiSecurity:manageEgress')");
+                        f.f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiSecurity:manageEgress')");
                         assertEquals(200, f.http(http, "getEgressPolicy", "{}", null, auth, online, false));
                         assertEquals(200, f.http(http, "updateEgressPolicy", "{\"expectedVersion\":0,\"origins\":[]}", "http-egress", auth, online, false));
                         assertEquals(403, f.http(http, "getConnections", "{}", null, auth, online, true));

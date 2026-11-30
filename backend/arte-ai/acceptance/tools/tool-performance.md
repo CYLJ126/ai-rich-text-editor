@@ -7,9 +7,8 @@
 ## 1. 日志入口
 
 重新编译 arte-core／arte-ai／arte-app 并重启后端，发起新的工具调用。沿用现有
-`arte.observability.ai-http.enabled=true`（默认开启）接入 JDBC、Reactor 和持久化调度器；无需新增业务配置。
-`com.arte.core.diagnostics.OperationObservation` 的 INFO 日志须可见。关闭观测配置或使用未接入过滤器的数据源时，
-阶段耗时仍可能出现，但不能据其零计数断言没有 SQL。
+`arte.observability.ai-http.enabled=true`（默认开启）接入 Reactor 上下文及持久化观测；无需新增业务配置。
+`com.arte.core.diagnostics.OperationObservation` 的 INFO 日志须可见。未采集到 SQL 事件的阶段仍可能产生耗时记录。
 
 | 日志            | 作用                                                                |
 |-----------------|---------------------------------------------------------------------|
@@ -33,7 +32,7 @@ INFO。
 | SCHEMA_VALIDATION                           | 读取 Schema、参数与配置校验、编译验证                          |
 | HOST_AUTHORIZATION                          | 宿主明确的当前免费只读与资源资格预检                           |
 | ADMISSION_COMMIT                            | 等待存储调度器、编码快照及受理事务的总等待                     |
-| ADMISSION_TRANSACTION                       | JDBC 工作线程中的真实事务，包含取得连接、提交／回滚及事务回调  |
+| ADMISSION_TRANSACTION                       | 受理事务的连接获取、提交／回滚及事务回调                       |
 | COMMIT_AUTHORIZATION                        | 受理物理事务内的最终当前资格检查                               |
 | COMMIT_GOVERNANCE                           | 当前绑定／发布、实际选版及目录材料复核                         |
 | COMMIT_WRITES                               | 通用受理、队列容量、快照、事件和 Outbox 写入及最终期限检查     |
@@ -59,8 +58,8 @@ elapsedMs 使用单调时钟；epochMs 与剩余期限使用系统 UTC 墙钟，
 
 - **父阶段包含子阶段**，SQL 与耗时不能把父子相加。比较入口 SQL 与受理 SQL 可以对账 HTTP；生产 JWT 过滤等未归入这两阶段的
   SQL 会体现在脚本的 unassignedSqlCount。本机独立 MVC 验证该差额为 0，不代表生产一定为 0。
-- sqlCount 为开始执行的 JDBC 调用次数，批处理计一次 JDBC 执行；sqlCompletedCount 为完成数，sqlInFlight 为阶段结算时在途数。
-  jdbcObserved=false 只表示没有捕获 JDBC 执行事件，不能证明没有访问数据库。
+- `sqlCount` 为采集到的 SQL 执行次数，`sqlCompletedCount` 为完成数，`sqlInFlight` 为阶段结算时在途数。 当前 `AI_TOOL_STAGE`
+  日志使用 `sqlObserved` 标记是否采集到 SQL 事件。
 - forUpdateExecuteMs 包含 FOR UPDATE／FOR SHARE 语句的网络、执行及可能的锁等待； **lockWaitMs 保持 null**。 upsert
   也可能等待锁，其耗时仍计入 sqlExecuteMs。需要真实锁等待证据时，用记录中的 mysqlConnectionIds 关联 MySQL
   performance_schema 当前锁等待及线程事实；不为诊断额外查询 CONNECTION_ID ()。阶段最多记录 64 个连接 ID，截断显式标记。
@@ -97,7 +96,8 @@ Worker 间隔。 预览单独排除，重复日志去重；未到受理服务的
 ## 5. 本机 P01 基线
 
 原始统计：[p01-local-baseline.json](../p01-local-baseline.json)。独立 Docker MySQL 8.4.11、REPEATABLE-READ、 buffer pool 128
-MiB、flush_log_at_trx_commit=1；JDK 21.0.8，Druid 最大 8 个连接。正式 Spring／MVC／当前平台授权和真实文本工具， **自动 Worker**
+MiB、flush_log_at_trx_commit=1；JDK 21.0.8，旧数据库组件 最大 8 个连接。正式 Spring／MVC／当前平台授权和真实文本工具， **自动
+Worker**
 使用现有提交唤醒及恢复扫描，10 次预热＋50 次串行样本；50 次均 HTTP 202 并最终 SUCCEEDED，零费用预留。
 
 | 路径                       | P50 ms |  P95 ms |  P99 ms |
@@ -113,34 +113,30 @@ MiB、flush_log_at_trx_commit=1；JDK 21.0.8，Druid 最大 8 个连接。正式
 | 结果保存                   |  3.816 |  28.023 |  46.896 |
 | 终态提交                   | 10.184 |  44.049 |  96.905 |
 
-预热后 HTTP 每次 102 条 JDBC SQL，其中入口 11 条、受理服务 91 条；宿主预检 20 条、最终事务资格检查 18 条。
+预热后 HTTP 每次 102 条 旧同步 SQL SQL，其中入口 11 条、受理服务 91 条；宿主预检 20 条、最终事务资格检查 18 条。
 这些阶段说明授权与持久化往返仍然较多，可作为 P02—P05 的定位依据。102 与业务日志单次 107 的环境／预热状态不同， **不能解释为本次
 P01 减少了业务 SQL**。
 
 本机不含生产 JWT 过滤、浏览器网络、业务数据库 RTT，也不是参考规模持续并发或双应用节点验收；不能把该延迟作为业务环境已经修复的证据。
 业务环境须按 §4 重新采集，正式性能门槛沿用需求文档。
 
-复现：JDK 21，端口替换为一次性 MySQL 映射。只允许指向 root／platform-test 的隔离测试实例，测试创建并清理随机 platform_test_*
-库：
+当前实现的本地基线使用 JDK 21 和专用隔离 MySQL。将示例端口替换为容器实际映射的端口。测试使用 root／platform-test， 创建并清理随机的
+`platform_test_*` 库。
 
 ```sh
 mvn -o -f backend/pom.xml -pl arte-app -am -Pdev,workspace-baseline \
-  -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=OperationObservationTest,ToolPhaseObservationIntegrationTest' \
-  '-Dplatform.test.mysql=jdbc:mysql://127.0.0.1:临时端口/mysql?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC' \
-  -Dplatform.tool.p01.baseline=true -Dsurefire.failIfNoSpecifiedTests=false test
-python3 backend/arte-ai/scripts/measure_tool_phases.py \
-  backend/arte-app/target/tool-p01-stage-events.log --output /tmp/tool-p01-baseline.json
+  -Dtest=ToolLocalBaselineTest -Dsurefire.failIfNoSpecifiedTests=false \
+  '-Dplatform.test.mysql=r2dbc:mysql://127.0.0.1:13326/mysql?sslMode=REQUIRED' test
 ```
 
-测试已剔除预热，处理该文件时不用再次 skip。target/tool-p01-stage-proof.json 保存测量环境及阶段原始数据；本轮副本在
-/tmp/arte-tool-p01-stage-events-mysql.log。临时容器不作为后续部署依赖。
+结果保存在 `backend/arte-app/target/tool-admission-sql-baseline.json` 和
+`backend/arte-app/target/tool-s209-baseline.json`。P01 的阶段数据可继续用
+`backend/arte-ai/scripts/measure_tool_phases.py` 解析。原始采样记录保留当时的字段和统计口径。
 
 ## 6. 回归验证
 
 选定回归共 181 项通过、零失败／错误／跳过：arte-core 5、arte-ai 162、arte-app 14；脚本 8 项通过。 覆盖真实提交／重放／回滚、超时后的迟到
-JDBC、阶段上下文跨线程／定时器、后台与 HTTP 隔离、原 HTTP／SSE 指标，以及工具／生成 Worker 和分类调度。 独立 MySQL 的 50
+旧同步 SQL、阶段上下文跨线程／定时器、后台与 HTTP 隔离、原 HTTP／SSE 指标，以及工具／生成 Worker 和分类调度。 独立 MySQL 的 50
 次真实调用另外记录环境证据，不与重叠测试重复累计。没有运行全仓测试、业务环境负载或浏览器验收。
 
 主要日志：/tmp/arte-tool-p01-regression.log、/tmp/arte-tool-p01-http-regression.log、
@@ -166,7 +162,7 @@ JDBC、阶段上下文跨线程／定时器、后台与 HTTP 隔离、原 HTTP�
 ### SQL 与本机基线
 
 原始统计：[p02-local-baseline.json](../p02-local-baseline.json)。同样使用独立 MySQL 8.4.11、REPEATABLE-READ、 128 MiB buffer
-pool、flush_log_at_trx_commit=1、Druid 最大 8 连接及 JDK 21；自动 Worker，10 次预热＋50 次串行样本。 50 次 HTTP 202，最终均
+pool、flush_log_at_trx_commit=1、旧数据库组件 最大 8 连接及 JDK 21；自动 Worker，10 次预热＋50 次串行样本。 50 次 HTTP 202，最终均
 SUCCEEDED，零预算预留；入口和受理阶段 SQL 与 HTTP 汇总逐次对账，差额均为 0。
 
 | 统计范围                          | P01 每次 SQL | P02 每次 SQL |         减少 |
@@ -230,7 +226,8 @@ S2-07 工具菜单登记内容。直接读取 HEAD 的两份脚本也不相等�
 ### 本机复测
 
 原始统计：[p03-local-baseline.json](../p03-local-baseline.json)。独立 MySQL 8.4.11、REPEATABLE-READ、 128 MiB buffer
-pool、flush_log_at_trx_commit=1，Druid 最大 8 连接，JDK 21；沿用正式 MVC／平台授权／真实文本工具和自动 Worker。 10 次预热＋50
+pool、flush_log_at_trx_commit=1，旧数据库组件 最大 8 连接，JDK 21；沿用正式 MVC／平台授权／真实文本工具和自动 Worker。 10
+次预热＋50
 次串行测量均 HTTP 202、最终 SUCCEEDED，零预算预留；每次入口与受理 SQL 之和等于 HTTP 汇总。
 
 | 范围          | P02 每次 SQL | P03 每次 SQL |                                 变化 |
@@ -241,7 +238,8 @@ pool、flush_log_at_trx_commit=1，Druid 最大 8 连接，JDK 21；沿用正式
 | 最终事务治理  |           13 |            9 |                 原事务内重新批量读取 |
 | 网关预检      |           26 |           24 | 三次 Schema 读取改为一次完整材料查询 |
 
-父阶段包含子阶段，不能将表中各行相加。Schema 准备的原始记录仍标记 jdbcObserved=false，统计脚本不会把未捕获 JDBC 自动解释为零
+父阶段包含子阶段，不能将表中各行相加。Schema 准备的原始记录仍标记 historicalSqlObserved=false，统计脚本不会把未捕获 旧同步
+SQL 自动解释为零
 SQL；这里的零额外查询由实现路径、定向断言和 HTTP 总数对账共同验证。 首次冷提交还需插入固定解析，最终治理为 10 条；上述 SQL
 对比仅使用预热后的 50 次样本。
 
@@ -291,7 +289,8 @@ MySQL 验证后删除。
 ### 本机复测
 
 原始统计：[p04-local-baseline.json](../p04-local-baseline.json)。独立 MySQL 8.4.11、REPEATABLE-READ、 128 MiB buffer
-pool、flush_log_at_trx_commit=1，Druid 最大 8 连接、JDK 21.0.8。正式 MVC／平台授权／真实文本工具， 自动 Worker 使用原提交通知及恢复扫描；10
+pool、flush_log_at_trx_commit=1，旧数据库组件 最大 8 连接、JDK 21.0.8。正式 MVC／平台授权／真实文本工具， 自动 Worker
+使用原提交通知及恢复扫描；10
 次预热＋50 次串行测量，均 HTTP 202 并最终 SUCCEEDED，零预算预留。 每次入口 11 条与受理 65 条 SQL 对账为 HTTP 76 条，无未归属
 SQL。
 
@@ -362,7 +361,7 @@ Outbox／批量容量写入故障整体回滚且无唤醒，以及零计数释�
 | 同类、三个空间，各领取一条 |             24 |           19 | 游标仅一次读取、一次写入                 |
 | 单条非终态领取校验         |              5 |            4 | 已锁 Outbox 元数据不重读，许可单主键查询 |
 
-P04 列为按旧代码路径计算，未在本轮重跑旧版本；P05 列为实际 JDBC 断言。前两行只计算分类领取端口， 不含 Worker
+P04 列为按旧代码路径计算，未在本轮重跑旧版本；P05 列为实际 旧同步 SQL 断言。前两行只计算分类领取端口， 不含 Worker
 外层的排队到期扫描；第三行不含随后 Invocation 读取。冷空队列还会创建调度池，额外一条 SQL。
 三条领取场景都为可立即服务的新消息，没有过期／并发抢先变更等额外路径。
 
@@ -372,7 +371,7 @@ token／类别／期限／缺失和大小写变体的拒绝。原饱和跳过、
 ### 本机 MySQL 基线
 
 原始统计：[p05-local-baseline.json](../p05-local-baseline.json)。独立 MySQL 8.4.11、REPEATABLE-READ、 数据库默认
-utf8mb4_bin、128 MiB buffer pool、flush_log_at_trx_commit=1，Druid 最大 8 连接、JDK 21.0.8。 正式 MVC／平台授权／真实文本工具及自动
+utf8mb4_bin、128 MiB buffer pool、flush_log_at_trx_commit=1，旧数据库组件 最大 8 连接、JDK 21.0.8。 正式 MVC／平台授权／真实文本工具及自动
 Worker；10 次预热＋50 次串行样本均 HTTP 202 并最终 SUCCEEDED， 零预算预留，HTTP 与入口／受理 SQL 逐次对账，无未归属 SQL。
 
 | 范围             | P04 每次 SQL | P05 每次 SQL |
@@ -424,7 +423,8 @@ P06 见 §11。
 
 检查同时发现 `SystemMapper.databaseTime` 读取 `CURRENT_TIMESTAMP`，在 MySQL 上只有整秒精度。 P05 的某次调用逻辑 deadline
 末尾为 `.933`，Attempt 策略保护期限末尾为 `.000`，网关因取更早值缩短了 933ms。 本轮改为 `CURRENT_TIMESTAMP(3)`，使
-Attempt／事件时间及租约、排队期限等判断使用数据库毫秒时间。 所有读取仍到 JDBC，不增加语句数、不改时钟权威，不重写旧 Invocation
+Attempt／事件时间及租约、排队期限等判断使用数据库毫秒时间。 所有读取仍到 旧同步 SQL，不增加语句数、不改时钟权威，不重写旧
+Invocation
 的绝对期限或旧 Attempt.createdAt。
 
 没有提高工具固定 timeout，因此不发布新工具版本、不重建绑定，也不替换 manifest；默认 short-threshold=10s 时仍为 TOOL_SHORT。
@@ -452,7 +452,8 @@ Attempt／事件时间及租约、排队期限等判断使用数据库毫秒时�
 ### 修正后的本机复测
 
 原始统计：[p06-local-baseline.json](../p06-local-baseline.json)。仍为独立 MySQL 8.4.11、REPEATABLE-READ、 utf8mb4_bin、128
-MiB buffer pool、flush_log_at_trx_commit=1，Druid 最大 8 连接、JDK 21.0.8； 正式 MVC／平台授权／真实文本工具和自动 Worker，10
+MiB buffer pool、flush_log_at_trx_commit=1，旧数据库组件 最大 8 连接、JDK 21.0.8； 正式 MVC／平台授权／真实文本工具和自动
+Worker，10
 次预热＋50 次串行测量，全部 HTTP 202 且最终 SUCCEEDED。 零预算预留，HTTP 与入口／受理 SQL 对账，无未归属 SQL；受理 SQL 仍为
 76、DISPATCH_LOAD 仍为 5、PREPARE_DISPATCH 仍为 32。
 

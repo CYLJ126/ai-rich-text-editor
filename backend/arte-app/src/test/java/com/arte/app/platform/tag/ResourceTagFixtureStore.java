@@ -1,5 +1,8 @@
 package com.arte.app.platform.tag;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
+import com.arte.app.platform.fixture.FixtureSql;
+import com.arte.article.infrastructure.ArticleSql.RowMapper;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.access.ResourceType;
 import com.arte.core.pojo.platform.PageQuery;
@@ -8,14 +11,10 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.tag.ResourceTags.State;
 import com.arte.core.pojo.tag.ResourceTags.Tag;
 import com.arte.core.pojo.tag.ResourceTags.Target;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.tag.ResourceTagStore;
 import com.arte.core.utils.ContentDigests;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 
-import javax.sql.DataSource;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,37 +22,37 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 供 JDBC 兼容测试使用的公共标签存储，保留既有绑定键与范围条件。
+ * 供 同步业务契约测试使用的公共标签存储，保留既有绑定键与范围条件。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/14 12:10 ✾
  */
-public final class JdbcResourceTagStore implements ResourceTagStore {
+public final class ResourceTagFixtureStore implements ResourceTagStore {
 
     private static final String TAG_TABLE = "arte_platform_tag";
     private static final String BINDING_TABLE = "arte_platform_resource_tag";
     private static final String SCOPE = "tenant_id=? AND workspace_id=?";
     private static final String TARGET = SCOPE + " AND resource_type=? AND resource_id=?";
     private static final RowMapper<Tag> TAG = (row, index) -> {
-        Timestamp archived = row.getTimestamp("archived_at");
+        Instant archived = row.instant("archived_at");
         return new Tag(row.getString("id"), row.getString("parent_id"), row.getLong("sort_rank"), row.getString("name"),
                 row.getString("normalized_name"), State.valueOf(row.getString("state")), row.getLong("version"),
-                row.getString("created_by"), row.getTimestamp("created_at").toInstant(),
-                archived == null ? null : archived.toInstant());
+                row.getString("created_by"), row.instant("created_at"),
+                archived == null ? null : archived);
     };
 
-    private final JdbcTemplate jdbc;
-    private final JdbcTransactionRunner tx;
+    private final FixtureSql fixtureSql;
+    private final SynchronousTransactionRunner tx;
 
-    public JdbcResourceTagStore(DataSource source, JdbcTransactionRunner tx) {
-        this.jdbc = new JdbcTemplate(source);
+    public ResourceTagFixtureStore(FixtureDatabase source, SynchronousTransactionRunner tx) {
+        this.fixtureSql = new FixtureSql(source);
         this.tx = tx;
     }
 
     public void verifySchema() {
-        jdbc.query("SELECT id,parent_id,sort_rank,name,normalized_name,state,version,created_by,created_at,archived_at"
+        fixtureSql.query("SELECT id,parent_id,sort_rank,name,normalized_name,state,version,created_by,created_at,archived_at"
                 + " FROM " + TAG_TABLE + " WHERE 1=0", TAG);
-        jdbc.queryForList("SELECT binding_key,tenant_id,workspace_id,resource_type,resource_id,tag_id,bound_by,bound_at"
+        fixtureSql.queryForList("SELECT binding_key,tenant_id,workspace_id,resource_type,resource_id,tag_id,bound_by,bound_at"
                 + " FROM " + BINDING_TABLE + " WHERE 1=0");
     }
 
@@ -81,7 +80,7 @@ public final class JdbcResourceTagStore implements ResourceTagStore {
     public List<Tag> currentChildren(Scope scope, String parentId) {
         List<Object> args = scopeArgs(scope);
         String where = SCOPE + " AND state='ACTIVE'" + parentClause(args, parentId);
-        return jdbc.query("SELECT * FROM " + TAG_TABLE + " WHERE " + where + " ORDER BY sort_rank,id" + lock(true),
+        return fixtureSql.query("SELECT * FROM " + TAG_TABLE + " WHERE " + where + " ORDER BY sort_rank,id" + lock(true),
                 TAG, args.toArray());
     }
 
@@ -102,7 +101,7 @@ public final class JdbcResourceTagStore implements ResourceTagStore {
 
     @Override
     public boolean hasChildren(Scope scope, String parentId, boolean current) {
-        return !jdbc.queryForList("SELECT id FROM " + TAG_TABLE + " WHERE " + SCOPE
+        return !fixtureSql.queryForList("SELECT id FROM " + TAG_TABLE + " WHERE " + SCOPE
                         + " AND parent_id=? AND state='ACTIVE' LIMIT 1" + lock(current), String.class,
                 scope.tenantId(), scope.workspaceId(), parentId).isEmpty();
     }
@@ -110,18 +109,18 @@ public final class JdbcResourceTagStore implements ResourceTagStore {
     @Override
     public void insert(Scope scope, Tag tag) {
         tx.requireWritable();
-        jdbc.update("INSERT INTO " + TAG_TABLE
+        fixtureSql.update("INSERT INTO " + TAG_TABLE
                         + "(tenant_id,workspace_id,id,parent_id,sort_rank,name,normalized_name,state,version,created_by,created_at,archived_at)"
                         + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 scope.tenantId(), scope.workspaceId(), tag.id(), tag.parentId(), tag.rank(), tag.name(),
                 tag.normalizedName(), tag.state().name(), tag.version(), tag.createdBy(),
-                Timestamp.from(tag.createdAt()), timestamp(tag.archivedAt()));
+                tag.createdAt(), timestamp(tag.archivedAt()));
     }
 
     @Override
     public boolean update(Scope scope, Tag tag, long expectedVersion) {
         tx.requireWritable();
-        return jdbc.update("UPDATE " + TAG_TABLE + " SET parent_id=?,sort_rank=?,name=?,normalized_name=?,state=?,version=?,archived_at=?"
+        return fixtureSql.update("UPDATE " + TAG_TABLE + " SET parent_id=?,sort_rank=?,name=?,normalized_name=?,state=?,version=?,archived_at=?"
                         + " WHERE " + SCOPE + " AND id=? AND version=?",
                 tag.parentId(), tag.rank(), tag.name(), tag.normalizedName(), tag.state().name(), tag.version(),
                 timestamp(tag.archivedAt()), scope.tenantId(), scope.workspaceId(), tag.id(), expectedVersion) == 1;
@@ -129,7 +128,7 @@ public final class JdbcResourceTagStore implements ResourceTagStore {
 
     @Override
     public List<Tag> bindings(Target target, boolean current) {
-        return jdbc.query("""
+        return fixtureSql.query("""
                 SELECT t.* FROM arte_platform_resource_tag b JOIN arte_platform_tag t
                 ON t.tenant_id=b.tenant_id AND t.workspace_id=b.workspace_id AND t.id=b.tag_id
                 WHERE b.tenant_id=? AND b.workspace_id=? AND b.resource_type=? AND b.resource_id=?
@@ -144,15 +143,15 @@ public final class JdbcResourceTagStore implements ResourceTagStore {
         String type = target.resource().type().value();
         String id = target.resource().resourceId();
         for (String tagId : removed) {
-            jdbc.update("DELETE FROM " + BINDING_TABLE + " WHERE " + TARGET + " AND tag_id=?",
+            fixtureSql.update("DELETE FROM " + BINDING_TABLE + " WHERE " + TARGET + " AND tag_id=?",
                     scope.tenantId(), scope.workspaceId(), type, id, tagId);
         }
         for (String tagId : added) {
             String key = ContentDigests.key(scope.tenantId(), scope.workspaceId(), type, id, tagId);
-            jdbc.update("INSERT INTO " + BINDING_TABLE
+            fixtureSql.update("INSERT INTO " + BINDING_TABLE
                             + "(binding_key,tenant_id,workspace_id,resource_type,resource_id,tag_id,bound_by,bound_at)"
                             + " VALUES(?,?,?,?,?,?,?,?)",
-                    key, scope.tenantId(), scope.workspaceId(), type, id, tagId, actor, Timestamp.from(now));
+                    key, scope.tenantId(), scope.workspaceId(), type, id, tagId, actor, now);
         }
     }
 
@@ -172,7 +171,7 @@ public final class JdbcResourceTagStore implements ResourceTagStore {
             args.add(after.resourceId());
         }
         args.add(limit);
-        return jdbc.query("SELECT resource_type,resource_id FROM " + BINDING_TABLE + " WHERE " + where
+        return fixtureSql.query("SELECT resource_type,resource_id FROM " + BINDING_TABLE + " WHERE " + where
                         + " ORDER BY resource_type,resource_id LIMIT ?",
                 (row, index) -> new ResourceRef(scope.tenantId(), new ResourceType(row.getString("resource_type")),
                         row.getString("resource_id")), args.toArray());
@@ -181,24 +180,24 @@ public final class JdbcResourceTagStore implements ResourceTagStore {
     @Override
     public void purgeBindings(Target target) {
         tx.requireWritable();
-        jdbc.update("DELETE FROM " + BINDING_TABLE + " WHERE " + TARGET, targetArgs(target));
+        fixtureSql.update("DELETE FROM " + BINDING_TABLE + " WHERE " + TARGET, targetArgs(target));
     }
 
     private PageResult<Tag> page(String where, String order, List<Object> args, PageQuery page) {
-        long total = jdbc.queryForObject("SELECT COUNT(*) FROM " + TAG_TABLE + " WHERE " + where, Long.class, args.toArray());
+        long total = fixtureSql.queryForObject("SELECT COUNT(*) FROM " + TAG_TABLE + " WHERE " + where, Long.class, args.toArray());
         List<Tag> rows = List.of();
         long offset = Math.multiplyExact(page.current() - 1, page.size());
         if (offset < total) {
             args.add(page.size());
             args.add(offset);
-            rows = jdbc.query("SELECT * FROM " + TAG_TABLE + " WHERE " + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+            rows = fixtureSql.query("SELECT * FROM " + TAG_TABLE + " WHERE " + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                     TAG, args.toArray());
         }
         return new PageResult<>(page.current(), page.size(), total, rows);
     }
 
     private Optional<Tag> one(String sql, Object... parameters) {
-        return jdbc.query(sql, TAG, parameters).stream().findFirst();
+        return fixtureSql.query(sql, TAG, parameters).stream().findFirst();
     }
 
     private String lock(boolean current) {
@@ -222,7 +221,7 @@ public final class JdbcResourceTagStore implements ResourceTagStore {
                 target.resource().type().value(), target.resource().resourceId()};
     }
 
-    private static Timestamp timestamp(Instant value) {
-        return value == null ? null : Timestamp.from(value);
+    private static Instant timestamp(Instant value) {
+        return value == null ? null : value;
     }
 }

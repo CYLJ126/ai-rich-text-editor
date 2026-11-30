@@ -5,7 +5,7 @@ import com.arte.ai.spi.model.ModelAclScopeStore;
 import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -28,7 +28,7 @@ public class PlatformModelAclConfiguration {
 
     @Bean
     ModelAclAccess modelAclAccess(ModelAclScopeStore scopes, ModelResourceStore models, IdentityProvider identity,
-                                  @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                  @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                   TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members, PreferenceStore preferences,
                                   @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
                                   ObjectProvider<com.arte.ai.spi.model.ModelPublicationRuntime> personal,

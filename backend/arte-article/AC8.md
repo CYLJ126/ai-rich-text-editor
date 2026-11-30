@@ -70,7 +70,8 @@ AC0，当前没有实测质量分数。
 
 - 在仓库根目录执行 `node frontend/tests/article-ac8/run.mjs`。可设置 `ARTICLE_AC8_CHROME` 和 `ARTICLE_AC8_OUTPUT_DIR`
   ，脚本输出浏览器报告和截图。
-- JDK 21 下运行 `ResourceAclIntegrationTest`。参数 `platform.acl.test.mysql` 使用专用隔离 MySQL 的 JDBC 地址，库名为
-  `/mysql?`，沿用项目测试凭据；夹具创建并清理随机测试库。另用 `article.search.test.es.port` 在隔离 ES 运行
+- JDK 21 下运行 `ResourceAclIntegrationTest`。参数 `platform.acl.test.mysql` 使用专用隔离 MySQL 的 `r2dbc:mysql://`
+  地址，库名为
+  `/mysql`，沿用项目测试凭据；夹具创建并清理随机测试库。另用 `article.search.test.es.port` 在隔离 ES 运行
   `ArticleElasticsearchIndexTest`。
 - 前端运行文章组件、文章 AI、Chat 工作空间、AI 恢复和 AI HTTP 契约用例。真实环境按上表登记独立证据。

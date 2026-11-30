@@ -11,7 +11,8 @@
 max，允许同一微秒内时间相等且版本递增；事件／审计共用同一次未钳制的墙钟观测值的微秒表示。 原始墙钟读取、外部身份创建时间、授权／邀请期限及
 Outbox 数据库租约不统一截断。
 
-app 通过 `PlatformUtcTimes` 将 Instant 显式映射为 UTC LocalDateTime，检查微秒精度与 MySQL 1000～9999 年范围。 JDBC 不使用默认时区的
+app 通过 `PlatformUtcTimes` 将 Instant 显式映射为 UTC LocalDateTime，检查微秒精度与 MySQL 1000～9999 年范围。 旧同步 SQL
+不使用默认时区的
 Timestamp 进行元数据转换，也不依赖数据库隐式舍入。 新回执插入、新事件和审计追加均校验微秒；历史 JSON 解码与回执重放不截断。
 历史回执、Outbox JSON、事件发生时间及审计不重写；审计／Outbox 原秒／纳秒列为保真历史值继续保留。
 这是有意保留的历史兼容边界，不能将这些列当作尚未迁移的空间排序键。
@@ -105,7 +106,7 @@ SQL，首屏 Redis 最多 1 次写入；有限扫描及完整性未因精度迁�
 mvn -o -Pworkspace-baseline -pl arte-app -am \
   -Dtest=WorkspaceDirectoryBaselineTest -Dsurefire.failIfNoSpecifiedTests=false \
   -Dplatform.workspace.baseline=true -Dplatform.workspace.baseline.mode=browse \
-  '-Dplatform.test.mysql=jdbc:mysql://127.0.0.1:13328/mysql?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true' \
+  '-Dplatform.test.mysql=r2dbc:mysql://127.0.0.1:13328/mysql?sslMode=REQUIRED' \
   -Dplatform.test.redis=redis://127.0.0.1:16401 \
   -Dplatform.workspace.baseline.output=target/workspace-directory-micros-browse-final.json test
 ```

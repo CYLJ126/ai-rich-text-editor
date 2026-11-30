@@ -1,6 +1,6 @@
 {
   "date": "2026-10-14",
-  "environment": "isolated H2 in MySQL mode, real JDBC/MyBatis/services, MockMvc chat and mock generation gateway",
+  "environment": "isolated H2 in MySQL mode, real legacy SQL/MyBatis/services, MockMvc chat and mock generation gateway",
   "measurement": "prepared SQL statements; setup/authentication filter/driver-internal transaction commands excluded",
   "real_provider_called": false,
   "running_service_restarted": false,

@@ -1,6 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.api.platform.OutboxDeliveryService.Delivery;
+import com.arte.app.platform.fixture.FixtureDatabase;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxQueries;
 import com.arte.app.platform.workspace.*;
@@ -13,12 +14,11 @@ import com.arte.core.api.workspace.TenantQueryService;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
-import javax.sql.DataSource;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,7 +38,7 @@ import static org.mockito.Mockito.when;
 final class PlatformServiceTestFactory {
     private final PlatformFixtureSqlConfiguration config = new PlatformFixtureSqlConfiguration();
     private final PlatformFixtureSql session;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final PlatformJson json;
     private final WorkspaceCursorStore cursors;
 
@@ -155,7 +155,7 @@ final class PlatformServiceTestFactory {
         return reactive;
     }
 
-    PlatformServiceTestFactory(DataSource source, JdbcTransactionRunner tx, PlatformJson json, WorkspaceCursorStore cursors) {
+    PlatformServiceTestFactory(FixtureDatabase source, SynchronousTransactionRunner tx, PlatformJson json, WorkspaceCursorStore cursors) {
         this.tx = tx;
         this.json = json;
         this.cursors = cursors;
@@ -229,7 +229,7 @@ final class PlatformServiceTestFactory {
     static final class OutboxFixture extends PublicOutboxStoreServiceImpl {
         private final PlatformJson json;
 
-        OutboxFixture(PlatformOutboxQueries mapper, JdbcTransactionRunner transactions, PlatformJson json) {
+        OutboxFixture(PlatformOutboxQueries mapper, SynchronousTransactionRunner transactions, PlatformJson json) {
             super(mapper, transactions, json);
             this.json = json;
         }

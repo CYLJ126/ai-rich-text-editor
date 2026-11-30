@@ -64,6 +64,7 @@ public class OperationObservationTest {
             var report = span.report();
             assertEquals("SUCCESS", report.get("outcome"));
             assertEquals(1L, report.get("sqlCount"));
+            assertEquals(true, report.get("sqlObserved"));
             assertEquals(1L, report.get("sqlCompletedCount"));
             assertEquals(0L, report.get("sqlInFlight"));
             assertEquals(2.0, report.get("forUpdateExecuteMs"));
@@ -114,7 +115,7 @@ public class OperationObservationTest {
         assertFalse(spans.toString().contains(failure.getMessage()));
         assertFalse(spans.getFirst().report().toString().contains(failure.getMessage()));
         assertEquals("IllegalStateException", spans.getFirst().report().get("errorType"));
-        assertEquals(false, spans.getFirst().report().get("jdbcObserved"));
+        assertEquals(false, spans.getFirst().report().get("sqlObserved"));
     }
 
     @Test

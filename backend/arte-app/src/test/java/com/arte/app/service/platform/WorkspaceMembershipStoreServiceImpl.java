@@ -6,7 +6,7 @@ import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.WorkspaceMembership;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceMembershipStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestComponent;
@@ -28,7 +28,7 @@ public class WorkspaceMembershipStoreServiceImpl extends PlatformStoreSupport<Pl
 
     public WorkspaceMembershipStoreServiceImpl(
             @Qualifier("platformWorkspaceMemberQueries") PlatformWorkspaceMemberQueries mapper,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
+            @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx) {
         super(mapper, tx);
     }
 

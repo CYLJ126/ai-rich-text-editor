@@ -1,11 +1,13 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.pojo.platform.PlatformAuditSinkDto;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformAuditQueries {
     private final PlatformFixtureSql queries;
 
@@ -24,6 +26,6 @@ public class PlatformAuditQueries {
 
     public PlatformAuditSinkDto selectById(String id) {
         return DataAccessUtils.singleResult(queries.sql().query("SELECT * FROM arte_platform_audit WHERE id = :id",
-                new MapSqlParameterSource("id", id), queries.rows(PlatformAuditSinkDto.class)));
+                new SqlArguments("id", id), queries.rows(PlatformAuditSinkDto.class)));
     }
 }

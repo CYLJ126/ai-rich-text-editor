@@ -7,14 +7,14 @@
 第一批代码和相关回归已完成。提交路径的完整控制面查询收敛为入口准备和受理前复核两份快照；派发路径收敛为 Worker
 准备和实际发送前复核两份快照。身份映射与账户创建时间一起读取，已取得的账户事实用于本次身份解析，避免重复读取。
 
-同一隔离 H2 数据库（MySQL 模式）、同一组真实 JDBC/MyBatis/公共服务及聊天 Controller 用例的对照：
+同一隔离 H2 数据库（MySQL 模式）、同一组真实 旧同步 SQL/MyBatis/公共服务及聊天 Controller 用例的对照：
 
 | 路径                   | 修改前 SQL | 第一批 SQL |  降幅 |
 |------------------------|-----------:|-----------:|------:|
 | 聊天提交到受理回执     |        320 |         77 | 75.9% |
 | 派发开始到模拟首段正文 |        288 |        129 | 55.2% |
 
-计数是 JDBC prepareStatement 次数；包含身份直接 JDBC、公共权限服务和 AI 持久化查询，不包含测试初始化、MVC
+计数是 旧同步 SQL prepareStatement 次数；包含身份直接 旧同步 SQL、公共权限服务和 AI 持久化查询，不包含测试初始化、MVC
 认证过滤器、驱动内部事务协议。测试执行过程中不调用真实模型供应商。
 
 提交对照运行原始业务代码时，仍使用相同 SQL Recorder 和测试环境；临时副本只替换本批改动的原业务源码，不回退共享工作区中的其他修改。派发对照中，修改前的最后一次连接查询使用原
@@ -49,7 +49,7 @@ resolve，修改后使用明确的 resolveCurrent，均模拟网关校验、连�
 
 ### 身份读取
 
-- `JdbcPrincipalIdentityStore.AccountBinding` 同行返回身份记录和 `external_created_at`，当前读仍使用 FOR UPDATE。
+- `旧同步实现 PrincipalIdentityStore.AccountBinding` 同行返回身份记录和 `external_created_at`，当前读仍使用 FOR UPDATE。
 - `RbacIdentityProvider.resolve` 使用已经从名称或认证会话取得的账户完成本次绑定核验，避免再按 ID 读取账户和单独查询创建时间。
 - 主体状态、账户创建时间、映射退休、已核对绑定、名称与账户主键规则继续执行。新的写边界仍重新读取当前身份，不能沿用此前的账户状态。
 

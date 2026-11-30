@@ -7,7 +7,7 @@ import com.arte.app.platform.persistence.mapper.PlatformModelAclScopeQueries;
 import com.arte.app.pojo.platform.PlatformModelAclScopeDto;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.stereotype.Service;
@@ -28,7 +28,7 @@ public class ModelAclScopeStoreServiceImpl extends PlatformStoreSupport<Platform
     private final PlatformJson json;
 
     public ModelAclScopeStoreServiceImpl(@Qualifier("platformModelAclScopeQueries") PlatformModelAclScopeQueries mapper,
-                                         @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
+                                         @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx, PlatformJson json) {
         super(mapper, tx);
         this.json = json;
     }

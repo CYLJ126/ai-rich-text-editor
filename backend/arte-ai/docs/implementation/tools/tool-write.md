@@ -45,7 +45,7 @@ Attempt、输入上限 16384 字节、输出上限 4096 字节。现有服务器
 1. 按原 S3 流程固定快照、参数、审批人及绝对 deadline，等待期间没有 Attempt、执行槽或预算预留。
 2. 获批后进入原分类队列，Worker 原子准备 FREE 派发并耐久标记发送事实；原发起者身份、scopes 和 deadline 不变。
 3. 网关复核固定材料、当前资格、输入、批准及实际 Attempt；只有显式宿主写授权才能使用 RESOURCE_WRITE，旧只读 SPI 实现默认拒绝写入。
-4. 适配器在同一个 appDataSource 物理写事务内先锁 Invocation／approval／Attempt，核验 RUNNING、活动
+4. 适配器在同一个宿主 R2DBC 写事务内先锁 Invocation／approval／Attempt，核验 RUNNING、活动
    Attempt、worker、fence、发送身份、活跃租约、原 deadline 与耐久取消标记。随后按既有治理顺序获取主体／空间锁，重新验证当前 AI 与
    WORKSPACE_UPDATE，再持有当前目录／绑定治理锁直到提交。
 5. 领域操作键由 `CanonicalJson.key("tool-workspace-details-v1", invocationId)` 派生，不使用 Attempt
@@ -93,7 +93,7 @@ S3-04 原回执查询收尾，不重新执行。
 
 ## 验证范围
 
-正式宿主 MVC、MyBatis／JDBC、审批、Worker 和真实领域命令在隔离 H2
+正式宿主 MVC、MyBatis／旧同步 SQL、审批、Worker 和真实领域命令在隔离 H2
 中验证：成功与同键重放、并发版本冲突、重复进入适配器的领域防重、领域回执及变更回滚、领域执行后租约失效、提交后丢失结果保持
 UNKNOWN、撤权、伪造直接适配调用、参数越界与结果容量不足。未在业务数据库执行，不代替 MySQL、多节点和生产性能验收。
 

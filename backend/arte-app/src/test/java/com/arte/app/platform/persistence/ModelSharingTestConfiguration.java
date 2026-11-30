@@ -30,14 +30,14 @@ import static org.mockito.Mockito.when;
  */
 @TestConfiguration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "test.arte.model-sharing", havingValue = "true")
-class JdbcModelSharingFixture {
+class ModelSharingTestConfiguration {
     @Bean
     DefaultModelSharingService modelSharingService(ModelResourceStore models, ModelDraftStore drafts, ModelSharingStore store,
                                                    @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                   @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+                                                   @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx,
                                                    IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
                                                    TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
-                                                   PreferenceStore preferences, CommandReceiptStore receipts, JdbcOutboxStore outbox,
+                                                   PreferenceStore preferences, CommandReceiptStore receipts, SynchronousOutboxStore outbox,
                                                    AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new DefaultModelSharingService(models, drafts, store, authorization, tx, identity, tenants, workspaces, tenantMembers,
                 members, preferences, receipts, outbox, audit, ids, clock);

@@ -52,7 +52,7 @@ logging.level.org.apache.hc.core5=INFO
 # ============= 日志配置 end =============
 
 # ============= AI HTTP / TOOL 观测配置 start =============
-# 接入 HTTP 指标、JDBC 统计、Reactor 上下文传播和持久化调度器观测。默认开启。
+# 接入 HTTP 指标、Reactor 上下文传播、SQL 和持久化调度器观测。默认开启。
 arte.observability.ai-http.enabled=true
 # 输出阶段耗时、SQL、剩余期限和生命周期节点（AI_TOOL_STAGE、AI_TOOL_POINT）。
 logging.level.com.arte.core.diagnostics.OperationObservation=INFO

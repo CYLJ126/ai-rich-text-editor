@@ -24,7 +24,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 将 JDBC 对照夹具接到现行控制器，保留请求绑定和权限回归。
+ * 将 R2DBC 测试夹具接到现行控制器，保留请求绑定和权限回归。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/30 05:50 ✾

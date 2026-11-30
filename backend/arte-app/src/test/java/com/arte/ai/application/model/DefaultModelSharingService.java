@@ -42,7 +42,7 @@ public final class DefaultModelSharingService {
     private final ModelDraftStore drafts;
     private final ModelSharingStore store;
     private final AuthorizationService authorization;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final WorkspaceGovernanceLocks locks;
     private final DefaultCommandExecutor commands;
     private final WorkspaceMutationEffects effects;
@@ -51,9 +51,9 @@ public final class DefaultModelSharingService {
     private final TenantMembershipStore tenantMembers;
 
     public DefaultModelSharingService(ModelResourceStore models, ModelDraftStore drafts, ModelSharingStore store,
-                                      AuthorizationService authorization, JdbcTransactionRunner tx, IdentityProvider identity, TenantStore tenants,
+                                      AuthorizationService authorization, SynchronousTransactionRunner tx, IdentityProvider identity, TenantStore tenants,
                                       WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
-                                      PreferenceStore preferences, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
+                                      PreferenceStore preferences, CommandReceiptStore receipts, SynchronousOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.models = models;
         this.drafts = drafts;
         this.store = store;

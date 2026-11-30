@@ -1,5 +1,6 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.fixture.FixtureTransactionManager;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.arte.app.platform.identity.*;
@@ -20,7 +21,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -42,7 +42,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * WebFlux HTTP + 实际 Web 切面 + 真实身份／JDBC／core 服务；默认使用隔离 H2。
+ * WebFlux HTTP + 实际 Web 切面 + 真实身份／R2DBC／core 服务；默认使用隔离 H2。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 18:42 ✾
@@ -62,8 +62,8 @@ class WorkspaceHttpIntegrationTest {
         fixture.setup();
         var accounts = new RbacAccountReader(fixture.source,
                 new RbacAccountTestConfiguration().accountQueries(fixture.source));
-        var identities = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(fixture.source, accounts),
-                new TransactionTemplate(new DataSourceTransactionManager(fixture.source)),
+        var identities = new RbacIdentityProvider(accounts, new R2dbcPrincipalIdentityFixture(fixture.source, accounts),
+                new TransactionTemplate(new FixtureTransactionManager(fixture.source)),
                 Clock.systemUTC());
         scheduler = Schedulers.newBoundedElastic(2, 16, "workspace-http");
         var services = fixture.services;
@@ -171,7 +171,7 @@ class WorkspaceHttpIntegrationTest {
         rejected("browseAccessibleWorkspaces", JSONUtil.createObj().set("cursor", token).set("size", 1).set("search", "other").toString(),
                 null, alice, 400, "INVALID_ARGUMENT");
         var returned = first.getJSONArray("records").getJSONObject(0).getJSONObject("scope");
-        fixture.jdbc.update("DELETE FROM arte_platform_workspace_member WHERE tenant_id=? AND workspace_id=?",
+        fixture.fixtureSql.update("DELETE FROM arte_platform_workspace_member WHERE tenant_id=? AND workspace_id=?",
                 returned.getStr("tenantId"), returned.getStr("workspaceId"));
         var next = ok("browseAccessibleWorkspaces", JSONUtil.createObj().set("cursor", token).set("size", 1).toString(), null).getJSONObject("data");
         assertNotEquals(returned, next.getJSONArray("records").getJSONObject(0).getJSONObject("scope"));
@@ -243,8 +243,8 @@ class WorkspaceHttpIntegrationTest {
                 null, alice, 400, "INVALID_ARGUMENT");
         rejected("browseAccessibleTenants", nextBody.set("type", 1).set("search", "changed").toString(),
                 null, alice, 400, "INVALID_ARGUMENT");
-        fixture.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)",
-                java.sql.Timestamp.valueOf("2026-10-10 10:00:00"));
+        fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)",
+                java.time.LocalDateTime.parse("2026-10-10T10:00:00"));
         rejected("browseAccessibleTenants", nextBody.set("search", "team").toString(),
                 null, login(2, "bob"), 400, "INVALID_ARGUMENT");
         rejected("browseAccessibleWorkspaces", "{\"cursor\":\"" + token + "\"}", null, alice, 410, "CURSOR_EXPIRED");
@@ -279,16 +279,16 @@ class WorkspaceHttpIntegrationTest {
         rejected("getTenant", "{\"tenantId\":\"a-member\",\"currentRole\":0}", null, alice, 400, "INVALID_ARGUMENT");
         rejected("browseAccessibleTenants", "{\"type\":2}", null, alice, 400, "INVALID_ARGUMENT");
 
-        fixture.jdbc.update("UPDATE arte_platform_tenant_policy SET members_may_create_workspace=TRUE WHERE tenant_id='a-member'");
+        fixture.fixtureSql.update("UPDATE arte_platform_tenant_policy SET members_may_create_workspace=TRUE WHERE tenant_id='a-member'");
         assertEquals(List.of("tenant:read", "tenant:workspace:create"), ok("getTenant", tenantTarget("a-member"), null)
                 .getJSONObject("data").getJSONArray("actions").toList(String.class));
-        fixture.jdbc.update("UPDATE arte_platform_tenant_member SET state=1 WHERE tenant_id='b-admin'");
+        fixture.fixtureSql.update("UPDATE arte_platform_tenant_member SET state=1 WHERE tenant_id='b-admin'");
         var replay = ok("browseAccessibleTenants", nextBody.set("search", "team").toString(), null).getJSONObject("data");
         assertTrue(replay.getJSONArray("records").isEmpty());
         assertTrue(replay.getBool("exhausted"));
         rejected("getTenant", tenantTarget("b-admin"), null, alice, 404, "NOT_FOUND");
 
-        fixture.jdbc.update("DELETE FROM arte_platform_tenant_policy WHERE tenant_id='a-member'");
+        fixture.fixtureSql.update("DELETE FROM arte_platform_tenant_policy WHERE tenant_id='a-member'");
         rejected("browseAccessibleTenants", "{}", null, alice, 503, "AUTHORITY_UNAVAILABLE");
         rejected("getTenant", tenantTarget("a-member"), null, alice, 503, "AUTHORITY_UNAVAILABLE");
         assertTrue(fixture.preferences.find(fixture.actor.principal().subjectId()).isEmpty());
@@ -354,11 +354,11 @@ class WorkspaceHttpIntegrationTest {
                     .getJSONObject("data");
             assertEquals(saved.getJSONObject("value"), queried.getJSONObject("value"));
         }
-        assertEquals(1L, fixture.jdbc.queryForObject("SELECT auth_epoch FROM arte_platform_tenant WHERE id=?", Long.class, tenantId));
-        assertEquals(1L, fixture.jdbc.queryForObject("SELECT auth_epoch FROM arte_platform_workspace WHERE id=?", Long.class, scope.getStr("workspaceId")));
+        assertEquals(1L, fixture.fixtureSql.queryForObject("SELECT auth_epoch FROM arte_platform_tenant WHERE id=?", Long.class, tenantId));
+        assertEquals(1L, fixture.fixtureSql.queryForObject("SELECT auth_epoch FROM arte_platform_workspace WHERE id=?", Long.class, scope.getStr("workspaceId")));
         assertEquals(3, fixture.count("audit"));
         // Space ADMIN can read normal summaries but cannot read, update or replay full policy.
-        fixture.jdbc.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=?", scope.getStr("workspaceId"));
+        fixture.fixtureSql.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=?", scope.getStr("workspaceId"));
         rejected("getWorkspacePolicy", workspaceTarget.toString(), null, alice, 403, "ACCESS_DENIED");
         rejected("updateWorkspacePolicy", spaceCommand.toString(), "workspace-policy", alice, 403, "ACCESS_DENIED");
         rejected("getWorkspaceCommandReceipt", JSONUtil.createObj().set("operationId", receipt.getStr("operationId")).toString(), null,
@@ -380,10 +380,10 @@ class WorkspaceHttpIntegrationTest {
         assertEquals(0, workspace.getInt("tenantType"));
         assertFalse(workspace.containsKey("tenantPolicy"));
         // 仅在隔离夹具中改变元数据，确认页面标签来自服务端，而不是租户 ID／默认空间猜测。
-        fixture.jdbc.update("UPDATE arte_platform_tenant SET type=1,personal_subject_id=NULL,name='Policy organization' WHERE id=?", tenantId);
+        fixture.fixtureSql.update("UPDATE arte_platform_tenant SET type=1,personal_subject_id=NULL,name='Policy organization' WHERE id=?", tenantId);
         assertEquals(1, ok("getTenantPolicy", target, null).getJSONObject("data").getInt("tenantType"));
         assertEquals("Policy organization", ok("getWorkspacePolicy", workspaceTarget, null).getJSONObject("data").getStr("tenantName"));
-        fixture.jdbc.update("UPDATE arte_platform_tenant_member SET role=2,version=version+1 WHERE tenant_id=?", tenantId);
+        fixture.fixtureSql.update("UPDATE arte_platform_tenant_member SET role=2,version=version+1 WHERE tenant_id=?", tenantId);
         rejected("getTenantPolicy", target, null, alice, 403, "ACCESS_DENIED");
         assertNotNull(ok("getWorkspacePolicy", workspaceTarget, null).getJSONObject("data").getJSONObject("policy"));
     }
@@ -456,8 +456,8 @@ class WorkspaceHttpIntegrationTest {
         ceiling.set("allowedProviders", List.of("tenant-only-provider"));
         tenantUpdate.set("expectedTenantVersion", 1).set("expectedPolicyVersion", 1);
         ok("updateTenantPolicy", tenantUpdate.toString(), "tighten-ceiling");
-        fixture.jdbc.update("UPDATE arte_platform_tenant SET type=1,personal_subject_id=NULL WHERE id=?", tenantId);
-        fixture.jdbc.update("UPDATE arte_platform_tenant_member SET role=2,version=version+1 WHERE tenant_id=?", tenantId);
+        fixture.fixtureSql.update("UPDATE arte_platform_tenant SET type=1,personal_subject_id=NULL WHERE id=?", tenantId);
+        fixture.fixtureSql.update("UPDATE arte_platform_tenant_member SET role=2,version=version+1 WHERE tenant_id=?", tenantId);
         rejected("getTenantPolicy", tenantTarget, null, alice, 403, "ACCESS_DENIED");
         cn.hutool.json.JSONObject after = ok("getWorkspacePolicy", spaceTarget, null).getJSONObject("data");
         assertEquals(2L, after.getLong("tenantPolicyVersion"));
@@ -589,7 +589,7 @@ class WorkspaceHttpIntegrationTest {
         rejected("initializePersonalWorkspace", null, "init", null, 401, "UNAUTHENTICATED");
         initialize();
         long count = fixture.count("command");
-        fixture.jdbc.update("UPDATE arte_rbac_user SET status=3 WHERE id=1");
+        fixture.fixtureSql.update("UPDATE arte_rbac_user SET status=3 WHERE id=1");
         rejected("getWorkspacePreference", null, null, alice, 401, "UNAUTHENTICATED");
         rejected("initializePersonalWorkspace", null, "initialize", alice, 401, "UNAUTHENTICATED");
         assertEquals(count, fixture.count("command"));
@@ -598,7 +598,7 @@ class WorkspaceHttpIntegrationTest {
     @Test
     void otherUsersAndUnknownScopesAreEquallyInvisible() throws Exception {
         var scope = initialize().getJSONObject("workspace").getJSONObject("scope");
-        fixture.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-10 11:00:00"));
+        fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.parse("2026-10-10T11:00:00"));
         var bob = login(2, "bob");
         rejected("getWorkspace", JSONUtil.createObj().set("scope", scope).toString(), null, bob, 404, "NOT_FOUND");
         rejected("getWorkspace", "{\"scope\":{\"tenantId\":\"missing\",\"workspaceId\":\"missing\"}}", null, bob, 404, "NOT_FOUND");
@@ -650,7 +650,7 @@ class WorkspaceHttpIntegrationTest {
     @Test
     void displayChecksHideOtherScopesAndDoNotGrantPermissionFromClientClaims() throws Exception {
         var scope = initialize().getJSONObject("workspace").getJSONObject("scope");
-        fixture.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-10 11:00:00"));
+        fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.parse("2026-10-10T11:00:00"));
         var bob = login(2, "bob");
         var request = checkRequest(scope, "workspace", "workspace:read").set("allowed", true).set("role", "OWNER");
         var foreign = execute("checkWorkspaceAccess", request.toString(), null, bob);
@@ -681,7 +681,7 @@ class WorkspaceHttpIntegrationTest {
     @Test
     void authorizationAuthorityFailureIs503InsteadOfOrdinaryDenial() throws Exception {
         var scope = initialize().getJSONObject("workspace").getJSONObject("scope");
-        fixture.jdbc.execute("DROP TABLE arte_platform_workspace_policy");
+        fixture.fixtureSql.execute("DROP TABLE arte_platform_workspace_policy");
         var check = checkRequest(scope, "workspace", "workspace:read");
         rejected("checkWorkspaceAccess", check.toString(), null, alice, 503, "AUTHORITY_UNAVAILABLE");
         rejected("batchCheckWorkspaceAccess", JSONUtil.createObj().set("requests", List.of(check)).toString(), null, alice, 503, "AUTHORITY_UNAVAILABLE");
@@ -708,7 +708,7 @@ class WorkspaceHttpIntegrationTest {
         assertFalse(queriedRename.containsKey("operationKey"));
         rejected("getWorkspaceCommandReceipt", "{\"operationId\":\"missing\"}", null, alice, 404, "NOT_FOUND");
         rejected("getWorkspaceCommandReceipt", "{}", null, alice, 400, "INVALID_ARGUMENT");
-        fixture.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-10 11:00:00"));
+        fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.parse("2026-10-10T11:00:00"));
         rejected("getWorkspaceCommandReceipt", JSONUtil.createObj().set("operationId", renamed.getStr("operationId")).toString(), null, login(2, "bob"), 404, "NOT_FOUND");
     }
 
@@ -722,7 +722,7 @@ class WorkspaceHttpIntegrationTest {
         var pref = ok("updateWorkspacePreference", JSONUtil.createObj().set("expectedPreferenceVersion", 0).set("startupScope", scope).set("favorites", List.of(scope)).toString(), "preference-query")
                 .getJSONObject("data");
         ok("updateWorkspacePreference", "{\"expectedPreferenceVersion\":1,\"favorites\":[]}", "clear-query");
-        fixture.jdbc.update("UPDATE arte_platform_workspace_member SET state=?,version=version+1 WHERE workspace_id=?",
+        fixture.fixtureSql.update("UPDATE arte_platform_workspace_member SET state=?,version=version+1 WHERE workspace_id=?",
                 com.arte.core.enums.workspace.MembershipStateEnum.REVOKED.getValue(), scope.getStr("workspaceId"));
         rejected("getWorkspaceCommandReceipt", JSONUtil.createObj().set("operationId", pref.getStr("operationId")).toString(), null, alice, 404, "NOT_FOUND");
         rejected("getWorkspaceCommandReceipt", JSONUtil.createObj().set("operationId", created.getStr("operationId")).toString(), null, alice, 404, "NOT_FOUND");

@@ -1,5 +1,6 @@
 package com.arte.app.platform.ai;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -68,7 +69,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     private final PlatformAiControlRows mapper;
     private final PlatformJson json;
     private final RbacIdentityProvider identities;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final ObjectProvider<WorkspaceWriteGuard> guards;
     private final ObjectProvider<WorkspaceStore> workspaces;
     private final AiProperties infrastructure;
@@ -144,12 +145,12 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     public DatabaseAiControlService(PlatformAiControlRows mapper, PlatformJson json, RbacIdentityProvider identities,
-                                    @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, ObjectProvider<WorkspaceWriteGuard> guards,
+                                    @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx, ObjectProvider<WorkspaceWriteGuard> guards,
                                     ObjectProvider<WorkspaceStore> workspaces, AiProperties infrastructure,
                                     @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
-                                    JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, CommandReceiptStore receipts,
+                                    SynchronousOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, CommandReceiptStore receipts,
                                     PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<com.arte.core.api.access.AuthorizationService> authorizationService,
-                                    @Qualifier("appDataSource") javax.sql.DataSource source, RbacToolPermissionReader.Factory permissionReaders) {
+                                    @Qualifier("platformFixtureDatabase") FixtureDatabase source, RbacToolPermissionReader.Factory permissionReaders) {
         this.mapper = mapper;
         this.json = json;
         this.identities = identities;
@@ -745,7 +746,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     /**
-     * 平台提额权限按原 appDataSource 事务读取当前 RBAC，不采信 HTTP 布尔标志。
+     * 平台提额权限按原 platformFixtureDatabase 事务读取当前 RBAC，不采信 HTTP 布尔标志。
      */
     boolean canManageCatalog(TrustedActor actor) {
         String name = identities.currentSubjectName(actor.principal().subjectId()).orElseThrow(AiCatalogRules::unavailable);

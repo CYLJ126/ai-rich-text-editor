@@ -24,7 +24,7 @@ class InvitationIdentificationMigrationIntegrationTest {
     @Test
     void upgradesOldConstraintWithoutLosingHistoryOrWeakeningOtherChecks() {
         String adminUrl = System.getProperty("platform.test.mysql");
-        if (!adminUrl.matches("(?:r2dbc|jdbc):mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
+        if (!adminUrl.matches("r2dbc:mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
             throw new IllegalArgumentException("Expected an isolated localhost MySQL admin URL");
         try (var schema = new R2dbcMySqlTestSchema(adminUrl)) {
             var connections = schema.connections();

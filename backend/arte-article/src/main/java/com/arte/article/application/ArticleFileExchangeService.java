@@ -6,8 +6,8 @@ import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticleExportStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.exception.platform.PlatformException;
@@ -19,7 +19,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.dao.DataAccessException;
 import tools.jackson.core.StreamReadConstraints;
@@ -66,21 +66,21 @@ public final class ArticleFileExchangeService {
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
     private final ArticleExportStore exports;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final ArticleWritingService writing;
     private final ArticleAttachmentService attachments;
     private final ArticleDocumentCodec codec;
     private final ArticleOrganizationCommands commands;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final WorkspaceWriteGuard guard;
     private final IdentityProvider identities;
     private final ArticleOrganizationService organization;
     private final ArticleDeliveryService deliveries;
     private final WorkspaceGovernanceLocks locks;
 
-    public ArticleFileExchangeService(ArticleExportStore exports, ArticleJdbcStore articles, ArticleWritingService writing,
+    public ArticleFileExchangeService(ArticleExportStore exports, ArticleDocumentStore articles, ArticleWritingService writing,
                                       ArticleAttachmentService attachments, ArticleDocumentCodec codec,
-                                      ArticleOrganizationCommands commands, JdbcTransactionRunner tx,
+                                      ArticleOrganizationCommands commands, SynchronousTransactionRunner tx,
                                       WorkspaceWriteGuard guard, IdentityProvider identities,
                                       ArticleOrganizationService organization, ArticleDeliveryService deliveries,
                                       WorkspaceGovernanceLocks locks) {

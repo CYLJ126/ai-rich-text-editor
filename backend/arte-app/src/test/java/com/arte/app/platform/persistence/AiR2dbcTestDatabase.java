@@ -33,7 +33,7 @@ public record AiR2dbcTestDatabase(DatabaseClient client, R2dbcPublicTransactionR
         return sql(statement, args).mapValue(type).one().block(WAIT);
     }
 
-    static AiR2dbcTestDatabase forSchema(String schema, String mysqlAdminUrl, String password) {
+    public static AiR2dbcTestDatabase forSchema(String schema, String mysqlAdminUrl, String password) {
         if (mysqlAdminUrl == null)
             return connect(h2("mem:" + schema + ";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000", "sa", ""));
         String schemaUrl = mysqlAdminUrl.replaceFirst("/mysql(?=\\?|$)", "/" + schema);
@@ -43,8 +43,7 @@ public record AiR2dbcTestDatabase(DatabaseClient client, R2dbcPublicTransactionR
     }
 
     public static ConnectionFactory mysql(String url, String user, String password) {
-        String reactiveUrl = url.startsWith("jdbc:") ? "r2dbc:" + url.substring("jdbc:".length()) : url;
-        return ConnectionFactories.get(ConnectionFactoryOptions.parse(reactiveUrl)
+        return ConnectionFactories.get(ConnectionFactoryOptions.parse(url)
                 .mutate().option(ConnectionFactoryOptions.USER, user).option(ConnectionFactoryOptions.PASSWORD, password).build());
     }
 

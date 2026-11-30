@@ -1,6 +1,6 @@
 {
   "date": "2026-10-14",
-  "environment": "isolated H2 in MySQL mode, real JDBC/MyBatis admission and Outbox stores, controlled coordinator for scheduling; local fake HTTP/SSE for dispatch and settlement; fake Redisson Topic for cross-node hint protocol",
+  "environment": "isolated H2 in MySQL mode, real legacy SQL/MyBatis admission and Outbox stores, controlled coordinator for scheduling; local fake HTTP/SSE for dispatch and settlement; fake Redisson Topic for cross-node hint protocol",
   "real_provider_called": false,
   "running_service_restarted": false,
   "real_redis_transport_verified": false,

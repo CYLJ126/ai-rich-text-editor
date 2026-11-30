@@ -1,6 +1,6 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -10,12 +10,12 @@ import java.util.function.Supplier;
 /**
  * 平台持久化调用的响应式调度适配器
  * <p>
- * 将完整的同步数据库调用延迟到订阅后，通过宿主提供的调度器执行，避免在请求处理线程直接执行阻塞 JDBC。
+ * 将完整的同步数据库调用延迟到订阅后，通过宿主提供的调度器执行，避免在请求处理线程直接执行同步数据库夹具。
  * 需要事务时，将整个同步回调及其本地事务一起调度，不能把事务内的各个 Store 调用分别切换线程。
  * 回调须在当前工作线程同步完成，不应返回尚未执行的 Publisher、另起异步任务或等待外部网络。
  * <p>
  * 本类只负责调度及事务协作，身份、授权和幂等由调用方或应用服务处理；不缓存结果、不自动重试。
- * 取消订阅不能保证撤销已经开始的 JDBC 操作或提交，写入结果不确定时仍需按原幂等键核对。
+ * 取消订阅不能保证撤销已经开始的数据库操作或提交，写入结果不确定时仍需按原幂等键核对。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:03 ✾
@@ -23,7 +23,7 @@ import java.util.function.Supplier;
 public final class PlatformPersistenceExecutor {
 
     private final Scheduler scheduler;
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
 
     /**
      * 使用宿主的数据库调度器及同库本地事务执行器构造适配器。
@@ -31,7 +31,7 @@ public final class PlatformPersistenceExecutor {
      * @param scheduler    同步数据库调用使用的调度器，生产环境由宿主配置有界线程及排队容量
      * @param transactions 负责在工作线程中创建或加入本地事务的执行器
      */
-    public PlatformPersistenceExecutor(Scheduler scheduler, JdbcTransactionRunner transactions) {
+    public PlatformPersistenceExecutor(Scheduler scheduler, SynchronousTransactionRunner transactions) {
         this.scheduler = scheduler;
         this.transactions = transactions;
     }

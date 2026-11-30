@@ -18,7 +18,7 @@ import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.collection.CollectionMemberChange;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.*;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 
 import java.util.*;
@@ -45,12 +45,12 @@ public final class ArticleCollectionService implements ResourceCollectionService
     private final ResourceRegistrationService registration;
     private final ArticleResourceAccess descriptors;
     private final ArticleOrganizationCommands commands;
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
     private final ArticleSharingService sharing;
 
     public ArticleCollectionService(ArticleOrganizationStore store, AuthorizationService authorization,
                                     ResourceRegistrationService registration, ArticleResourceAccess descriptors,
-                                    ArticleOrganizationCommands commands, JdbcTransactionRunner transactions,
+                                    ArticleOrganizationCommands commands, SynchronousTransactionRunner transactions,
                                     ArticleSharingService sharing) {
         this.store = store;
         this.authorization = authorization;

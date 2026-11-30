@@ -52,7 +52,7 @@ class DatabaseModelPlanIntegrationTest {
         var legacy = new com.arte.app.platform.ai.AiControlData.Catalog(published.capabilities(), published.bindings(),
                 published.connections(), published.rates(), published.legacyGrants(), published.legacyBudgets(), published.defaults(),
                 published.disabledConnections(), published.reviewedPlans(), published.disabledModelPlans());
-        f.f.f.jdbc.update("UPDATE arte_ai_control_revision SET payload=? WHERE version=1", f.f.f.json.write(legacy));
+        f.f.f.fixtureSql.update("UPDATE arte_ai_control_revision SET payload=? WHERE version=1", f.f.f.json.write(legacy));
         return service;
     }
 
@@ -202,7 +202,7 @@ class DatabaseModelPlanIntegrationTest {
             assertEquals(2, service.catalog().version());
             assertEquals(1, service.definitions().rates().size());
             assertTrue(service.catalog().catalog().disabledModelPlans().isEmpty());
-            f.f.f.jdbc.update("DELETE FROM arte_rbac_relation");
+            f.f.f.fixtureSql.update("DELETE FROM arte_rbac_relation");
             assertThrows(PlatformException.class, () -> service.publishModelPlan(f.f.f.actor, f.f.meta("first"), 1, settings("1")));
             assertThrows(PlatformException.class, () -> service.publishModelPlan(f.f.f.actor, f.f.meta("denied"), 2, settings("1")));
         });
@@ -214,7 +214,7 @@ class DatabaseModelPlanIntegrationTest {
                 .run(c -> {
                     prepare(c);
                     tools.jackson.databind.json.JsonMapper mapper = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
-                    UserOnlineInfo online = new UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.f.f.jdbc.queryForObject(
+                    UserOnlineInfo online = new UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.f.f.fixtureSql.queryForObject(
                             "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
                     org.springframework.security.core.Authentication auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
                             .authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
@@ -348,12 +348,12 @@ class DatabaseModelPlanIntegrationTest {
             CatalogView plan = service.publishModelPlan(f.f.f.actor, f.f.meta("plan"), 1, settings("1")).value();
             com.arte.app.platform.ai.AiControlData.BudgetPreset cap = new com.arte.app.platform.ai.AiControlData.BudgetPreset(
                     plan.catalog().reviewedPlans().getFirst().rate(), new com.arte.ai.pojo.budget.Money(new java.math.BigDecimal("100"), java.util.Currency.getInstance("CNY")));
-            long accounts = f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Long.class);
-            long spaces = f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration", Long.class);
+            long accounts = f.f.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Long.class);
+            long spaces = f.f.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration", Long.class);
             com.arte.core.pojo.platform.CommandReceipt<CatalogView> updated = service.updateDefaultAiPolicy(f.f.f.actor, f.f.meta("policy"), 2, true, List.of(cap));
             assertEquals(updated.operationId(), service.updateDefaultAiPolicy(f.f.f.actor, f.f.meta("policy"), 2, true, List.of(cap)).operationId());
-            assertEquals(accounts, f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Long.class));
-            assertEquals(spaces, f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration", Long.class));
+            assertEquals(accounts, f.f.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Long.class));
+            assertEquals(spaces, f.f.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration", Long.class));
             assertTrue(updated.value().catalog().defaults().bindings().isEmpty());
             assertThrows(IllegalArgumentException.class, () -> service.updateDefaultAiPolicy(f.f.f.actor, f.f.meta("duplicate"), 3, true, List.of(cap, cap)));
             DatabaseAiTestCatalog.prepare(c, f.f.f.actor, f.scope);

@@ -1,12 +1,14 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.platform.persistence.entity.PlatformCommandFixtureRow;
 import com.arte.app.pojo.platform.PlatformCommandDto;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformCommandQueries {
     private final PlatformFixtureSql queries;
 
@@ -15,7 +17,7 @@ public class PlatformCommandQueries {
     }
 
     public PlatformCommandFixtureRow selectIdentity(String digest, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("digest", queries.value(digest));
         var statement = new StringBuilder("SELECT * FROM arte_platform_command WHERE identity_digest=:digest");
         if (current) {
@@ -25,7 +27,7 @@ public class PlatformCommandQueries {
     }
 
     public int replaceCas(PlatformCommandDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_receipt", queries.value(row.getReceipt()));
         args.addValue("row_version", queries.value(row.getVersion()));
         args.addValue("row_operationId", queries.value(row.getOperationId()));
@@ -49,6 +51,6 @@ public class PlatformCommandQueries {
 
     public PlatformCommandFixtureRow selectById(String id) {
         return DataAccessUtils.singleResult(queries.sql().query("SELECT * FROM arte_platform_command WHERE operation_id = :id",
-                new MapSqlParameterSource("id", id), queries.rows(PlatformCommandFixtureRow.class)));
+                new SqlArguments("id", id), queries.rows(PlatformCommandFixtureRow.class)));
     }
 }

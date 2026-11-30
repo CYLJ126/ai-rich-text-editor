@@ -1,9 +1,9 @@
 package com.arte.app.platform.identity;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import javax.sql.DataSource;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -17,25 +17,25 @@ import java.util.Set;
  * @since 2026/10/18 12:52 ✾
  */
 public final class RbacToolPermissionReader {
-    private final DataSource source;
+    private final FixtureDatabase source;
     private final Permissions mapper;
 
-    public RbacToolPermissionReader(DataSource source, Permissions queries) {
+    public RbacToolPermissionReader(FixtureDatabase source, Permissions queries) {
         this.source = Objects.requireNonNull(source);
         this.mapper = Objects.requireNonNull(queries);
     }
 
     @FunctionalInterface
     public interface Factory {
-        RbacToolPermissionReader create(DataSource source);
+        RbacToolPermissionReader create(FixtureDatabase source);
     }
 
     /**
      * 与既有 pcs 一致支持 admin 操作标记；空间资格仍单独检查，角色名称不自动等于权限。
      */
     public Set<String> current(String accountName) {
-        if (!TransactionSynchronizationManager.isActualTransactionActive() || !TransactionSynchronizationManager.hasResource(source))
-            throw new IllegalStateException("Current RBAC reads require appDataSource transaction");
+        if (!TransactionSynchronizationManager.isActualTransactionActive() || !source.transactionActive())
+            throw new IllegalStateException("Current RBAC reads require platformFixtureDatabase transaction");
         return RbacAuthorizationReads.read(source, this, accountName, () -> load(accountName, true));
     }
 

@@ -1,6 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import cn.hutool.json.JSONObject;
+import com.arte.app.platform.fixture.FixtureDatabase;
 import com.arte.app.platform.identity.*;
 import com.arte.app.platform.workspace.*;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService.InvitationRow;
@@ -25,7 +26,7 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.InvitationStore;
 import com.arte.core.spi.workspace.TenantInvitationStore;
 import com.arte.core.spi.workspace.TenantStore;
@@ -47,7 +48,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Signal;
 import reactor.util.function.Tuple2;
 
-import javax.sql.DataSource;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -75,10 +75,10 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     @ComponentScan(basePackageClasses = AuditSinkServiceImpl.class)
     static class Stores {
         @Bean
-        JdbcMembershipInvitationStore membershipInvitationFixture(
-                @Qualifier("appDataSource") DataSource source,
-                @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions) {
-            return new JdbcMembershipInvitationStore(source, transactions);
+        MembershipInvitationFixtureStore membershipInvitationFixture(
+                @Qualifier("platformFixtureDatabase") FixtureDatabase source,
+                @Qualifier("platformTransactionRunner") SynchronousTransactionRunner transactions) {
+            return new MembershipInvitationFixtureStore(source, transactions);
         }
 
         @Bean
@@ -262,8 +262,8 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     private ApplicationContextRunner context() {
         return new ApplicationContextRunner()
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
-                        PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, MembershipGovernanceController.class, Stores.class)
-                .withBean("appDataSource", DataSource.class, () -> fixture.source)
+                        PlatformPersistenceConfiguration.class, LegacyPlatformFixtureConfiguration.class, MembershipGovernanceController.class, Stores.class)
+                .withBean("platformFixtureDatabase", FixtureDatabase.class, () -> fixture.source)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(fixture.source,
                         new RbacAccountTestConfiguration().accountQueries(fixture.source)))
                 .withBean(RedissonClient.class, () -> {
@@ -334,7 +334,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
             ((JwtUserDto) auth.getPrincipal()).userOnlineInfo().setId(99L).setUserName("attacker");
             assertNotNull(pending.block(WAIT));
             var another = api.getPreference(login(1, "alice"));
-            fixture.jdbc.update("UPDATE arte_rbac_user SET status=3 WHERE id=1");
+            fixture.fixtureSql.update("UPDATE arte_rbac_user SET status=3 WHERE id=1");
             assertEquals(PlatformErrorCodeEnum.UNAUTHENTICATED,
                     assertThrows(PlatformException.class, () -> another.block(WAIT)).getCode());
         });
@@ -347,8 +347,8 @@ class PlatformWorkspaceAssemblyIntegrationTest {
             var api = c.getBean(ReactiveWorkspaceOperations.class);
             assertThrows(PlatformException.class, () -> api.initializePersonal(null, meta("anonymous")).block(WAIT));
             var scope = api.initializePersonal(login(1, "alice"), meta("init")).block(WAIT).value().workspace().scope();
-            fixture.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)",
-                    java.sql.Timestamp.valueOf("2026-10-10 10:00:00"));
+            fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)",
+                    java.time.LocalDateTime.parse("2026-10-10T10:00:00"));
             assertThrows(PlatformException.class, () -> api.get(login(2, "bob"), scope).block(WAIT));
             assertEquals(1, fixture.count("workspace"));
         });
@@ -382,9 +382,9 @@ class PlatformWorkspaceAssemblyIntegrationTest {
         var initialRules = fixture.policies.findTenantPolicy(scope[0].tenantId()).orElseThrow().rules();
         var nextRules = new com.arte.core.pojo.workspace.PolicyRules(Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE),
                 java.util.Map.of(), false, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
-        fixture.jdbc.update("INSERT INTO arte_platform_personal_policy_template VALUES(2,?,false,1,1,'test',CURRENT_TIMESTAMP)", fixture.json.write(nextRules));
-        fixture.jdbc.update("UPDATE arte_platform_personal_policy_template_head SET version=2 WHERE id=1 AND version=1");
-        fixture.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-10 10:00:00"));
+        fixture.fixtureSql.update("INSERT INTO arte_platform_personal_policy_template VALUES(2,?,false,1,1,'test',CURRENT_TIMESTAMP)", fixture.json.write(nextRules));
+        fixture.fixtureSql.update("UPDATE arte_platform_personal_policy_template_head SET version=2 WHERE id=1 AND version=1");
+        fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.parse("2026-10-10T10:00:00"));
         context().run(c -> {
                     var api = c.getBean(ReactiveWorkspaceOperations.class);
                     api.initializePersonal(login(1, "alice"), meta("new-key")).block(WAIT);
@@ -406,14 +406,14 @@ class PlatformWorkspaceAssemblyIntegrationTest {
             var api = c.getBean(ReactiveWorkspaceOperations.class);
             var alice = login(1, "alice");
             var scope = api.initializePersonal(alice, meta("alice-init")).block(WAIT).value().workspace().scope();
-            fixture.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-10 10:00:00"));
-            fixture.jdbc.update("DELETE FROM arte_platform_personal_policy_template_head");
+            fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.parse("2026-10-10T10:00:00"));
+            fixture.fixtureSql.update("DELETE FROM arte_platform_personal_policy_template_head");
             assertEquals(scope, api.initializePersonal(alice, meta("existing-without-template")).block(WAIT).value().workspace().scope());
             var missing = assertThrows(PlatformException.class, () -> api.initializePersonal(login(2, "bob"), meta("bob-init")).block(WAIT));
             assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, missing.getCode());
             assertEquals(1, fixture.count("tenant"));
-            fixture.jdbc.update("INSERT INTO arte_platform_personal_policy_template_head VALUES(1,1)");
-            fixture.jdbc.update("UPDATE arte_platform_personal_policy_template SET policy_schema_version=2 WHERE version=1");
+            fixture.fixtureSql.update("INSERT INTO arte_platform_personal_policy_template_head VALUES(1,1)");
+            fixture.fixtureSql.update("UPDATE arte_platform_personal_policy_template SET policy_schema_version=2 WHERE version=1");
             var unsupported = assertThrows(PlatformException.class, () -> api.initializePersonal(login(2, "bob"), meta("bob-init")).block(WAIT));
             assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, unsupported.getCode());
             assertEquals(1, fixture.count("tenant"));
@@ -426,21 +426,21 @@ class PlatformWorkspaceAssemblyIntegrationTest {
 
     @Test
     void organizationAndTenantNameCommandsUseExplicitPermissionsAndRecoverWithoutCreatingSpaces() throws Exception {
-        fixture.jdbc.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256), binding_type VARCHAR(96), target VARCHAR(256))");
-        fixture.jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(96), status VARCHAR(8))");
-        fixture.jdbc.execute("CREATE TABLE arte_rbac_menu(menu_code VARCHAR(32))");
-        fixture.jdbc.execute("CREATE TABLE arte_rbac_menu_operation(menu_code VARCHAR(32), operation_code VARCHAR(32), operation_name VARCHAR(64),"
+        fixture.fixtureSql.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256), binding_type VARCHAR(96), target VARCHAR(256))");
+        fixture.fixtureSql.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(96), status VARCHAR(8))");
+        fixture.fixtureSql.execute("CREATE TABLE arte_rbac_menu(menu_code VARCHAR(32))");
+        fixture.fixtureSql.execute("CREATE TABLE arte_rbac_menu_operation(menu_code VARCHAR(32), operation_code VARCHAR(32), operation_name VARCHAR(64),"
                 + " status INT, description VARCHAR(256), create_by VARCHAR(32), create_time TIMESTAMP, UNIQUE(menu_code, operation_code))");
-        fixture.jdbc.update("INSERT INTO arte_rbac_menu VALUES('EnvironmentTenants')");
-        try (java.sql.Connection connection = fixture.source.getConnection()) {
+        fixture.fixtureSql.update("INSERT INTO arte_rbac_menu VALUES('EnvironmentTenants')");
+        try (FixtureDatabase.Session connection = fixture.source.session()) {
             org.springframework.core.io.Resource install = new org.springframework.core.io.FileSystemResource("scripts/arte-tenant-governance-rbac-dml-mysql.sql");
-            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection, install);
-            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection, install);
+            connection.install(install);
+            connection.install(install);
         }
-        assertEquals(2, fixture.jdbc.queryForObject("SELECT COUNT(*) FROM arte_rbac_menu_operation", Integer.class));
-        assertEquals(0, fixture.jdbc.queryForObject("SELECT COUNT(*) FROM arte_rbac_relation", Integer.class));
-        fixture.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','admin')");
-        fixture.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-10 10:00:00"));
+        assertEquals(2, fixture.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_rbac_menu_operation", Integer.class));
+        assertEquals(0, fixture.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_rbac_relation", Integer.class));
+        fixture.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','admin')");
+        fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.parse("2026-10-10T10:00:00"));
         com.arte.core.pojo.workspace.PolicyRules rules = new com.arte.core.pojo.workspace.PolicyRules(
                 Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), java.util.Map.of(), false, false,
                 Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
@@ -463,7 +463,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                 .getJSONObject("data").getBool("organizationAllowed"));
                         http.rejected(root + "createOrganization", create, "admin-is-not-grant", alice, 403, "ACCESS_DENIED");
                         assertEquals(0, fixture.count("tenant"));
-                        fixture.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','EnvironmentTenants:create')");
+                        fixture.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','EnvironmentTenants:create')");
                         assertTrue(http.ok(root + "getTenantCreationOptions", "{}", null, alice)
                                 .getJSONObject("data").getBool("organizationAllowed"));
                         http.rejected(root + "createOrganization", fixture.json.write(java.util.Map.of("name", "Team", "type", 0)),
@@ -483,14 +483,14 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                         assertEquals(0, fixture.count("workspace_preference"));
                         assertEquals(rules, fixture.policies.findTenantPolicy(tenant).orElseThrow().rules());
                         assertNull(fixture.policies.findTenantPolicy(tenant).orElseThrow().personalTemplateVersion());
-                        assertTrue(fixture.jdbc.queryForObject("SELECT event FROM arte_platform_outbox", String.class)
+                        assertTrue(fixture.fixtureSql.queryForObject("SELECT event FROM arte_platform_outbox", String.class)
                                 .contains("organizationTemplateVersion"));
 
                         String target = fixture.json.write(java.util.Map.of("tenantId", tenant));
                         String rename = fixture.json.write(java.util.Map.of("tenantId", tenant, "expectedTenantVersion", 0, "name", "Team Two"));
                         assertFalse(http.ok(root + "getTenant", target, null, alice).getJSONObject("data").getJSONArray("actions").contains("tenant:update"));
                         http.rejected(root + "updateTenant", rename, "without-update", alice, 403, "ACCESS_DENIED");
-                        fixture.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','EnvironmentTenants:update')");
+                        fixture.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','EnvironmentTenants:update')");
                         assertTrue(http.ok(root + "getTenant", target, null, alice).getJSONObject("data").getJSONArray("actions").contains("tenant:update"));
                         cn.hutool.json.JSONObject updated = http.ok(root + "updateTenant", rename, "rename", alice).getJSONObject("data");
                         assertEquals(1L, updated.getLong("resultVersion"));
@@ -522,7 +522,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                 .getJSONObject("data").getJSONObject("value").getInt("type"));
                         assertEquals(personal, workspaces.getPreference(alice).block(WAIT).defaultScope());
 
-                        fixture.jdbc.update("DELETE FROM arte_rbac_relation WHERE target IN ('EnvironmentTenants:update','EnvironmentTenants:create')");
+                        fixture.fixtureSql.update("DELETE FROM arte_rbac_relation WHERE target IN ('EnvironmentTenants:update','EnvironmentTenants:create')");
                         String renameReceipt = fixture.json.write(java.util.Map.of("operationId", updated.getStr("operationId")));
                         http.rejected(root + "getWorkspaceCommandReceipt", renameReceipt, null, alice, 403, "ACCESS_DENIED");
                         http.rejected(root + "updateTenant", rename, "rename", alice, 403, "ACCESS_DENIED");
@@ -609,7 +609,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                         "existing-member-invite", alice, 409, "ALREADY_MEMBER");
                 assertEquals(tenantVersion, fixture.tenants.find(tenant).orElseThrow().version());
                 // 升级前可能留有同目标的历史待接受邀请；接受仍保留已有成员角色及代次。
-                fixture.jdbc.update("INSERT INTO arte_platform_membership_invitation"
+                fixture.fixtureSql.update("INSERT INTO arte_platform_membership_invitation"
                         + " (id,tenant_id,workspace_id,target_subject_id,issued_by,role,state,expires_at,accepted_member_id,version)"
                         + " SELECT 'legacy-pending',tenant_id,workspace_id,target_subject_id,issued_by,role,0,expires_at,NULL,0"
                         + " FROM arte_platform_membership_invitation WHERE id=?", tenantInvite.getStr("invitationId"));
@@ -622,7 +622,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                 long workspaceVersion = fixture.workspaces.find(other).orElseThrow().version();
                 JSONObject expired = command(http, "inviteWorkspaceMember", "expiry-fixture", alice,
                         Map.of("scope", other, "targetSubjectId", carolId, "expectedWorkspaceVersion", workspaceVersion, "role", 2));
-                fixture.jdbc.update("UPDATE arte_platform_membership_invitation SET expires_at=? WHERE id=?",
+                fixture.fixtureSql.update("UPDATE arte_platform_membership_invitation SET expires_at=? WHERE id=?",
                         LocalDateTime.of(2020, 1, 1, 0, 0), expired.getStr("invitationId"));
                 assertTrue(readMembership(http, "listMyWorkspaceInvitations", carol, Map.of()).getJSONArray("records")
                         .stream().map(value -> (JSONObject) value)
@@ -791,7 +791,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                 Scope second = createSpace(http, tenant, alice, "Expired");
                 JSONObject expired = command(http, "inviteWorkspaceMember", "expired", alice,
                         Map.of("scope", second, "targetSubjectId", bobId, "expectedWorkspaceVersion", 0, "role", 3));
-                fixture.jdbc.update("UPDATE arte_platform_membership_invitation SET expires_at=? WHERE id=?",
+                fixture.fixtureSql.update("UPDATE arte_platform_membership_invitation SET expires_at=? WHERE id=?",
                         LocalDateTime.of(2020, 1, 1, 0, 0), expired.getStr("invitationId"));
                 assertEquals(0, readMembership(http, "getMyPendingInvitationCounts", bob, Map.of()).getInt("workspace"));
                 assertEquals(1, readMembership(http, "listMyWorkspaceInvitations", bob, Map.of("state", 3)).getInt("total"));
@@ -851,12 +851,12 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     }
 
     private ApplicationContextRunner membershipContext() throws Exception {
-        fixture.jdbc.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256), binding_type VARCHAR(96), target VARCHAR(256))");
-        fixture.jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(96), status VARCHAR(8))");
-        fixture.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','EnvironmentTenants:create')");
+        fixture.fixtureSql.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256), binding_type VARCHAR(96), target VARCHAR(256))");
+        fixture.fixtureSql.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(96), status VARCHAR(8))");
+        fixture.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','EnvironmentTenants:create')");
         for (int id = 2; id <= 3; id++) {
-            fixture.jdbc.update("INSERT INTO arte_rbac_user VALUES(?,?,1,?)", id, id == 2 ? "bob" : "carol",
-                    java.sql.Timestamp.valueOf("2026-10-10 10:00:00"));
+            fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(?,?,1,?)", id, id == 2 ? "bob" : "carol",
+                    java.time.LocalDateTime.parse("2026-10-10T10:00:00"));
         }
         fixture.installDdl(java.nio.file.Path.of("scripts/arte-platform-membership-invitation-ddl-mysql.sql"));
         PolicyRules rules = new PolicyRules(Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), Map.of(),

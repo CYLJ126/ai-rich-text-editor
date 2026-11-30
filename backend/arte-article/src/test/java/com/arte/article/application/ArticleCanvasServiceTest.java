@@ -1,5 +1,6 @@
 package com.arte.article.application;
 
+import com.arte.article.infrastructure.ArticleTestSql;
 import com.arte.article.contract.ArticleCanvas.*;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
@@ -8,7 +9,7 @@ import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleCanvasStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.core.api.access.AuthorizationService;
@@ -19,10 +20,6 @@ import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -55,21 +52,21 @@ class ArticleCanvasServiceTest {
 
     @Test
     void persistsExactVersionsAndProtectsCanvasBranchesAndCopies() throws Exception {
-        try (var db = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "", true)) {
+        try (var db = ArticleTestSql.open()) {
             for (String file : List.of("arte-article-ac0-ddl-mysql.sql", "arte-article-ac11-canvas-ddl-mysql.sql")) {
                 String ddl = Files.readString(Path.of("scripts", file)).replace(" character set ascii collate ascii_bin", "")
-                        .replaceAll("(?im)^\\h*engine\\h*=[^;\\r\\n]*(;?)", "$1").replace("json_valid(canonical_json)", "canonical_json is json");
-                ScriptUtils.executeSqlScript(db.getConnection(), new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
+                        .replaceAll("(?im)^\\h*engine\\h*=[^;\\r\\n]*(;?)", "$1").replace("json_valid(canonical_json)", "canonical_json is json")
+                        .replaceAll("(?i)\\b(?:long|medium)?blob\\b", "VARBINARY");
+                db.install(new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
             }
-            var tx = mock(JdbcTransactionRunner.class);
-            var template = new TransactionTemplate(new DataSourceTransactionManager(db));
+            var tx = mock(SynchronousTransactionRunner.class);
             when(tx.isTransactionActive()).thenReturn(true);
-            when(tx.required(any())).thenAnswer(call -> template.execute(status -> call.<Supplier<?>>getArgument(0).get()));
+            when(tx.required(any())).thenAnswer(call -> db.required(call.<Supplier<?>>getArgument(0)));
             when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
             var context = new ArticlePersistenceContext(db, tx);
             var data = new ArticleCanvasStore(context);
             data.verifySchema();
-            var articles = new ArticleJdbcStore(context);
+            var articles = new ArticleDocumentStore(context);
             var access = mock(AuthorizationService.class);
             var decision = mock(AccessDecision.class);
             var allowed = new AtomicBoolean(true);
@@ -94,7 +91,7 @@ class ArticleCanvasServiceTest {
                 StoredCommandReceipt receipt = call.getArgument(0);
                 return saved.putIfAbsent(receipt.identity(), receipt) == null;
             });
-            JdbcOutboxStore outbox = mock(JdbcOutboxStore.class);
+            SynchronousOutboxStore outbox = mock(SynchronousOutboxStore.class);
             AuditSink audit = mock(AuditSink.class);
             PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
             Clock clock = Clock.fixed(now, ZoneOffset.UTC);

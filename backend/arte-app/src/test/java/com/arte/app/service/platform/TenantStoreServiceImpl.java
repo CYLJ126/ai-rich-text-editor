@@ -3,7 +3,7 @@ package com.arte.app.service.platform;
 import com.arte.app.platform.persistence.mapper.PlatformTenantQueries;
 import com.arte.app.pojo.platform.PlatformTenantDto;
 import com.arte.core.pojo.workspace.Tenant;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.TenantStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestComponent;
@@ -25,7 +25,7 @@ public class TenantStoreServiceImpl extends PlatformStoreSupport<PlatformTenantQ
 
     public TenantStoreServiceImpl(
             @Qualifier("platformTenantQueries") PlatformTenantQueries mapper,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
+            @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx) {
         super(mapper, tx);
     }
 

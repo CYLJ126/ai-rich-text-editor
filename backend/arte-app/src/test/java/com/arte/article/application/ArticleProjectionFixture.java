@@ -7,7 +7,7 @@ import com.arte.article.contract.ArticleSearch.Rebuild;
 import com.arte.article.contract.ArticleSearch.Status;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.infrastructure.ArticleSearchStore.Build;
 import com.arte.article.infrastructure.ArticleSearchStore.Work;
@@ -22,7 +22,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceStore;
 
 import java.math.BigDecimal;
@@ -44,19 +44,19 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 14:50 ✾
  */
-public final class JdbcArticleProjectionFixture {
+public final class ArticleProjectionFixture {
 
     private static final int BUILD_BATCH = 20;
     private final ArticleSearchStore store;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final ArticleDeliveryStore deliveries;
     private final ArticleOrganizationCommands commands;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final WorkspaceStore workspaces;
     private final ArticleSearchIndex index;
 
-    public JdbcArticleProjectionFixture(ArticleSearchStore store, ArticleJdbcStore articles, ArticleDeliveryStore deliveries,
-                                        ArticleOrganizationCommands commands, JdbcTransactionRunner tx, WorkspaceStore workspaces,
+    public ArticleProjectionFixture(ArticleSearchStore store, ArticleDocumentStore articles, ArticleDeliveryStore deliveries,
+                                    ArticleOrganizationCommands commands, SynchronousTransactionRunner tx, WorkspaceStore workspaces,
                                         ArticleSearchIndex index) {
         this.store = store;
         this.articles = articles;
@@ -213,7 +213,7 @@ public final class JdbcArticleProjectionFixture {
         boolean readable = state == WorkspaceStateEnum.ACTIVE || state == WorkspaceStateEnum.ARCHIVED;
         if (kind == Kind.PRIVATE) {
             Target target = new Target(scope, id);
-            ArticleJdbcStore.Head head = articles.head(scope.tenantId(), id, false).filter(row -> row.view().scope().equals(scope))
+            ArticleDocumentStore.Head head = articles.head(scope.tenantId(), id, false).filter(row -> row.view().scope().equals(scope))
                     .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
             long version = head.view().articleVersion();
             expect(version >= minimumVersion);

@@ -1,11 +1,12 @@
 package com.arte.article.application;
 
+import com.arte.article.infrastructure.ArticleTestSql;
 import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAttachmentStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticlePrivateObjectStore;
@@ -21,11 +22,6 @@ import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
-import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.ByteArrayInputStream;
@@ -57,25 +53,25 @@ class ArticleAttachmentPasteTest {
 
     @Test
     void validatesBothScopesAndCopiesInlineAndChunkedAttachments() throws Exception {
-        try (var db = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "", true)) {
+        try (var db = ArticleTestSql.open()) {
             for (String stage : List.of("ac0", "ac3")) {
                 String ddl = Files.readString(Path.of("scripts/arte-article-" + stage + "-ddl-mysql.sql"))
                         .replace(" character set ascii collate ascii_bin", "")
-                        .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "").replace("json_valid(canonical_json)", "canonical_json is json");
-                ScriptUtils.executeSqlScript(db.getConnection(), new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
+                        .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "").replace("json_valid(canonical_json)", "canonical_json is json")
+                        .replaceAll("(?i)\\b(?:long|medium)?blob\\b", "VARBINARY");
+                db.install(new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
             }
             var source = new Scope("tenant", "source-space");
             var destination = new Scope("tenant", "destination-space");
             var target = new Target(destination, "destination-article");
             var actor = new TrustedActor(new Principal("editor", USER, ACTIVE), Instant.parse("2026-11-16T00:00:00Z"));
-            var tx = mock(JdbcTransactionRunner.class);
-            var transaction = new TransactionTemplate(new DataSourceTransactionManager(db));
+            var tx = mock(SynchronousTransactionRunner.class);
             when(tx.isTransactionActive()).thenReturn(true);
-            when(tx.required(any())).thenAnswer(call -> transaction.execute(status -> call.<Supplier<?>>getArgument(0).get()));
+            when(tx.required(any())).thenAnswer(call -> db.required(call.<Supplier<?>>getArgument(0)));
             when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
             var context = new ArticlePersistenceContext(db, tx);
             var store = new ArticleAttachmentStore(context);
-            var articles = new ArticleJdbcStore(context);
+            var articles = new ArticleDocumentStore(context);
             articles.create(target, "目标文章", "editor", null, actor.authenticatedAt());
             var authorization = mock(AuthorizationService.class);
             var denied = new HashSet<Action>();
@@ -102,7 +98,7 @@ class ArticleAttachmentPasteTest {
                 return saved.putIfAbsent(receipt.identity(), receipt) == null;
             });
             var commands = new ArticleOrganizationCommands(authorization, guard, tx, identities, receipts,
-                    mock(JdbcOutboxStore.class), mock(AuditSink.class), () -> UUID.randomUUID().toString(),
+                    mock(SynchronousOutboxStore.class), mock(AuditSink.class), () -> UUID.randomUUID().toString(),
                     Clock.fixed(actor.authenticatedAt(), ZoneOffset.UTC));
             var descriptors = mock(ArticleResourceAccess.class);
             when(descriptors.findCurrent(any())).thenReturn(Optional.of(mock(ResourceDescriptor.class)));
@@ -122,14 +118,13 @@ class ArticleAttachmentPasteTest {
             }
             var ids = files.stream().map(SourceFile::id).toList();
             var meta = new CommandMeta("paste-all", "test-paste");
-            var jdbc = new JdbcTemplate(db);
             for (Action action : List.of(ARTICLE_ATTACHMENT_READ, ARTICLE_ATTACHMENT_CREATE, ARTICLE_EDIT, ARTICLE_ATTACHMENT_ATTACH)) {
                 denied.add(action);
                 var rejected = new CommandMeta("denied-" + action.value().replace(':', '-'), "test-paste");
                 assertEquals(ACCESS_DENIED, assertThrows(ArticleFailure.class,
                         () -> service.copyForPaste(actor, source, target, rejected, ids)).code());
-                assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM arte_article_attachment WHERE workspace_id=?",
-                        Integer.class, destination.workspaceId()));
+                assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM arte_article_attachment WHERE workspace_id=?",
+                        Long.class, destination.workspaceId()));
                 denied.clear();
             }
             var copied = service.copyForPaste(actor, source, target, meta, ids);
@@ -238,8 +233,8 @@ class ArticleAttachmentPasteTest {
                 var copiedPart = store.part(copy, part).orElseThrow();
                 storedObjects.put(ArticleAttachmentService.partKey(copy, part), copiedPart.payload());
             }
-            jdbc.update("UPDATE arte_article_attachment_part SET payload=NULL WHERE attachment_id=?", copy);
-            jdbc.update("UPDATE arte_article_attachment SET storage_state='EXTERNAL_PARTS' WHERE id=?", copy);
+            db.update("UPDATE arte_article_attachment_part SET payload=NULL WHERE attachment_id=?", copy);
+            db.update("UPDATE arte_article_attachment SET storage_state='EXTERNAL_PARTS' WHERE id=?", copy);
             assertRange(large.download(actor, destination, copy, null, null, null), video);
         }
     }

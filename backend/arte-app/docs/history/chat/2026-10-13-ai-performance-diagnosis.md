@@ -18,19 +18,19 @@ RESERVED，SSE 持续到连接期限。
 
 **量化证据**
 
-- 对 debug.log 的一次快照，统计到 1,716 条 MyBatis `Preparing`，其中 1,145 条包含 FOR UPDATE。这不是全部 JDBC SQL
+- 对 debug.log 的一次快照，统计到 1,716 条 MyBatis `Preparing`，其中 1,145 条包含 FOR UPDATE。这不是全部 旧同步 SQL SQL
   数，也不是某一个请求的 SQL 数。
 - 按数据库线程匹配 `selectIdentityByName` 到 `budgets` 读取完成，得到 65 个完整授权／配置读取循环。每个循环都有 24 条可见
   SQL；每次同一组账号、身份、租户、空间及成员锁取得两遍。循环耗时中位数 1,881 ms，最大 2,894 ms；结束位置在预算读取返回，尚未计入随后的事务提交。
 - 日志中普通查询多数约 39 ms；账号锁 SELECT 的最大值 1,777 ms。其他锁定 SELECT 的匹配样本多数约 39
   ms。因此账号热点锁等待是有直接证据的瓶颈，不能把所有慢请求解释成单条业务 SQL 执行慢。
 - 同一个连接串行执行 SELECT 1，两轮各 20 次：中位数分别 34.3 ms、43.9 ms。这个数字包含通信和数据库处理，并非纯网络
-  RTT；即便没有复杂查询，24 次串行读取也约需 0.82～1.05 秒，未计隐藏 JDBC、事务及锁等待。
+  RTT；即便没有复杂查询，24 次串行读取也约需 0.82～1.05 秒，未计隐藏 旧同步 SQL、事务及锁等待。
 
 **接口对应关系**
 
 以下“完整读取次数”是按当前源码推导的普通成功路径次数，不是通过统一 HTTP trace 实测的次数。每次完整读取包含上述 24 条可见
-SQL，且另外还有 JdbcPrincipalIdentityStore 的 JDBC 读取。
+SQL，且另外还有 旧同步实现 PrincipalIdentityStore 的 旧同步 SQL 读取。
 
 | 接口                     |  用户观测 |                      完整授权／配置读取 | 主要关联问题                         |
 |--------------------------|----------:|----------------------------------------:|--------------------------------------|
@@ -97,8 +97,8 @@ scope、subject、permissions、配置版本、binding、预算定义；展示�
 **4. 数据库单次往返已有几十毫秒，串行 SQL 把固定开销放大（P1/P2，已测量）**
 
 证据：只读 SELECT 1 两轮各 20 次中位数 34.3／43.9 ms；日志多数点查约 39 ms。`debug.log`（`backend/log/debug.log:1328`）
-开始的一次授权循环包含 24 条可见 SQL。JdbcPrincipalIdentityStore 的 `find` 和 `matchesAccount` 还有未纳入 Preparing 统计的
-JDBC 读取。
+开始的一次授权循环包含 24 条可见 SQL。旧同步实现 PrincipalIdentityStore 的 `find` 和 `matchesAccount` 还有未纳入
+Preparing 统计的 旧同步 SQL 读取。
 
 原因：即使各条 SQL 都命中索引，大量串行请求也先累积通信开销，再叠加账号锁等待。24 × 34～44 ms 已接近 1 秒；2／4／5／13
 次完整读取自然达到数秒到十几秒。现有证据不能把这些时间全部归因于网络，但表明仅优化某条 SQL 算法不足以解决问题。
@@ -171,10 +171,10 @@ RESERVED → SETTLED／RELEASED 和 BUDGET_CHANGED／Outbox 确认。增加启�
 证据：实际 profile 配置 `arte.ai-new.persistence.threads=4`、
 `queued-tasks=256`；`NewAiAdmissionConfiguration`（
 `backend/arte-ai/src/main/java/com/arte/ainew/config/NewAiAdmissionConfiguration.java:69`） 建立同一
-newAiPersistenceScheduler，数据库授权、执行存储和配置读取都使用它。日志同时出现 arte-ainew-db 线程等待同一账号锁。Druid
+newAiPersistenceScheduler，数据库授权、执行存储和配置读取都使用它。日志同时出现 arte-ainew-db 线程等待同一账号锁。旧数据库组件
 max-active=10，另有平台线程和后台任务使用相同数据源。
 
-原因：阻塞 JDBC 持有线程；线程被账号锁等待占据时，排队的普通查询还未开始执行就已等待。现有日志没有 scheduler
+原因：阻塞 旧同步 SQL 持有线程；线程被账号锁等待占据时，排队的普通查询还未开始执行就已等待。现有日志没有 scheduler
 排队和连接池借用耗时，不能给出排队占比或断言连接池耗尽。
 
 改法：先解决热点锁和重复 SQL；补充 scheduler 队列深度／排队时间、连接获取时间和活跃连接数，再决定隔离交互查询与

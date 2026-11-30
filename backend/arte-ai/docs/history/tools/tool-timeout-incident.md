@@ -59,9 +59,9 @@ arte.ai-execution.scheduling.tool-manifest=a6bb1c11e6f08fd0088d121a7cf6e5a6c7e75
 
 ## 验证
 
-`ToolTextTimeoutIntegrationTest` 验证唯一 v1 及对应执行器、30 秒预览、慢 JDBC 完整执行、原键回执与期限不变，
+`ToolTextTimeoutIntegrationTest` 验证唯一 v1 及对应执行器、30 秒预览、慢 旧同步 SQL 完整执行、原键回执与期限不变，
 并证明目录存储仍拒绝同版本的不同契约。`ToolDeadlinePolicyIntegrationTest` 覆盖服务端／请求收紧、固定 TOOL_LONG 分类和过期后的确认。
-JDBC 延迟只注入测试数据源，每次执行前增加 50ms，不修改业务代码；它不等同真实 MySQL 的性能验收。
+旧同步 SQL 延迟只注入测试数据源，每次执行前增加 50ms，不修改业务代码；它不等同真实 MySQL 的性能验收。
 
 JDK 21、隔离 H2 定向测试共 16 项通过：新期限测试 3 项、原期限求交／过期确认 3 项、正式宿主执行 10 项，零失败／跳过。 延迟样本约
 12.82 秒完成并返回正确计数，原键确认保留原 deadline 和受理回执，无预算预留。 本轮未运行真实 MySQL、浏览器或持续负载验收。

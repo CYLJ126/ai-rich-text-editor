@@ -1,5 +1,7 @@
 package com.arte.article.infrastructure;
 
+import com.arte.article.infrastructure.ArticleSql.Row;
+import com.arte.article.infrastructure.ArticleSql.RowMapper;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleDocumentCodec.MetadataSnapshot;
 import com.arte.article.application.ArticleOrganizationService;
@@ -15,13 +17,8 @@ import com.arte.article.contract.ArticleWriting.*;
 import com.arte.article.spi.ArticleSearchIndex.Facets;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
 
@@ -29,17 +26,17 @@ import java.util.*;
 /**
  * 保存文章正文、修订、草稿及其目录位置。
  */
-public final class ArticleJdbcStore {
+public final class ArticleDocumentStore {
 
     private static final String HEAD = "id,tenant_id,workspace_id,title,author_display,updated_by,version,current_revision,updated_at,state,created_by,access_restriction_mode,created_at";
     private static final String TARGET = "tenant_id=? AND workspace_id=? AND ";
     private static final RowMapper<Head> HEAD_MAPPER = (r, n) -> new Head(
             new Summary(scope(r), r.getString("id"), r.getString("title"), r.getString("author_display"),
                     r.getString("updated_by"), r.getLong("version"), r.getLong("current_revision"),
-                    r.getTimestamp("updated_at").toInstant(), null),
+                    r.instant("updated_at"), null),
             r.getString("state"), r.getString("created_by"), r.getString("access_restriction_mode"),
-            r.getTimestamp("created_at").toInstant());
-    private final JdbcTemplate jdbc;
+            r.instant("created_at"));
+    private final ArticleSql database;
     private static final String OLD_TAG_RELATION = "arte_article_document_tag";
     private static final String PUBLIC_TAG_RELATION = "arte_platform_resource_tag";
     private static final String ARTICLE_TAG_TYPE = " AND dt.resource_type='article'";
@@ -47,16 +44,16 @@ public final class ArticleJdbcStore {
     private final boolean publicTags;
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    public ArticleJdbcStore(ArticlePersistenceContext context) {
+    public ArticleDocumentStore(ArticlePersistenceContext context) {
         this(context, null);
     }
 
-    public ArticleJdbcStore(ArticlePersistenceContext context, ArticleSearchStore search) {
+    public ArticleDocumentStore(ArticlePersistenceContext context, ArticleSearchStore search) {
         this(context, search, false);
     }
 
-    public ArticleJdbcStore(ArticlePersistenceContext context, ArticleSearchStore search, boolean publicTags) {
-        jdbc = new JdbcTemplate(context.dataSource());
+    public ArticleDocumentStore(ArticlePersistenceContext context, ArticleSearchStore search, boolean publicTags) {
+        database = context.sql();
         this.search = search;
         this.publicTags = publicTags;
     }
@@ -66,7 +63,7 @@ public final class ArticleJdbcStore {
     }
 
     public boolean tagExists(TagSelection selection) {
-        return !jdbc.queryForList("SELECT id FROM arte_platform_tag WHERE " + TARGET + "id=?", String.class,
+        return !database.queryForList("SELECT id FROM arte_platform_tag WHERE " + TARGET + "id=?", String.class,
                 selection.scope().tenantId(), selection.scope().workspaceId(), selection.tagId()).isEmpty();
     }
 
@@ -115,7 +112,7 @@ public final class ArticleJdbcStore {
     }
 
     public Facets facets(Target target, int characterCount) {
-        List<FacetRow> rows = jdbc.query("""
+        List<FacetRow> rows = database.query("""
                         SELECT d.author_display,l.folder_id,d.updated_at,d.created_at,t.id,t.name,%s
                         FROM arte_article_document d
                         LEFT JOIN arte_article_location l ON l.tenant_id=d.tenant_id AND l.workspace_id=d.workspace_id AND l.article_id=d.id
@@ -123,8 +120,8 @@ public final class ArticleJdbcStore {
                         LEFT JOIN %s t ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id
                         WHERE d.tenant_id=? AND d.workspace_id=? AND d.id=? ORDER BY t.normalized_name,t.id
                         """.formatted(publicTags ? "t.version" : "0", tagRelation(), tagResourceJoin(), tagDictionary()),
-                (row, index) -> new FacetRow(row.getString(1), row.getString(2), row.getTimestamp(3).toInstant(),
-                        row.getTimestamp(4).toInstant(), row.getString(5), row.getString(6), row.getLong(7)),
+                (row, index) -> new FacetRow(row.getString(1), row.getString(2), row.instant(3),
+                        row.instant(4), row.getString(5), row.getString(6), row.getLong(7)),
                 target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
         FacetRow head = rows.getFirst();
         return new Facets(head.author(), head.folderId(), characterCount,
@@ -166,7 +163,7 @@ public final class ArticleJdbcStore {
     }
 
     public boolean advanceTagVersion(Target target, long expected) {
-        return jdbc.update("UPDATE arte_article_document SET version=version+1 WHERE " + TARGET
+        return database.update("UPDATE arte_article_document SET version=version+1 WHERE " + TARGET
                         + "id=? AND version=? AND state='ACTIVE'", target.scope().tenantId(), target.scope().workspaceId(),
                 target.articleId(), expected) == 1;
     }
@@ -187,39 +184,39 @@ public final class ArticleJdbcStore {
     }
 
     public void verifySchema() {
-        jdbc.query("SELECT access_restriction_mode FROM arte_article_document WHERE 1=0", (r, n) -> r.getString(1));
-        jdbc.query("SELECT canonical_json FROM arte_article_revision WHERE 1=0", (r, n) -> r.getString(1));
-        jdbc.query("SELECT draft_revision FROM arte_article_draft WHERE 1=0", (r, n) -> r.getLong(1));
-        jdbc.query("SELECT folder_id FROM arte_article_location WHERE 1=0", (r, n) -> r.getString(1));
-        jdbc.query("SELECT parent_id FROM arte_article_folder WHERE 1=0", (r, n) -> r.getString(1));
-        jdbc.query("SELECT name FROM arte_article_revision_checkpoint WHERE 1=0", (r, n) -> r.getString(1));
+        database.query("SELECT access_restriction_mode FROM arte_article_document WHERE 1=0", (r, n) -> r.getString(1));
+        database.query("SELECT canonical_json FROM arte_article_revision WHERE 1=0", (r, n) -> r.getString(1));
+        database.query("SELECT draft_revision FROM arte_article_draft WHERE 1=0", (r, n) -> r.getLong(1));
+        database.query("SELECT folder_id FROM arte_article_location WHERE 1=0", (r, n) -> r.getString(1));
+        database.query("SELECT parent_id FROM arte_article_folder WHERE 1=0", (r, n) -> r.getString(1));
+        database.query("SELECT name FROM arte_article_revision_checkpoint WHERE 1=0", (r, n) -> r.getString(1));
     }
 
     public Optional<Head> head(String tenantId, String articleId, boolean lock) {
-        return jdbc.query("SELECT " + HEAD + " FROM arte_article_document WHERE tenant_id=? AND id=?"
+        return database.query("SELECT " + HEAD + " FROM arte_article_document WHERE tenant_id=? AND id=?"
                         + (lock ? " FOR UPDATE" : ""), HEAD_MAPPER, tenantId, articleId)
                 .stream().findFirst();
     }
 
     public Optional<Head> locate(String articleId) {
-        return jdbc.query("SELECT " + HEAD + " FROM arte_article_document WHERE id=?", HEAD_MAPPER, articleId)
+        return database.query("SELECT " + HEAD + " FROM arte_article_document WHERE id=?", HEAD_MAPPER, articleId)
                 .stream().findFirst();
     }
 
     public Optional<Folder> folder(String tenantId, String folderId, boolean lock) {
-        return jdbc.query("SELECT id,tenant_id,workspace_id,state,version,created_by FROM arte_article_folder WHERE tenant_id=? AND id=?"
+        return database.query("SELECT id,tenant_id,workspace_id,state,version,created_by FROM arte_article_folder WHERE tenant_id=? AND id=?"
                         + (lock ? " FOR UPDATE" : ""), (r, n) -> new Folder(scope(r), r.getString("id"),
                         r.getString("state"), r.getLong("version"), r.getString("created_by")), tenantId, folderId)
                 .stream().findFirst();
     }
 
     public Optional<Scope> catalogScope(String folderId) {
-        return jdbc.query("SELECT tenant_id,workspace_id FROM arte_article_folder WHERE id=? AND state='ACTIVE'",
+        return database.query("SELECT tenant_id,workspace_id FROM arte_article_folder WHERE id=? AND state='ACTIVE'",
                 (row, index) -> scope(row), folderId).stream().findFirst();
     }
 
     public List<FolderOption> folderCandidates(Scope scope, String after, int limit) {
-        return jdbc.query("SELECT id,name FROM arte_article_folder WHERE " + TARGET
+        return database.query("SELECT id,name FROM arte_article_folder WHERE " + TARGET
                         + "state='ACTIVE' AND id>? ORDER BY id ASC LIMIT ?",
                 (row, index) -> new FolderOption(row.getString("id"), row.getString("name")),
                 scope.tenantId(), scope.workspaceId(), after, limit);
@@ -265,7 +262,7 @@ public final class ArticleJdbcStore {
         }
         sql.append(" ORDER BY d.author_display LIMIT ?");
         args.add(limit);
-        return jdbc.queryForList(sql.toString(), String.class, args.toArray());
+        return database.queryForList(sql.toString(), String.class, args.toArray());
     }
 
     private List<FeedRow> candidates(List<Scope> filters, Cursor cursor, int limit, FeedView view, String subject, String tag,
@@ -314,15 +311,15 @@ public final class ArticleJdbcStore {
         appendWorkspaceFilters(sql, args, filters);
         if (cursor != null) {
             sql.append(" AND (").append(timeColumn).append("<? OR (").append(timeColumn).append("=? AND d.id<?))");
-            Timestamp time = Timestamp.from(cursor.updatedAt());
+            Instant time = cursor.updatedAt();
             args.add(time);
             args.add(time);
             args.add(cursor.articleId());
         }
         sql.append(" ORDER BY ").append(timeColumn).append(" DESC,d.id DESC LIMIT ?");
         args.add(limit);
-        return jdbc.query(sql.toString(), (row, index) -> new FeedRow(HEAD_MAPPER.mapRow(row, index),
-                row.getTimestamp("feed_time").toInstant()), args.toArray());
+        return database.query(sql.toString(), (row, index) -> new FeedRow(HEAD_MAPPER.map(row, index),
+                row.instant("feed_time")), args.toArray());
     }
 
     private void appendTagFilter(StringBuilder sql, List<Object> args, String field, String value) {
@@ -371,39 +368,36 @@ public final class ArticleJdbcStore {
             args.add(article.articleId());
             args.add(article.revisionNo());
         }
-        return jdbc.query("""
+        Map<String, Metadata> metadataById = new HashMap<>();
+        database.query("""
                 SELECT article_id,metadata_snapshot FROM arte_article_revision
                 WHERE (tenant_id,workspace_id,article_id,revision_no) IN (
-                """ + slots + ")", result -> {
-            Map<String, Metadata> metadataById = new HashMap<>();
-            while (result.next()) {
-                metadataById.put(result.getString("article_id"), metadata(result).metadata());
-            }
-            return articles.stream().map(article -> {
-                Metadata metadata = metadataById.get(article.articleId());
-                return metadata == null ? article : article.withMetadata(metadata);
-            }).toList();
-        }, args.toArray());
+                        """ + slots + ")", (row, index) -> Map.entry(row.getString("article_id"), metadata(row).metadata()),
+                args.toArray()).forEach(entry -> metadataById.put(entry.getKey(), entry.getValue()));
+        return articles.stream().map(article -> {
+            Metadata metadata = metadataById.get(article.articleId());
+            return metadata == null ? article : article.withMetadata(metadata);
+        }).toList();
     }
 
     public void create(Target target, String title, String actor, String folderId, Instant now) {
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_document
                         (id,tenant_id,workspace_id,state,title,author_display,current_revision,version,created_by,updated_by,created_at,updated_at)
                         VALUES (?,?,?,'ACTIVE',?,?,1,1,?,?,?,?)
                         """, target.articleId(), target.scope().tenantId(), target.scope().workspaceId(), title,
-                actor, actor, actor, Timestamp.from(now), Timestamp.from(now));
-        jdbc.update("""
+                actor, actor, actor, now, now);
+        database.update("""
                 INSERT INTO arte_article_location(tenant_id,workspace_id,article_id,folder_id,sort_rank,version,updated_at)
                 VALUES(?,?,?,?,0,0,?)
-                """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), folderId, Timestamp.from(now));
+                """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), folderId, now);
     }
 
     public boolean advance(Target target, long expected, long revision, String title, String actor, Instant now) {
-        return jdbc.update("""
+        return database.update("""
                         UPDATE arte_article_document SET current_revision=?,title=?,updated_by=?,updated_at=?,version=version+1
                         WHERE tenant_id=? AND workspace_id=? AND id=? AND state='ACTIVE' AND version=?
-                        """, revision, title, actor, Timestamp.from(now), target.scope().tenantId(),
+                        """, revision, title, actor, now, target.scope().tenantId(),
                 target.scope().workspaceId(), target.articleId(), expected) == 1;
     }
 
@@ -421,7 +415,7 @@ public final class ArticleJdbcStore {
 
     private void insertRevision(Target target, long revision, String title, Metadata metadata, String actor,
                                 String origin, String source, ArticleDocumentCodec.Document content, Instant now) {
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_revision
                         (tenant_id,workspace_id,article_id,revision_no,document_schema,digest_version,converter_version,
                          canonical_json,plain_text,content_digest,metadata_snapshot,origin_kind,origin_ref,created_by,created_at)
@@ -429,7 +423,7 @@ public final class ArticleJdbcStore {
                         """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), revision,
                 content.schemaVersion(), ArticleDocumentCodec.DIGEST_VERSION, ArticleDocumentCodec.CONVERTER_VERSION,
                 content.json(), content.plainText(), content.digest(), ArticleDocumentCodec.writeRevisionMetadata(title, metadata),
-                origin, source, actor, Timestamp.from(now));
+                origin, source, actor, now);
         if (search != null) {
             long version = head(target.scope().tenantId(), target.articleId(), true).orElseThrow().view().articleVersion();
             search.dirty(Kind.PRIVATE, target.scope(), target.articleId(), version, now);
@@ -438,7 +432,7 @@ public final class ArticleJdbcStore {
     }
 
     public Optional<RevisionData> revision(Target target, long revision) {
-        return jdbc.query("SELECT * FROM arte_article_revision WHERE " + TARGET + "article_id=? AND revision_no=?",
+        return database.query("SELECT * FROM arte_article_revision WHERE " + TARGET + "article_id=? AND revision_no=?",
                         (r, n) -> {
                             MetadataSnapshot snapshot = metadata(r);
                             return new RevisionData(new Revision(revisionSummary(r, snapshot.title(), List.of()), snapshot.metadata(),
@@ -452,7 +446,7 @@ public final class ArticleJdbcStore {
      * 复核已固定的正式版本，无需把正文加载到回放线程。
      */
     public boolean matchesRevision(Target target, long revision, String digest, boolean current) {
-        return !jdbc.queryForList("SELECT revision_no FROM arte_article_revision WHERE " + TARGET
+        return !database.queryForList("SELECT revision_no FROM arte_article_revision WHERE " + TARGET
                         + "article_id=? AND revision_no=? AND content_digest=?" + (current ? " FOR UPDATE" : ""),
                 Long.class, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), revision, digest).isEmpty();
     }
@@ -471,14 +465,14 @@ public final class ArticleJdbcStore {
             args.add(baseRevision);
         }
         if (draftRevision != null) args.add(draftRevision);
-        return !jdbc.queryForList("SELECT draft_revision FROM arte_article_draft WHERE " + TARGET
+        return !database.queryForList("SELECT draft_revision FROM arte_article_draft WHERE " + TARGET
                         + "article_id=? AND id=? AND subject_id=? AND state='EDITING' AND digest=?"
                         + (baseRevision == null ? "" : " AND base_revision=?") + (draftRevision == null ? "" : " AND draft_revision=?") + (current ? " FOR UPDATE" : ""),
                 Long.class, args.toArray()).isEmpty();
     }
 
     public List<String> ids(Scope scope, String after, int limit) {
-        return jdbc.queryForList("SELECT id FROM arte_article_document WHERE " + TARGET + "id>? ORDER BY id LIMIT ?",
+        return database.queryForList("SELECT id FROM arte_article_document WHERE " + TARGET + "id>? ORDER BY id LIMIT ?",
                 String.class, scope.tenantId(), scope.workspaceId(), after, limit);
     }
 
@@ -503,7 +497,7 @@ public final class ArticleJdbcStore {
         String slots = String.join(",", Collections.nCopies(candidates.size(), "(?,?,?,?)"));
         String textMatch = titleOnly ? "locate(lower(?),lower(d.title))>0"
                 : "(locate(lower(?),lower(d.title))>0 OR locate(lower(?),lower(coalesce(r.plain_text,'')))>0)";
-        return Set.copyOf(jdbc.queryForList("""
+        return Set.copyOf(database.queryForList("""
                 SELECT d.id FROM arte_article_document d JOIN arte_article_revision r
                   ON r.tenant_id=d.tenant_id AND r.workspace_id=d.workspace_id AND r.article_id=d.id
                   AND r.revision_no=d.current_revision
@@ -518,7 +512,7 @@ public final class ArticleJdbcStore {
             args.addAll(List.of(item.articleId(), item.revisionNo()));
         }
         String slots = String.join(",", Collections.nCopies(items.size(), "(?,?)"));
-        return jdbc.query("""
+        return database.query("""
                 SELECT article_id,revision_no,metadata_snapshot,
                   locate(lower(?),lower(coalesce(plain_text,''))) AS matched_at,
                   substring(plain_text,greatest(1,locate(lower(?),lower(plain_text))-35),150) AS excerpt
@@ -528,7 +522,7 @@ public final class ArticleJdbcStore {
     }
 
     public List<RevisionSummary> history(Target target, long before, int limit) {
-        List<RevisionSummary> rows = jdbc.query("""
+        List<RevisionSummary> rows = database.query("""
                         SELECT revision_no,metadata_snapshot,origin_kind,created_by,created_at
                         FROM arte_article_revision WHERE tenant_id=? AND workspace_id=? AND article_id=? AND revision_no<?
                         ORDER BY revision_no DESC LIMIT ?
@@ -538,41 +532,42 @@ public final class ArticleJdbcStore {
             return rows;
         }
         HashMap<Long, List<String>> names = new java.util.HashMap<Long, List<String>>();
-        jdbc.query("""
+        database.query("""
                         SELECT revision_no,name FROM arte_article_revision_checkpoint
                         WHERE tenant_id=? AND workspace_id=? AND article_id=? AND revision_no BETWEEN ? AND ?
                         ORDER BY created_at,id
-                        """, (org.springframework.jdbc.core.RowCallbackHandler) r ->
-                        names.computeIfAbsent(r.getLong("revision_no"), key -> new ArrayList<>()).add(r.getString("name")),
+                                """, (row, index) -> Map.entry(row.getLong("revision_no"), row.getString("name")),
                 target.scope().tenantId(), target.scope().workspaceId(), target.articleId(),
-                rows.getLast().revisionNo(), rows.getFirst().revisionNo());
+                        rows.getLast().revisionNo(), rows.getFirst().revisionNo())
+                .forEach(checkpoint -> names.computeIfAbsent(checkpoint.getKey(), key -> new ArrayList<>())
+                        .add(checkpoint.getValue()));
         return rows.stream().map(row -> new RevisionSummary(row.revisionNo(), row.title(), row.origin(),
                 row.createdBy(), row.createdAt(), List.copyOf(names.getOrDefault(row.revisionNo(), List.of())))).toList();
     }
 
     public void checkpoint(Target target, String id, long revision, String name, String actor, Instant now) {
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_revision_checkpoint
                         (id,tenant_id,workspace_id,article_id,revision_no,name,created_by,version,created_at,updated_at)
                         VALUES(?,?,?,?,?,?,?,0,?,?)
                         """, id, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(),
-                revision, name, actor, Timestamp.from(now), Timestamp.from(now));
+                revision, name, actor, now, now);
     }
 
     public void createDraft(Target target, String draftId, String actor, String instance, long baseVersion,
                             long baseRevision, ArticleDocumentCodec.Document content, Instant now) {
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_draft
                         (id,tenant_id,workspace_id,article_id,subject_id,editor_instance,base_revision,base_article_version,
                          draft_revision,document_schema,digest_version,canonical_json,digest,state,created_at,updated_at)
                         VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,'EDITING',?,?)
                         """, draftId, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), actor,
                 instance, baseRevision, baseVersion, content.schemaVersion(), ArticleDocumentCodec.DIGEST_VERSION,
-                content.json(), content.digest(), Timestamp.from(now), Timestamp.from(now));
+                content.json(), content.digest(), now, now);
     }
 
     public Optional<Draft> draft(Target target, String draftId, String actor, boolean lock) {
-        return jdbc.query("SELECT * FROM arte_article_draft WHERE " + TARGET + "article_id=? AND id=? AND subject_id=?"
+        return database.query("SELECT * FROM arte_article_draft WHERE " + TARGET + "article_id=? AND id=? AND subject_id=?"
                                 + (lock ? " FOR UPDATE" : ""), (r, n) -> new Draft(
                                 draftReceipt(r, target.articleId()), r.getString("editor_instance"),
                                 new DocumentInput(r.getString("document_schema"), r.getString("canonical_json"))),
@@ -581,48 +576,48 @@ public final class ArticleJdbcStore {
     }
 
     public List<DraftSummary> drafts(Target target, String actor) {
-        return jdbc.query("""
+        return database.query("""
                         SELECT id,draft_revision,base_article_version,base_revision,state,updated_at
                         FROM arte_article_draft WHERE tenant_id=? AND workspace_id=? AND article_id=? AND subject_id=?
                           AND state='EDITING' ORDER BY updated_at DESC,id DESC LIMIT 50
-                        """, (r, n) -> new DraftSummary(draftReceipt(r, target.articleId()), r.getTimestamp("updated_at").toInstant()),
+                        """, (r, n) -> new DraftSummary(draftReceipt(r, target.articleId()), r.instant("updated_at")),
                 target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), actor);
     }
 
-    private static DraftReceipt draftReceipt(ResultSet row, String articleId) throws SQLException {
+    private static DraftReceipt draftReceipt(Row row, String articleId) {
         return new DraftReceipt(articleId, row.getString("id"), row.getLong("draft_revision"),
                 row.getLong("base_article_version"), row.getLong("base_revision"), row.getString("state"));
     }
 
     public boolean saveDraft(Target target, String draftId, String actor, String instance, long expected,
                              ArticleDocumentCodec.Document content, Instant now) {
-        return jdbc.update("""
+        return database.update("""
                         UPDATE arte_article_draft SET canonical_json=?,digest=?,document_schema=?,draft_revision=draft_revision+1,updated_at=?
                         WHERE tenant_id=? AND workspace_id=? AND article_id=? AND id=? AND subject_id=? AND editor_instance=?
                           AND draft_revision=? AND state='EDITING'
-                        """, content.json(), content.digest(), content.schemaVersion(), Timestamp.from(now), target.scope().tenantId(),
+                        """, content.json(), content.digest(), content.schemaVersion(), now, target.scope().tenantId(),
                 target.scope().workspaceId(), target.articleId(), draftId, actor, instance, expected) == 1;
     }
 
     public boolean finishDraft(Target target, String draftId, String actor, long expected, String state, Instant now) {
-        return jdbc.update("""
+        return database.update("""
                         UPDATE arte_article_draft SET state=?,draft_revision=draft_revision+1,updated_at=?
                         WHERE tenant_id=? AND workspace_id=? AND article_id=? AND id=? AND subject_id=?
                           AND draft_revision=? AND state='EDITING'
-                        """, state, Timestamp.from(now), target.scope().tenantId(), target.scope().workspaceId(),
+                        """, state, now, target.scope().tenantId(), target.scope().workspaceId(),
                 target.articleId(), draftId, actor, expected) == 1;
     }
 
-    private MetadataSnapshot metadata(ResultSet result) throws SQLException {
+    private MetadataSnapshot metadata(Row result) {
         return ArticleDocumentCodec.readRevisionMetadata(result.getString("metadata_snapshot"));
     }
 
-    private static RevisionSummary revisionSummary(ResultSet r, String title, List<String> checkpointNames) throws SQLException {
+    private static RevisionSummary revisionSummary(Row r, String title, List<String> checkpointNames) {
         return new RevisionSummary(r.getLong("revision_no"), title, r.getString("origin_kind"),
-                r.getString("created_by"), r.getTimestamp("created_at").toInstant(), checkpointNames);
+                r.getString("created_by"), r.instant("created_at"), checkpointNames);
     }
 
-    private static Scope scope(ResultSet r) throws SQLException {
+    private static Scope scope(Row r) {
         return new Scope(r.getString("tenant_id"), r.getString("workspace_id"));
     }
 }

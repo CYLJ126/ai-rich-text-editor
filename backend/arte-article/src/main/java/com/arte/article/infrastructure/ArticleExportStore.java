@@ -1,11 +1,10 @@
 package com.arte.article.infrastructure;
 
+import com.arte.article.infrastructure.ArticleSql.RowMapper;
 import com.arte.article.contract.ArticleCollaboration.Export;
 import com.arte.article.contract.ArticleCollaboration.ExportFormat;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 
 import java.time.Instant;
 import java.util.List;
@@ -25,10 +24,10 @@ public final class ArticleExportStore {
     private static final RowMapper<Row> ROW = (row, index) -> new Row(new Export(row.getString("id"),
             new Target(new Scope(row.getString("tenant_id"), row.getString("workspace_id")), row.getString("article_id")),
             row.getLong("revision_no"), ExportFormat.valueOf(row.getString("format")), row.getString("state")), row.getString("subject_id"));
-    private final JdbcTemplate jdbc;
+    private final ArticleSql database;
 
     public ArticleExportStore(ArticlePersistenceContext context) {
-        jdbc = new JdbcTemplate(context.dataSource());
+        database = context.sql();
     }
 
     /**
@@ -42,7 +41,7 @@ public final class ArticleExportStore {
 
     public void create(Export job, String actor, Instant now) {
         Target target = job.target();
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_export(id,tenant_id,workspace_id,article_id,revision_no,subject_id,format,state,created_at)
                         VALUES(?,?,?,?,?,?,?,'PENDING',?)
                         """, job.id(), target.scope().tenantId(), target.scope().workspaceId(), target.articleId(),
@@ -50,21 +49,21 @@ public final class ArticleExportStore {
     }
 
     public Optional<Row> get(String id, boolean current) {
-        return jdbc.query("SELECT id,tenant_id,workspace_id,article_id,revision_no,subject_id,format,state FROM arte_article_export "
+        return database.query("SELECT id,tenant_id,workspace_id,article_id,revision_no,subject_id,format,state FROM arte_article_export "
                 + "WHERE id=?" + lock(current), ROW, id).stream().findFirst();
     }
 
     public List<Row> pending() {
-        return jdbc.query("SELECT id,tenant_id,workspace_id,article_id,revision_no,subject_id,format,state FROM arte_article_export "
+        return database.query("SELECT id,tenant_id,workspace_id,article_id,revision_no,subject_id,format,state FROM arte_article_export "
                 + "WHERE state='PENDING' ORDER BY created_at,id LIMIT 4", ROW);
     }
 
     public Optional<byte[]> bytes(String id) {
-        return jdbc.query("SELECT payload FROM arte_article_export WHERE id=? AND state='READY'",
+        return database.query("SELECT payload FROM arte_article_export WHERE id=? AND state='READY'",
                 (row, index) -> row.getBytes(1), id).stream().findFirst();
     }
 
     public boolean finish(String id, String state, byte[] payload) {
-        return jdbc.update("UPDATE arte_article_export SET state=?,payload=? WHERE id=? AND state='PENDING'", state, payload, id) == 1;
+        return database.update("UPDATE arte_article_export SET state=?,payload=? WHERE id=? AND state='PENDING'", state, payload, id) == 1;
     }
 }

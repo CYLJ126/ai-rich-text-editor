@@ -7,7 +7,7 @@ import com.arte.core.pojo.workspace.Tenant;
 import com.arte.core.pojo.workspace.TenantMembership;
 import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceMembership;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.*;
 import com.arte.core.utils.platform.PlatformChecks;
 
@@ -42,14 +42,14 @@ public final class WorkspaceGovernanceLocks {
         Map<Object, Object> authorizationFacts;
     }
 
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
     private final PreferenceStore preferences;
     private final TenantStore tenants;
     private final WorkspaceStore workspaces;
     private final TenantMembershipStore tenantMembers;
     private final WorkspaceMembershipStore workspaceMembers;
 
-    public WorkspaceGovernanceLocks(JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
+    public WorkspaceGovernanceLocks(SynchronousTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
                                     TenantMembershipStore tenantMembers, WorkspaceMembershipStore workspaceMembers,
                                     PreferenceStore preferences) {
         this.transactions = Objects.requireNonNull(transactions);
@@ -147,7 +147,7 @@ public final class WorkspaceGovernanceLocks {
     /**
      * 核实内部生命周期参与者已在原事务取得空间门控。
      */
-    public static void requireHeldWorkspace(JdbcTransactionRunner transactions, Scope scope) {
+    public static void requireHeldWorkspace(SynchronousTransactionRunner transactions, Scope scope) {
         transactions.requireWritable();
         LockState state = transactions.resource(TRANSACTION_LOCK_STATE, LockState::new);
         if (!state.failed && state.lockedWorkspaces.contains(scope)) return;

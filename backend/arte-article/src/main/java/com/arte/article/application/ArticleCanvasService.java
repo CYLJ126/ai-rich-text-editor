@@ -8,12 +8,12 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleCanvasStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -43,24 +43,24 @@ public final class ArticleCanvasService {
     public static final String COPY = "article:canvas:copy";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final ArticleCanvasStore store;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final ArticleWritingService writing;
     private final ArticleDocumentCodec codec;
     private final ArticleOrganizationCommands commands;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final boolean enabled;
     private final boolean handwriting;
     private final ArticleAttachmentService attachments;
 
-    public ArticleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
+    public ArticleCanvasService(ArticleCanvasStore store, ArticleDocumentStore articles, ArticleWritingService writing,
                                 ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
-                                JdbcTransactionRunner tx, boolean enabled) {
+                                SynchronousTransactionRunner tx, boolean enabled) {
         this(store, articles, writing, codec, commands, tx, enabled, false, null);
     }
 
-    public ArticleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
+    public ArticleCanvasService(ArticleCanvasStore store, ArticleDocumentStore articles, ArticleWritingService writing,
                                 ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
-                                JdbcTransactionRunner tx, boolean enabled,
+                                SynchronousTransactionRunner tx, boolean enabled,
                                 boolean handwriting, ArticleAttachmentService attachments) {
         this.handwriting = handwriting;
         this.attachments = attachments;

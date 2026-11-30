@@ -97,7 +97,7 @@ final class InMemoryWorkspaceFixture {
         }
     };
 
-    final JdbcTransactionRunner transactions = new JdbcTransactionRunner() {
+    final SynchronousTransactionRunner transactions = new SynchronousTransactionRunner() {
         public boolean isTransactionActive() {
             return depth.get() > 0;
         }
@@ -467,7 +467,7 @@ final class InMemoryWorkspaceFixture {
         }
     };
 
-    final JdbcOutboxStore outbox = event -> {
+    final SynchronousOutboxStore outbox = event -> {
         transactions.requireActive();
         if (failEvents) throw new IllegalStateException("Outbox unavailable");
         events.add(event);

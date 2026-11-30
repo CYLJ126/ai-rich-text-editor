@@ -82,14 +82,14 @@ class ModelConfigurationM2IntegrationTest {
             assertEquals(ModelDrafts.CredentialKind.PERSONAL, version.publication().credentialKind());
             assertEquals(accounts, f.f.count("arte_ai_account"));
             assertEquals(spaces, f.f.count("arte_platform_workspace"));
-            assertTrue(c.getBean(com.arte.core.spi.platform.JdbcTransactionRunner.class).required(() -> c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class).list(f.f.scope, true)).isEmpty());
+            assertTrue(c.getBean(com.arte.core.spi.platform.SynchronousTransactionRunner.class).required(() -> c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class).list(f.f.scope, true)).isEmpty());
             assertTrue(f.status(c, version).valid());
             assertEquals("VALID", f.status(c, version).reason());
             assertTrue(c.getBean(ChatConfigurationQueryService.class).discover(f.f.f.execution(c.getBean(DatabaseAiControlService.class), f.f.scope, java.util.Set.of(com.arte.ai.application.auth.AdmissionAuthorization.INVOKE), "m2-discover")).block(PersonalModelPublicationIntegrationTest.WAIT).options().isEmpty());
             assertThrows(RuntimeException.class, () -> f.accept(c, version, 128));
             assertEquals(version, publications.publish(f.f.f.f.actor, f.f.f.meta("m2-publish"), f.f.scope, f.model.resource(), 0, 1, 1,
                     f.validation, f.f.f.ref("model-plan", "text"), 1).value());
-            assertTrue(c.getBean(com.arte.core.spi.platform.JdbcTransactionRunner.class).required(() -> c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class).list(f.f.scope, true)).isEmpty());
+            assertTrue(c.getBean(com.arte.core.spi.platform.SynchronousTransactionRunner.class).required(() -> c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class).list(f.f.scope, true)).isEmpty());
         });
     }
 
@@ -103,7 +103,7 @@ class ModelConfigurationM2IntegrationTest {
             ModelDraftService drafts = c.getBean(ModelDraftService.class);
             try (ManagementHttpHarness http = new ManagementHttpHarness(
                     new ModelDraftController(executor, drafts, c.getBean(com.arte.ai.spi.model.ModelConnectionValidator.class), c.getBean(ModelResourceService.class)),
-                    new ReviewedModelPlanController(executor, drafts), JdbcModelManagementFixture.publicationController(executor, c.getBean(ModelPublicationService.class)))) {
+                    new ReviewedModelPlanController(executor, drafts), ModelManagementTestConfiguration.publicationController(executor, c.getBean(ModelPublicationService.class)))) {
                 org.springframework.security.core.Authentication auth = f.f.f.f.login(1, "alice");
                 String located = "\"scope\":" + f.f.f.f.json.write(f.f.scope) + ",\"resourceId\":\"" + f.model.resource().resourceId() + "\"";
                 String body = "{" + located + ",\"expectedVersion\":1,\"name\":\"Updated\",\"settings\":{\"planRef\":"

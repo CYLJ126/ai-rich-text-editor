@@ -1,11 +1,11 @@
 package com.arte.app.platform.identity;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
 import com.arte.app.platform.identity.RbacIdentityRules.Account;
 import com.arte.app.pojo.rbac.UserDto;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import javax.sql.DataSource;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -18,10 +18,10 @@ import java.util.function.Supplier;
  */
 public class RbacAccountReader {
 
-    private final DataSource dataSource;
+    private final FixtureDatabase dataSource;
     private final AccountQueries users;
 
-    public RbacAccountReader(@Qualifier("appDataSource") DataSource dataSource, @Qualifier("identityAccountQueries") AccountQueries users) {
+    public RbacAccountReader(@Qualifier("platformFixtureDatabase") FixtureDatabase dataSource, @Qualifier("identityAccountQueries") AccountQueries users) {
         this.dataSource = dataSource;
         this.users = users;
     }
@@ -45,7 +45,7 @@ public class RbacAccountReader {
     }
 
     /**
-     * 锁定读，参与调用方绑定到同一物理 DataSource 的事务，不能降级为普通快照读。
+     * 锁定读，参与调用方绑定到同一物理 FixtureDatabase 的事务，不能降级为普通快照读。
      */
     public Optional<Account> findCurrentById(long id) {
         requireTransaction();
@@ -72,8 +72,8 @@ public class RbacAccountReader {
 
     public void requireTransaction() {
         if (!TransactionSynchronizationManager.isActualTransactionActive()
-                || !TransactionSynchronizationManager.hasResource(dataSource)) {
-            throw new IllegalStateException("Identity requires a transaction on appDataSource");
+                || !dataSource.transactionActive()) {
+            throw new IllegalStateException("Identity requires a transaction on platformFixtureDatabase");
         }
     }
 

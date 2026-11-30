@@ -12,7 +12,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 
 /**
  * 模型发布记录服务
@@ -25,11 +25,11 @@ import com.arte.core.spi.platform.JdbcTransactionRunner;
 public final class TestModelPublicationSource implements ModelPublicationSource {
 
     private final ControlConfiguration fixed;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final RbacIdentityProvider identities;
     private final RbacToolPermissionReader permissions;
 
-    public TestModelPublicationSource(ControlConfiguration fixed, JdbcTransactionRunner tx,
+    public TestModelPublicationSource(ControlConfiguration fixed, SynchronousTransactionRunner tx,
                                       RbacIdentityProvider identities, RbacToolPermissionReader permissions) {
         this.fixed = fixed;
         this.tx = tx;

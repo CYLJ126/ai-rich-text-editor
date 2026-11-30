@@ -3,7 +3,7 @@ set -euo pipefail
 : "${JAVA_HOME:?Set JDK 21}"
 : "${ARTE_SEARCH_IT_ES_URL:?Set isolated ES URL}"
 : "${ARTE_SEARCH_IT_REDIS_URL:?Set isolated Redis URL}"
-: "${ARTE_SEARCH_S2_IT_MYSQL_URL:?Set isolated localhost MySQL admin URL ending /mysql}"
+: "${ARTE_SEARCH_S2_IT_MYSQL_URL:?Set isolated localhost r2dbc:mysql:// admin URL selecting /mysql}"
 : "${ARTE_SEARCH_S2_IT_MYSQL_USER:?Set isolated MySQL user}"
 : "${ARTE_SEARCH_S2_IT_MYSQL_PASSWORD:?Set isolated MySQL password}"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"

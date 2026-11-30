@@ -21,7 +21,7 @@ import com.arte.core.pojo.workspace.WorkspaceMembership;
 import com.arte.core.spi.access.*;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.TenantStore;
 import com.arte.core.spi.workspace.WorkspaceStore;
 
@@ -52,7 +52,7 @@ public final class DefaultResourceAccessService implements ResourceAccessService
     private final WorkspaceGovernanceLocks locks;
     private final DefaultCommandExecutor commands;
     private final WorkspaceMutationEffects effects;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final TenantStore tenants;
     private final WorkspaceStore workspaces;
     private final IdentityProvider identities;
@@ -60,7 +60,7 @@ public final class DefaultResourceAccessService implements ResourceAccessService
     private final Clock clock;
     private final ActionRegistry actions = DefaultActionRegistry.standard();
 
-    public DefaultResourceAccessService(ResourceGrantStore store, List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions, WorkspaceAccessSupport access, DefaultAuthorizationService authorization, WorkspaceGovernanceLocks locks, DefaultCommandExecutor commands, WorkspaceMutationEffects effects, JdbcTransactionRunner tx, TenantStore tenants, WorkspaceStore workspaces, IdentityProvider identities, PlatformIdGenerator ids, Clock clock) {
+    public DefaultResourceAccessService(ResourceGrantStore store, List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions, WorkspaceAccessSupport access, DefaultAuthorizationService authorization, WorkspaceGovernanceLocks locks, DefaultCommandExecutor commands, WorkspaceMutationEffects effects, SynchronousTransactionRunner tx, TenantStore tenants, WorkspaceStore workspaces, IdentityProvider identities, PlatformIdGenerator ids, Clock clock) {
         this.store = store;
         this.acl = new ResourceAclSupport(store, descriptors, conditions, clock);
         this.access = access;

@@ -1,5 +1,6 @@
 package com.arte.app.platform.ai;
 
+import org.springframework.transaction.PlatformTransactionManager;
 import com.arte.ai.spi.auth.ToolInvocationAccess;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -29,7 +30,7 @@ class PlatformToolAuthorizationConfigurationTest {
                 .run(started -> {
                     assertThat(started.getBean(PlatformToolManagementAccess.class)).isInstanceOf(R2dbcToolManagementAccess.class);
                     assertThat(started.getBean(ToolInvocationAccess.class)).isInstanceOf(PlatformToolInvocationAccess.class);
-                    assertThat(started).doesNotHaveBean(javax.sql.DataSource.class);
+                    assertThat(started).doesNotHaveBean(PlatformTransactionManager.class);
                 });
     }
 

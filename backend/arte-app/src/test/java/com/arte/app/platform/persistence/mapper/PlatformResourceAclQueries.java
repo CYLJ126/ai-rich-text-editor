@@ -1,14 +1,16 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.pojo.platform.PlatformResourceAccessDto;
 import com.arte.app.pojo.platform.PlatformResourceGrantDto;
 
 import java.util.List;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformResourceAclQueries {
     private final PlatformFixtureSql queries;
 
@@ -17,7 +19,7 @@ public class PlatformResourceAclQueries {
     }
 
     public PlatformResourceAccessDto access(String key, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         var statement = new StringBuilder("SELECT * FROM arte_platform_resource_access WHERE resource_key=:key");
         if (current) {
@@ -27,7 +29,7 @@ public class PlatformResourceAclQueries {
     }
 
     public int insertAccess(PlatformResourceAccessDto row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_resourceKey", queries.value(row.getResourceKey()));
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
         args.addValue("row_resourceType", queries.value(row.getResourceType()));
@@ -44,7 +46,7 @@ public class PlatformResourceAclQueries {
     }
 
     public int replaceAccess(PlatformResourceAccessDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_payload", queries.value(row.getPayload()));
         args.addValue("row_aclVersion", queries.value(row.getAclVersion()));
         args.addValue("row_resourceKey", queries.value(row.getResourceKey()));
@@ -61,21 +63,21 @@ public class PlatformResourceAclQueries {
     }
 
     public List<String> currentGrantIds(String key) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         String statement = "SELECT id FROM arte_platform_resource_grant WHERE resource_key=:key ORDER BY id LIMIT 10001 FOR UPDATE";
         return queries.sql().query(statement, args, queries.scalar(String.class));
     }
 
     public long countGrants(String key) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         String statement = "SELECT COUNT(*) FROM arte_platform_resource_grant WHERE resource_key=:key";
         return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.scalar(Long.class)));
     }
 
     public List<PlatformResourceGrantDto> grants(String key, long size, long offset, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         args.addValue("size", queries.value(size));
         args.addValue("offset", queries.value(offset));
@@ -87,7 +89,7 @@ public class PlatformResourceAclQueries {
     }
 
     public PlatformResourceGrantDto grant(String key, String id, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         args.addValue("id", queries.value(id));
         var statement = new StringBuilder("SELECT * FROM arte_platform_resource_grant WHERE resource_key=:key AND id=:id");
@@ -98,7 +100,7 @@ public class PlatformResourceAclQueries {
     }
 
     public int insertGrant(PlatformResourceGrantDto row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_id", queries.value(row.getId()));
         args.addValue("row_resourceKey", queries.value(row.getResourceKey()));
         args.addValue("row_sourceIdentityDigest", queries.value(row.getSourceIdentityDigest()));
@@ -112,7 +114,7 @@ public class PlatformResourceAclQueries {
     }
 
     public int replaceGrant(PlatformResourceGrantDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_payload", queries.value(row.getPayload()));
         args.addValue("row_version", queries.value(row.getVersion()));
         args.addValue("row_resourceKey", queries.value(row.getResourceKey()));

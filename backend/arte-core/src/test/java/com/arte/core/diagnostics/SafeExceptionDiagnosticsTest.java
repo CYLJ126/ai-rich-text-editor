@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.sql.SQLException;
+import java.net.ConnectException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -12,21 +12,21 @@ public class SafeExceptionDiagnosticsTest {
 
     @Test
     public void keepsFramesCausesAndSuppressedTypesWithoutOriginalMessagesOrMutation() {
-        var sql = new SQLException("private-sql-password", "08006", 12);
-        var failure = new IllegalStateException("private-model-text", sql);
+        var connection = new ConnectException("private-db-password");
+        var failure = new IllegalStateException("private-model-text", connection);
         failure.addSuppressed(new IllegalArgumentException("private-tool-arguments"));
         var safe = SafeExceptionDiagnostics.forLogging(failure);
         var text = new StringWriter();
         safe.printStackTrace(new PrintWriter(text));
-        assertTrue(text.toString().contains("java.sql.SQLException"));
+        assertTrue(text.toString().contains(ConnectException.class.getName()));
         assertTrue(text.toString().contains("Caused by:"));
         assertTrue(text.toString().contains("Suppressed:"));
         assertTrue(text.toString().contains("SafeExceptionDiagnosticsTest.java"));
         assertFalse(text.toString().contains("private-"));
         assertArrayEquals(failure.getStackTrace(), safe.getStackTrace());
-        assertSame(sql, failure.getCause());
+        assertSame(connection, failure.getCause());
         assertEquals("private-model-text", failure.getMessage());
-        assertEquals("private-sql-password", sql.getMessage());
+        assertEquals("private-db-password", connection.getMessage());
     }
 
     @Test

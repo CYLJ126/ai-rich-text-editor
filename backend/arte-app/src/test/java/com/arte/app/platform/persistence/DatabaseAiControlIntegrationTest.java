@@ -19,6 +19,7 @@ import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
+import com.arte.app.platform.fixture.FixtureDatabase;
 import com.arte.app.platform.identity.PlatformIdentityConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacAccountTestConfiguration;
@@ -32,7 +33,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,11 +44,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 
-import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.file.Files;
@@ -89,17 +88,17 @@ class DatabaseAiControlIntegrationTest {
                     .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "")
                     .replaceAll("(?i)ROW_FORMAT\\s*=\\s*dynamic\\s+DEFAULT CHARSET\\s*=\\s*utf8mb4\\s+COLLATE\\s*=\\s*utf8mb4_bin", "")
                     .replaceAll("(?im)^SET\\s+[^;]*;", "");
-            try (var connection = f.source.getConnection()) {
-                ScriptUtils.executeSqlScript(connection, new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            try (var connection = f.source.session()) {
+                connection.install(new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             }
         }
-        f.jdbc.execute("CREATE TABLE IF NOT EXISTS arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(64),target VARCHAR(256))");
-        f.jdbc.execute("CREATE TABLE IF NOT EXISTS arte_rbac_role(role_code VARCHAR(64),status VARCHAR(10))");
+        f.fixtureSql.execute("CREATE TABLE IF NOT EXISTS arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(64),target VARCHAR(256))");
+        f.fixtureSql.execute("CREATE TABLE IF NOT EXISTS arte_rbac_role(role_code VARCHAR(64),status VARCHAR(10))");
         allowOrigins("https://api.deepseek.com");
     }
 
     void allowOrigins(String... origins) {
-        f.jdbc.update("UPDATE arte_ai_model_egress_policy SET payload=? WHERE id=1", f.json.write(List.of(origins)));
+        f.fixtureSql.update("UPDATE arte_ai_model_egress_policy SET payload=? WHERE id=1", f.json.write(List.of(origins)));
     }
 
     @AfterEach
@@ -150,13 +149,13 @@ class DatabaseAiControlIntegrationTest {
         return context(f.source);
     }
 
-    ApplicationContextRunner context(DataSource source) {
+    ApplicationContextRunner context(FixtureDatabase source) {
         return PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
-                        PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class)
+                        PlatformPersistenceConfiguration.class, LegacyPlatformFixtureConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class)
                 .withConfiguration(AutoConfigurations.of(AiExecutionConfiguration.class))
                 .withPropertyValues("arte.ai.enabled=true")
-                .withBean("appDataSource", DataSource.class, () -> source)
+                .withBean("platformFixtureDatabase", FixtureDatabase.class, () -> source)
                 .withBean(AiR2dbcTestDatabase.class, () -> f.reactiveDatabase)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source)))
                 .withPropertyValues(seedProperties())
@@ -195,13 +194,13 @@ class DatabaseAiControlIntegrationTest {
             DatabaseAiTestCatalog.publish(source, c, f.actor, meta("import"));
             DatabaseAiTestCatalog.prepare(c, f.actor, scope);
             ExecutionContext current = execution(source, scope, Set.of(AdmissionAuthorization.CONVERSATION), "linked-create");
-            JdbcTransactionRunner tx = c.getBean(JdbcTransactionRunner.class);
+            SynchronousTransactionRunner tx = c.getBean(SynchronousTransactionRunner.class);
             assertThrows(IllegalStateException.class, () -> source.requireInCurrentTransaction(current));
             assertThrows(IllegalStateException.class, () -> tx.readOnly(() -> {
                 source.requireInCurrentTransaction(current);
                 return null;
             }));
-            f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+            f.fixtureSql.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
             assertThrows(AccessDeniedException.class, () -> tx.required(() -> {
                 source.requireInCurrentTransaction(current);
                 return null;
@@ -227,14 +226,14 @@ class DatabaseAiControlIntegrationTest {
             var budget = definitions.available(ctx, com.arte.ai.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst();
             assertEquals(new ExecutionOwner(scope.tenantId(), scope.workspaceId(), f.actor.principal().subjectId()), budget.owner());
             assertEquals(money("100"), budget.limit());
-            assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
+            assertEquals(1, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
             var old = db.catalog().catalog();
             var v2 = new com.arte.core.pojo.reference.DefinitionRef("rate", rate.id(), "v2");
             var rates = new ArrayList<>(old.rates());
             rates.add(new ControlConfiguration.Rate(v2, money("3"), money("4")));
             db.publish(f.actor, meta("ports-rate-v2"), 1, new AiControlData.Catalog(old.capabilities(), old.bindings(),
                     old.connections(), rates, old.legacyGrants(), old.legacyBudgets(), old.defaults(), old.disabledConnections(), old.reviewedPlans()));
-            f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+            f.fixtureSql.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
                     () -> definitions.available(ctx, com.arte.ai.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT));
             assertEquals(money("1"), published.historicalRate(rate).block(WAIT).inputPerMillion());
@@ -256,7 +255,7 @@ class DatabaseAiControlIntegrationTest {
             var service = c.getBean(com.arte.ai.spi.control.AiResourceEntitlementService.class);
             assertTrue(service.discover(CapabilityDescriptor.Kind.GENERATION, 256, ctx).collectList().block(WAIT).isEmpty());
             assertThrows(RuntimeException.class, () -> service.resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
-            f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+            f.fixtureSql.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
                     () -> service.resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
@@ -301,8 +300,8 @@ class DatabaseAiControlIntegrationTest {
                     new com.arte.ai.pojo.execution.ExecutionOptions(submissionContext.deadline(), 1, 1000000, 0, 0, Duration.ofSeconds(120)));
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
                     () -> c.getBean(com.arte.ai.api.entry.ChatService.class).submit(request, submissionContext).block(WAIT));
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
         });
     }
 
@@ -318,7 +317,7 @@ class DatabaseAiControlIntegrationTest {
             assertTrue(c.getBean(ChatConfigurationQueryService.class).discover(ctx).block(WAIT).options().isEmpty());
             assertThrows(RuntimeException.class, () -> c.getBean(com.arte.ai.spi.control.AiResourceEntitlementService.class)
                     .resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
         });
     }
 
@@ -387,9 +386,9 @@ class DatabaseAiControlIntegrationTest {
     void publicWorkspaceCommandsWorkWithoutAiControlTables() {
         for (String table : List.of("arte_ai_budget_definition", "arte_ai_workspace_configuration",
                 "arte_ai_control_head", "arte_ai_control_revision"))
-            f.jdbc.execute("DROP TABLE " + table);
+            f.fixtureSql.execute("DROP TABLE " + table);
         var recorded = new SqlRecorder(f.source);
-        context(recorded).run(c -> {
+        context(recorded.database).run(c -> {
             assertNull(c.getStartupFailure());
             var services = c.getBean(DefaultWorkspaceServices.class);
             recorded.sql.clear();
@@ -440,7 +439,7 @@ class DatabaseAiControlIntegrationTest {
             var services = c.getBean(DefaultWorkspaceServices.class);
             var second = services.workspaces().create(f.actor, new WorkspaceCommands.CreateWorkspace(meta("new-space"), existing.tenantId(), "Second", "")).value().scope();
             assertNull(db.get(f.actor, second).configuration());
-            assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
+            assertEquals(1, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
             assertNotNull(DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, second).configuration());
             var discoveries = c.getBean(ChatConfigurationQueryService.class);
             var firstContext = execution(db, existing, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), null);
@@ -458,37 +457,22 @@ class DatabaseAiControlIntegrationTest {
             assertEquals(1, conversations.list(new com.arte.core.pojo.PageParam(), execution(db, existing, Set.of(AdmissionAuthorization.CONVERSATION), null)).block(WAIT).total());
             assertEquals(0, conversations.list(new com.arte.core.pojo.PageParam(), execution(db, second, Set.of(AdmissionAuthorization.CONVERSATION), null)).block(WAIT).total());
             assertEquals(existing.workspaceId(), created.owner().workspaceId());
-            assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
+            assertEquals(2, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, existing);
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, second);
-            assertEquals(2, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
+            assertEquals(2, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
                     () -> db.resolve("alice", "legacy-tenant", "legacy-space", Set.of(AdmissionAuthorization.CONVERSATION)).block(WAIT));
         });
     }
 
-    static final class SqlRecorder extends org.springframework.jdbc.datasource.DelegatingDataSource {
+    static final class SqlRecorder {
         final List<String> sql = new java.util.concurrent.CopyOnWriteArrayList<>();
         final java.util.concurrent.atomic.AtomicInteger commits = new java.util.concurrent.atomic.AtomicInteger();
+        final FixtureDatabase database;
 
-        SqlRecorder(DataSource source) {
-            super(source);
-        }
-
-        @Override
-        public java.sql.Connection getConnection() throws java.sql.SQLException {
-            var connection = super.getConnection();
-            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
-                    new Class<?>[]{java.sql.Connection.class}, (proxy, method, args) -> {
-                        if (method.getName().equals("prepareStatement") && args[0] instanceof String query)
-                            sql.add(query);
-                        if (method.getName().equals("commit")) commits.incrementAndGet();
-                        try {
-                            return method.invoke(connection, args);
-                        } catch (java.lang.reflect.InvocationTargetException failure) {
-                            throw failure.getCause();
-                        }
-                    });
+        SqlRecorder(FixtureDatabase source) {
+            database = source.observe(sql::add, commits::incrementAndGet);
         }
 
         void assertNoLocks() {
@@ -500,7 +484,7 @@ class DatabaseAiControlIntegrationTest {
     void readOperationsUseOneFreshSnapshotNoWriteLocksAndOnlyLoadRequestedConfiguration() {
         var scope = f.initialize().value().workspace().scope();
         var recorded = new SqlRecorder(f.source);
-        context(recorded).run(c -> {
+        context(recorded.database).run(c -> {
             assertNull(c.getStartupFailure());
             var db = c.getBean(DatabaseAiControlService.class);
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("import"));
@@ -543,7 +527,7 @@ class DatabaseAiControlIntegrationTest {
                 assertTrue(recorded.sql.stream().noneMatch(q -> q.contains("arte_ai_control_head") || q.contains("arte_ai_control_revision") || q.contains("arte_ai_budget_definition")));
                 assertTrue(recorded.sql.size() <= 18, recorded.sql.toString());
                 System.out.println("READ_SNAPSHOT_SQL_COUNTS discovery=" + discoveryQueries + " budget=" + budgetQueries + " conversation=" + recorded.sql.size());
-                f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+                f.fixtureSql.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
                 assertThrows(Exception.class, () -> discovery.block(WAIT));
                 org.mockito.Mockito.verify(source, org.mockito.Mockito.times(2)).readSnapshot("alice", scope.tenantId(), scope.workspaceId(), Set.of(AdmissionAuthorization.INVOKE), true);
                 org.mockito.Mockito.verify(source, org.mockito.Mockito.never()).resolve(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anySet());
@@ -580,7 +564,7 @@ class DatabaseAiControlIntegrationTest {
                     org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anySet());
             org.mockito.Mockito.verify(mapper).workspace(scope.tenantId(), scope.workspaceId());
             org.mockito.Mockito.verify(mapper).budgets(scope.tenantId(), scope.workspaceId(), f.actor.principal().subjectId());
-            f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+            f.fixtureSql.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
             assertThrows(Exception.class, () -> catalog.resolve(ref("binding", "text"), ref("capability", "text"), execution).block(WAIT));
         });
     }
@@ -595,9 +579,9 @@ class DatabaseAiControlIntegrationTest {
             var ctx = execution(db, scope, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), "raw-submit");
             assertThrows(RuntimeException.class, () -> c.getBean(com.arte.ai.api.control.BindingManager.class)
                     .resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_outbox", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_outbox", Integer.class));
         });
     }
 
@@ -605,7 +589,7 @@ class DatabaseAiControlIntegrationTest {
     void sendRevalidationChecksCurrentQualificationAndReusesOnlyUnchangedVersions() {
         var scope = f.initialize().value().workspace().scope();
         var recorded = new SqlRecorder(f.source);
-        context(recorded).run(c -> {
+        context(recorded.database).run(c -> {
             assertNull(c.getStartupFailure());
             var db = c.getBean(DatabaseAiControlService.class);
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("import"));
@@ -628,7 +612,7 @@ class DatabaseAiControlIntegrationTest {
             var published = db.revalidate(ctx, changed);
             assertEquals(2L, published.catalogRevision());
             assertTrue(recorded.sql.stream().anyMatch(q -> q.contains("FROM arte_ai_control_revision")));
-            f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+            f.fixtureSql.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
             assertThrows(org.springframework.security.access.AccessDeniedException.class, () -> db.revalidate(ctx, published));
             System.out.println("SEND_STABLE_REVALIDATION_SQL_COUNT=" + stableQueries);
         });
@@ -657,7 +641,7 @@ class DatabaseAiControlIntegrationTest {
                         Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
                         WAIT, budgetRef, "revoked-chat", ctx -> {
                             // Revoke after the entry snapshot was acquired, while internal assembly reuses it.
-                            f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+                            f.fixtureSql.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
                             var message = new com.arte.ai.pojo.generation.ChatMessage("user-message",
                                     com.arte.ai.pojo.generation.ChatMessage.Role.USER,
                                     List.of(new com.arte.ai.pojo.generation.ChatMessage.Text("test")), List.of(), null);
@@ -670,8 +654,8 @@ class DatabaseAiControlIntegrationTest {
                                             properties.limits().maxOutputBytes(), 0, 0, WAIT));
                             return c.getBean(com.arte.ai.api.entry.ChatService.class).submit(request, ctx);
                         }).block(WAIT));
-                assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
-                assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
+                assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
+                assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
             } finally {
                 org.springframework.security.core.context.SecurityContextHolder.clearContext();
             }
@@ -687,16 +671,16 @@ class DatabaseAiControlIntegrationTest {
             AiControlData.WorkspaceView initial = DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             com.arte.app.platform.ai.WorkspaceAiGovernanceService governance = c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class);
             com.arte.ai.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
-            BudgetCommands.Account account = codec.decode(f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class), BudgetCommands.Account.class);
-            f.jdbc.update("UPDATE arte_ai_account SET workspace_snapshot=?", codec.encode(new BudgetCommands.Account(account.budgetRef(), account.owner(), account.limit(), money("3"), money("7"), account.rateVersion(), 2)));
-            f.jdbc.execute("CREATE TABLE IF NOT EXISTS arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(96),target VARCHAR(256))");
-            f.jdbc.execute("CREATE TABLE IF NOT EXISTS arte_rbac_role(role_code VARCHAR(96),status VARCHAR(8))");
+            BudgetCommands.Account account = codec.decode(f.fixtureSql.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class), BudgetCommands.Account.class);
+            f.fixtureSql.update("UPDATE arte_ai_account SET workspace_snapshot=?", codec.encode(new BudgetCommands.Account(account.budgetRef(), account.owner(), account.limit(), money("3"), money("7"), account.rateVersion(), 2)));
+            f.fixtureSql.execute("CREATE TABLE IF NOT EXISTS arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(96),target VARCHAR(256))");
+            f.fixtureSql.execute("CREATE TABLE IF NOT EXISTS arte_rbac_role(role_code VARCHAR(96),status VARCHAR(8))");
             List<AiControlData.BudgetPreset> rules = List.of(new AiControlData.BudgetPreset(ref("rate", "text-price"), money("200")));
             assertThrows(com.arte.core.exception.platform.PlatformException.class, () -> governance.updateRules(f.actor, meta("denied"), scope, initial.workspaceVersion(), 0, rules));
-            f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
+            f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
             var result = governance.updateRules(f.actor, meta("quota"), scope, initial.workspaceVersion(), 0, rules);
             assertEquals(result.operationId(), governance.updateRules(f.actor, meta("quota"), scope, initial.workspaceVersion(), 0, rules).operationId());
-            BudgetCommands.Account saved = codec.decode(f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class), BudgetCommands.Account.class);
+            BudgetCommands.Account saved = codec.decode(f.fixtureSql.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class), BudgetCommands.Account.class);
             assertEquals(money("3"), saved.held());
             assertEquals(money("7"), saved.charged());
             assertEquals(money("200"), saved.limit());
@@ -722,8 +706,8 @@ class DatabaseAiControlIntegrationTest {
             assertEquals(created.operationId(), services.workspaces().create(f.actor, command).operationId());
             assertEquals(2, f.count("workspace"));
             assertTrue(DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, created.value().scope()).needsImport());
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration", Integer.class));
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("import"));
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             assertThrows(Exception.class, () -> db.resolve("alice", scope.tenantId(), "unknown-space", Set.of(AdmissionAuthorization.INVOKE)).block(WAIT));
@@ -733,14 +717,14 @@ class DatabaseAiControlIntegrationTest {
             assertNotNull(db.resolve("alice", scope.tenantId(), scope.workspaceId(), Set.of(AdmissionAuthorization.CONVERSATION)).block(WAIT));
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
                     () -> execution(db, scope, Set.of(AdmissionAuthorization.BUDGET_ADMIN), null));
-            f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation',?)", AdmissionAuthorization.BUDGET_ADMIN);
+            f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation',?)", AdmissionAuthorization.BUDGET_ADMIN);
             var adminContext = execution(db, scope, Set.of(AdmissionAuthorization.BUDGET_ADMIN), null);
-            f.jdbc.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+            f.fixtureSql.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
             // 独立核对操作不由空间 owner 角色决定；撤销操作授权才使其失效。
             assertNotNull(db.grant(adminContext));
-            f.jdbc.update("DELETE FROM arte_rbac_relation WHERE source='alice' AND target=?", AdmissionAuthorization.BUDGET_ADMIN);
+            f.fixtureSql.update("DELETE FROM arte_rbac_relation WHERE source='alice' AND target=?", AdmissionAuthorization.BUDGET_ADMIN);
             assertThrows(org.springframework.security.access.AccessDeniedException.class, () -> db.grant(adminContext));
-            f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+            f.fixtureSql.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
             assertThrows(Exception.class, () -> db.resolve("alice", scope.tenantId(), scope.workspaceId(), Set.of(AdmissionAuthorization.CONVERSATION)).block(WAIT));
         });
     }
@@ -760,8 +744,8 @@ class DatabaseAiControlIntegrationTest {
             long version = governance.get(f.actor, scope).workspaceVersion();
             assertThrows(RuntimeException.class, () -> governance.prepare(f.actor, meta("rollback"), scope, version, 1));
             assertNull(governance.get(f.actor, scope).configuration());
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_budget_rule", Integer.class));
-            assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_budget_rule", Integer.class));
+            assertEquals(0, f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
             assertEquals(version, governance.get(f.actor, scope).workspaceVersion());
             assertEquals(receipts, f.count("command"));
             assertEquals(events, f.count("outbox"));
@@ -776,7 +760,7 @@ class DatabaseAiControlIntegrationTest {
                 .run(c -> {
                     assertNull(c.getStartupFailure());
                     try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
-                        var online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.jdbc.queryForObject(
+                        var online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.fixtureSql.queryForObject(
                                 "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
                         var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
                         assertEquals(403, http(http, "initializeCatalog", "{}", "import", auth, online, false));
@@ -794,7 +778,7 @@ class DatabaseAiControlIntegrationTest {
                         assertEquals(200, http(http, "updateConfiguration", raise, "raise", auth, online, true));
                         assertEquals(200, http(http, "updateConfiguration", raise, "raise", auth, online, true));
                         assertEquals(409, http(http, "updateConfiguration", raise, "stale", auth, online, true));
-                        f.jdbc.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
+                        f.fixtureSql.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
                         assertEquals(403, http(http, "updateConfiguration", raise, "raise", auth, online, true));
                     }
                 });
@@ -806,7 +790,7 @@ class DatabaseAiControlIntegrationTest {
         context().withUserConfiguration(HttpSecurity.class)
                 .run(c -> {
                     try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
-                        com.arte.core.pojo.UserOnlineInfo online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.jdbc.queryForObject(
+                        com.arte.core.pojo.UserOnlineInfo online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.fixtureSql.queryForObject(
                                 "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
                         org.springframework.security.core.Authentication auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
                                 .authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
@@ -835,7 +819,7 @@ class DatabaseAiControlIntegrationTest {
             var db = c.getBean(DatabaseAiControlService.class);
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("closure-finance-catalog"));
             assertNotNull(DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope).configuration());
-            f.jdbc.update("UPDATE arte_platform_workspace SET state=2,version=version+1,auth_epoch=auth_epoch+1 WHERE tenant_id=? AND id=?",
+            f.fixtureSql.update("UPDATE arte_platform_workspace SET state=2,version=version+1,auth_epoch=auth_epoch+1 WHERE tenant_id=? AND id=?",
                     scope.tenantId(), scope.workspaceId());
             var scopes = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.RECONCILIATION);
             var snapshot = db.readSnapshot("alice", scope.tenantId(), scope.workspaceId(), scopes, true).block(WAIT);

@@ -185,7 +185,7 @@ status 为准。
 
 ### 手动初始化、派发与真实模型联调
 
-提供了 `AiManualIT`，从 `backend/profile/app.properties` 只读取 `spring.datasource.druid.app.*` 物理数据源参数，AI
+提供了 `AiManualIT`，从 `backend/profile/app.properties` 只读取 `spring.datasource.旧数据库组件*` 物理数据源参数，AI
 参数使用过滤后的 `ai/config/application.properties`，只装配物理 appDataSource 与AI 组件。本地 profile 是 Maven 构建参数，不能直接作为
 AI 运行配置覆盖列表；例如 bindings 的嵌套 capability 在资源过滤时补齐。修改 profile 中的 AI 参数后，先通过 Maven
 `test-compile` 重新生成资源再运行 IDE 测试。它不使用 arte-app 默认的 H2 测试配置，不依赖先启动完整应用，不执行建表脚本。IT

@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
 
-import java.sql.SQLException;
+import java.net.ConnectException;
 import java.util.List;
 import java.util.Locale;
 
@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ExceptionUtilTest {
 
     private static final String INTERNAL_DETAIL =
-            "jdbc:mysql://internal/db?password=TEST_SECRET; SELECT * FROM private_table; /srv/private/config";
+            "r2dbc:mysql://internal/db?password=TEST_SECRET; SELECT * FROM private_table; /srv/private/config";
 
     @BeforeEach
     void initializeMessages() {
@@ -43,10 +43,10 @@ class ExceptionUtilTest {
     @Test
     void systemErrorsNeverExposeRawMessagesThroughEitherResponseWrapper() {
         for (Throwable error : List.of(
-                new SQLException(INTERNAL_DETAIL),
+                new ConnectException(INTERNAL_DETAIL),
                 new IllegalArgumentException(INTERNAL_DETAIL),
                 new RuntimeException(INTERNAL_DETAIL),
-                new RuntimeException(INTERNAL_DETAIL, new SQLException(INTERNAL_DETAIL)))) {
+                new RuntimeException(INTERNAL_DETAIL, new ConnectException(INTERNAL_DETAIL)))) {
             assertSafeResponses(error, ResultCodeEnum.SYSTEM_EXCEPTION);
         }
     }
@@ -54,7 +54,7 @@ class ExceptionUtilTest {
     @Test
     void registeredBusinessCodeUsesWhitelistedTextInsteadOfCustomMessageOrCause() {
         var error = new BusinessException(ResultCodeEnum.AI_INSUFFICIENT_BUDGET,
-                INTERNAL_DETAIL, new SQLException(INTERNAL_DETAIL));
+                INTERNAL_DETAIL, new ConnectException(INTERNAL_DETAIL));
 
         assertSafeResponses(error, ResultCodeEnum.AI_INSUFFICIENT_BUDGET);
         assertEquals("可用预算不足", ExceptionUtil.desensitize(error));
@@ -65,7 +65,7 @@ class ExceptionUtilTest {
 
     @Test
     void commonAndBusinessExceptionsWrappingThrowableCannotDiscloseItsText() {
-        var cause = new SQLException(INTERNAL_DETAIL);
+        var cause = new ConnectException(INTERNAL_DETAIL);
         for (Throwable error : List.of(new CommonException(cause), new BusinessException(cause),
                 new CommonException(INTERNAL_DETAIL), new BusinessException(INTERNAL_DETAIL))) {
             assertSafeResponses(error, ResultCodeEnum.EXCEPTION);

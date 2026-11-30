@@ -17,7 +17,7 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.AuditSink;
-import com.arte.core.spi.platform.JdbcOutboxStore;
+import com.arte.core.spi.platform.SynchronousOutboxStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,7 +68,7 @@ class WorkspaceAiGovernanceIntegrationTest {
     }
 
     int count(String table) {
-        return f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
+        return f.f.f.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
     }
 
     ModelResourceVersion publishOnly(ApplicationContext c, String key, long mv, long dv) {
@@ -149,7 +149,7 @@ class WorkspaceAiGovernanceIntegrationTest {
             rules(c, List.of(cap));
             assertEquals(ModelUsagePreparation.State.PREPARABLE, status(c, version).state());
             // 模型所有者降为普通空间成员，仍可仅为本人准备，不需要治理页面或提额权限。
-            f.f.f.f.jdbc.update("UPDATE arte_platform_workspace_member SET role=2,version=version+1 WHERE workspace_id=? AND subject_id=?", scope().workspaceId(), actor().principal().subjectId());
+            f.f.f.f.fixtureSql.update("UPDATE arte_platform_workspace_member SET role=2,version=version+1 WHERE workspace_id=? AND subject_id=?", scope().workspaceId(), actor().principal().subjectId());
             assertEquals(List.of("PREPARE_OWN_BUDGET"), status(c, version).allowedActions());
             DatabaseAiTestCatalog.prepareOwn(c, actor(), scope(), version.resource().resourceId(), version.publication().binding().definition());
             assertEquals(ModelUsagePreparation.State.READY, status(c, version).state());
@@ -185,14 +185,14 @@ class WorkspaceAiGovernanceIntegrationTest {
                     .discover(f.f.execution(c, "other-model-still-usable")).block(PersonalModelPublicationIntegrationTest.WAIT).options()
                     .stream().anyMatch(option -> option.binding().equals(second.publication().binding().definition())));
             com.arte.ai.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
-            com.arte.ai.pojo.budget.BudgetCommands.Account ledger = codec.decode(f.f.f.f.jdbc.queryForObject(
+            com.arte.ai.pojo.budget.BudgetCommands.Account ledger = codec.decode(f.f.f.f.fixtureSql.queryForObject(
                     "SELECT workspace_snapshot FROM arte_ai_account", String.class), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
             AiControlData.WorkspaceConfiguration selected = governance(c).get(actor(), scope()).configuration();
             AiControlData.BudgetPreset saved = before.rules().getFirst();
             AiControlData.BudgetPreset lower = new AiControlData.BudgetPreset(saved.rate(), new com.arte.ai.pojo.budget.Money(
                     saved.limit().amount().divide(java.math.BigDecimal.TWO), saved.limit().currency()));
             rules(c, List.of(lower));
-            com.arte.ai.pojo.budget.BudgetCommands.Account updated = codec.decode(f.f.f.f.jdbc.queryForObject(
+            com.arte.ai.pojo.budget.BudgetCommands.Account updated = codec.decode(f.f.f.f.fixtureSql.queryForObject(
                     "SELECT workspace_snapshot FROM arte_ai_account", String.class), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
             assertEquals(ledger.budgetRef(), updated.budgetRef());
             assertEquals(ledger.held(), updated.held());
@@ -211,7 +211,7 @@ class WorkspaceAiGovernanceIntegrationTest {
             f.publishSelectedFixture(c, "publish", 0, 1, 1);
             WorkspaceAiGovernanceService service = governance(c);
             AiControlData.BudgetRulesView before = service.getRules(actor(), scope());
-            String ledger = f.f.f.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class);
+            String ledger = f.f.f.f.fixtureSql.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class);
             Object effects = ReflectionTestUtils.getField(service, "effects");
             if (failure.equals("AUDIT")) {
                 ReflectionTestUtils.setField(effects, "audit", (AuditSink) entry -> {
@@ -219,7 +219,7 @@ class WorkspaceAiGovernanceIntegrationTest {
                 });
             }
             if (failure.equals("OUTBOX")) {
-                ReflectionTestUtils.setField(effects, "outbox", (JdbcOutboxStore) entry -> {
+                ReflectionTestUtils.setField(effects, "outbox", (SynchronousOutboxStore) entry -> {
                     throw new IllegalStateException("injected");
                 });
             }
@@ -240,7 +240,7 @@ class WorkspaceAiGovernanceIntegrationTest {
             int receipts = count("arte_platform_command"), events = count("arte_platform_outbox"), audits = count("arte_platform_audit");
             assertThrows(RuntimeException.class, () -> service.updateRules(actor(), meta("rollback"), scope(), before.workspaceVersion(), before.configuration().version(), List.of(lower)));
             assertEquals(before, service.getRules(actor(), scope()));
-            assertEquals(ledger, f.f.f.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class));
+            assertEquals(ledger, f.f.f.f.fixtureSql.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class));
             assertEquals(receipts, count("arte_platform_command"));
             assertEquals(events, count("arte_platform_outbox"));
             assertEquals(audits, count("arte_platform_audit"));
@@ -260,7 +260,7 @@ class WorkspaceAiGovernanceIntegrationTest {
                 assertTrue(allowed.getBool("manageConnections"));
                 assertTrue(allowed.getBool("managePlans"));
                 assertTrue(allowed.getBool("manageDefaultTemplate"));
-                f.f.f.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE target='aiConfiguration:manage'");
+                f.f.f.f.fixtureSql.update("DELETE FROM arte_rbac_relation WHERE target='aiConfiguration:manage'");
                 var denied = http.ok(route, "{}", null, login).getJSONObject("data");
                 assertTrue(denied.getBool("available"));
                 assertFalse(denied.getBool("manageConnections"));

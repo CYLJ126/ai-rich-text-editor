@@ -43,7 +43,7 @@ public final class DefaultModelResourceService implements ModelResourceService {
 
     private final ModelResourceStore store;
     private final ModelPublicationSource publications;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final WorkspaceGovernanceLocks locks;
     private final AuthorizationService authorization;
     private final ResourceRegistrationService registration;
@@ -66,10 +66,10 @@ public final class DefaultModelResourceService implements ModelResourceService {
         this.sharing = sharing;
     }
 
-    public DefaultModelResourceService(ModelResourceStore store, ModelPublicationSource publications, JdbcTransactionRunner tx,
+    public DefaultModelResourceService(ModelResourceStore store, ModelPublicationSource publications, SynchronousTransactionRunner tx,
                                        IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                        WorkspaceMembershipStore members, PreferenceStore preferences, AuthorizationService authorization,
-                                       ResourceRegistrationService registration, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
+                                       ResourceRegistrationService registration, CommandReceiptStore receipts, SynchronousOutboxStore outbox, AuditSink audit,
                                        PlatformIdGenerator ids, Clock clock) {
         this.store = store;
         this.publications = publications;

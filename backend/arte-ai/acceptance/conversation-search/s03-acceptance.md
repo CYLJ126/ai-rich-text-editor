@@ -84,7 +84,7 @@ JAVA_HOME，以及：
 
 - ARTE_SEARCH_IT_ES_URL、ARTE_SEARCH_IT_ES_USERNAME、ARTE_SEARCH_IT_ES_PASSWORD：隔离 ES／IK。
 - ARTE_SEARCH_IT_REDIS_URL：隔离 Redis；需要鉴权时另设 ARTE_SEARCH_IT_REDIS_PASSWORD。
-- ARTE_SEARCH_S2_IT_MYSQL_URL：jdbc:mysql://127.0.0.1:端口/mysql?...；同前缀
+- ARTE_SEARCH_S2_IT_MYSQL_URL：r2dbc:mysql://127.0.0.1:端口/mysql?sslMode=REQUIRED；同前缀
   MYSQL_USER／MYSQL_PASSWORD，仅允许本地测试实例并允许创建／删除随机测试库。
 
 从仓库根目录执行 `bash backend/arte-ai/scripts/verify-conversation-search-s3.sh -o`。测试只清理自己的随机具体资源；异常中断后按实际名称和创建时间核对，勿使用

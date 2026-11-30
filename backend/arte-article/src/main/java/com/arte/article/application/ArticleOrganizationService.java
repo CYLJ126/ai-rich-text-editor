@@ -6,8 +6,8 @@ import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogCandidate;
 import com.arte.article.infrastructure.ArticleOrganizationStore.FolderRow;
@@ -22,8 +22,8 @@ import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
-import com.arte.core.spi.platform.JdbcOutboxStore;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousOutboxStore;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceMembershipStore;
 import com.arte.core.utils.platform.PlatformChecks;
 
@@ -50,7 +50,7 @@ public final class ArticleOrganizationService {
     private static final int BATCH = 100;
     private static final int CATALOG_BATCHES = 5;
     private final ArticleOrganizationStore store;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final ArticleResourceAccess descriptors;
     private final AuthorizationService authorization;
     private final ResourceRegistrationService registration;
@@ -59,38 +59,38 @@ public final class ArticleOrganizationService {
     private final WorkspaceMembershipStore members;
     private final ArticleSharingService sharing;
     private final ArticleOrganizationCommands commands;
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
     private final ArticleDocumentCodec codec;
-    private final JdbcOutboxStore outbox;
+    private final SynchronousOutboxStore outbox;
     private final ArticleAttachmentService attachments;
     private final ArticleDeliveryStore deliveries;
     private final ArticleGovernanceStore governance;
     private final ArticleFeedCursor catalogCursors = new ArticleFeedCursor();
 
-    public ArticleOrganizationService(ArticleOrganizationStore store, ArticleJdbcStore articles, ArticleResourceAccess descriptors,
+    public ArticleOrganizationService(ArticleOrganizationStore store, ArticleDocumentStore articles, ArticleResourceAccess descriptors,
                                       AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
                                       ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
-                                      ArticleOrganizationCommands commands, JdbcTransactionRunner transactions,
-                                      ArticleDocumentCodec codec, JdbcOutboxStore outbox) {
+                                      ArticleOrganizationCommands commands, SynchronousTransactionRunner transactions,
+                                      ArticleDocumentCodec codec, SynchronousOutboxStore outbox) {
         this(store, articles, descriptors, authorization, registration, acl, grants, members, sharing, commands,
                 transactions, codec, outbox, null, null);
     }
 
-    public ArticleOrganizationService(ArticleOrganizationStore store, ArticleJdbcStore articles, ArticleResourceAccess descriptors,
+    public ArticleOrganizationService(ArticleOrganizationStore store, ArticleDocumentStore articles, ArticleResourceAccess descriptors,
                                       AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
                                       ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
-                                      ArticleOrganizationCommands commands, JdbcTransactionRunner transactions,
-                                      ArticleDocumentCodec codec, JdbcOutboxStore outbox,
+                                      ArticleOrganizationCommands commands, SynchronousTransactionRunner transactions,
+                                      ArticleDocumentCodec codec, SynchronousOutboxStore outbox,
                                       ArticleAttachmentService attachments, ArticleDeliveryStore deliveries) {
         this(store, articles, descriptors, authorization, registration, acl, grants, members, sharing, commands,
                 transactions, codec, outbox, attachments, deliveries, null);
     }
 
-    public ArticleOrganizationService(ArticleOrganizationStore store, ArticleJdbcStore articles, ArticleResourceAccess descriptors,
+    public ArticleOrganizationService(ArticleOrganizationStore store, ArticleDocumentStore articles, ArticleResourceAccess descriptors,
                                       AuthorizationService authorization, ResourceRegistrationService registration, ResourceAccessService acl,
                                       ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
-                                      ArticleOrganizationCommands commands, JdbcTransactionRunner transactions,
-                                      ArticleDocumentCodec codec, JdbcOutboxStore outbox,
+                                      ArticleOrganizationCommands commands, SynchronousTransactionRunner transactions,
+                                      ArticleDocumentCodec codec, SynchronousOutboxStore outbox,
                                       ArticleAttachmentService attachments, ArticleDeliveryStore deliveries, ArticleGovernanceStore governance) {
         this.attachments = attachments;
         this.deliveries = deliveries;
@@ -678,7 +678,7 @@ public final class ArticleOrganizationService {
     public Restriction restriction(TrustedActor actor, Target target) {
         return transactions.required(() -> {
             ResourceAccessViews.AccessView access = acl.getAccess(actor, target.scope(), article(target.scope(), target.articleId()));
-            ArticleJdbcStore.Head head = head(target, true);
+            ArticleDocumentStore.Head head = head(target, true);
             return new Restriction(target.articleId(), RestrictionMode.valueOf(head.restriction()),
                     store.restrictionSubjects(target, true), head.view().articleVersion(), access.aclVersion());
         });
@@ -799,7 +799,7 @@ public final class ArticleOrganizationService {
         }
     }
 
-    private ArticleJdbcStore.Head head(Target target, boolean current) {
+    private ArticleDocumentStore.Head head(Target target, boolean current) {
         return articles.head(target.scope().tenantId(), target.articleId(), current)
                 .filter(row -> row.view().scope().equals(target.scope())).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }

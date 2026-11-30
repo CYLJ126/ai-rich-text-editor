@@ -23,29 +23,29 @@ Controller 返回后另行订阅，也显式保留此诊断上下文，重新授
 原会话 Service 的 `elapsedMs` 继续表示其操作自身的耗时，不包含此前 Factory 的授权，不能与浏览器 HTTP 耗时直接等同。
 `InvocationTiming` 的阶段日志也不能替代完整请求指标。
 
-| 指标                               | 定义与限制                                                                                                              |
-|------------------------------------|-------------------------------------------------------------------------------------------------------------------------|
-| 客户端 `ttfbMs`                    | curl `time_starttransfer`，从客户端开始请求到首个响应字节，含连接、传输和服务端等待                                     |
-| 客户端 `totalMs`                   | curl `time_total`，到完整响应下载结束；与服务器 ASYNC 完成时刻分开记录                                                  |
-| `mvcTotalMs`                       | Servlet Filter 入口到请求／ASYNC 完成，覆盖工厂初次授权及响应写出；不包含进入 Filter 之前的 Tomcat 接入排队、网络或代理 |
-| `serverFirstWriteMs`               | 到服务器首次成功写出响应或提交响应；不能直接称为客户端 TTFB                                                             |
-| `initialAuthorizationMs/Count`     | 初次 Factory 授权的完整阶段，包含其 SQL、排队和连接获取                                                                 |
-| `sqlCount`                         | 实际 JDBC execute 调用次数，含 RBAC、直接 JDBC 身份读取、公共授权、AI 存储及数据库时钟；不是 MyBatis 准备日志数量       |
-| `sqlExecuteMs`                     | 已完成 JDBC execute 的累计耗时，含驱动、网络和数据库等待；不是纯 MySQL CPU 时间，亦不包含 JDBC 结果解码和业务 JSON 解码 |
-| `sqlCompletedCount/sqlInFlight`    | 已完成及请求结束时仍在执行的 SQL；超时不能把在途 SQL 假装成零次或已完成                                                 |
-| `connectionAcquireMs/Count/Errors` | Druid 连接取得的累计耗时、次数与失败数，包含池等待和必要的物理连接建立；保留原 DataSource 身份，不改变事务资源绑定      |
-| `schedulerQueues`                  | AI／公共持久化调度器的任务数、排队累计／最大时间；计划延迟从等待中扣除，不把定时器间隔算成线程排队                      |
-| `forUpdateExecuteMs`               | 含 `FOR UPDATE` 的 JDBC 执行总时间；含执行及网络，不能命名为锁等待                                                      |
-| `lockWaitMs`                       | 请求日志保留 null，精确锁等待没有数据时不填 0。MySQL 锁采样工具另行记录组级 InnoDB 计数器差值                           |
-| `mysqlConnectionIds`               | 来自驱动的连接 ID，用于关联 MySQL 等待采样；不为诊断额外执行 `CONNECTION_ID()`                                          |
+| 指标                               | 定义与限制                                                                                                                          |
+|------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|
+| 客户端 `ttfbMs`                    | curl `time_starttransfer`，从客户端开始请求到首个响应字节，含连接、传输和服务端等待                                                 |
+| 客户端 `totalMs`                   | curl `time_total`，到完整响应下载结束；与服务器 ASYNC 完成时刻分开记录                                                              |
+| `mvcTotalMs`                       | Servlet Filter 入口到请求／ASYNC 完成，覆盖工厂初次授权及响应写出；不包含进入 Filter 之前的 Tomcat 接入排队、网络或代理             |
+| `serverFirstWriteMs`               | 到服务器首次成功写出响应或提交响应；不能直接称为客户端 TTFB                                                                         |
+| `initialAuthorizationMs/Count`     | 初次 Factory 授权的完整阶段，包含其 SQL、排队和连接获取                                                                             |
+| `sqlCount`                         | 实际 旧同步 SQL execute 调用次数，含 RBAC、直接 旧同步 SQL 身份读取、公共授权、AI 存储及数据库时钟；不是 MyBatis 准备日志数量       |
+| `sqlExecuteMs`                     | 已完成 旧同步 SQL execute 的累计耗时，含驱动、网络和数据库等待；不是纯 MySQL CPU 时间，亦不包含 旧同步 SQL 结果解码和业务 JSON 解码 |
+| `sqlCompletedCount/sqlInFlight`    | 已完成及请求结束时仍在执行的 SQL；超时不能把在途 SQL 假装成零次或已完成                                                             |
+| `connectionAcquireMs/Count/Errors` | 旧数据库组件 连接取得的累计耗时、次数与失败数，包含池等待和必要的物理连接建立；保留原 DataSource 身份，不改变事务资源绑定           |
+| `schedulerQueues`                  | AI／公共持久化调度器的任务数、排队累计／最大时间；计划延迟从等待中扣除，不把定时器间隔算成线程排队                                  |
+| `forUpdateExecuteMs`               | 含 `FOR UPDATE` 的 旧同步 SQL 执行总时间；含执行及网络，不能命名为锁等待                                                            |
+| `lockWaitMs`                       | 请求日志保留 null，精确锁等待没有数据时不填 0。MySQL 锁采样工具另行记录组级 InnoDB 计数器差值                                       |
+| `mysqlConnectionIds`               | 来自驱动的连接 ID，用于关联 MySQL 等待采样；不为诊断额外执行 `CONNECTION_ID()`                                                      |
 
 SQL／连接／排队为累计量；授权是包含这些阶段的墙钟区间，不能直接将所有指标相加或相减来分摊 HTTP 总耗时。日志不保存 SQL
 参数、聊天正文、结果、登录身份对象或令牌。
 
 ## 已取得的验证证据
 
-- 编译通过。新增 MVC／Druid／调度集成测试覆盖初次授权 SQL、定时器跨线程 trace、线程上下文清理、调度排队、SQL 执行失败、超时在途
-  SQL，以及 Controller 返回后另行订阅的 SSE。6 项通过，含 Druid 连接包装器取得 MySQL ID 的回归验证。
+- 编译通过。新增 MVC／旧数据库组件／调度集成测试覆盖初次授权 SQL、定时器跨线程 trace、线程上下文清理、调度排队、SQL 执行失败、超时在途
+  SQL，以及 Controller 返回后另行订阅的 SSE。6 项通过，含 旧数据库组件 连接包装器取得 MySQL ID 的回归验证。
 - ContextFactory 与只读授权快照 9 项通过；调用 HTTP 集成测试 35 项中 32 项通过，3 项 Redis 测试因未配置独立测试 Redis 而跳过。
 - ASYNC 包装器的回归断言确认 32 字节响应只计 32 字节，重复派发只输出一次统计；SSE 的初次授权及两个后续数据库读取都保持同一
   trace。
@@ -63,8 +63,10 @@ SQL／连接／排队为累计量；授权是包含这些阶段的墙钟区间�
 工具保存客户端 TTFB／总耗时／连接时间／下载字节、HTTP 状态、业务成功标记和 traceId；自动关联完整服务器指标，汇总样本数、业务成功数、trace
 匹配数、median/p95。 **HTTP 200 但业务失败不会计为成功**。临时响应内容随请求结束删除。必须使用新的输出目录，避免旧阶段标记污染组间锁等待边界。
 
-`backend/arte-app/scripts/AiMysqlLockSampler.java` 通过 `ARTE_PROBE_JDBC_URL`、`ARTE_PROBE_JDBC_USERNAME` 和 `ARTE_PROBE_JDBC_PASSWORD`
-指定采样数据库，以阶段标记和应答保证 SQL
+`backend/arte-app/scripts/AiMysqlLockSampler.java` 通过 `ARTE_PROBE_R2DBC_URL`、`ARTE_PROBE_R2DBC_USERNAME` 和
+`ARTE_PROBE_R2DBC_PASSWORD`
+指定采样数据库。URL 使用 `r2dbc:mysql://`，编译方式见[会话目录性能证据](../../measurements/2026-10-15-directory/README.md)
+。以阶段标记和应答保证 SQL
 计数器读取发生在组开始之前、组结束之后。记录全局 `Innodb_row_lock_time`（毫秒）、`Innodb_row_lock_waits` 的差值，并尝试采样
 `information_schema.innodb_trx` 中的等待连接 ID。两组共用数据库；全局差值也包含其他实例的同期活动，不能未经连接／时间关联就归为本账号独有的等待。
 

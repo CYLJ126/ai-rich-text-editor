@@ -13,7 +13,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -74,7 +74,7 @@ class ReactiveWorkspaceOperationsTest {
 
     private PlatformAuthenticatedExecutor executor(reactor.core.scheduler.Scheduler scheduler) {
         return new SynchronousPlatformAuthenticatedExecutor(identities,
-                new PlatformPersistenceExecutor(scheduler, interfaceMock(JdbcTransactionRunner.class)));
+                new PlatformPersistenceExecutor(scheduler, interfaceMock(SynchronousTransactionRunner.class)));
     }
 
     @Test

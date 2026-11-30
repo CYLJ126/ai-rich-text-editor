@@ -1,14 +1,16 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.app.platform.fixture.SqlArguments;
+import com.arte.app.platform.persistence.PlatformFixtureSql;
 import com.arte.app.pojo.platform.PlatformWorkspacePolicyDto;
 import com.arte.core.pojo.platform.Scope;
+import org.springframework.dao.support.DataAccessUtils;
 
 import java.util.List;
-import com.arte.app.platform.persistence.PlatformFixtureSql;
-import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformWorkspacePolicyQueries {
     private final PlatformFixtureSql queries;
 
@@ -17,7 +19,7 @@ public class PlatformWorkspacePolicyQueries {
     }
 
     public PlatformWorkspacePolicyDto selectByScope(String tenantId, String workspaceId) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenantId", queries.value(tenantId));
         args.addValue("workspaceId", queries.value(workspaceId));
         String statement = "SELECT * FROM arte_platform_workspace_policy WHERE tenant_id=:tenantId AND workspace_id=:workspaceId";
@@ -25,7 +27,7 @@ public class PlatformWorkspacePolicyQueries {
     }
 
     public PlatformWorkspacePolicyDto selectCurrent(Scope scope) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("scope_tenantId", queries.value(scope.tenantId()));
         args.addValue("scope_workspaceId", queries.value(scope.workspaceId()));
         String statement = """
@@ -37,7 +39,7 @@ public class PlatformWorkspacePolicyQueries {
 
     public List<PlatformWorkspacePolicyDto> selectScopes(List<Scope> scopes) {
         if (scopes.isEmpty()) return List.of();
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         var statement = new StringBuilder("SELECT * FROM arte_platform_workspace_policy WHERE");
         var terms = new java.util.StringJoiner(" OR ", " (", ")");
         for (int index = 0; index < scopes.size(); index++) {
@@ -50,7 +52,7 @@ public class PlatformWorkspacePolicyQueries {
     }
 
     public int insertPolicy(PlatformWorkspacePolicyDto row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
         args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
         args.addValue("row_rules", queries.value(row.getRules()));
@@ -66,7 +68,7 @@ public class PlatformWorkspacePolicyQueries {
     }
 
     public int replaceCas(PlatformWorkspacePolicyDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_rules", queries.value(row.getRules()));
         args.addValue("row_policySchemaVersion", queries.value(row.getPolicySchemaVersion()));
         args.addValue("row_rolePresetVersion", queries.value(row.getRolePresetVersion()));

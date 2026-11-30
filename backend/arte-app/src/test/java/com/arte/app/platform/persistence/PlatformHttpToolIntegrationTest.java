@@ -122,10 +122,10 @@ class PlatformHttpToolIntegrationTest {
                 var result = rig.post(client, "invocation/getInvocationResult", Map.of("scope", rig.scope, "invocationId", id), null, 200);
                 assertTrue(result.toString().contains("UP"));
                 assertFalse(result.toString().contains("private"));
-                assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
-                assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_settlement", Integer.class));
+                assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
+                assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_settlement", Integer.class));
                 // 当前撤权阻止新受理及原键重放；不因免费或旧调用成功继续外联。
-                rig.base.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
+                rig.base.f.fixtureSql.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
                 rig.post(client, "tool/invokeTool", command, "one", 403);
                 assertEquals(1, requests.get());
             });

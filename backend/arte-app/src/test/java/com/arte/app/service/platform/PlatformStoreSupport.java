@@ -1,7 +1,7 @@
 package com.arte.app.service.platform;
 
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -26,9 +26,9 @@ abstract class PlatformStoreSupport<M, D> {
 
     protected final M baseMapper;
 
-    protected final JdbcTransactionRunner tx;
+    protected final SynchronousTransactionRunner tx;
 
-    protected PlatformStoreSupport(M mapper, JdbcTransactionRunner tx) {
+    protected PlatformStoreSupport(M mapper, SynchronousTransactionRunner tx) {
         this.baseMapper = Objects.requireNonNull(mapper, "mapper");
         this.tx = Objects.requireNonNull(tx, "tx");
     }

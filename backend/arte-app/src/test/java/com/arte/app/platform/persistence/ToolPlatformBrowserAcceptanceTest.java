@@ -82,9 +82,9 @@ class ToolPlatformBrowserAcceptanceTest {
                     server.stop(0);
                     Files.deleteIfExists(ready);
                     Files.deleteIfExists(stop);
-                    System.out.println("S209_BROWSER invocations=" + rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class)
-                            + " attempts=" + rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class)
-                            + " reservations=" + rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
+                    System.out.println("S209_BROWSER invocations=" + rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class)
+                            + " attempts=" + rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class)
+                            + " reservations=" + rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
                 }
             });
         }

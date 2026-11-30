@@ -11,12 +11,12 @@ import com.arte.app.pojo.platform.PlatformModelResourceDto;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 
 import java.util.Optional;
 
 /**
- * 模型草稿、加密凭据和验证记录的 JDBC 对照夹具，查询绑定物理 appDataSource。
+ * 模型草稿、加密凭据和验证记录的 R2DBC 测试夹具，查询绑定当前测试事务。
  * <p>
  * 加入调用方的原可写事务，要求已取得主体及对应租户、空间治理门控；当前读取锁定记录并核对资源身份、范围和载荷版本。
  * 首次写入依赖唯一键，后续更新显式比较原版本，竞争失败返回 false，由应用服务决定整次业务事务如何处理。
@@ -32,7 +32,7 @@ public class ModelDraftStoreServiceImpl extends PlatformStoreSupport<PlatformMod
     private final PlatformModelDraftQueries mapper;
     private final PlatformJson json;
 
-    public ModelDraftStoreServiceImpl(PlatformModelResourceQueries resources, PlatformModelDraftQueries mapper, JdbcTransactionRunner tx, PlatformJson json) {
+    public ModelDraftStoreServiceImpl(PlatformModelResourceQueries resources, PlatformModelDraftQueries mapper, SynchronousTransactionRunner tx, PlatformJson json) {
         super(resources, tx);
         this.mapper = mapper;
         this.json = json;

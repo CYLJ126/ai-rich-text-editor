@@ -14,7 +14,7 @@ workspace_created_nano，不 JOIN 空间表；成员创建键仍由联合外键�
 搜索根据已鉴权的当前名称匹配，不把候选快照当作允许读取的内容。
 
 默认每次最多处理 200 个候选、4 批，批上限 100；首批 min (size*2,batchSize)，后续扩大批次。默认 1s 时间预算限制 后续批次启动，不取消在途
-JDBC，也不包含调度排队；这是批次间工作预算，不是 HTTP 硬截止。 提前填满页面只越过已消费记录，余下候选下次重新读取和鉴权。预算耗尽允许空
+旧同步 SQL，也不包含调度排队；这是批次间工作预算，不是 HTTP 硬截止。 提前填满页面只越过已消费记录，余下候选下次重新读取和鉴权。预算耗尽允许空
 records 和续扫 token。
 
 前端首次启动仍读取偏好并验证选定／默认空间。续页和搜索不重复选择空间；搜索提交／刷新重置游标，过期提供明确重启按钮。
@@ -97,7 +97,7 @@ browse-batch50.json／summary-batch50.json，排除在最终结果之外。
 mvn -o -Pworkspace-baseline -pl arte-app -am \
   -Dtest=WorkspaceDirectoryBaselineTest -Dsurefire.failIfNoSpecifiedTests=false \
   -Dplatform.workspace.baseline=true -Dplatform.workspace.baseline.mode=browse \
-  '-Dplatform.test.mysql=jdbc:mysql://127.0.0.1:13327/mysql?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true' \
+  '-Dplatform.test.mysql=r2dbc:mysql://127.0.0.1:13327/mysql?sslMode=REQUIRED' \
   -Dplatform.test.redis=redis://127.0.0.1:16400 \
   -Dplatform.workspace.baseline.output=target/workspace-directory-browse.json test
 

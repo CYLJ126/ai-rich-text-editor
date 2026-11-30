@@ -3,14 +3,14 @@ package com.arte.core.spi.platform;
 import java.util.function.Supplier;
 
 /**
- * 过渡期未迁移的 JDBC 调用链使用的本地事务
+ * 同步业务服务使用的本地事务约定
  * <p>
  * required 加入当前事务；任何失败整体回滚，不切线程、不等待外部网络。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 12:00 ✾
  */
-public interface JdbcTransactionRunner {
+public interface SynchronousTransactionRunner {
 
     /**
      * 加入当前本地事务，缺少事务时创建事务，执行 work 并返回其结果。

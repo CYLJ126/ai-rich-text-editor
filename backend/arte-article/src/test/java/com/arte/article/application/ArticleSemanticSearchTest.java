@@ -7,8 +7,8 @@ import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Mode;
 import com.arte.article.contract.ArticleSearch.Query;
 import com.arte.article.contract.ArticleWriting.*;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleJdbcStore.Head;
+import com.arte.article.infrastructure.ArticleDocumentStore;
+import com.arte.article.infrastructure.ArticleDocumentStore.Head;
 import com.arte.article.infrastructure.ArticleSemanticStore;
 import com.arte.article.infrastructure.ArticleSemanticStore.Applied;
 import com.arte.article.spi.ArticleEmbeddingPort;
@@ -23,7 +23,7 @@ import com.arte.core.pojo.platform.AuthorizationVersions;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -57,12 +57,12 @@ class ArticleSemanticSearchTest {
 
     @Test
     void semanticRequestsNeverFallBackToDatabaseKeywordSearch() {
-        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        ArticleDocumentStore articles = mock(ArticleDocumentStore.class);
         ArticleSemanticStore store = mock(ArticleSemanticStore.class);
         ArticleSemanticIndex index = mock(ArticleSemanticIndex.class);
         ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
-        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
+        SynchronousTransactionRunner tx = mock(SynchronousTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(0)).get());
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
@@ -88,12 +88,12 @@ class ArticleSemanticSearchTest {
 
     @Test
     void returnsSemanticMatchOnceAndRechecksPermissionsOnNextPage() {
-        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        ArticleDocumentStore articles = mock(ArticleDocumentStore.class);
         ArticleSemanticStore store = mock(ArticleSemanticStore.class);
         ArticleSemanticIndex index = mock(ArticleSemanticIndex.class);
         ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
-        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
+        SynchronousTransactionRunner tx = mock(SynchronousTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(0)).get());
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
@@ -141,12 +141,12 @@ class ArticleSemanticSearchTest {
 
     @Test
     void fusesFullTextAndVectorRanksAfterVersionAndPermissionChecks() {
-        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        ArticleDocumentStore articles = mock(ArticleDocumentStore.class);
         ArticleSemanticStore store = mock(ArticleSemanticStore.class);
         ArticleSemanticIndex index = mock(ArticleSemanticIndex.class);
         ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
-        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
+        SynchronousTransactionRunner tx = mock(SynchronousTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
@@ -182,7 +182,7 @@ class ArticleSemanticSearchTest {
         assertEquals(List.of("both", "text"), hybrid.items().stream().map(item -> item.article().articleId()).toList());
         var filters = new Filters("作者", null, null, null, null, null, NOW, null, null, null);
         when(articles.filteredCandidates(eq(List.of(SCOPE)), isNull(), anyInt(), eq(ALL), eq("reader"), isNull(), eq(filters), isNull()))
-                .thenReturn(List.of(new ArticleJdbcStore.FeedRow(head("both"), NOW), new ArticleJdbcStore.FeedRow(head("hidden"), NOW)));
+                .thenReturn(List.of(new ArticleDocumentStore.FeedRow(head("both"), NOW), new ArticleDocumentStore.FeedRow(head("hidden"), NOW)));
         when(index.fullText(eq(projection.model()), eq(List.of(SCOPE)), eq(KEYWORD), anyCollection(), anyInt(), eq(List.of("both"))))
                 .thenReturn(List.of(bothHit));
         when(index.nearest(eq(projection.model()), eq(List.of(SCOPE)), any(float[].class), anyCollection(), anyInt(),
@@ -199,12 +199,12 @@ class ArticleSemanticSearchTest {
 
     @Test
     void titleOnlyIndexedSearchUsesOnlyTheTitleIndex() {
-        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        ArticleDocumentStore articles = mock(ArticleDocumentStore.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
         ArticleSemanticIndex chunks = mock(ArticleSemanticIndex.class);
         ArticleSearchIndex metadata = mock(ArticleSearchIndex.class);
         ArticleEmbeddingPort embedding = mock(ArticleEmbeddingPort.class);
-        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
+        SynchronousTransactionRunner tx = mock(SynchronousTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
@@ -225,9 +225,9 @@ class ArticleSemanticSearchTest {
 
     @Test
     void metadataOnlySearchUsesCurrentDataAndReadPermissionsWithoutAKeyword() {
-        ArticleJdbcStore articles = mock(ArticleJdbcStore.class);
+        ArticleDocumentStore articles = mock(ArticleDocumentStore.class);
         AuthorizationService authorization = mock(AuthorizationService.class);
-        JdbcTransactionRunner tx = mock(JdbcTransactionRunner.class);
+        SynchronousTransactionRunner tx = mock(SynchronousTransactionRunner.class);
         when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         var service = new ArticleSearchService(articles, null, null, null, authorization, tx, null);
         var filters = new Filters("作者", "folder-1", 0, 100, null, null, null, null, null, null);
@@ -236,8 +236,8 @@ class ArticleSemanticSearchTest {
         when(articles.catalogScope("folder-1")).thenReturn(Optional.of(SCOPE));
         when(authorization.check(eq(ACTOR), any(AccessRequest.class))).thenReturn(allowed(false), allowed(true));
         when(articles.filteredCandidates(eq(List.of(SCOPE)), isNull(), anyInt(), eq(ALL), eq("reader"), isNull(), eq(filters), isNull())).thenReturn(
-                List.of(new ArticleJdbcStore.FeedRow(head("hidden"), NOW), new ArticleJdbcStore.FeedRow(head("wrong-folder"), NOW),
-                        new ArticleJdbcStore.FeedRow(head("matching"), NOW)));
+                List.of(new ArticleDocumentStore.FeedRow(head("hidden"), NOW), new ArticleDocumentStore.FeedRow(head("wrong-folder"), NOW),
+                        new ArticleDocumentStore.FeedRow(head("matching"), NOW)));
         when(authorization.batchCheck(eq(ACTOR), anyList())).thenReturn(List.of(allowed(false), allowed(true), allowed(true)));
         when(articles.revision(any(Target.class), eq(2L))).thenReturn(Optional.of(revision));
         when(articles.matchesFacets(new Target(SCOPE, "matching"), revision, filters)).thenReturn(true);

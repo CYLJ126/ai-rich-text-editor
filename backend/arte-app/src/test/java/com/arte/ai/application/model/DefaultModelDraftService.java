@@ -58,7 +58,7 @@ public final class DefaultModelDraftService implements ModelDraftService {
     private final ModelCredentialCipher cipher;
     private final ReviewedModelPlanSource plans;
     private final Supplier<ModelGateway> gateway;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final WorkspaceGovernanceLocks locks;
     private final CurrentPrincipalResolver principals;
     private final AuthorizationService authorization;
@@ -68,10 +68,10 @@ public final class DefaultModelDraftService implements ModelDraftService {
     private final Clock clock;
 
     public DefaultModelDraftService(ModelResourceStore models, ModelDraftStore store, Supplier<ModelPublicationStore> publications, ModelConnectionTemplates templates,
-                                    ModelCredentialCipher cipher, ReviewedModelPlanSource plans, Supplier<ModelGateway> gateway, JdbcTransactionRunner tx, IdentityProvider identity, TenantStore tenants,
+                                    ModelCredentialCipher cipher, ReviewedModelPlanSource plans, Supplier<ModelGateway> gateway, SynchronousTransactionRunner tx, IdentityProvider identity, TenantStore tenants,
                                     WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                     PreferenceStore preferences, AuthorizationService authorization, CommandReceiptStore receipts,
-                                    JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
+                                    SynchronousOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.models = models;
         this.store = store;
         this.publications = publications;

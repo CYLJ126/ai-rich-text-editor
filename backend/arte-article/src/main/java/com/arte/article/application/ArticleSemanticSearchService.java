@@ -13,9 +13,9 @@ import com.arte.article.contract.ArticleSearch.Results;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleJdbcStore.FeedRow;
-import com.arte.article.infrastructure.ArticleJdbcStore.Head;
+import com.arte.article.infrastructure.ArticleDocumentStore;
+import com.arte.article.infrastructure.ArticleDocumentStore.FeedRow;
+import com.arte.article.infrastructure.ArticleDocumentStore.Head;
 import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.infrastructure.ArticleSemanticStore;
 import com.arte.article.infrastructure.ArticleSemanticStore.Applied;
@@ -29,7 +29,7 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -64,9 +64,9 @@ public final class ArticleSemanticSearchService {
     private final ArticleSemanticProjection projection;
     private final ArticleSemanticIndex index;
     private final ArticleSemanticStore store;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final AuthorizationService authorization;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final ArticleFeedCursor cursors;
     private final ArticleSearchIndex titles;
     private final ArticleSearchStore search;
@@ -86,13 +86,13 @@ public final class ArticleSemanticSearchService {
     }
 
     public ArticleSemanticSearchService(ArticleSemanticProjection projection, ArticleSemanticIndex index, ArticleSemanticStore store,
-                                        ArticleJdbcStore articles, AuthorizationService authorization, JdbcTransactionRunner tx,
+                                        ArticleDocumentStore articles, AuthorizationService authorization, SynchronousTransactionRunner tx,
                                         String cursorKey) {
         this(projection, index, store, articles, authorization, tx, cursorKey, null, null);
     }
 
     public ArticleSemanticSearchService(ArticleSemanticProjection projection, ArticleSemanticIndex index, ArticleSemanticStore store,
-                                        ArticleJdbcStore articles, AuthorizationService authorization, JdbcTransactionRunner tx,
+                                        ArticleDocumentStore articles, AuthorizationService authorization, SynchronousTransactionRunner tx,
                                         String cursorKey, ArticleSearchIndex titles, ArticleSearchStore search) {
         this.projection = projection;
         this.index = index;

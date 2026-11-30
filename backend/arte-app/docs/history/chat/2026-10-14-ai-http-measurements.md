@@ -76,8 +76,8 @@ TTFB／total 加同 trace 的 Servlet 指标判断性能，保留 Service 指标
 
 ### 2. 身份链仍有重复数据库读取，授权快照还未消除这部分
 
-**证据：** 上述同一请求的带 trace MyBatis 模板包含 4 次 `arte_rbac_user` 读取：按 ID、按名称、按 ID、按 ID。实际 JDBC 总数为
-17，MyBatis 模板仅覆盖其中 11 次，直接 JDBC 身份映射等也已经由新指标计入。代表 trace 的 SQL 模板和线程名均已保存，不含参数。
+**证据：** 上述同一请求的带 trace MyBatis 模板包含 4 次 `arte_rbac_user` 读取：按 ID、按名称、按 ID、按 ID。实际 旧同步 SQL
+总数为 17，MyBatis 模板仅覆盖其中 11 次，直接 旧同步 SQL 身份映射等也已经由新指标计入。代表 trace 的 SQL 模板和线程名均已保存，不含参数。
 
 **原因：** 认证过滤器核验账户；`RbacIdentityProvider.resolveAuthenticatedName` 再按名称读账户，`resolve` 验证映射后调用
 `principal` 再读账户；公共授权还需要验证主体状态与关联。`matchesAccount` 也单独读取账户创建时间。此前合并的治理快照没有合并这些身份核验。
@@ -87,13 +87,13 @@ TTFB／total 加同 trace 的 Servlet 指标判断性能，保留 Service 指标
 后续重新授权仍按其一致性要求重新读取，不使用跨请求身份缓存替代撤权检查。
 
 代码位置：`RbacIdentityProvider` 的 `resolveAuthenticatedName`、`resolve`、`principal`；
-`JdbcPrincipalIdentityStore.matchesAccount`；`DatabaseAiControlService.readSnapshot`。
+`旧同步实现 PrincipalIdentityStore.matchesAccount`；`DatabaseAiControlService.readSnapshot`。
 
 ### 3. 很多串行 SQL 的固定往返成本，单请求也会慢
 
-**证据：** 普通接口每次实际执行 17–21 条 SQL，单请求 SQL 执行累计 603–738ms。额外只读基线在同一 JDBC 连接执行 20 次
+**证据：** 普通接口每次实际执行 17–21 条 SQL，单请求 SQL 执行累计 603–738ms。额外只读基线在同一 旧同步 SQL 连接执行 20 次
 `SELECT 1`：中位 34.040ms，P95 34.688ms，最小
-33.467ms，见 [JDBC 往返基线](../../measurements/2026-10-14/jdbc-roundtrip.json)
+33.467ms，见 [旧同步 SQL 往返基线](../../measurements/2026-10-14/legacy-sql-roundtrip.json)
 。配置及状态接口并发时 SQL 累计基本没有增加，但 HTTP 总时间显著增加。
 
 **原因：** 即使查询计算很轻，每次数据库往返也已有约 34ms 的实测下限；十几次串行读取会累计数百毫秒。这个基线包含驱动、传输和数据库处理，不能单独证明网络延迟或某条
@@ -108,10 +108,10 @@ SQL 执行计划差。
 850–1182ms，单请求仅 0.13–0.34ms；SQL 执行累计大多接近单请求值。`getInvocationStatus` 总耗时从 1347ms 增至 2419ms，排队中位
 1133ms。
 
-**原因：** 认证快照和业务 JDBC 工作共享有限的 `arte-ainew-db` 调度器；每个任务占用线程期间等待多次数据库往返，8 个请求争用
+**原因：** 认证快照和业务 旧同步 SQL 工作共享有限的 `arte-ainew-db` 调度器；每个任务占用线程期间等待多次数据库往返，8 个请求争用
 4 个线程。长队列可以接纳任务，但不会降低等待。
 
-**改法：** 首先减少每任务 SQL 和事务工作。然后在与 Druid 上限、其他事务使用者及数据库容量匹配的条件下，试验 4→8
+**改法：** 首先减少每任务 SQL 和事务工作。然后在与 旧数据库组件 上限、其他事务使用者及数据库容量匹配的条件下，试验 4→8
 线程并复测；不能只把队列容量调大。必要时为读请求提供独立容量，避免写门控或后台任务与交互读取互相挤占。本次没有修改这些业务容量设置。
 
 ### 5. 轮次分页的只读操作仍锁定会话，并发产生锁竞争证据
@@ -133,11 +133,11 @@ SQL 执行计划差。
 ### 6. 连接获取有并发初期尖峰，随后没有持续饱和证据
 
 **证据：** 并发配置读取的第一轮 8 个请求，连接获取累计中位 347.202ms、最大 867.641ms；第五轮中位 0.021ms。后续其他接口连接获取中位约
-0.02–0.04ms。所有请求没有连接取得错误。项目 Druid 上限为 10、min-idle 为 5。
+0.02–0.04ms。所有请求没有连接取得错误。项目 旧数据库组件 上限为 10、min-idle 为 5。
 
 **原因：** 单请求预热没有覆盖 8 请求下的池需求；并发初期出现连接取得等待，而阶段总量暂不能拆出池等待与物理建连。不能只看全组中位数而遗漏第一轮尖峰，也不能据此认定稳态连接池一直不足。
 
-**改法：** 对交互高峰提前建立所需连接，追加 Druid
+**改法：** 对交互高峰提前建立所需连接，追加 旧数据库组件
 active／idle／waitThreadCount、物理建连耗时来验证原因。调整数据库调度线程时同时核对池容量。后续对比建议分别报告首次并发和已预热稳态，不把二者混合解释。
 
 ### 7. SSE 必须区分首字节与连接结束
@@ -163,13 +163,15 @@ SQL，可进一步用同一次事件读取的可信状态／结果／预算事�
 
 ## 代码与验证
 
-本任务有代码改动：新增 MVC 请求观察、JDBC 过滤器、调度器指标及 Reactor trace 传播；修改 Factory 初次授权、HTTP 上下文与 SSE
+本任务有代码改动：新增 MVC 请求观察、旧同步 SQL 过滤器、调度器指标及 Reactor trace 传播；修改 Factory 初次授权、HTTP 上下文与
+SSE
 体订阅接入；新增两组 HTTP 脚本及只读 MySQL 锁采样工具。诊断没有包裹／替换 DataSource 的事务资源身份，也不传播认证对象或认证头。
 
-真实测量发现 Druid Statement 的 raw connection 仍是 `DruidStatementConnection` 包装器，已修复逐层取得驱动连接
+真实测量发现 旧数据库组件 Statement 的 raw connection 仍是 `旧数据库组件` 包装器，已修复逐层取得驱动连接
 ID，并新增回归断言。最终 361 个样本均有驱动连接 ID。
 
-验证：新 MVC／JDBC／调度／SSE 集成测试 6 项通过；Factory 与只读授权快照 9 项通过；调用 HTTP 集成 32 项通过、3 项独立 Redis
+验证：新 MVC／旧同步 SQL／调度／SSE 集成测试 6 项通过；Factory 与只读授权快照 9 项通过；调用 HTTP 集成 32 项通过、3 项独立
+Redis
 测试因缺专用测试配置跳过，总计 47 项通过、3 项跳过。Maven 编译、Python 语法、锁工具 javac 和 diff
 空白检查通过。诊断入口、计时边界及可关闭配置见 [指标说明](2026-10-13-ai-http-observability.md)
 。本次只修正诊断与执行测量，上述业务优化建议没有额外实施。
@@ -179,4 +181,4 @@ ID，并新增回归断言。最终 361 个样本均有驱动连接 ID。
 - [汇总](../../measurements/2026-10-14/summary.json)、[完整关联样本](../../measurements/2026-10-14/results.json)、[配置](../../measurements/2026-10-14/configuration.json)。
 - [最终组级锁计数器](../../measurements/2026-10-14/mysql-lock-samples.jsonl)、[第一次测量锁计数器](../../measurements/2026-10-14/first-run-lock-samples.jsonl)、[第一次测量汇总](../../measurements/2026-10-14/first-run-summary.json)
   。第一次测量连接 ID 尚未修正，不用于等待连接归因。
-- [代表请求的阶段与 SQL 模板](../../measurements/2026-10-14/representative-trace.json)、[JDBC 往返基线](../../measurements/2026-10-14/jdbc-roundtrip.json)。
+- [代表请求的阶段与 SQL 模板](../../measurements/2026-10-14/representative-trace.json)、[旧同步 SQL 往返基线](../../measurements/2026-10-14/legacy-sql-roundtrip.json)。

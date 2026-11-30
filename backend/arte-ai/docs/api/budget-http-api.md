@@ -97,14 +97,12 @@ limit，可用余额不裁剪为零。正余额只是读取时的事实，不保
 
 ## 验证
 
-`BudgetHttpIntegrationTest` 使用真实 MVC 参数绑定、隔离 H2、当前授权和账本组件，验证高精度金额、预留／结算／释放／待对账、负余额、未初始化账户、读取无写入、跨主体／空间／grant
-隔离、最小读取权限、配置冲突和安全异常响应。Spring 装配测试验证默认关闭，以及只开启受理时预算查询组件装配不访问数据库。
+运行 `BudgetAccountAccessIntegrationTest` 可验证当前账户授权、核对人指派与撤销、拒绝后的账本状态及初始化脚本。
+`ConfigurationAssemblyTest` 和 `ExecutionAssemblyTest` 覆盖配置开关与执行组件装配。
 
 ```sh
-mvn -o -f backend/pom.xml -pl arte-ai -am \
-  -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=BudgetHttpIntegrationTest,InvocationHttpIntegrationTest,ChatHttpIntegrationTest,ConversationHttpIntegrationTest,AdmissionIntegrationTest,ConfigurationAssemblyTest,ExecutionAssemblyTest,MybatisExecutionPersistenceTest' \
+mvn -o -f backend/pom.xml -pl arte-app -am \
+  '-Dtest=BudgetAccountAccessIntegrationTest,ConfigurationAssemblyTest,ExecutionAssemblyTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

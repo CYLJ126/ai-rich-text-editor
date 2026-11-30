@@ -1,16 +1,14 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.identity.RbacToolPermissionFixture;
-
 import com.arte.ai.pojo.model.ModelPublication;
 import com.arte.ai.pojo.model.ModelResource;
 import com.arte.app.platform.ai.PlatformModelAclAccess;
 import com.arte.app.platform.ai.PlatformModelAclMigrationService;
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
 import com.arte.app.service.platform.ModelAclScopeStoreServiceImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import reactor.core.scheduler.Schedulers;
 
 import java.nio.file.Files;
@@ -34,8 +32,8 @@ final class ModelManagementFixture {
         if (f.f.mysql == null) {
             sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "").replaceAll("(?i)ENGINE=InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
         }
-        try (java.sql.Connection connection = f.f.source.getConnection()) {
-            ScriptUtils.executeSqlScript(connection, new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        try (var connection = f.f.source.session()) {
+            connection.install(new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         }
         scopes = f.stores.aclScopes();
         access = new PlatformModelAclAccess(scopes, f.store, f.identity, f.f.tx, f.platform.authorization(), f.stores.tenants(), f.stores.workspaces(),

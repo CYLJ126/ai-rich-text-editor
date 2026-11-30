@@ -1,13 +1,15 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.pojo.platform.PlatformAiControlRow;
 
 import java.util.List;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformAiControlQueries implements PlatformAiControlRows {
     private final PlatformFixtureSql queries;
 
@@ -16,7 +18,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int insertRevision(long version, String payload, String actor) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("version", queries.value(version));
         args.addValue("payload", queries.value(payload));
         args.addValue("actor", queries.value(actor));
@@ -28,7 +30,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int insertRules(PlatformAiControlRow row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
         args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
         args.addValue("row_payload", queries.value(row.getPayload()));
@@ -41,7 +43,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int insertWorkspace(PlatformAiControlRow row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
         args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
         args.addValue("row_payload", queries.value(row.getPayload()));
@@ -54,7 +56,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int insertBudget(PlatformAiControlRow row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_budgetRef", queries.value(row.getBudgetRef()));
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
         args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
@@ -69,7 +71,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int insertAccount(String key, String owner, String payload) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         args.addValue("owner", queries.value(owner));
         args.addValue("payload", queries.value(payload));
@@ -78,7 +80,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int replaceAccount(String key, String owner, String payload) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("payload", queries.value(payload));
         args.addValue("key", queries.value(key));
         args.addValue("owner", queries.value(owner));
@@ -87,7 +89,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int replaceBudget(PlatformAiControlRow row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_payload", queries.value(row.getPayload()));
         args.addValue("row_version", queries.value(row.getVersion()));
         args.addValue("row_budgetRef", queries.value(row.getBudgetRef()));
@@ -100,7 +102,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int replaceWorkspace(PlatformAiControlRow row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_payload", queries.value(row.getPayload()));
         args.addValue("row_version", queries.value(row.getVersion()));
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
@@ -114,7 +116,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int replaceRules(PlatformAiControlRow row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_payload", queries.value(row.getPayload()));
         args.addValue("row_version", queries.value(row.getVersion()));
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
@@ -128,7 +130,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public Long head(boolean lock) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         var statement = new StringBuilder("SELECT version FROM arte_ai_control_head WHERE id=1");
         if (lock) {
             statement.append(" FOR UPDATE");
@@ -137,7 +139,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public PlatformAiControlRow modelEgress(boolean lock) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         var statement = new StringBuilder("SELECT version,payload FROM arte_ai_model_egress_policy WHERE id=1");
         if (lock) {
             statement.append(" FOR UPDATE");
@@ -146,7 +148,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public int replaceModelEgress(long expected, long version, String payload) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("version", queries.value(version));
         args.addValue("payload", queries.value(payload));
         args.addValue("expected", queries.value(expected));
@@ -155,7 +157,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public Long headCurrent() {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         var statement = new StringBuilder("SELECT version FROM arte_ai_control_head WHERE id=1");
         if (queries.mysql()) {
             statement.append(" FOR SHARE");
@@ -167,14 +169,14 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public String revision(long version) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("version", queries.value(version));
         String statement = "SELECT payload FROM arte_ai_control_revision WHERE version=:version";
         return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.scalar(String.class)));
     }
 
     public int advance(long expected, long version) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("version", queries.value(version));
         args.addValue("expected", queries.value(expected));
         String statement = "UPDATE arte_ai_control_head SET version=:version WHERE id=1 AND version=:expected";
@@ -182,7 +184,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public PlatformAiControlRow workspace(String tenant, String workspace) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("workspace", queries.value(workspace));
         String statement = "SELECT * FROM arte_ai_workspace_configuration WHERE tenant_id=:tenant AND workspace_id=:workspace FOR UPDATE";
@@ -190,7 +192,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public PlatformAiControlRow workspaceRead(String tenant, String workspace) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("workspace", queries.value(workspace));
         String statement = "SELECT * FROM arte_ai_workspace_configuration WHERE tenant_id=:tenant AND workspace_id=:workspace";
@@ -198,7 +200,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public PlatformAiControlRow rules(String tenant, String workspace, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("workspace", queries.value(workspace));
         var statement = new StringBuilder("SELECT * FROM arte_ai_workspace_budget_rule WHERE tenant_id=:tenant AND workspace_id=:workspace");
@@ -209,7 +211,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public List<PlatformAiControlRow> budgetsRead(String tenant, String workspace, String subject) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("workspace", queries.value(workspace));
         args.addValue("subject", queries.value(subject));
@@ -221,7 +223,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public List<PlatformAiControlRow> budgets(String tenant, String workspace, String subject) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("workspace", queries.value(workspace));
         args.addValue("subject", queries.value(subject));
@@ -233,7 +235,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public List<PlatformAiControlRow> workspaceBudgets(String tenant, String workspace) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("workspace", queries.value(workspace));
         String statement = """
@@ -244,7 +246,7 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
     }
 
     public String account(String key, String owner) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         args.addValue("owner", queries.value(owner));
         String statement = "SELECT workspace_snapshot FROM arte_ai_account WHERE id_key=:key AND owner_key=:owner FOR UPDATE";

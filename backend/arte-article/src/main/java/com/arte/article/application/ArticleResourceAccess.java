@@ -5,7 +5,7 @@ import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAttachmentStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.article.infrastructure.ArticleSharingStore;
 import com.arte.core.enums.access.AccessReasonEnum;
@@ -16,7 +16,7 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.VerifiedScope;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 
 import java.time.Clock;
 import java.util.Optional;
@@ -28,23 +28,23 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
  */
 public final class ArticleResourceAccess implements ResourceDescriptorProvider, DomainAccessConditionProvider {
 
-    private final ArticleJdbcStore store;
-    private final JdbcTransactionRunner tx;
+    private final ArticleDocumentStore store;
+    private final SynchronousTransactionRunner tx;
     private final ArticleOrganizationStore organization;
     private final ArticleSharingStore sharing;
     private final Clock clock;
     private final ArticleAttachmentStore attachments;
 
-    public ArticleResourceAccess(ArticleJdbcStore store, JdbcTransactionRunner tx) {
+    public ArticleResourceAccess(ArticleDocumentStore store, SynchronousTransactionRunner tx) {
         this(store, tx, null, null, Clock.systemUTC());
     }
 
-    public ArticleResourceAccess(ArticleJdbcStore store, JdbcTransactionRunner tx,
+    public ArticleResourceAccess(ArticleDocumentStore store, SynchronousTransactionRunner tx,
                                  ArticleOrganizationStore organization, ArticleSharingStore sharing, Clock clock) {
         this(store, tx, organization, sharing, clock, null);
     }
 
-    public ArticleResourceAccess(ArticleJdbcStore store, JdbcTransactionRunner tx,
+    public ArticleResourceAccess(ArticleDocumentStore store, SynchronousTransactionRunner tx,
                                  ArticleOrganizationStore organization, ArticleSharingStore sharing, Clock clock,
                                  ArticleAttachmentStore attachments) {
         this.attachments = attachments;
@@ -90,7 +90,7 @@ public final class ArticleResourceAccess implements ResourceDescriptorProvider, 
 
     private AccessReasonEnum evaluate(TrustedActor actor, AccessRequest request, ResourceDescriptor descriptor, boolean lock) {
         if (ARTICLE.equals(descriptor.resource().type())) {
-            Optional<ArticleJdbcStore.Head> head = store.head(descriptor.resource().tenantId(), descriptor.resource().resourceId(), lock);
+            Optional<ArticleDocumentStore.Head> head = store.head(descriptor.resource().tenantId(), descriptor.resource().resourceId(), lock);
             if (head.isEmpty()) {
                 return AccessReasonEnum.DOMAIN_DENIED;
             }

@@ -1,11 +1,13 @@
 package com.arte.app.platform.persistence.mapper;
 
-import com.arte.app.pojo.platform.PlatformModelAclScopeDto;
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
+import com.arte.app.pojo.platform.PlatformModelAclScopeDto;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformModelAclScopeQueries {
     private final PlatformFixtureSql queries;
 
@@ -14,7 +16,7 @@ public class PlatformModelAclScopeQueries {
     }
 
     public PlatformModelAclScopeDto scope(String key, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         var statement = new StringBuilder("SELECT * FROM arte_ai_model_acl_scope WHERE scope_key=:key");
         if (current) {
@@ -24,7 +26,7 @@ public class PlatformModelAclScopeQueries {
     }
 
     public int insertScope(PlatformModelAclScopeDto row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_scopeKey", queries.value(row.getScopeKey()));
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
         args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
@@ -38,7 +40,7 @@ public class PlatformModelAclScopeQueries {
     }
 
     public int replaceScope(PlatformModelAclScopeDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_payload", queries.value(row.getPayload()));
         args.addValue("row_version", queries.value(row.getVersion()));
         args.addValue("row_scopeKey", queries.value(row.getScopeKey()));

@@ -22,18 +22,19 @@ HTTP。本持久化配置自身不装配 core 默认应用服务。第 3
 | PreferenceStoreServiceImpl／PolicyStoreServiceImpl                    | 系统默认关联不可改、结构化政策与收藏；业务时间使用 UTC 微秒；历史回执保留原始精度                 |
 | WorkspaceAccessFactsStoreServiceImpl                                  | 每批最多 100 个租户／空间，最多 7 次集合查询；不循环调用单项 find，不跨请求缓存                   |
 | CommandReceiptStoreServiceImpl／PlatformJson                          | 长度编码的完整命令身份 SHA-256 唯一键；保存原始身份并核对碰撞；固定 View Schema，无 Java 多态类名 |
-| JdbcPublicTransactionRunner                                           | 同线程同 appDataSource 的 REQUIRED 事务；事务共享状态、挂起／恢复、强制回滚                       |
+| 旧同步实现 PublicTransactionRunner                                    | 同线程同 appDataSource 的 REQUIRED 事务；事务共享状态、挂起／恢复、强制回滚                       |
 | PublicOutboxStoreServiceImpl／AuditSinkServiceImpl                    | 事件、审计与业务命令同事务，任何必要写入失败整体回滚                                              |
 | PlatformPersistenceExecutor                                           | Mono 惰性执行，整段阻塞数据库事务放到有界调度器，不在事务内部切换线程                             |
 | RedisWorkspaceCursorStore／RedisOutboxPublisher                       | 跨实例短期游标、Redis 发布协调、Redis Streams 投递；数据库保留事件权威                            |
 
-存储适配直接固定到物理 `appDataSource`，与第一批身份适配共享 Spring JDBC 连接，不通过动态路由或旧 `create_by` SQL
+存储适配直接固定到物理 `appDataSource`，与第一批身份适配共享 Spring 旧同步 SQL 连接，不通过动态路由或旧 `create_by` SQL
 改写。没有新建第二套账户。新建公共表不使用用户名充当资源归属，`created_by` 为稳定 subjectId。
 
-## JDBC 对照测试
+## 旧同步 SQL 对照测试
 
-线上工作空间的数据库操作以 R2DBC 端口装配。同步公共 SPI 的对照测试由 `LegacyPlatformJdbcConfiguration` 和
-`PlatformFixtureSqlConfiguration` 装配，使用显式 SQL 与 Spring JDBC。查询与调用方的物理 `appDataSource` 事务共用连接，保留治理当前读、版本
+线上工作空间的数据库操作以 R2DBC 端口装配。同步公共 SPI 的对照测试由 `旧同步实现 LegacyPlatformConfiguration` 和
+`PlatformFixtureSqlConfiguration` 装配，使用显式 SQL 与 Spring 旧同步 SQL。查询与调用方的物理 `appDataSource`
+事务共用连接，保留治理当前读、版本
 CAS、成员代次、审计和回执的断言。
 
 对照测试使用隔离 H2 或 MySQL 实例。平台服务集成和真实 R2DBC 集成分别验证业务契约与部署中的数据库锁语义。
@@ -71,9 +72,10 @@ runner 共享；失败标记实际连接回滚，即使外层捕获异常也不�
 - 发布确认仅表示 Redis 已接收，不表示消费者已完成。生产 Redis 需要配置持久化／高可用；不自动裁剪 Stream。Outbox
   已发布原文保留，灾难恢复应根据消费者检查点实施受控重放，不自动删除数据库事件。业务事件消费者、Inbox
   去重、保留期与运维重放入口在后续消费接入批次实现。
-- workers 与队列容量有界，JDBC 对照装配配置查询与事务超时；队列饱和直接拒绝而非无限堆积。queue-capacity 是每个工作线程的队列上限；调整
+- workers 与队列容量有界，旧同步 SQL 对照装配配置查询与事务超时；队列饱和直接拒绝而非无限堆积。queue-capacity
+  是每个工作线程的队列上限；调整
   workers 时为旧业务和投递保留数据库连接池余量。
-- Mono 取消不是业务命令取消，正在运行的 JDBC 提交结果仍可能不确定；使用原 operationKey 查询或重试，不能改键重发。不会在持事务线程中等待
+- Mono 取消不是业务命令取消，正在运行的 旧同步 SQL 提交结果仍可能不确定；使用原 operationKey 查询或重试，不能改键重发。不会在持事务线程中等待
   Redis 或切换 Reactor 线程。
 
 旧页码接口及独立计数仍扫描全部候选得到可见数量。交互选择器已使用带扫描预算且不含 total 的浏览接口；授权事实按批重读。
@@ -87,7 +89,8 @@ runner 共享；失败标记实际连接回滚，即使外层捕获异常也不�
    v3 应用；新建表脚本不能用于覆盖旧库。
    新装和升级均须在启动新版工作空间模块前执行 [成员邀请表 DDL](../../../scripts/arte-platform-membership-invitation-ddl-mysql.sql)。
    在工作空间表之后执行 [公共标签表 DDL](../../../scripts/arte-platform-tag-ddl-mysql.sql)。公共标签随工作空间模块启用，启动时校验两张标签表。
-3. 所有 app 库连接的会话时区设为 UTC（例如 Druid connection-init-sqls 执行 SET time_zone = '+00:00'），JDBC serverTimezone
+3. 所有 app 库连接的会话时区设为 UTC（例如 旧数据库组件 connection-init-sqls 执行 SET time_zone = '+00:00'），旧同步 SQL
+   serverTimezone
    同样设为 UTC。DDL 中的 SET 只影响执行脚本的连接，不能替代连接池设置。
 4. 已配置 Redis 后显式启用持久化；投递需另开 outbox-enabled。当前消费者尚未接入时可以保持投递关闭，事件仍可靠保存在数据库。
 
@@ -131,7 +134,7 @@ mvn -o -pl arte-app -am \
 mvn -o -pl arte-app -am \
   -Dtest=PlatformPersistenceIntegrationTest,RedisPlatformPersistenceIntegrationTest \
   -Dsurefire.failIfNoSpecifiedTests=false \
-  '-Dplatform.test.mysql=jdbc:mysql://127.0.0.1:13316/mysql?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true' \
+  '-Dplatform.test.mysql=r2dbc:mysql://127.0.0.1:13316/mysql?sslMode=REQUIRED' \
   -Dplatform.test.redis=redis://127.0.0.1:16389 test
 ```
 

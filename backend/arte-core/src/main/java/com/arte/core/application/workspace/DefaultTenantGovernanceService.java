@@ -16,7 +16,7 @@ import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.PolicyStore;
 import com.arte.core.spi.workspace.TenantMembershipStore;
 import com.arte.core.spi.workspace.TenantProvisioningPolicy;
@@ -49,7 +49,7 @@ final class DefaultTenantGovernanceService implements TenantGovernanceService {
     private final WorkspaceGovernanceLocks locks;
     private final DefaultCommandExecutor commands;
     private final WorkspaceMutationEffects effects;
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
     private final TenantStore tenants;
     private final TenantMembershipStore members;
     private final PolicyStore policies;
@@ -61,7 +61,7 @@ final class DefaultTenantGovernanceService implements TenantGovernanceService {
     DefaultTenantGovernanceService(CurrentPrincipalResolver principals, WorkspaceAccessSupport access,
                                    DefaultAuthorizationService authorization, WorkspaceGovernanceLocks locks,
                                    DefaultCommandExecutor commands, WorkspaceMutationEffects effects,
-                                   JdbcTransactionRunner transactions, TenantStore tenants, TenantMembershipStore members,
+                                   SynchronousTransactionRunner transactions, TenantStore tenants, TenantMembershipStore members,
                                    PolicyStore policies, TenantProvisioningPolicy provisioning,
                                    Supplier<OrganizationTenantPolicyTemplate> templates, PlatformIdGenerator ids, Clock clock) {
         this.principals = principals;

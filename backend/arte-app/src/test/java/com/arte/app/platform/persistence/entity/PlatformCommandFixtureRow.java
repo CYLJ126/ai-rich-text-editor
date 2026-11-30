@@ -2,7 +2,9 @@ package com.arte.app.platform.persistence.entity;
 
 import com.arte.app.pojo.platform.PlatformCommandDto;
 
-/** Test mapping for JDBC command receipt comparisons. */
+/**
+ * Test mapping for command receipt comparisons.
+ */
 
 public class PlatformCommandFixtureRow extends PlatformCommandDto {
 

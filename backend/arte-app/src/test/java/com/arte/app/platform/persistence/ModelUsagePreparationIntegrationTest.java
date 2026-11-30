@@ -376,7 +376,7 @@ class ModelUsagePreparationIntegrationTest {
             prepare(c);
             removeAccounts();
             var executor = c.getBean(PlatformAuthenticatedExecutor.class);
-            try (var http = new ManagementHttpHarness(JdbcModelManagementFixture.usageController(executor, service(c)))) {
+            try (var http = new ManagementHttpHarness(ModelManagementTestConfiguration.usageController(executor, service(c)))) {
                 var auth = f.f.f.f.login(1, "alice");
                 Map<String, Object> request = Map.of("scope", scope(), "resourceId", f.model.resource().resourceId(), "binding", binding());
                 String prefix = "/ai/model-resource/";

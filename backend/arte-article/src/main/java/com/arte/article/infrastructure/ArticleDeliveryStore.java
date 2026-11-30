@@ -8,12 +8,11 @@ import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleSql.RowMapper;
 import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.access.ResourceType;
 import com.arte.core.pojo.platform.Scope;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
@@ -46,7 +45,7 @@ public final class ArticleDeliveryStore {
             row.getLong("revision_no"), row.getObject("relation_generation", Long.class), row.getBoolean("revoked"));
     private static final RowMapper<Candidate> CANDIDATE = (row, index) -> new Candidate(row.getString("delivery_id"),
             row.getLong("mode_epoch"), row.getLong("revision_no"), row.getString("state"));
-    private final JdbcTemplate jdbc;
+    private final ArticleSql database;
     private final ArticleSearchStore search;
 
     public ArticleDeliveryStore(ArticlePersistenceContext context) {
@@ -54,7 +53,7 @@ public final class ArticleDeliveryStore {
     }
 
     public ArticleDeliveryStore(ArticlePersistenceContext context, ArticleSearchStore search) {
-        jdbc = new JdbcTemplate(context.dataSource());
+        database = context.sql();
         this.search = search;
     }
 
@@ -105,7 +104,7 @@ public final class ArticleDeliveryStore {
     }
 
     public Optional<Rule> policy(Scope scope, boolean tenant, boolean current) {
-        return jdbc.query("SELECT rules_json FROM arte_article_delivery_policy WHERE policy_kind=? AND tenant_id=? AND workspace_id=?"
+        return database.query("SELECT rules_json FROM arte_article_delivery_policy WHERE policy_kind=? AND tenant_id=? AND workspace_id=?"
                         + lock(current), (row, index) -> JSON.readValue(row.getString(1), Rule.class),
                 tenant ? "TENANT" : "WORKSPACE", scope.tenantId(), tenant ? "" : scope.workspaceId()).stream().findFirst();
     }
@@ -115,31 +114,31 @@ public final class ArticleDeliveryStore {
         String workspace = tenant ? "" : scope.workspaceId();
         String json = JSON.writeValueAsString(rule);
         if (!exists) {
-            return jdbc.update("INSERT INTO arte_article_delivery_policy(policy_kind,tenant_id,workspace_id,version,rules_json) VALUES(?,?,?,?,?)",
+            return database.update("INSERT INTO arte_article_delivery_policy(policy_kind,tenant_id,workspace_id,version,rules_json) VALUES(?,?,?,?,?)",
                     kind, scope.tenantId(), workspace, rule.version(), json) == 1;
         }
-        return jdbc.update("UPDATE arte_article_delivery_policy SET version=?,rules_json=? WHERE policy_kind=? AND tenant_id=? "
+        return database.update("UPDATE arte_article_delivery_policy SET version=?,rules_json=? WHERE policy_kind=? AND tenant_id=? "
                 + "AND workspace_id=? AND version=?", rule.version(), json, kind, scope.tenantId(), workspace, expected) == 1;
     }
 
     public Optional<Row> get(String id, boolean current) {
-        return jdbc.query("SELECT * FROM arte_article_delivery WHERE id=?" + lock(current), ROW, id)
+        return database.query("SELECT * FROM arte_article_delivery WHERE id=?" + lock(current), ROW, id)
                 .stream().findFirst();
     }
 
     public List<Row> list(Container source, DeliveryKind kind, boolean current) {
         Scope scope = source.scope();
-        return jdbc.query("SELECT * FROM arte_article_delivery WHERE tenant_id=? AND workspace_id=? AND source_kind=? "
+        return database.query("SELECT * FROM arte_article_delivery WHERE tenant_id=? AND workspace_id=? AND source_kind=? "
                         + "AND source_id=? AND kind=? AND state='ACTIVE' ORDER BY id LIMIT 100" + lock(current),
                 ROW, scope.tenantId(), scope.workspaceId(), source.resource().type().value(), source.resource().resourceId(), kind.name());
     }
 
     public List<Row> publications(Scope scope, String after, int limit) {
         if (scope == null) {
-            return jdbc.query("SELECT * FROM arte_article_delivery WHERE kind='PUBLICATION' AND state='ACTIVE' AND id>? ORDER BY id LIMIT ?",
+            return database.query("SELECT * FROM arte_article_delivery WHERE kind='PUBLICATION' AND state='ACTIVE' AND id>? ORDER BY id LIMIT ?",
                     ROW, after, limit);
         }
-        return jdbc.query("""
+        return database.query("""
                 SELECT * FROM arte_article_delivery WHERE tenant_id=? AND workspace_id=? AND kind='PUBLICATION'
                 AND id>? ORDER BY id LIMIT ?
                 """, ROW, scope.tenantId(), scope.workspaceId(), after, limit);
@@ -151,9 +150,9 @@ public final class ArticleDeliveryStore {
     public List<PublicFeedRow> recentPublications(ArticleReadData.Cursor after, int limit) {
         String sql = "SELECT * FROM arte_article_delivery WHERE kind='PUBLICATION' AND state='ACTIVE' AND published_at IS NOT NULL";
         String order = " ORDER BY published_at DESC,id DESC LIMIT ?";
-        RowMapper<PublicFeedRow> mapper = (row, index) -> new PublicFeedRow(ROW.mapRow(row, index), time(row, "published_at"));
-        return after == null ? jdbc.query(sql + order, mapper, limit)
-                : jdbc.query(sql + " AND (published_at<? OR (published_at=? AND id<?))" + order, mapper,
+        RowMapper<PublicFeedRow> mapper = (row, index) -> new PublicFeedRow(ROW.map(row, index), time(row, "published_at"));
+        return after == null ? database.query(sql + order, mapper, limit)
+                : database.query(sql + " AND (published_at<? OR (published_at=? AND id<?))" + order, mapper,
                 timestamp(after.updatedAt()), timestamp(after.updatedAt()), after.articleId(), limit);
     }
 
@@ -167,7 +166,7 @@ public final class ArticleDeliveryStore {
     public void create(Row row) {
         Delivery view = row.view();
         Container source = view.source();
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_delivery(id,tenant_id,workspace_id,source_kind,source_id,kind,state,mode,mode_epoch,
                         version,content_generation,credential_generation,secret_digest,expires_at,label,owner_id,follow_actor,published_at,updated_at,allow_copy)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -181,7 +180,7 @@ public final class ArticleDeliveryStore {
 
     public boolean update(Row row, long expected) {
         Delivery view = row.view();
-        boolean changed = jdbc.update("""
+        boolean changed = database.update("""
                         UPDATE arte_article_delivery SET
                         published_at=CASE WHEN kind='PUBLICATION' AND content_generation<>? THEN ? ELSE published_at END,
                         state=?,mode=?,mode_epoch=?,version=?,content_generation=?,
@@ -201,7 +200,7 @@ public final class ArticleDeliveryStore {
     }
 
     public List<Item> items(Delivery delivery, boolean current) {
-        return jdbc.query("SELECT article_id,revision_no,relation_generation,revoked FROM arte_article_delivery_item "
+        return database.query("SELECT article_id,revision_no,relation_generation,revoked FROM arte_article_delivery_item "
                         + "WHERE tenant_id=? AND workspace_id=? AND delivery_id=? AND content_generation=? ORDER BY position_no" + lock(current),
                 ITEM, delivery.source().scope().tenantId(), delivery.source().scope().workspaceId(),
                 delivery.id(), delivery.contentGeneration());
@@ -209,7 +208,7 @@ public final class ArticleDeliveryStore {
 
     public void item(Delivery delivery, Item item, int position) {
         Scope scope = delivery.source().scope();
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_delivery_item(tenant_id,workspace_id,delivery_id,content_generation,article_id,
                         revision_no,position_no,relation_generation,revoked) VALUES(?,?,?,?,?,?,?,?,FALSE)
                         """, scope.tenantId(), scope.workspaceId(), delivery.id(), delivery.contentGeneration(), item.articleId(),
@@ -217,21 +216,21 @@ public final class ArticleDeliveryStore {
     }
 
     public boolean revokeItem(Delivery delivery, String articleId) {
-        return jdbc.update("""
+        return database.update("""
                 UPDATE arte_article_delivery_item SET revoked=TRUE
                 WHERE delivery_id=? AND content_generation=? AND article_id=? AND revoked=FALSE
                 """, delivery.id(), delivery.contentGeneration(), articleId) == 1;
     }
 
     public void revokeArticle(Target target, Instant now) {
-        jdbc.update("""
+        database.update("""
                 UPDATE arte_article_delivery_item SET revoked=TRUE
                 WHERE tenant_id=? AND workspace_id=? AND article_id=? AND revoked=FALSE
                 """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
         List<Row> affected = search == null ? List.of()
                 : list(new Container(target.scope(), new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId())),
                 DeliveryKind.PUBLICATION, true);
-        jdbc.update("""
+        database.update("""
                 UPDATE arte_article_delivery SET state='REVOKED',version=version+1,mode_epoch=mode_epoch+1,
                 credential_generation=credential_generation+1,updated_at=?
                 WHERE tenant_id=? AND workspace_id=? AND source_kind=? AND source_id=? AND state='ACTIVE'
@@ -244,7 +243,7 @@ public final class ArticleDeliveryStore {
     }
 
     public boolean activeDelivery(Target target, Instant now) {
-        return !jdbc.queryForList("""
+        return !database.queryForList("""
                 SELECT d.id FROM arte_article_delivery d JOIN arte_article_delivery_item i
                    ON i.delivery_id=d.id AND i.content_generation=d.content_generation
                 WHERE i.tenant_id=? AND i.workspace_id=? AND i.article_id=? AND i.revoked=FALSE AND d.state='ACTIVE'
@@ -253,7 +252,7 @@ public final class ArticleDeliveryStore {
     }
 
     public void recordPublicCopy(Target copy, Delivery delivery, Item item) {
-        jdbc.update("""
+        database.update("""
                         INSERT INTO arte_article_public_copy_source(tenant_id,workspace_id,article_id,publication_id,
                             source_article_id,content_generation,source_revision)
                         VALUES(?,?,?,?,?,?,?)
@@ -262,32 +261,32 @@ public final class ArticleDeliveryStore {
     }
 
     public void asset(Delivery delivery, Item item, String attachment, Binary binary) {
-        jdbc.update("""
+        database.update("""
                 INSERT INTO arte_article_delivery_asset(delivery_id,content_generation,article_id,attachment_id,media_type,payload)
                 VALUES(?,?,?,?,?,?)
                 """, delivery.id(), delivery.contentGeneration(), item.articleId(), attachment, binary.mediaType(), binary.bytes());
     }
 
     public List<String> assets(Delivery delivery, Item item) {
-        return jdbc.queryForList("SELECT attachment_id FROM arte_article_delivery_asset WHERE delivery_id=? "
+        return database.queryForList("SELECT attachment_id FROM arte_article_delivery_asset WHERE delivery_id=? "
                         + "AND content_generation=? AND article_id=? ORDER BY attachment_id", String.class,
                 delivery.id(), delivery.contentGeneration(), item.articleId());
     }
 
     public Optional<Binary> asset(Delivery delivery, Item item, String attachment) {
-        return jdbc.query("SELECT media_type,payload FROM arte_article_delivery_asset WHERE delivery_id=? "
+        return database.query("SELECT media_type,payload FROM arte_article_delivery_asset WHERE delivery_id=? "
                         + "AND content_generation=? AND article_id=? AND attachment_id=?", (row, index) ->
                         new Binary("article-image", row.getString(1), row.getBytes(2)),
                 delivery.id(), delivery.contentGeneration(), item.articleId(), attachment).stream().findFirst();
     }
 
     public void session(String digest, Session session) {
-        jdbc.update("INSERT INTO arte_article_link_session(token_digest,delivery_id,credential_generation,expires_at) VALUES(?,?,?,?)",
+        database.update("INSERT INTO arte_article_link_session(token_digest,delivery_id,credential_generation,expires_at) VALUES(?,?,?,?)",
                 digest, session.deliveryId(), session.credentialGeneration(), timestamp(session.expiresAt()));
     }
 
     public Optional<Session> session(String digest, String id) {
-        return jdbc.query("SELECT credential_generation,expires_at FROM arte_article_link_session WHERE token_digest=? AND delivery_id=?",
+        return database.query("SELECT credential_generation,expires_at FROM arte_article_link_session WHERE token_digest=? AND delivery_id=?",
                 (row, index) -> new Session(id, row.getLong(1), time(row, "expires_at")), digest, id).stream().findFirst();
     }
 
@@ -297,9 +296,9 @@ public final class ArticleDeliveryStore {
             for (Row row : list(source, kind, true)) {
                 if (row.view().mode() == DeliveryMode.FOLLOW) {
                     String id = row.view().id();
-                    if (jdbc.update("UPDATE arte_article_delivery_candidate SET mode_epoch=?,revision_no=?,state='PENDING',updated_at=? "
+                    if (database.update("UPDATE arte_article_delivery_candidate SET mode_epoch=?,revision_no=?,state='PENDING',updated_at=? "
                             + "WHERE delivery_id=?", row.epoch(), revision, timestamp(now), id) == 0) {
-                        jdbc.update("INSERT INTO arte_article_delivery_candidate(delivery_id,mode_epoch,revision_no,state,updated_at)"
+                        database.update("INSERT INTO arte_article_delivery_candidate(delivery_id,mode_epoch,revision_no,state,updated_at)"
                                 + " VALUES(?,?,?,'PENDING',?)", id, row.epoch(), revision, timestamp(now));
                     }
                 }
@@ -308,17 +307,17 @@ public final class ArticleDeliveryStore {
     }
 
     public Optional<Candidate> candidate(String id, boolean current) {
-        return jdbc.query("SELECT * FROM arte_article_delivery_candidate WHERE delivery_id=?" + lock(current), CANDIDATE, id)
+        return database.query("SELECT * FROM arte_article_delivery_candidate WHERE delivery_id=?" + lock(current), CANDIDATE, id)
                 .stream().findFirst();
     }
 
     public List<Candidate> pending() {
-        return jdbc.query("SELECT * FROM arte_article_delivery_candidate WHERE state='PENDING' ORDER BY updated_at,delivery_id LIMIT 12",
+        return database.query("SELECT * FROM arte_article_delivery_candidate WHERE state='PENDING' ORDER BY updated_at,delivery_id LIMIT 12",
                 CANDIDATE);
     }
 
     public void finish(Candidate candidate, String state, Instant now) {
-        jdbc.update("""
+        database.update("""
                 UPDATE arte_article_delivery_candidate SET state=?,updated_at=?
                 WHERE delivery_id=? AND mode_epoch=? AND revision_no=? AND state='PENDING'
                 """, state, timestamp(now), candidate.deliveryId(), candidate.epoch(), candidate.revisionNo());

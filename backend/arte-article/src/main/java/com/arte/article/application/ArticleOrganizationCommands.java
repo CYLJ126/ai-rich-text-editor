@@ -33,17 +33,17 @@ public final class ArticleOrganizationCommands {
 
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
     private final DefaultCommandExecutor executor;
-    private final JdbcOutboxStore outbox;
+    private final SynchronousOutboxStore outbox;
     private final AuditSink audit;
     private final PlatformIdGenerator ids;
     private final Clock clock;
     private final CommandReceiptStore receipts;
 
     public ArticleOrganizationCommands(AuthorizationService authorization, WorkspaceWriteGuard guard,
-                                       JdbcTransactionRunner transactions, IdentityProvider identities,
-                                       CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
+                                       SynchronousTransactionRunner transactions, IdentityProvider identities,
+                                       CommandReceiptStore receipts, SynchronousOutboxStore outbox, AuditSink audit,
                                        PlatformIdGenerator ids, Clock clock) {
         this.authorization = authorization;
         this.guard = guard;

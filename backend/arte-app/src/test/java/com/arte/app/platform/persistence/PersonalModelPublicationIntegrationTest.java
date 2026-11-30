@@ -286,7 +286,7 @@ class PersonalModelPublicationIntegrationTest {
             prepare(c);
             PlatformAuthenticatedExecutor executor = new SynchronousPlatformAuthenticatedExecutor(c.getBean(com.arte.app.platform.identity.RbacIdentityProvider.class),
                     new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", reactor.core.scheduler.Scheduler.class), f.f.f.tx));
-            ModelPublicationController controller = JdbcModelManagementFixture.publicationController(executor, c.getBean(ModelPublicationService.class));
+            ModelPublicationController controller = ModelManagementTestConfiguration.publicationController(executor, c.getBean(ModelPublicationService.class));
             String scopeJson = f.f.f.json.write(f.scope);
             String body = "{\"scope\":" + scopeJson + ",\"resourceId\":\"" + model.resource().resourceId() + "\"}";
             try (ManagementHttpHarness http = new ManagementHttpHarness(controller, new com.arte.app.web.controller.platform.ReviewedModelPlanController(executor, c.getBean(ModelDraftService.class)))) {

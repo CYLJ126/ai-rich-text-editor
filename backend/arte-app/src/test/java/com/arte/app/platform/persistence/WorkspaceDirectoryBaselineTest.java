@@ -55,7 +55,7 @@ class WorkspaceDirectoryBaselineTest {
         String mysql = Objects.requireNonNull(System.getProperty("platform.test.mysql"), "A dedicated test MySQL is required");
         String redisAddress = Objects.requireNonNull(System.getProperty("platform.test.redis"));
         String prefix = "arte:workspace-baseline:" + UUID.randomUUID() + ":";
-        if (!mysql.matches("(?:r2dbc|jdbc):mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
+        if (!mysql.matches("r2dbc:mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
             throw new IllegalArgumentException("Expected an isolated localhost MySQL admin URL");
         String schema = "workspace_baseline_" + UUID.randomUUID().toString().replace("-", "");
         String password = System.getenv().getOrDefault("ARTE_R4_MYSQL_ADMIN_PASSWORD", "platform-test");

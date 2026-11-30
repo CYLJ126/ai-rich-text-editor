@@ -5,7 +5,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization;
 import com.arte.article.contract.ArticleOrganization.*;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore.Relation;
 import com.arte.article.infrastructure.ArticleSharingStore;
@@ -21,7 +21,7 @@ import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -53,16 +53,16 @@ public final class ArticleSharingService {
     }
     private final ArticleOrganizationStore organization;
     private final ArticleSharingStore store;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final AuthorizationService authorization;
     private final ContainerGrantService grants;
     private final IdentityProvider identities;
     private final ArticleOrganizationCommands commands;
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
 
-    public ArticleSharingService(ArticleOrganizationStore organization, ArticleSharingStore store, ArticleJdbcStore articles,
+    public ArticleSharingService(ArticleOrganizationStore organization, ArticleSharingStore store, ArticleDocumentStore articles,
                                  AuthorizationService authorization, ContainerGrantService grants,
-                                 IdentityProvider identities, ArticleOrganizationCommands commands, JdbcTransactionRunner transactions) {
+                                 IdentityProvider identities, ArticleOrganizationCommands commands, SynchronousTransactionRunner transactions) {
         this.organization = organization;
         this.store = store;
         this.articles = articles;
@@ -525,7 +525,7 @@ public final class ArticleSharingService {
     }
 
     private boolean restrictionBlocks(Target target, Recipient recipient) {
-        ArticleJdbcStore.Head head = articles.head(target.scope().tenantId(), target.articleId(), true)
+        ArticleDocumentStore.Head head = articles.head(target.scope().tenantId(), target.articleId(), true)
                 .filter(row -> row.view().scope().equals(target.scope())).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         if (head.restriction().equals("UNRESTRICTED")) {
             return false;

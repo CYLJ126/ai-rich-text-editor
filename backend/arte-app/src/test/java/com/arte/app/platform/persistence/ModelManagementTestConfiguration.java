@@ -7,6 +7,7 @@ import com.arte.ai.application.model.DefaultModelResourceService;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.model.*;
 import com.arte.app.platform.ai.*;
+import com.arte.app.platform.fixture.FixtureDatabase;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionFixture;
@@ -25,7 +26,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 import java.util.Set;
 
@@ -34,13 +34,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 为旧 H2 模型管理契约提供 JDBC 夹具，保留已关闭命令的回归覆盖。
+ * 为旧 H2 模型管理契约提供 R2DBC 夹具，保留已关闭命令的回归覆盖。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/20 22:54 ✾
  */
 @TestConfiguration(proxyBeanMethods = false)
-class JdbcModelManagementFixture {
+class ModelManagementTestConfiguration {
     @Bean
     ModelPublicationSource modelPublicationSource() {
         // 实际模型通过审核方案及验证记录发布，旧认领发布入口保持关闭。
@@ -51,14 +51,14 @@ class JdbcModelManagementFixture {
 
     @Bean
     ModelResourceService modelResourceService(ModelResourceStore store, ModelPublicationSource publications,
-                                              @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+                                              @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx,
                                               IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
                                               TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                               PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                               ResourceRegistrationService registration, CommandReceiptStore receipts,
-                                              JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                              SynchronousOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                               @Qualifier("platformWorkspaceClock") Clock clock, ObjectProvider<ModelSharingStore> sharing,
-                                              RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource source) {
+                                              RbacIdentityProvider identities, @Qualifier("platformFixtureDatabase") FixtureDatabase source) {
         DefaultModelResourceService service = new DefaultModelResourceService(store, publications, tx, identity, tenants,
                 workspaces, tenantMembers, members, preferences, authorization, registration, receipts, outbox, audit, ids, clock);
         service.sharing(sharing.getIfAvailable());
@@ -76,8 +76,8 @@ class JdbcModelManagementFixture {
 
     @Bean
     ModelAclMigrationService modelAclMigrationService(ModelAclScopeStore scopes, RbacIdentityProvider identities,
-                                                      @Qualifier("appDataSource") DataSource source,
-                                                      @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+                                                      @Qualifier("platformFixtureDatabase") FixtureDatabase source,
+                                                      @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx,
                                                       @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                       TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                                       WorkspaceMembershipStore members, PreferenceStore preferences) {
@@ -88,10 +88,10 @@ class JdbcModelManagementFixture {
     @Bean
     @ConditionalOnProperty(name = "test.arte.model-management", havingValue = "true")
     ModelDraftService modelDraftService(ModelResourceStore models, ModelDraftStore store, ObjectProvider<ModelPublicationStore> publications, ModelConnectionTemplates templates,
-                                        ModelCredentialCipher cipher, ReviewedModelPlanSource plans, ObjectProvider<ModelGateway> gateway, @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+                                        ModelCredentialCipher cipher, ReviewedModelPlanSource plans, ObjectProvider<ModelGateway> gateway, @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx,
                                         IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                         WorkspaceMembershipStore members, PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                        CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
+                                        CommandReceiptStore receipts, SynchronousOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new DefaultModelDraftService(models, store, publications::getIfAvailable, templates, cipher, plans, gateway::getIfAvailable, tx, identity, tenants, workspaces, tenantMembers,
                 members, preferences, authorization, receipts, outbox, audit, ids, clock);
     }
@@ -101,8 +101,8 @@ class JdbcModelManagementFixture {
     DatabaseModelUsagePreparationService modelUsagePreparationService(DatabaseAiControlService control, WorkspaceAiGovernanceService governance,
             DefaultModelPublicationService publications, ModelPublicationRuntimeAdapter runtime, ModelPublicationStore releases, ModelResourceStore models,
             @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, IdentityProvider identity, CommandReceiptStore receipts,
-            JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
+                                                                      @Qualifier("platformTransactionRunner") SynchronousTransactionRunner transactions, IdentityProvider identity, CommandReceiptStore receipts,
+                                                                      SynchronousOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new DatabaseModelUsagePreparationService(control, governance, publications, runtime, releases, models,
                 authorization, transactions, identity, receipts, outbox, audit, ids, clock);
     }

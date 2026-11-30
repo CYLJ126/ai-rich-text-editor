@@ -23,7 +23,7 @@ aiConfiguration:manage。 草稿和凭据不进入既有发布目录，不修改
 ## 模块和数据
 
 - arte-ai：ModelDraftService、默认应用服务、配置／验证值对象、存储／连接模板／加密／验证 SPI，以及复用现有出口规则的 HTTP 探测适配器。
-- arte-app：独立 MyBatis 持久化、SM4-GCM、部署审核模板及政策适配、Spring 装配和 HTTP。
+- arte-app：独立 R2DBC 持久化、SM4-GCM、部署审核模板及政策适配、Spring 装配和 HTTP。
 - arte-core：继续负责身份、成员／政策、公共授权、治理门控、回执、审计和 Outbox，没有引入 AI 类型。
 
 新增 arte_ai_model_draft、arte_ai_model_credential、arte_ai_model_validation 三表，并为模型资源表增加空间候选索引。

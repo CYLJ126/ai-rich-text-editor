@@ -1,19 +1,21 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
 import com.arte.app.platform.persistence.mapper.*;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 
-import javax.sql.DataSource;
 
-/** Wires the JDBC queries used by platform transaction comparison tests. */
+/**
+ * Wires the R2DBC queries used by platform transaction comparison tests.
+ */
 @TestConfiguration(proxyBeanMethods = false)
 public class PlatformFixtureSqlConfiguration {
 
     @Bean
-    PlatformFixtureSql platformFixtureSql(@Qualifier("appDataSource") DataSource source) {
-        return new PlatformFixtureSql(source, 5);
+    PlatformFixtureSql platformFixtureSql(@Qualifier("platformFixtureDatabase") FixtureDatabase source) {
+        return new PlatformFixtureSql(source);
     }
 
     @Bean

@@ -1,5 +1,7 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
+import com.arte.app.platform.fixture.FixtureSql;
 import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.pojo.platform.PageQuery;
@@ -7,13 +9,11 @@ import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.TenantInvitation;
 import com.arte.core.pojo.workspace.WorkspaceInvitation;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.InvitationStore;
 import com.arte.core.spi.workspace.TenantInvitationStore;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.jdbc.core.JdbcTemplate;
 
-import javax.sql.DataSource;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -27,14 +27,14 @@ import java.util.Optional;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/05 21:08 ✾
  */
-public final class JdbcMembershipInvitationStore implements InvitationStore, TenantInvitationStore {
+public final class MembershipInvitationFixtureStore implements InvitationStore, TenantInvitationStore {
 
     private static final String TABLE = "arte_platform_membership_invitation";
-    private final JdbcTemplate jdbc;
-    private final JdbcTransactionRunner tx;
+    private final FixtureSql fixtureSql;
+    private final SynchronousTransactionRunner tx;
 
-    public JdbcMembershipInvitationStore(DataSource source, JdbcTransactionRunner tx) {
-        this.jdbc = new JdbcTemplate(source);
+    public MembershipInvitationFixtureStore(FixtureDatabase source, SynchronousTransactionRunner tx) {
+        this.fixtureSql = new FixtureSql(source);
         this.tx = tx;
     }
 
@@ -50,7 +50,7 @@ public final class JdbcMembershipInvitationStore implements InvitationStore, Ten
         }
     }
 
-    private static Row readRow(java.sql.ResultSet rs, int index) throws java.sql.SQLException {
+    private static Row readRow(com.arte.article.infrastructure.ArticleSql.Row rs, int index) {
         return new Row(rs.getString("id"), rs.getString("tenant_id"), rs.getString("workspace_id"),
                 rs.getString("target_subject_id"), rs.getString("issued_by"), rs.getInt("role"),
                 InvitationStateEnum.values()[rs.getInt("state")], rs.getObject("expires_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
@@ -61,15 +61,15 @@ public final class JdbcMembershipInvitationStore implements InvitationStore, Ten
         if (current) {
             tx.requireWritable();
         }
-        return jdbc.query("SELECT * FROM " + TABLE + " WHERE id=? AND workspace_id IS "
+        return fixtureSql.query("SELECT * FROM " + TABLE + " WHERE id=? AND workspace_id IS "
                         + (workspace ? "NOT NULL" : "NULL") + (current ? " FOR UPDATE" : ""),
-                JdbcMembershipInvitationStore::readRow, id).stream().findFirst();
+                MembershipInvitationFixtureStore::readRow, id).stream().findFirst();
     }
 
     private boolean insert(Row row) {
         tx.requireWritable();
         try {
-            return jdbc.update("INSERT INTO " + TABLE + " (id,tenant_id,workspace_id,target_subject_id,issued_by,role,state,expires_at,accepted_member_id,version)"
+            return fixtureSql.update("INSERT INTO " + TABLE + " (id,tenant_id,workspace_id,target_subject_id,issued_by,role,state,expires_at,accepted_member_id,version)"
                             + " VALUES (?,?,?,?,?,?,?,?,?,?)",
                     row.id(), row.tenant(), row.space(), row.target(), row.issuer(), row.role(), row.state().getValue(),
                     LocalDateTime.ofInstant(row.expiry(), ZoneOffset.UTC), row.accepted(), row.version()) == 1;
@@ -83,17 +83,17 @@ public final class JdbcMembershipInvitationStore implements InvitationStore, Ten
         if (row.version() != Math.incrementExact(expected)) {
             throw new IllegalArgumentException("Invalid invitation version");
         }
-        return jdbc.update("UPDATE " + TABLE + " SET state=?, accepted_member_id=?, version=? WHERE id=? AND version=?",
+        return fixtureSql.update("UPDATE " + TABLE + " SET state=?, accepted_member_id=?, version=? WHERE id=? AND version=?",
                 row.state().getValue(), row.accepted(), row.version(), row.id(), expected) == 1;
     }
 
     private PageResult<Row> list(String where, List<Object> arguments, PageQuery query) {
-        long total = jdbc.queryForObject("SELECT COUNT(*) FROM " + TABLE + " WHERE " + where, Long.class, arguments.toArray());
+        long total = fixtureSql.queryForObject("SELECT COUNT(*) FROM " + TABLE + " WHERE " + where, Long.class, arguments.toArray());
         List<Object> page = new ArrayList<>(arguments);
         page.add(query.size());
         page.add(Math.multiplyExact(query.current() - 1, query.size()));
-        List<Row> rows = jdbc.query("SELECT * FROM " + TABLE + " WHERE " + where + " ORDER BY state, expires_at DESC, id LIMIT ? OFFSET ?",
-                JdbcMembershipInvitationStore::readRow, page.toArray());
+        List<Row> rows = fixtureSql.query("SELECT * FROM " + TABLE + " WHERE " + where + " ORDER BY state, expires_at DESC, id LIMIT ? OFFSET ?",
+                MembershipInvitationFixtureStore::readRow, page.toArray());
         return new PageResult<>(query.current(), query.size(), total, rows);
     }
 
@@ -168,10 +168,10 @@ public final class JdbcMembershipInvitationStore implements InvitationStore, Ten
     public void invalidatePending(String tenantId, String workspaceId, String subjectId) {
         tx.requireWritable();
         if (workspaceId == null) {
-            jdbc.update("UPDATE " + TABLE + " SET state=2,version=version+1 WHERE tenant_id=? AND target_subject_id=? AND state=0",
+            fixtureSql.update("UPDATE " + TABLE + " SET state=2,version=version+1 WHERE tenant_id=? AND target_subject_id=? AND state=0",
                     tenantId, subjectId);
         } else {
-            jdbc.update("UPDATE " + TABLE + " SET state=2,version=version+1 WHERE tenant_id=? AND workspace_id=? AND target_subject_id=? AND state=0",
+            fixtureSql.update("UPDATE " + TABLE + " SET state=2,version=version+1 WHERE tenant_id=? AND workspace_id=? AND target_subject_id=? AND state=0",
                     tenantId, workspaceId, subjectId);
         }
     }
@@ -190,8 +190,8 @@ public final class JdbcMembershipInvitationStore implements InvitationStore, Ten
     @Override
     public Optional<WorkspaceInvitation> findPending(Scope scope, String subjectId, Instant now) {
         tx.requireWritable();
-        return jdbc.query("SELECT * FROM " + TABLE + " WHERE tenant_id=? AND workspace_id=? AND target_subject_id=?"
-                                + " AND state=0 AND expires_at>? ORDER BY id LIMIT 1 FOR UPDATE", JdbcMembershipInvitationStore::readRow,
+        return fixtureSql.query("SELECT * FROM " + TABLE + " WHERE tenant_id=? AND workspace_id=? AND target_subject_id=?"
+                                + " AND state=0 AND expires_at>? ORDER BY id LIMIT 1 FOR UPDATE", MembershipInvitationFixtureStore::readRow,
                         scope.tenantId(), scope.workspaceId(), subjectId, LocalDateTime.ofInstant(now, ZoneOffset.UTC))
                 .stream().findFirst().map(Row::workspaceInvitation);
     }
@@ -199,8 +199,8 @@ public final class JdbcMembershipInvitationStore implements InvitationStore, Ten
     @Override
     public Optional<TenantInvitation> findPendingTenant(String tenantId, String subjectId, Instant now) {
         tx.requireWritable();
-        return jdbc.query("SELECT * FROM " + TABLE + " WHERE tenant_id=? AND workspace_id IS NULL AND target_subject_id=?"
-                                + " AND state=0 AND expires_at>? ORDER BY id LIMIT 1 FOR UPDATE", JdbcMembershipInvitationStore::readRow,
+        return fixtureSql.query("SELECT * FROM " + TABLE + " WHERE tenant_id=? AND workspace_id IS NULL AND target_subject_id=?"
+                                + " AND state=0 AND expires_at>? ORDER BY id LIMIT 1 FOR UPDATE", MembershipInvitationFixtureStore::readRow,
                         tenantId, subjectId, LocalDateTime.ofInstant(now, ZoneOffset.UTC))
                 .stream().findFirst().map(Row::tenantInvitation);
     }
@@ -225,7 +225,7 @@ public final class JdbcMembershipInvitationStore implements InvitationStore, Ten
     }
 
     private long countPending(String subject, Instant now, boolean workspace) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM " + TABLE + " WHERE target_subject_id=? AND workspace_id IS "
+        return fixtureSql.queryForObject("SELECT COUNT(*) FROM " + TABLE + " WHERE target_subject_id=? AND workspace_id IS "
                         + (workspace ? "NOT NULL" : "NULL") + " AND state=0 AND expires_at>?", Long.class,
                 subject, LocalDateTime.ofInstant(now, ZoneOffset.UTC));
     }
@@ -243,7 +243,7 @@ public final class JdbcMembershipInvitationStore implements InvitationStore, Ten
     @Override
     public void invalidateWorkspace(Scope scope) {
         tx.requireWritable();
-        jdbc.update("UPDATE " + TABLE + " SET state=2,version=version+1 WHERE tenant_id=? AND workspace_id=? AND state=0", scope.tenantId(), scope.workspaceId());
+        fixtureSql.update("UPDATE " + TABLE + " SET state=2,version=version+1 WHERE tenant_id=? AND workspace_id=? AND state=0", scope.tenantId(), scope.workspaceId());
     }
 
 }

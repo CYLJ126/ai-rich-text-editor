@@ -9,8 +9,8 @@ import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleJdbcStore.FeedRow;
+import com.arte.article.infrastructure.ArticleDocumentStore;
+import com.arte.article.infrastructure.ArticleDocumentStore.FeedRow;
 import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.spi.ArticleSearchIndex.Ref;
@@ -21,7 +21,7 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 
 import java.time.Instant;
 import java.util.*;
@@ -46,30 +46,30 @@ public final class ArticleSearchService {
     private static final int WINDOW = 50;
     private static final int MAX_WINDOWS = 8;
     private static final int AUTHOR_WINDOW = 50;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final ArticleDeliveryStore deliveryRows;
     private final ArticleDeliveryService deliveries;
     private final ArticleSearchStore search;
     private final AuthorizationService authorization;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final ArticleSearchIndex index;
     private final ArticleFeedCursor cursors;
     private final ArticleSemanticSearchService semantic;
 
-    public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
-                                ArticleSearchStore search, AuthorizationService authorization, JdbcTransactionRunner tx,
+    public ArticleSearchService(ArticleDocumentStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
+                                ArticleSearchStore search, AuthorizationService authorization, SynchronousTransactionRunner tx,
                                 ArticleSearchIndex index) {
         this(articles, deliveryRows, deliveries, search, authorization, tx, index, null);
     }
 
-    public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
-                                ArticleSearchStore search, AuthorizationService authorization, JdbcTransactionRunner tx,
+    public ArticleSearchService(ArticleDocumentStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
+                                ArticleSearchStore search, AuthorizationService authorization, SynchronousTransactionRunner tx,
                                 ArticleSearchIndex index, String cursorKey) {
         this(articles, deliveryRows, deliveries, search, authorization, tx, index, cursorKey, null);
     }
 
-    public ArticleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
-                                ArticleSearchStore search, AuthorizationService authorization, JdbcTransactionRunner tx,
+    public ArticleSearchService(ArticleDocumentStore articles, ArticleDeliveryStore deliveryRows, ArticleDeliveryService deliveries,
+                                ArticleSearchStore search, AuthorizationService authorization, SynchronousTransactionRunner tx,
                                 ArticleSearchIndex index, String cursorKey, ArticleSemanticSearchService semantic) {
         this.cursors = new ArticleFeedCursor(cursorKey);
         this.articles = articles;

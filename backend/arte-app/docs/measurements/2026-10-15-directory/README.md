@@ -18,12 +18,16 @@ python3 backend/arte-app/scripts/measure_conversation_directory.py \
   --auth-header-file /private/tmp/private-auth-header \
   --tenant-id '<测试租户>' --workspace-id '<测试空间>'
 
-# 两个 Java 脚本使用已安装的 MySQL Connector/J 和各自的私有配置文件。
-# 私有文件使用 probe.jdbc.url、probe.jdbc.username 和 probe.jdbc.password。
-java --class-path '<mysql-connector-j.jar>' \
-  backend/arte-app/scripts/ConversationDirectoryMysqlProbe.java '<只读基线配置文件>' 30
-java --class-path '<mysql-connector-j.jar>' \
-  backend/arte-app/scripts/ConversationDirectoryMysqlScaleProbe.java '<专用本机MySQL配置文件>' \
+# 私有配置使用 probe.r2dbc.url、probe.r2dbc.username 和 probe.r2dbc.password。
+# URL 格式为 r2dbc:mysql://主机:端口/库名。
+probe_dir="$(mktemp -d)"
+probe_jar="$(find backend/arte-app/target -maxdepth 1 -name '*-boot.jar' -print -quit)"
+unzip -q "$probe_jar" 'BOOT-INF/lib/*' -d "$probe_dir"
+javac -cp "$probe_dir/BOOT-INF/lib/*" -d "$probe_dir" \
+  backend/arte-app/scripts/{MysqlProbeConnection,ConversationDirectoryMysqlProbe,ConversationDirectoryMysqlScaleProbe,AiMysqlLockSampler}.java
+probe_cp="$probe_dir:$probe_dir/BOOT-INF/lib/*"
+java -cp "$probe_cp" ConversationDirectoryMysqlProbe '<只读基线配置文件>' 30
+java -cp "$probe_cp" ConversationDirectoryMysqlScaleProbe '<专用本机 MySQL 配置文件>' \
   backend/arte-ai/scripts/arte-ai-conversation-metadata-migration.sql 30
 ```
 

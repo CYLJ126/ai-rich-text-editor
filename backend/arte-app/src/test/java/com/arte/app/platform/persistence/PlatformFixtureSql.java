@@ -1,35 +1,28 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
+import com.arte.app.platform.fixture.FixtureSql;
+import com.arte.article.infrastructure.ArticleSql.RowMapper;
 import com.arte.core.enums.MyEnum;
-import org.springframework.jdbc.core.BeanPropertyRowMapper;
-import org.springframework.jdbc.core.ConnectionCallback;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.core.SingleColumnRowMapper;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import io.r2dbc.spi.Readable;
+import org.springframework.r2dbc.core.BeanPropertyRowMapper;
 
-import javax.sql.DataSource;
-import java.beans.PropertyDescriptor;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.StringJoiner;
 
-/** SQL access bound to the same physical connection as the synchronous transaction fixtures. */
+/**
+ * R2DBC mappings for the retained synchronous platform test contracts.
+ */
 public final class PlatformFixtureSql {
-    private final JdbcTemplate jdbc;
-    private final NamedParameterJdbcTemplate sql;
+    private final FixtureSql sql;
     private final boolean mysql;
 
-    PlatformFixtureSql(DataSource source, int queryTimeoutSeconds) {
-        jdbc = new JdbcTemplate(source);
-        jdbc.setQueryTimeout(queryTimeoutSeconds);
-        sql = new NamedParameterJdbcTemplate(jdbc);
-        mysql = Boolean.TRUE.equals(jdbc.execute((ConnectionCallback<Boolean>) connection ->
-                "MySQL".equals(connection.getMetaData().getDatabaseProductName())));
+    PlatformFixtureSql(FixtureDatabase source) {
+        sql = new FixtureSql(source);
+        mysql = source.mysql();
     }
 
-    public NamedParameterJdbcTemplate sql() {
+    public FixtureSql sql() {
         return sql;
     }
 
@@ -38,26 +31,25 @@ public final class PlatformFixtureSql {
     }
 
     public <T> RowMapper<T> rows(Class<T> type) {
-        return new BeanPropertyRowMapper<T>(type) {
+        return FixtureSql.mapping(new BeanPropertyRowMapper<T>(type) {
             @Override
-            protected Object getColumnValue(ResultSet row, int index, PropertyDescriptor property) throws SQLException {
-                var target = property.getPropertyType();
+            protected Object getItemValue(Readable row, int index, Class<?> target) {
                 if (!target.isEnum()) {
-                    return super.getColumnValue(row, index, property);
+                    return super.getItemValue(row, index, target);
                 }
                 for (var candidate : target.getEnumConstants()) {
                     var code = value(candidate);
-                    if (code.equals(row.getObject(index, code.getClass()))) {
+                    if (code.equals(row.get(index, code.getClass()))) {
                         return candidate;
                     }
                 }
                 return null;
             }
-        };
+        });
     }
 
     public <T> RowMapper<T> scalar(Class<T> type) {
-        return SingleColumnRowMapper.newInstance(type);
+        return (row, index) -> row.getObject(1, type);
     }
 
     public Object value(Object value) {
@@ -78,6 +70,6 @@ public final class PlatformFixtureSql {
                 args.add(value(values[index]));
             }
         }
-        return jdbc.update("INSERT INTO " + table + " (" + names + ") VALUES (" + slots + ")", args.toArray());
+        return sql.update("INSERT INTO " + table + " (" + names + ") VALUES (" + slots + ")", args.toArray());
     }
 }

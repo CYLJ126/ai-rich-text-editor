@@ -1,9 +1,9 @@
 package com.arte.app.platform.identity;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
+import com.arte.app.platform.fixture.FixtureSql;
 import com.arte.app.platform.identity.RbacToolPermissionReader.RoleState;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
-import javax.sql.DataSource;
 import java.util.List;
 import java.util.Map;
 
@@ -11,9 +11,8 @@ public final class RbacToolPermissionFixture {
     private RbacToolPermissionFixture() {
     }
 
-    public static RbacToolPermissionReader reader(DataSource source) {
-        var sql = new NamedParameterJdbcTemplate(source);
-        ((org.springframework.jdbc.core.JdbcTemplate) sql.getJdbcOperations()).setQueryTimeout(30);
+    public static RbacToolPermissionReader reader(FixtureDatabase source) {
+        var sql = new FixtureSql(source);
         return new RbacToolPermissionReader(source, new RbacToolPermissionReader.Permissions() {
             @Override
             public List<String> relations(String name, String kind, boolean current) {

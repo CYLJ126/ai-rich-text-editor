@@ -39,7 +39,6 @@ import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.TransactionManager;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -81,7 +80,7 @@ class AIRichTextEditorApplicationTest {
             configured.run(context -> {
                 if (context.getStartupFailure() != null)
                     throw new AssertionError("AI dispatcher context failed to start", context.getStartupFailure());
-                assertTrue(context.getBeansOfType(DataSource.class).isEmpty());
+                assertTrue(context.getBeansOfType(org.springframework.transaction.PlatformTransactionManager.class).isEmpty());
                 assertEquals(1, context.getBeansOfType(GenerationDispatcher.class).size());
                 assertTrue(context.getBean(com.arte.ai.application.execution.InvocationDispatchWorker.class).isRunning());
                 assertEquals(1, context.getBeansOfType(ThinkingSnapshotStore.class).size());
@@ -113,7 +112,7 @@ class AIRichTextEditorApplicationTest {
                         "spring.r2dbc.username=pool-test", "spring.r2dbc.pool.initial-size=0")
                 .run(context -> {
                     assertNull(context.getStartupFailure());
-                    assertTrue(context.getBeansOfType(DataSource.class).isEmpty());
+                    assertTrue(context.getBeansOfType(org.springframework.transaction.PlatformTransactionManager.class).isEmpty());
                     assertEquals(1, context.getBeansOfType(ConnectionFactory.class).size());
                     assertEquals(1, context.getBeansOfType(TransactionManager.class).size());
                     var pool = assertInstanceOf(ConnectionPool.class, context.getBean(ConnectionFactory.class));

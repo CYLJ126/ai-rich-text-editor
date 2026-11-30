@@ -20,7 +20,7 @@ import org.springframework.context.annotation.Bean;
 import java.time.Clock;
 
 /**
- * 旧空间模型配置和出口授权的 JDBC 对照测试装配。
+ * 旧空间模型配置和出口授权的 同步契约测试装配。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/21 22:09 ✾
@@ -42,11 +42,11 @@ public class LegacyWorkspaceAiGovernanceConfiguration {
 
     @Bean
     WorkspaceAiGovernanceService workspaceAiGovernanceService(PlatformAiControlQueries mapper, PlatformJson json,
-                                                              @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, WorkspaceWriteGuard guards,
+                                                              @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx, WorkspaceWriteGuard guards,
                                                               WorkspaceStore workspaces, PolicyStore policies, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                               ObjectProvider<DatabaseAiControlService> control, ObjectProvider<ModelPublicationStore> publications,
                                                               ObjectProvider<ModelResourceStore> resources,
-                                                              IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
+                                                              IdentityProvider identity, CommandReceiptStore receipts, SynchronousOutboxStore outbox, AuditSink audit,
                                                               PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new WorkspaceAiGovernanceService(mapper, json, tx, guards, workspaces, policies, authorization, control, publications,
                 resources, identity, receipts, outbox, audit, ids, clock);

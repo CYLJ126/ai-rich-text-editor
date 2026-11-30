@@ -142,7 +142,7 @@ class TenantModelSharingIntegrationTest {
     }
 
     ApplicationContextRunner context() {
-        return f.context().withUserConfiguration(PlatformModelSharingConfiguration.class, JdbcModelSharingFixture.class)
+        return f.context().withUserConfiguration(PlatformModelSharingConfiguration.class, ModelSharingTestConfiguration.class)
                 .withPropertyValues("test.arte.model-sharing=true");
     }
 
@@ -325,7 +325,7 @@ class TenantModelSharingIntegrationTest {
             reactor.core.scheduler.Scheduler scheduler = reactor.core.scheduler.Schedulers.newBoundedElastic(2, 32, "tenant-sharing-http");
             com.arte.app.platform.identity.PlatformAuthenticatedExecutor executor = new com.arte.app.platform.identity.SynchronousPlatformAuthenticatedExecutor(
                     c.getBean(com.arte.app.platform.identity.RbacIdentityProvider.class), new PlatformPersistenceExecutor(scheduler, f.f.f.f.tx));
-            try (ManagementHttpHarness http = new ManagementHttpHarness(JdbcModelSharingFixture.controller(executor, c.getBean(DefaultModelSharingService.class)))) {
+            try (ManagementHttpHarness http = new ManagementHttpHarness(ModelSharingTestConfiguration.controller(executor, c.getBean(DefaultModelSharingService.class)))) {
                 org.springframework.security.core.Authentication auth = f.f.f.f.login(1, "alice");
                 Map<String, Object> request = Map.of("scope", f.f.scope, "resourceId", f.model.resource().resourceId(), "expectedVersion", 0, "workspaceIds", List.of(target.workspaceId()));
                 String json = f.f.f.f.json.write(request);

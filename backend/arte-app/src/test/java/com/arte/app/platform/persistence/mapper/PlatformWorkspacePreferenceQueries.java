@@ -1,12 +1,15 @@
 package com.arte.app.platform.persistence.mapper;
 
-import com.arte.app.pojo.platform.PlatformWorkspacePreferenceDto;
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
+import com.arte.app.pojo.platform.PlatformWorkspacePreferenceDto;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+
 import java.util.List;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformWorkspacePreferenceQueries {
     private final PlatformFixtureSql queries;
 
@@ -15,28 +18,28 @@ public class PlatformWorkspacePreferenceQueries {
     }
 
     public PlatformWorkspacePreferenceDto selectCurrent(String subject) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("subject", queries.value(subject));
         String statement = "SELECT * FROM arte_platform_workspace_preference WHERE subject_id=:subject FOR UPDATE";
         return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.rows(PlatformWorkspacePreferenceDto.class)));
     }
 
     public String selectExternalId(String subject) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("subject", queries.value(subject));
         String statement = "SELECT external_user_id FROM arte_platform_principal_identity WHERE subject_id=:subject AND provider='arte-rbac'";
         return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.scalar(String.class)));
     }
 
     public Long lockAccount(long id) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("id", queries.value(id));
         String statement = "SELECT id FROM arte_rbac_user WHERE id=:id FOR UPDATE";
         return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.scalar(Long.class)));
     }
 
     public String lockIdentity(String subject, String externalId) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("subject", queries.value(subject));
         args.addValue("externalId", queries.value(externalId));
         String statement = """
@@ -47,7 +50,7 @@ public class PlatformWorkspacePreferenceQueries {
     }
 
     public int replaceCas(PlatformWorkspacePreferenceDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_startupTenantId", queries.value(row.getStartupTenantId()));
         args.addValue("row_startupWorkspaceId", queries.value(row.getStartupWorkspaceId()));
         args.addValue("row_lastTenantId", queries.value(row.getLastTenantId()));
@@ -78,12 +81,12 @@ public class PlatformWorkspacePreferenceQueries {
 
     public PlatformWorkspacePreferenceDto selectById(String id) {
         return DataAccessUtils.singleResult(queries.sql().query("SELECT * FROM arte_platform_workspace_preference WHERE subject_id = :id",
-                new MapSqlParameterSource("id", id), queries.rows(PlatformWorkspacePreferenceDto.class)));
+                new SqlArguments("id", id), queries.rows(PlatformWorkspacePreferenceDto.class)));
     }
 
     public List<PlatformWorkspacePreferenceDto> selectByIds(java.util.Collection<String> ids) {
         if (ids.isEmpty()) return List.of();
         return queries.sql().query("SELECT * FROM arte_platform_workspace_preference WHERE subject_id IN (:ids)",
-                new MapSqlParameterSource("ids", ids), queries.rows(PlatformWorkspacePreferenceDto.class));
+                new SqlArguments("ids", ids), queries.rows(PlatformWorkspacePreferenceDto.class));
     }
 }

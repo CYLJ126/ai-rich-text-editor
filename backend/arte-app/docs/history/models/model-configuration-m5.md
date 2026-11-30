@@ -120,7 +120,7 @@ mvn -o -pl arte-app -am -Dsurefire.failIfNoSpecifiedTests=false \
 ```
 
 MySQL 仅在自建隔离服务运行时使用
-`-Dtest=ModelConfigurationM5IntegrationTest -Dplatform.test.mysql='jdbc:mysql://127.0.0.1:13316/mysql?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC'`
+`-Dtest=ModelConfigurationM5IntegrationTest -Dplatform.test.mysql='r2dbc:mysql://127.0.0.1:13316/mysql?sslMode=REQUIRED'`
 。夹具会创建并删除自己的随机库；测试服务仅使用夹具固定的 root／platform-test，账号约束及本机依赖见测试基类，不把此命令指向业务地址。旧快照专项把
 `-Dtest` 换为 `ModelAclExecutionIntegrationTest#staleRepeatableReadSnapshotCannotBypassActivation`，其余测试条件相同。
 

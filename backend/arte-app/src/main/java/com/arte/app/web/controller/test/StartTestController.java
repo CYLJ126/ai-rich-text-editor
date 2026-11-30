@@ -40,14 +40,6 @@ public class StartTestController {
         // 检查所有 ServletRegistrationBean
         String[] beanNames = applicationContext.getBeanNamesForType(ServletRegistrationBean.class);
         result.put("servletBeans", Arrays.asList(beanNames));
-        // 检查 Druid StatViewServlet
-        try {
-            result.put("statViewServletExists", applicationContext.containsBean("druidStatViewServlet"));
-        } catch (Exception e) {
-            log.error("检查 Druid StatViewServlet 失败", e);
-            result.put("statViewServletExists", false);
-            result.put("statViewServletError", e.getMessage());
-        }
         // 检查缓存管理器
         return Mono.defer(() -> {
             var testCache = cacheManager.getCache("testCache", String.class, MyTestCacheDto.class);

@@ -4,7 +4,7 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformWorkspacePreferenceQueries;
 import com.arte.app.pojo.platform.PlatformWorkspacePreferenceDto;
 import com.arte.core.pojo.workspace.WorkspacePreference;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.PreferenceStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestComponent;
@@ -29,7 +29,7 @@ public class PreferenceStoreServiceImpl extends PlatformStoreSupport<PlatformWor
 
     public PreferenceStoreServiceImpl(
             @Qualifier("platformWorkspacePreferenceQueries") PlatformWorkspacePreferenceQueries mapper,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+            @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx,
             @Qualifier("platformJson") PlatformJson json) {
         super(mapper, tx);
         this.json = Objects.requireNonNull(json);

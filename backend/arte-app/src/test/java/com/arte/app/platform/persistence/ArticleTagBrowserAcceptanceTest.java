@@ -1,12 +1,13 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.fixture.FixtureTransactionManager;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import com.arte.app.platform.identity.*;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.web.advice.PlatformExceptionHandler;
 import com.arte.app.web.controller.platform.ResourceTagController;
 import com.arte.article.application.ArticleWritingService;
-import com.arte.article.application.JdbcArticleProjectionFixture;
+import com.arte.article.application.ArticleProjectionFixture;
 import com.arte.article.configuration.ArticleSearchIndexConfiguration;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.spi.ArticleSearchIndex;
@@ -29,7 +30,6 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -92,13 +92,13 @@ class ArticleTagBrowserAcceptanceTest {
                         null, "验收文章", ResourceAclIntegrationTest.articleDocument("公共标签检索正文"))).value().articleId();
                 fixture.resource = new ResourceRef(fixture.scope.tenantId(), ARTICLE, id);
                 var readerGrant = fixture.give("browser-reader", "bob", Set.of(ARTICLE_READ)).value().grants().getFirst();
-                fixture.jdbc.update("""
+                fixture.fixtureSql.update("""
                         UPDATE arte_platform_principal_identity p SET external_created_at=
                         (SELECT u.create_time FROM arte_rbac_user u WHERE CAST(u.id AS CHAR)=p.external_user_id)
                         """);
                 var accounts = new RbacAccountReader(fixture.source, new RbacAccountTestConfiguration().accountQueries(fixture.source));
-                var identity = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(fixture.source, accounts),
-                        new TransactionTemplate(new DataSourceTransactionManager(fixture.source)),
+                var identity = new RbacIdentityProvider(accounts, new R2dbcPrincipalIdentityFixture(fixture.source, accounts),
+                        new TransactionTemplate(new FixtureTransactionManager(fixture.source)),
                         Clock.systemUTC());
                 var scheduler = Schedulers.newBoundedElastic(4, 32, "tag-browser");
                 try {
@@ -111,7 +111,7 @@ class ArticleTagBrowserAcceptanceTest {
                             articles.getBean(ArticleCapabilitiesController.class))
                             .setControllerAdvice(new PlatformExceptionHandler(), new ArticleWritingErrors())
                             .setMessageConverters(new JacksonJsonHttpMessageConverter(json)).build();
-                    serve(mvc, id, () -> fixture.revoke(readerGrant, "browser-revoke"), articles.getBean(JdbcArticleProjectionFixture.class));
+                    serve(mvc, id, () -> fixture.revoke(readerGrant, "browser-revoke"), articles.getBean(ArticleProjectionFixture.class));
                 } finally {
                     scheduler.dispose();
                 }
@@ -121,7 +121,7 @@ class ArticleTagBrowserAcceptanceTest {
         }
     }
 
-    private void serve(MockMvc mvc, String articleId, Runnable revoke, JdbcArticleProjectionFixture index) throws Exception {
+    private void serve(MockMvc mvc, String articleId, Runnable revoke, ArticleProjectionFixture index) throws Exception {
         Path ready = Path.of(System.getProperty("article.tag.browser.ready"));
         Path stop = ready.resolveSibling(ready.getFileName() + ".stop");
         Files.deleteIfExists(stop);
@@ -142,7 +142,7 @@ class ArticleTagBrowserAcceptanceTest {
         }
     }
 
-    private void handle(HttpExchange exchange, MockMvc mvc, String articleId, Runnable revoke, JdbcArticleProjectionFixture index) {
+    private void handle(HttpExchange exchange, MockMvc mvc, String articleId, Runnable revoke, ArticleProjectionFixture index) {
         try (exchange) {
             String path = exchange.getRequestURI().getPath();
             var user = switch (exchange.getRequestHeaders().getFirst("X-Fixture-User")) {
@@ -202,7 +202,7 @@ class ArticleTagBrowserAcceptanceTest {
                 case "bob" -> 2;
                 default -> 3;
             };
-            LocalDateTime created = fixture.jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=?",
+            LocalDateTime created = fixture.fixtureSql.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=?",
                     (row, indexRow) -> row.getObject(1, LocalDateTime.class), account);
             var userInfo = new UserOnlineInfo().setId(account).setUserName(user.principal().subjectId()).setAccountCreatedAt(created);
             request.contextPath("/arte").principal(UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(userInfo), null, List.of()));

@@ -16,7 +16,8 @@
 
 后续 [4-03 管理页面与场景验收](model-personal-management-ui.md) 已接入普通用户页面；下文保留本批后端交付及当时验证边界。
 
-arte-ai 提供发布 API、默认应用服务、值对象及 SPI；arte-app 提供审核目录、同空间运行适配、MyBatis、受控凭据解析、Spring 及 HTTP。
+arte-ai 提供发布 API、默认应用服务、值对象及 SPI；arte-app 提供审核目录、同空间运行适配、R2DBC 持久化、受控凭据解析、Spring 及
+HTTP。
 arte-core 沿用公共身份、授权、事务及治理能力，本批没有引入模型专有依赖。
 
 ## 发布规则
@@ -126,7 +127,7 @@ arte.ai-model-publication.enabled=true
 
 ## 验证边界
 
-专项覆盖实际 Spring／MyBatis／ACL／严格 HTTP、普通用户发布、CAS 并发、幂等、审计回滚、验证及目录依赖、凭据轮换／撤销、分享不转交凭据用途、预算过滤和受理／外发撤权。
+专项覆盖实际 Spring／R2DBC／ACL／严格 HTTP、普通用户发布、CAS 并发、幂等、审计回滚、验证及目录依赖、凭据轮换／撤销、分享不转交凭据用途、预算过滤和受理／外发撤权。
 回环服务验证认证 GET /models、个人密钥 POST /chat/completions、SSE、真实 Invocation／Attempt、结果和 PROVIDER_BILL 结算。
 MySQL 专项只连接本批单独创建的一次性 8.4 实例，逐例新建删除随机库，包含来源约束升级及重复执行拒绝。
 未调用真实供应商、迁移业务库、重启现有服务或实施前端／文章改造。

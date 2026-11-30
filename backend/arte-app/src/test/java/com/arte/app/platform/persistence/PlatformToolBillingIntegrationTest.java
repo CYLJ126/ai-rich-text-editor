@@ -1,22 +1,20 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ai.application.execution.InvocationDispatchWorker;
 import com.arte.ai.application.tool.discovery.StaticToolRegistry;
 import com.arte.ai.pojo.control.ControlConfiguration;
-import com.arte.ai.pojo.tool.*;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.tool.LocalTextTools;
+import com.arte.app.platform.persistence.ToolBillingTestData.Contract;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 
 import java.time.Clock;
-import java.time.Duration;
-import java.util.*;
-
-import com.arte.app.platform.persistence.ToolBillingTestData.Contract;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 import static com.arte.app.platform.persistence.ToolBillingTestData.PRICE;
 import static com.arte.app.platform.persistence.ToolBillingTestData.money;
@@ -74,7 +72,7 @@ class PlatformToolBillingIntegrationTest {
                 var client = rig.client(c);
                 var binding = publishAndBind(rig, client, c.getBean(Contract.class));
                 rig.post(client, "tool/previewInvocation", Map.of("scope", rig.scope, "input", Map.of("bindingId", binding, "arguments", Map.of("text", "abc"), "budgetRef", "unapproved")), null, 403);
-                assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
+                assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
             });
         }
     }

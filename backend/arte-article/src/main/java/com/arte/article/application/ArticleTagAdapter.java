@@ -3,12 +3,12 @@ package com.arte.article.application;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.TagSelection;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.tag.ResourceTags;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.tag.ResourceTagAdapter;
 
 import java.time.Clock;
@@ -30,12 +30,12 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 public final class ArticleTagAdapter implements ResourceTagAdapter {
 
     private final ArticleResourceAccess descriptors;
-    private final ArticleJdbcStore articles;
-    private final JdbcTransactionRunner transactions;
+    private final ArticleDocumentStore articles;
+    private final SynchronousTransactionRunner transactions;
     private final Clock clock;
 
-    public ArticleTagAdapter(ArticleResourceAccess descriptors, ArticleJdbcStore articles,
-                             JdbcTransactionRunner transactions, Clock clock) {
+    public ArticleTagAdapter(ArticleResourceAccess descriptors, ArticleDocumentStore articles,
+                             SynchronousTransactionRunner transactions, Clock clock) {
         this.descriptors = descriptors;
         this.articles = articles;
         this.transactions = transactions;
@@ -47,7 +47,7 @@ public final class ArticleTagAdapter implements ResourceTagAdapter {
                 selection.scope().workspaceId(), selection.tagId()));
     }
 
-    static void requireFilter(ArticleJdbcStore articles, AuthorizationService authorization,
+    static void requireFilter(ArticleDocumentStore articles, AuthorizationService authorization,
                               TrustedActor actor, TagSelection selection) {
         if (selection == null) return;
         if (!articles.publicTags()) throw new ArticleFailure(CAPABILITY_NOT_READY);

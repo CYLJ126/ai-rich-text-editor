@@ -28,7 +28,7 @@ FIXED 发布完全相同的已导入定义，不能通过副本改写其权威�
 - 清单包含明确的配置来源及最多 256 个精确 bindingRef，不接受 latest、模型 ID 族或客户端定义快照。
 - 同时检查当前 `workspace:policy:write` 和当前 RBAC `aiConfiguration:manage`／`admin`；拥有模型创建或发布权不能自行切换整个空间。
 - 逐项核对同空间的 PUBLISHED 管理资源、不可变精确映射及受信运行定义；DATABASE 还要求空间 AI 配置已启用并包含所有清单引用。
-- 核对当前实际资格服务已装配同一个公共 ACL 门控，且执行使用 `appDataSource`。自定义旧资格服务不能在运行期间启用迁移。
+- 核对当前实际资格服务已装配同一个公共 ACL 门控，且执行接入同一宿主 R2DBC 数据库。自定义旧资格服务不能在运行期间启用迁移。
 - 迁移行、空间版本／authEpoch、审计、Outbox 和封闭 schema `model:acl:scope:v1` 幂等回执在原物理事务中提交。重放重新检查当前管理资格，不重写清单。
 
 调用形式如下；身份和范围必须来自宿主可信管理边界，不从 HTTP 请求体构造 TrustedActor：

@@ -1,6 +1,6 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.*;
+import io.r2dbc.spi.R2dbcException;
 import java.util.*;
 
 /**
@@ -12,8 +12,8 @@ import java.util.*;
 public class ConversationDirectoryMysqlProbe {
 
     private static String setting(Properties file, String suffix) {
-        return System.getenv().getOrDefault("ARTE_PROBE_JDBC_" + suffix.toUpperCase(Locale.ROOT),
-                file.getProperty("probe.jdbc." + suffix, ""));
+        return System.getenv().getOrDefault("ARTE_PROBE_R2DBC_" + suffix.toUpperCase(Locale.ROOT),
+                file.getProperty("probe.r2dbc." + suffix, ""));
     }
 
     private static String json(String value) {
@@ -26,13 +26,11 @@ public class ConversationDirectoryMysqlProbe {
                 sorted.size(), sorted.get((sorted.size() - 1) / 2), sorted.get((int) Math.ceil(sorted.size() * .95) - 1), sorted.getLast());
     }
 
-    private static List<Double> measure(PreparedStatement query, int count) throws SQLException {
+    private static List<Double> measure(MysqlProbeConnection db, String statement, int count, Object... args) {
         var values = new ArrayList<Double>();
         for (int i = -5; i < count; i++) {
             long started = System.nanoTime();
-            try (var rows = query.executeQuery()) {
-                while (rows.next()) rows.getObject(1);
-            }
+            db.consume(statement, args);
             if (i >= 0) values.add((System.nanoTime() - started) / 1_000_000.0);
         }
         return values;
@@ -49,91 +47,56 @@ public class ConversationDirectoryMysqlProbe {
             int count = args.length > 1 ? Integer.parseInt(args[1]) : 30;
             if (count < 5 || count > 100) throw new IllegalArgumentException("sample count must be 5..100");
             String url = setting(file, "url");
-            if (!url.startsWith("jdbc:mysql:")) throw new IllegalArgumentException("MySQL URL required");
-            var credentials = new Properties();
-            credentials.setProperty("user", setting(file, "username"));
-            credentials.setProperty("password", setting(file, "password"));
-            credentials.setProperty("connectTimeout", "8000");
-            credentials.setProperty("socketTimeout", "8000");
-            try (var db = DriverManager.getConnection(url, credentials)) {
-                db.setReadOnly(true);
-                db.setAutoCommit(false);
-                boolean present;
-                try (var query = db.prepareStatement("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='arte_ai_conversation_metadata'");
-                     var rows = query.executeQuery()) {
-                    rows.next();
-                    present = rows.getInt(1) == 1;
-                }
+            if (!url.startsWith("r2dbc:mysql://")) throw new IllegalArgumentException("MySQL URL required");
+            try (var db = MysqlProbeConnection.open(url, setting(file, "username"), setting(file, "password"))) {
+                db.execute("START TRANSACTION READ ONLY");
+                boolean present = db.query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='arte_ai_conversation_metadata'",
+                        row -> row.get(0, Long.class)).getFirst() == 1L;
                 if (!present) {
                     System.out.println("{\"readOnly\":true,\"metadataTablePresent\":false,\"measured\":false,\"reason\":\"migration_required\"}");
-                    db.rollback();
+                    db.execute("ROLLBACK");
                     return;
                 }
-                String owner = null;
-                long ownerCount = 0, total = 0, sort = 0;
-                String conversation = null;
-                try (var query = db.prepareStatement("SELECT COUNT(*) FROM arte_ai_conversation_metadata"); var rows = query.executeQuery()) {
-                    rows.next();
-                    total = rows.getLong(1);
-                }
-                try (var query = db.prepareStatement("SELECT owner_key,COUNT(*) c FROM arte_ai_conversation_metadata WHERE active=1 GROUP BY owner_key ORDER BY c DESC LIMIT 1"); var rows = query.executeQuery()) {
-                    if (rows.next()) {
-                        owner = rows.getString(1);
-                        ownerCount = rows.getLong(2);
-                    }
-                }
-                if (owner == null) {
+                long total = db.query("SELECT COUNT(*) FROM arte_ai_conversation_metadata", row -> row.get(0, Long.class)).getFirst();
+                var largest = db.query("SELECT owner_key,COUNT(*) c FROM arte_ai_conversation_metadata WHERE active=1 GROUP BY owner_key ORDER BY c DESC LIMIT 1",
+                        row -> Map.entry(row.get(0, String.class), row.get(1, Long.class)));
+                if (largest.isEmpty()) {
                     System.out.println("{\"readOnly\":true,\"metadataTablePresent\":true,\"metadataRows\":" + total + ",\"measured\":false,\"reason\":\"no_active_metadata\"}");
-                    db.rollback();
+                    db.execute("ROLLBACK");
                     return;
                 }
+                var owner = largest.getFirst();
+                record Cursor(long sort, String id) {}
                 String columns = "id_key,owner_key,conversation_id,title,metadata_version,pinned,title_manually_edited,auto_title_resolved,preview_text,user_message_count,last_message_micros,sort_micros,created_micros,statistics_ready";
                 String base = "SELECT " + columns + " FROM arte_ai_conversation_metadata WHERE owner_key=? AND pinned=0 AND active=1";
                 String order = " ORDER BY sort_micros DESC,conversation_id DESC LIMIT 21";
+                String nextPage = base + " AND (sort_micros < ? OR (sort_micros=? AND conversation_id < ?))" + order;
                 var plans = new ArrayList<String>();
-                for (String sql : List.of(base + order, base + " AND (sort_micros < ? OR (sort_micros=? AND conversation_id < ?))" + order)) {
-                    try (var query = db.prepareStatement("EXPLAIN " + sql)) {
-                        query.setString(1, owner);
-                        if (sql.contains("sort_micros <")) {
-                            query.setLong(2, Long.MAX_VALUE);
-                            query.setLong(3, Long.MAX_VALUE);
-                            query.setString(4, "probe");
-                        }
-                        try (var rows = query.executeQuery()) {
-                            while (rows.next())
-                                plans.add("{\"type\":" + json(rows.getString("type")) + ",\"key\":" + json(Objects.toString(rows.getString("key"), ""))
-                                        + ",\"estimatedRows\":" + rows.getLong("rows") + ",\"extra\":" + json(Objects.toString(rows.getString("Extra"), "")) + "}");
-                        }
-                    }
+                for (String sql : List.of(base + order, nextPage)) {
+                    Object[] binds = sql.equals(nextPage)
+                            ? new Object[]{owner.getKey(), Long.MAX_VALUE, Long.MAX_VALUE, "probe"}
+                            : new Object[]{owner.getKey()};
+                    plans.addAll(db.query("EXPLAIN " + sql, row ->
+                            "{\"type\":" + json(Objects.toString(row.get("type", String.class), "")) + ",\"key\":" + json(Objects.toString(row.get("key", String.class), ""))
+                                    + ",\"estimatedRows\":" + Objects.requireNonNullElse(row.get("rows", Long.class), 0L)
+                                    + ",\"extra\":" + json(Objects.toString(row.get("Extra", String.class), "")) + "}", binds));
                 }
-                List<Double> first;
-                try (var query = db.prepareStatement(base + order)) {
-                    query.setString(1, owner);
-                    first = measure(query, count);
-                    try (var rows = query.executeQuery()) {
-                        while (rows.next()) {
-                            sort = rows.getLong("sort_micros");
-                            conversation = rows.getString("conversation_id");
-                        }
-                    }
-                }
+                List<Double> first = measure(db, base + order, count, owner.getKey());
+                var firstPage = db.query(base + order, row -> new Cursor(row.get("sort_micros", Long.class),
+                        row.get("conversation_id", String.class)), owner.getKey());
                 String continuation = "null";
-                if (conversation != null)
-                    try (var query = db.prepareStatement(base + " AND (sort_micros < ? OR (sort_micros=? AND conversation_id < ?))" + order)) {
-                        query.setString(1, owner);
-                        query.setLong(2, sort);
-                        query.setLong(3, sort);
-                        query.setString(4, conversation);
-                        continuation = statistics(measure(query, count));
-                    }
+                if (!firstPage.isEmpty()) {
+                    var cursor = firstPage.getLast();
+                    continuation = statistics(measure(db, nextPage, count, owner.getKey(), cursor.sort(), cursor.sort(), cursor.id()));
+                }
                 System.out.println("{\"readOnly\":true,\"metadataTablePresent\":true,\"measured\":true,\"metadataRows\":" + total
-                        + ",\"largestActiveOwnerRows\":" + ownerCount + ",\"selection\":\"largest_active_owner\",\"jdbcIncludesNetwork\":true,\"pooledAcquisitionMeasured\":false"
+                        + ",\"largestActiveOwnerRows\":" + owner.getValue() + ",\"selection\":\"largest_active_owner\",\"r2dbcIncludesNetwork\":true,\"pooledAcquisitionMeasured\":false"
                         + ",\"firstPageSql\":" + statistics(first) + ",\"continuationSql\":" + continuation + ",\"plans\":[" + String.join(",", plans) + "]}");
-                db.rollback();
+                db.execute("ROLLBACK");
             }
         } catch (Exception failure) {
             System.err.println("CONVERSATION_DIRECTORY_PROBE_FAILED type=" + failure.getClass().getSimpleName()
-                    + (failure instanceof SQLException sql ? " sqlState=" + sql.getSQLState() + " vendorCode=" + sql.getErrorCode() : ""));
+                    + (failure instanceof R2dbcException sql ? " sqlState=" + sql.getSqlState() + " vendorCode=" + sql.getErrorCode() : ""));
             System.exit(1);
         }
     }

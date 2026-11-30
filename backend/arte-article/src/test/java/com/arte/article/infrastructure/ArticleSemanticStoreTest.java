@@ -2,11 +2,9 @@ package com.arte.article.infrastructure;
 
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -14,7 +12,6 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -25,9 +22,9 @@ class ArticleSemanticStoreTest {
         String schema = Files.readString(Path.of("scripts/arte-article-semantic-search-ddl-mysql.sql"))
                 .replace(" character set ascii collate ascii_bin", "")
                 .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "");
-        try (var source = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "", true)) {
-            ScriptUtils.executeSqlScript(source.getConnection(), new ByteArrayResource(schema.getBytes(StandardCharsets.UTF_8)));
-            ArticleSemanticStore store = new ArticleSemanticStore(new ArticlePersistenceContext(source, mock(JdbcTransactionRunner.class)));
+        try (var source = ArticleTestSql.open()) {
+            source.install(new ByteArrayResource(schema.getBytes(StandardCharsets.UTF_8)));
+            ArticleSemanticStore store = new ArticleSemanticStore(new ArticlePersistenceContext(source, mock(SynchronousTransactionRunner.class)));
             Target target = new Target(new Scope("tenant", "space"), "doc");
             String model = "a".repeat(64);
             Instant now = Instant.parse("2026-11-13T00:00:00Z");

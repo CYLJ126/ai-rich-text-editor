@@ -16,7 +16,7 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.*;
 
 import java.time.Clock;
@@ -50,7 +50,7 @@ public final class DefaultMembershipGovernanceService implements TenantService, 
     private final WorkspaceGovernanceLocks locks;
     private final DefaultCommandExecutor commands;
     private final WorkspaceMutationEffects effects;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final IdentityProvider identity;
     private final TenantStore tenants;
     private final WorkspaceStore spaces;
@@ -64,7 +64,7 @@ public final class DefaultMembershipGovernanceService implements TenantService, 
 
     DefaultMembershipGovernanceService(CurrentPrincipalResolver principals, WorkspaceAccessSupport access,
                                        DefaultAuthorizationService auth, WorkspaceGovernanceLocks locks, DefaultCommandExecutor commands,
-                                       WorkspaceMutationEffects effects, JdbcTransactionRunner tx, IdentityProvider identity,
+                                       WorkspaceMutationEffects effects, SynchronousTransactionRunner tx, IdentityProvider identity,
                                        TenantStore tenants, WorkspaceStore spaces, TenantMembershipStore tenantMembers,
                                        WorkspaceMembershipStore spaceMembers, TenantInvitationStore tenantInvitations, InvitationStore spaceInvitations,
                                        DefaultTenantGovernanceService tenantGovernance, PlatformIdGenerator ids, Clock clock) {

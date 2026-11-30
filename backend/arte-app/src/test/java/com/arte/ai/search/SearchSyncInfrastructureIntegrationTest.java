@@ -59,7 +59,7 @@ public class SearchSyncInfrastructureIntegrationTest {
     public void setup() throws Exception {
         String mysqlUrl = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_URL"), url = System.getenv("ARTE_SEARCH_IT_ES_URL");
         Assumptions.assumeTrue(mysqlUrl != null && url != null);
-        if (!mysqlUrl.matches("(?:r2dbc|jdbc):mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
+        if (!mysqlUrl.matches("r2dbc:mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
             throw new IllegalArgumentException("Isolated localhost MySQL admin URL required");
         String mysqlUser = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"), mysqlPassword = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD");
         admin = DatabaseClient.create(AiR2dbcTestDatabase.mysql(mysqlUrl, mysqlUser, mysqlPassword));
@@ -312,7 +312,7 @@ public class SearchSyncInfrastructureIntegrationTest {
 
     @Test
     public void scheduledSecondRoundUsesDatabaseEpochWithoutForcingCheckpointsDue() throws Exception {
-        assertTrue(Math.abs(f.store.now().block(WAIT) - System.currentTimeMillis()) < 2500, "Database epoch must ignore JDBC/session timezone mismatch");
+        assertTrue(Math.abs(f.store.now().block(WAIT) - System.currentTimeMillis()) < 2500, "Database epoch must ignore driver/session timezone mismatch");
         f.conversation("clock", "before-clock-change");
         var scheduler = Schedulers.newBoundedElastic(1, 20, "search-clock-regression");
         var lifecycle = new com.arte.ai.config.ConversationSearchScanLifecycle(worker, properties(prefix, g), scheduler);

@@ -5,7 +5,7 @@
   "mvcTotalMs": 1002.143,
   "factoryInitialAuthorizationMs": 801.211,
   "conversationServiceElapsedMs": 143.0,
-  "jdbcSqlCount": 17,
+  "legacySqlCount": 17,
   "mybatisPreparedStatements": [
     {
       "thread": "http-nio-12637-exec-5",
@@ -52,5 +52,5 @@
       "sql": "SELECT * FROM arte_ai_workspace_configuration WHERE tenant_id=? AND workspace_id=?"
     }
   ],
-  "note": "仅保留带 trace 的 SQL 模板和线程名；没有参数、响应正文或认证头。MyBatis 模板不包含直接 JDBC，实际 SQL 次数以 JDBC 指标为准。"
+  "note": "仅保留带 trace 的 SQL 模板和线程名；没有参数、响应正文或认证头。MyBatis 模板不包含直接 legacy SQL，实际 SQL 次数以 legacy SQL 指标为准。"
 }

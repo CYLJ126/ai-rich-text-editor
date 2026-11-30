@@ -30,7 +30,7 @@ import static com.arte.ai.pojo.model.ModelUsageChecks.Condition.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
- * JDBC 模型使用准备回归夹具。公共父范围门控串行化预算准备、撤权、政策修改和模型停用；
+ * 模型使用准备回归夹具。公共父范围门控串行化预算准备、撤权、政策修改和模型停用；
  * 模型资格、单费率账户、审计、Outbox 及成功回执在同一物理事务内提交，不调用供应商。
  *
  * @author CYLJ126 ≧◔◡◔≦
@@ -45,14 +45,14 @@ public final class DatabaseModelUsagePreparationService implements ModelUsagePre
     private final ModelPublicationStore releases;
     private final ModelResourceStore models;
     private final AuthorizationService authorization;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final DefaultCommandExecutor commandExecutor;
     private final WorkspaceMutationEffects effects;
 
     public DatabaseModelUsagePreparationService(DatabaseAiControlService control, WorkspaceAiGovernanceService governance, DefaultModelPublicationService publications,
                                                 ModelPublicationRuntimeAdapter runtime, ModelPublicationStore releases, ModelResourceStore models,
-                                                AuthorizationService authorization, JdbcTransactionRunner tx, IdentityProvider identity, CommandReceiptStore receipts,
-                                                JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
+                                                AuthorizationService authorization, SynchronousTransactionRunner tx, IdentityProvider identity, CommandReceiptStore receipts,
+                                                SynchronousOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, Clock clock) {
         this.control = control;
         this.governance = governance;
         this.publications = publications;

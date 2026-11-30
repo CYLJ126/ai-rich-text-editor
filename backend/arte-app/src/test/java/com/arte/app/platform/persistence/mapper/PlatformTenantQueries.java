@@ -1,12 +1,15 @@
 package com.arte.app.platform.persistence.mapper;
 
-import com.arte.app.pojo.platform.PlatformTenantDto;
+import com.arte.app.platform.fixture.SqlArguments;
 import com.arte.app.platform.persistence.PlatformFixtureSql;
+import com.arte.app.pojo.platform.PlatformTenantDto;
 import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+
 import java.util.List;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformTenantQueries {
     private final PlatformFixtureSql queries;
 
@@ -15,7 +18,7 @@ public class PlatformTenantQueries {
     }
 
     public PlatformTenantDto selectPersonal(String subject, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("subject", queries.value(subject));
         var statement = new StringBuilder("SELECT * FROM arte_platform_tenant WHERE personal_subject_id=:subject");
         if (current) {
@@ -25,14 +28,14 @@ public class PlatformTenantQueries {
     }
 
     public PlatformTenantDto selectCurrent(String id) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("id", queries.value(id));
         String statement = "SELECT * FROM arte_platform_tenant WHERE id=:id FOR UPDATE";
         return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.rows(PlatformTenantDto.class)));
     }
 
     public String selectClosureOperation(String tenant, String workspace, String operation) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("workspace", queries.value(workspace));
         args.addValue("operation", queries.value(operation));
@@ -44,7 +47,7 @@ public class PlatformTenantQueries {
     }
 
     public int replaceCas(PlatformTenantDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_name", queries.value(row.getName()));
         args.addValue("row_state", queries.value(row.getState()));
         args.addValue("row_version", queries.value(row.getVersion()));
@@ -76,12 +79,12 @@ public class PlatformTenantQueries {
 
     public PlatformTenantDto selectById(String id) {
         return DataAccessUtils.singleResult(queries.sql().query("SELECT * FROM arte_platform_tenant WHERE id = :id",
-                new MapSqlParameterSource("id", id), queries.rows(PlatformTenantDto.class)));
+                new SqlArguments("id", id), queries.rows(PlatformTenantDto.class)));
     }
 
     public List<PlatformTenantDto> selectByIds(java.util.Collection<String> ids) {
         if (ids.isEmpty()) return List.of();
         return queries.sql().query("SELECT * FROM arte_platform_tenant WHERE id IN (:ids)",
-                new MapSqlParameterSource("ids", ids), queries.rows(PlatformTenantDto.class));
+                new SqlArguments("ids", ids), queries.rows(PlatformTenantDto.class));
     }
 }

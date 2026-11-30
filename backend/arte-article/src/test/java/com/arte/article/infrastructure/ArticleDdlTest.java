@@ -1,21 +1,16 @@
 package com.arte.article.infrastructure;
 
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -45,41 +40,37 @@ class ArticleDdlTest {
         String h2Ddl = ddl.replace(" character set ascii collate ascii_bin", "")
                 .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "")
                 .replace("json_valid(canonical_json)", "canonical_json is json");
-        try (SingleConnectionDataSource source = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID()
-                + ";MODE=MySQL", "sa", "", true)) {
+        try (var source = ArticleTestSql.open()) {
             verifyConstraints(h2Ddl, source);
         }
     }
 
-    private static void verifyConstraints(String h2Ddl, SingleConnectionDataSource source) throws Exception {
-        JdbcTemplate jdbc = new JdbcTemplate(source);
-        jdbc.execute("CREATE TABLE arte_rt_guard(id int PRIMARY KEY)");
-        jdbc.update("INSERT INTO arte_rt_guard VALUES (7)");
-        try (Connection connection = source.getConnection()) {
-            ByteArrayResource script = new ByteArrayResource(h2Ddl.getBytes(StandardCharsets.UTF_8));
-            ScriptUtils.executeSqlScript(connection, script);
-            ScriptUtils.executeSqlScript(connection, script);
-        }
-        assertEquals(7, jdbc.queryForObject("SELECT id FROM arte_rt_guard", Integer.class));
+    private static void verifyConstraints(String h2Ddl, ArticleTestSql source) throws Exception {
+        source.execute("CREATE TABLE arte_rt_guard(id int PRIMARY KEY)");
+        source.update("INSERT INTO arte_rt_guard VALUES (7)");
+        var script = new ByteArrayResource(h2Ddl.getBytes(StandardCharsets.UTF_8));
+        source.install(script);
+        source.install(script);
+        assertEquals(7, source.queryForObject("SELECT id FROM arte_rt_guard", Integer.class));
         assertEquals(Set.of("ARTE_ARTICLE_DOCUMENT", "ARTE_ARTICLE_REVISION", "ARTE_ARTICLE_DRAFT",
                         "ARTE_ARTICLE_LOCATION", "ARTE_ARTICLE_FOLDER", "ARTE_ARTICLE_REVISION_CHECKPOINT"),
-                Set.copyOf(jdbc.queryForList("""
+                Set.copyOf(source.queryForList("""
                         SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'PUBLIC'
                         AND TABLE_NAME LIKE 'ARTE_ARTICLE_%'
                         """, String.class)));
 
-        jdbc.update("""
+        source.update("""
                 INSERT INTO arte_article_folder
                 (id,tenant_id,workspace_id,parent_id,name,sort_rank,state,version,created_by,updated_by,created_at,updated_at)
                 VALUES ('folder-b','tenant','space-b',NULL,'目录',0,'ACTIVE',0,'alice','alice',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
                 """);
-        jdbc.update("""
+        source.update("""
                 INSERT INTO arte_article_document
                 (id,tenant_id,workspace_id,state,title,author_display,current_revision,version,created_by,updated_by,created_at,updated_at)
                 VALUES ('doc-a','tenant','space-a','ACTIVE','中文','作者',1,0,'alice','alice',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
                 """);
-        assertRestrictionMode(jdbc);
-        assertEquals(0L, jdbc.queryForObject("SELECT version FROM arte_article_document WHERE id = 'doc-a'", Long.class));
+        assertRestrictionMode(source);
+        assertEquals(0L, source.queryForObject("SELECT version FROM arte_article_document WHERE id = 'doc-a'", Long.class));
         String revision = """
                 INSERT INTO arte_article_revision
                 (tenant_id,workspace_id,article_id,revision_no,document_schema,digest_version,converter_version,canonical_json,
@@ -89,32 +80,32 @@ class ArticleDdlTest {
                 """;
         String validDocument = "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"nodeId\":\"p-1\"}}]}";
         assertThrows(DataIntegrityViolationException.class,
-                () -> jdbc.update(revision, "space-b", validDocument, "0".repeat(64)));
+                () -> source.update(revision, "space-b", validDocument, "0".repeat(64)));
         assertThrows(DataIntegrityViolationException.class,
-                () -> jdbc.update(revision, "space-a", "not json", "0".repeat(64)));
-        jdbc.update(revision.replace("'{}'", "?"), "space-a", validDocument, "0".repeat(64), """
+                () -> source.update(revision, "space-a", "not json", "0".repeat(64)));
+        source.update(revision.replace("'{}'", "?"), "space-a", validDocument, "0".repeat(64), """
                 {"title":"中文","metadata":{"cover":"https://example.com/cover.png","summary":"卡片摘要"}}
                 """);
-        var articles = new ArticleJdbcStore(new ArticlePersistenceContext(source, mock(JdbcTransactionRunner.class)));
+        var articles = new ArticleDocumentStore(new ArticlePersistenceContext(source, mock(SynchronousTransactionRunner.class)));
         var head = articles.head("tenant", "doc-a", false).orElseThrow().view();
         var card = articles.withMetadata(List.of(head)).getFirst();
         assertEquals("https://example.com/cover.png", card.cover());
         assertEquals("卡片摘要", card.summary());
-        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+        assertThrows(DataIntegrityViolationException.class, () -> source.update("""
                 INSERT INTO arte_article_location(tenant_id,workspace_id,article_id,folder_id,sort_rank,version,updated_at)
                 VALUES ('tenant','space-a','doc-a','folder-b',0,0,CURRENT_TIMESTAMP)
                 """));
-        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+        assertThrows(DataIntegrityViolationException.class, () -> source.update(
                 "UPDATE arte_article_document SET version = 9007199254740992 WHERE id = 'doc-a'"));
-        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+        assertThrows(DataIntegrityViolationException.class, () -> source.update(
                 "DELETE FROM arte_article_document WHERE id = 'doc-a'"));
-        assertEquals(validDocument, jdbc.queryForObject("SELECT canonical_json FROM arte_article_revision", String.class));
+        assertEquals(validDocument, source.queryForObject("SELECT canonical_json FROM arte_article_revision", String.class));
     }
 
-    private static void assertRestrictionMode(JdbcTemplate jdbc) {
-        assertEquals("UNRESTRICTED", jdbc.queryForObject(
+    private static void assertRestrictionMode(ArticleTestSql source) {
+        assertEquals("UNRESTRICTED", source.queryForObject(
                 "SELECT access_restriction_mode FROM arte_article_document WHERE id = 'doc-a'", String.class));
-        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+        assertThrows(DataIntegrityViolationException.class, () -> source.update(
                 "UPDATE arte_article_document SET access_restriction_mode = 'INVALID' WHERE id = 'doc-a'"));
     }
 }

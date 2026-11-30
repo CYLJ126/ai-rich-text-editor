@@ -5,7 +5,7 @@
   "metadataRows": 9,
   "largestActiveOwnerRows": 5,
   "selection": "largest_active_owner",
-  "jdbcIncludesNetwork": true,
+  "legacySqlIncludesNetwork": true,
   "pooledAcquisitionMeasured": false,
   "firstPageSql": {
     "samples": 30,

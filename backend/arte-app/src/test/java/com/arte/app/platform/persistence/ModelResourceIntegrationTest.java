@@ -13,6 +13,8 @@ import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.ModelResourceAccessAdapter;
 import com.arte.app.platform.ai.PlatformModelResourceConfiguration;
+import com.arte.app.platform.fixture.FixtureDatabase;
+import com.arte.app.platform.fixture.FixtureTransactionManager;
 import com.arte.app.platform.identity.*;
 import com.arte.app.service.platform.ModelResourceStoreServiceImpl;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
@@ -34,8 +36,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -87,15 +87,15 @@ class ModelResourceIntegrationTest {
             var sql = Files.readString(Path.of("scripts", file));
             if (f.mysql == null)
                 sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "").replaceAll("(?i)ENGINE=InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
-            try (var connection = f.source.getConnection()) {
-                ScriptUtils.executeSqlScript(connection, new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            try (var connection = f.source.session()) {
+                connection.install(new ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             }
         }
-        f.jdbc.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(96),target VARCHAR(256))");
-        f.jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(96),status VARCHAR(8))");
-        f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
+        f.fixtureSql.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(96),target VARCHAR(256))");
+        f.fixtureSql.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(96),status VARCHAR(8))");
+        f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
         var accounts = new RbacAccountReader(f.source, new RbacAccountTestConfiguration().accountQueries(f.source));
-        identity = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(f.source, accounts), new TransactionTemplate(new DataSourceTransactionManager(f.source)),
+        identity = new RbacIdentityProvider(accounts, new R2dbcPrincipalIdentityFixture(f.source, accounts), new TransactionTemplate(new FixtureTransactionManager(f.source)),
                 CLOCK);
         stores = new PlatformServiceTestFactory(f.source, f.tx, f.json, null);
         store = stores.models();
@@ -152,7 +152,7 @@ class ModelResourceIntegrationTest {
     }
 
     long count(String table) {
-        return f.jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
+        return f.fixtureSql.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
     }
 
     void dbRevision(long revision, ControlConfiguration data) {
@@ -211,7 +211,7 @@ class ModelResourceIntegrationTest {
     @Test
     void adoptionRequiresCurrentPlatformPermissionAsWellAsModelPublish() {
         var model = create("create");
-        f.jdbc.update("DELETE FROM arte_rbac_relation");
+        f.fixtureSql.update("DELETE FROM arte_rbac_relation");
         assertTrue(allowed(model, MODEL_PUBLISH));
         assertThrows(PlatformException.class, () -> models.associate(f.actor, association("unauthorized-source", model, V1, ModelPublication.Source.FIXED, null)));
         assertEquals(0, count("arte_ai_model_version"));
@@ -343,9 +343,9 @@ class ModelResourceIntegrationTest {
     void sameExactFixedReferenceCanMapToDistinctTenantResources() {
         var first = create("first");
         models.associate(f.actor, association("first-link", first, V1, ModelPublication.Source.FIXED, null));
-        f.jdbc.update("INSERT INTO arte_rbac_user(id,user_name,status,create_time) VALUES(2,'bob',1,CURRENT_TIMESTAMP)");
+        f.fixtureSql.update("INSERT INTO arte_rbac_user(id,user_name,status,create_time) VALUES(2,'bob',1,CURRENT_TIMESTAMP)");
         var bob = new TrustedActor(identity.resolveAuthenticatedName("bob").orElseThrow(), Instant.now());
-        f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('bob','user_to_operation','aiConfiguration:manage')");
+        f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('bob','user_to_operation','aiConfiguration:manage')");
         var otherScope = platform.personal().initialize(bob, meta("bob-init")).value().workspace().scope();
         var second = models.create(bob, new ModelResourceCommands.Create(meta("second"), otherScope, "Bob model")).value();
         models.associate(bob, new ModelResourceCommands.Associate(meta("second-link"), otherScope, second.resource(), 0, V1, ModelPublication.Source.FIXED, null));
@@ -359,7 +359,7 @@ class ModelResourceIntegrationTest {
     @Test
     void finalMutationRejectsVersionAdvancedAfterOuterRepeatableReadSnapshot() throws Exception {
         var draft = create("draft");
-        var outer = new TransactionTemplate(new DataSourceTransactionManager(f.source));
+        var outer = new TransactionTemplate(new FixtureTransactionManager(f.source));
         outer.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
         outer.execute(status -> {
             assertEquals(0, store.find(draft.resource()).orElseThrow().version());
@@ -432,8 +432,8 @@ class ModelResourceIntegrationTest {
                         new org.springframework.boot.test.context.runner.ApplicationContextRunner())
                 .withUserConfiguration(com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformModelResourceConfiguration.class, PlatformFixtureSqlConfiguration.class, ModelProperties.class)
                 .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=release-v1")
-                .withBean("appDataSource", javax.sql.DataSource.class, () -> f.source)
-                .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> f.tx)
+                .withBean("platformFixtureDatabase", FixtureDatabase.class, () -> f.source)
+                .withBean("platformTransactionRunner", SynchronousTransactionRunner.class, () -> f.tx)
                 .withBean(RbacIdentityProvider.class, () -> identity)
                 .withBean(com.arte.core.spi.workspace.TenantStore.class, stores::tenants)
                 .withBean(com.arte.core.spi.workspace.WorkspaceStore.class, stores::workspaces)
@@ -446,7 +446,7 @@ class ModelResourceIntegrationTest {
                 .withBean(com.arte.core.spi.access.ResourceGrantStore.class, stores::grants)
                 .withBean(ModelResourceStore.class, () -> store)
                 .withBean(CommandReceiptStore.class, stores::receipts)
-                .withBean(JdbcOutboxStore.class, stores::outbox)
+                .withBean(SynchronousOutboxStore.class, stores::outbox)
                 .withBean(AuditSink.class, stores::audit)
                 .withBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString())
                 .withBean(WorkspaceCursorStore.class, PlatformPersistenceIntegrationTest.Cursors::new)
@@ -468,7 +468,7 @@ class ModelResourceIntegrationTest {
         var p = saved.publication();
         var corrupt = new ModelResourceVersion(saved.resource(), new ModelPublication(p.source(), p.catalogRevision(), p.releaseRef(),
                 new ResolvedBinding(p.binding().definition(), p.binding().capability(), p.connection().definition(), "tampered-model", p.binding().contextWindowTokens(), p.rate().definition()), p.connection(), p.rate()), saved.linkedBy(), saved.linkedAt());
-        f.jdbc.update("UPDATE arte_ai_model_version SET payload=?", f.json.write(corrupt));
+        f.fixtureSql.update("UPDATE arte_ai_model_version SET payload=?", f.json.write(corrupt));
         assertThrows(PlatformException.class, () -> store.findBinding(scope.tenantId(), V1));
         assertThrows(PlatformException.class, () -> models.versions(f.actor, scope, model.resource(), new PageQuery(1, 100)));
     }

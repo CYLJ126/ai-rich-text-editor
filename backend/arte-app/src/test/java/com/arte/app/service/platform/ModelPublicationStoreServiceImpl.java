@@ -12,7 +12,7 @@ import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.serialize.CanonicalJson;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 
 import java.util.List;
 import java.util.Optional;
@@ -38,7 +38,7 @@ public class ModelPublicationStoreServiceImpl extends PlatformStoreSupport<Platf
     }
 
     public ModelPublicationStoreServiceImpl(PlatformModelResourceQueries resources, PlatformModelPublicationQueries mapper,
-                                            JdbcTransactionRunner tx, PlatformJson json) {
+                                            SynchronousTransactionRunner tx, PlatformJson json) {
         super(resources, tx);
         this.mapper = mapper;
         this.json = json;

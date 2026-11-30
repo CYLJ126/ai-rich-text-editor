@@ -1,8 +1,10 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
+import com.arte.app.platform.fixture.FixtureTransactionManager;
 import com.arte.app.platform.article.R2dbcArticleTagBindings;
 import com.arte.app.platform.identity.*;
-import com.arte.app.platform.tag.JdbcResourceTagFixtureConfiguration;
+import com.arte.app.platform.tag.ResourceTagFixtureConfiguration;
 import com.arte.app.platform.tag.R2dbcResourceTagCommands;
 import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.web.controller.platform.ResourceTagController;
@@ -23,7 +25,7 @@ import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.serialize.SerializerFactory;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.tag.ResourceTagAdapter;
 import org.junit.jupiter.api.AfterEach;
@@ -31,12 +33,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.scheduler.Schedulers;
 
-import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -63,7 +62,7 @@ class ResourceTagIntegrationTest {
     private final ResourceAclIntegrationTest fixture = new ResourceAclIntegrationTest();
     private AnnotationConfigApplicationContext context;
     private AiR2dbcTestDatabase sessionDatabase;
-    private java.sql.Connection schemaSession;
+    private FixtureDatabase.Session schemaSession;
     private ResourceTagService tags;
     private ResourceTagAdapter modelAdapter;
     private boolean failAfterVersionUpdate;
@@ -78,12 +77,12 @@ class ResourceTagIntegrationTest {
                     .replaceAll("(?i)ENGINE=InnoDB", "")
                     .replace("resource_id(192)", "resource_id");
         }
-        schemaSession = fixture.source.getConnection();
-        ScriptUtils.executeSqlScript(schemaSession, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
+        schemaSession = fixture.source.session();
+        schemaSession.install(new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
 
         context = new AnnotationConfigApplicationContext();
-        context.registerBean("appDataSource", DataSource.class, () -> fixture.source);
-        context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> fixture.tx);
+        context.registerBean("platformFixtureDatabase", FixtureDatabase.class, () -> fixture.source);
+        context.registerBean("platformTransactionRunner", SynchronousTransactionRunner.class, () -> fixture.tx);
         context.registerBean("platformAuthorizationService", AuthorizationService.class, fixture.services::authorization);
         context.registerBean("platformWorkspaceClock", Clock.class, () -> fixture.clock);
         context.registerBean(WorkspaceWriteGuard.class, fixture.services::writeGuard);
@@ -94,7 +93,7 @@ class ResourceTagIntegrationTest {
         context.registerBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
         context.registerBean("modelTagAdapter", ResourceTagAdapter.class, () -> adapter(MODEL, MODEL_READ, MODEL_EDIT));
         context.registerBean("articleTagAdapter", ResourceTagAdapter.class, () -> adapter(ARTICLE, ARTICLE_READ, ARTICLE_EDIT));
-        context.register(JdbcResourceTagFixtureConfiguration.class);
+        context.register(ResourceTagFixtureConfiguration.class);
         context.refresh();
         tags = context.getBean(ResourceTagService.class);
         modelAdapter = context.getBean("modelTagAdapter", ResourceTagAdapter.class);
@@ -299,14 +298,14 @@ class ResourceTagIntegrationTest {
 
     @Test
     void acceptsHttpJsonUsingProductionConverterAndRejectsMissingInputs() throws Exception {
-        fixture.jdbc.update("""
+        fixture.fixtureSql.update("""
                 UPDATE arte_platform_principal_identity p
                 SET external_created_at=(SELECT u.create_time FROM arte_rbac_user u
                 WHERE CAST(u.id AS CHAR) = p.external_user_id)
                 """);
         var accounts = new RbacAccountReader(fixture.source, new RbacAccountTestConfiguration().accountQueries(fixture.source));
-        var identities = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(fixture.source, accounts),
-                new TransactionTemplate(new DataSourceTransactionManager(fixture.source)),
+        var identities = new RbacIdentityProvider(accounts, new R2dbcPrincipalIdentityFixture(fixture.source, accounts),
+                new TransactionTemplate(new FixtureTransactionManager(fixture.source)),
                 fixture.clock);
         try (var scheduler = new TestScheduler(); var webContext = new AnnotationConfigApplicationContext()) {
             var executor = new SynchronousPlatformAuthenticatedExecutor(identities, new PlatformPersistenceExecutor(scheduler.delegate, fixture.tx));
@@ -409,7 +408,7 @@ class ResourceTagIntegrationTest {
     private Target register(ResourceType type, String id) {
         var ref = new ResourceRef(fixture.scope.tenantId(), type, id);
         return fixture.tx.required(() -> {
-            fixture.jdbc.update("INSERT INTO test_model VALUES(?,?,?,'ACTIVE',0,'alice')",
+            fixture.fixtureSql.update("INSERT INTO test_model VALUES(?,?,?,'ACTIVE',0,'alice')",
                     id, fixture.scope.tenantId(), fixture.scope.workspaceId());
             fixture.services.resources().registerCreated(fixture.alice, fixture.descriptor.findCurrent(ref).orElseThrow(),
                     fixture.meta("register-" + id));
@@ -437,7 +436,7 @@ class ResourceTagIntegrationTest {
 
             public long bindingsChanged(TrustedActor actor, Target target, long expected, String operationId) {
                 fixture.tx.requireWritable();
-                assertEquals(1, fixture.jdbc.update("UPDATE test_model SET version=version+1 WHERE tenant_id=? AND workspace_id=? AND id=? AND version=?",
+                assertEquals(1, fixture.fixtureSql.update("UPDATE test_model SET version=version+1 WHERE tenant_id=? AND workspace_id=? AND id=? AND version=?",
                         target.scope().tenantId(), target.scope().workspaceId(), target.resource().resourceId(), expected));
                 if (failAfterVersionUpdate) throw new IllegalStateException("Domain update failed");
                 return expected + 1;

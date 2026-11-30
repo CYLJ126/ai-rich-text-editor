@@ -40,16 +40,19 @@ class TenantModelUsagePreparationIntegrationTest {
             f.grant(c);
             f.scopes(c, 0, Set.of(f.target.workspaceId()));
             f.consumers(c, 1, Set.of(f.bob.principal().subjectId()));
-            var jdbc = f.f.f.f.f.jdbc;
+            var fixtureSql = f.f.f.f.f.fixtureSql;
             String subject = f.bob.principal().subjectId();
             // 账户归属存在于耐久 JSON；只移除隔离测试中 Bob 在目标空间的账户和定义。
             var codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
-            jdbc.query("SELECT id_key,workspace_snapshot FROM arte_ai_account", (org.springframework.jdbc.core.RowCallbackHandler) row -> {
-                var account = codec.decode(row.getString(2), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
-                if (account.owner().subjectId().equals(subject) && account.owner().workspaceId().equals(f.target.workspaceId()))
-                    jdbc.update("DELETE FROM arte_ai_account WHERE id_key=?", row.getString(1));
-            });
-            jdbc.update("DELETE FROM arte_ai_budget_definition WHERE tenant_id=? AND workspace_id=? AND subject_id=?", f.target.tenantId(), f.target.workspaceId(), subject);
+            var accounts = fixtureSql.query("SELECT id_key,workspace_snapshot FROM arte_ai_account",
+                    (row, index) -> java.util.Map.entry(row.getString(1), row.getString(2)));
+            for (var entry : accounts) {
+                var account = codec.decode(entry.getValue(), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
+                if (account.owner().subjectId().equals(subject) && account.owner().workspaceId().equals(f.target.workspaceId())) {
+                    fixtureSql.update("DELETE FROM arte_ai_account WHERE id_key=?", entry.getKey());
+                }
+            }
+            fixtureSql.update("DELETE FROM arte_ai_budget_definition WHERE tenant_id=? AND workspace_id=? AND subject_id=?", f.target.tenantId(), f.target.workspaceId(), subject);
             var service = c.getBean(ModelUsagePreparationService.class);
             var binding = f.version.publication().binding().definition();
             assertEquals(ModelUsagePreparation.State.PREPARABLE, service.status(f.bob, f.target, f.f.model.resource(), binding).state());
@@ -64,8 +67,8 @@ class TenantModelUsagePreparationIntegrationTest {
             var receipt = service.prepare(f.bob, new CommandMeta("bob-prepare", "a1"), f.target, f.f.model.resource(), binding);
             assertEquals(ModelUsagePreparation.State.READY, receipt.value().state());
             String ref = receipt.value().budgetRefs().getFirst();
-            assertEquals(subject, jdbc.queryForObject("SELECT subject_id FROM arte_ai_budget_definition WHERE budget_ref=?", String.class, ref));
-            assertEquals(f.target.workspaceId(), jdbc.queryForObject("SELECT workspace_id FROM arte_ai_budget_definition WHERE budget_ref=?", String.class, ref));
+            assertEquals(subject, fixtureSql.queryForObject("SELECT subject_id FROM arte_ai_budget_definition WHERE budget_ref=?", String.class, ref));
+            assertEquals(f.target.workspaceId(), fixtureSql.queryForObject("SELECT workspace_id FROM arte_ai_budget_definition WHERE budget_ref=?", String.class, ref));
             f.consumers(c, 2, Set.of());
             assertEquals("CREDENTIAL_USE_DENIED", service.status(f.bob, f.target, f.f.model.resource(), binding).reason());
             assertThrows(PlatformException.class, () -> service.prepare(f.bob, new CommandMeta("bob-prepare", "a1"), f.target, f.f.model.resource(), binding));
@@ -84,9 +87,9 @@ class TenantModelUsagePreparationIntegrationTest {
                     new com.arte.core.pojo.access.GrantRecipient.Subject(f.bob.principal().subjectId()),
                     Set.of(com.arte.core.constant.platform.PlatformActions.MODEL_READ), null));
             // 当前批次未实现成员治理命令；隔离夹具原子建立唯一目标负责人，仍使用真实授权读取。
-            c.getBean(com.arte.core.spi.platform.JdbcTransactionRunner.class).required(() -> {
-                f.f.f.f.f.jdbc.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=? AND subject_id=?", f.target.workspaceId(), f.actor().principal().subjectId());
-                f.f.f.f.f.jdbc.update("UPDATE arte_platform_workspace_member SET role=0,version=version+1 WHERE workspace_id=? AND subject_id=?", f.target.workspaceId(), f.bob.principal().subjectId());
+            c.getBean(com.arte.core.spi.platform.SynchronousTransactionRunner.class).required(() -> {
+                f.f.f.f.f.fixtureSql.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=? AND subject_id=?", f.target.workspaceId(), f.actor().principal().subjectId());
+                f.f.f.f.f.fixtureSql.update("UPDATE arte_platform_workspace_member SET role=0,version=version+1 WHERE workspace_id=? AND subject_id=?", f.target.workspaceId(), f.bob.principal().subjectId());
                 return null;
             });
             com.arte.app.platform.ai.WorkspaceAiGovernanceService governance = c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class);
@@ -116,7 +119,7 @@ class TenantModelUsagePreparationIntegrationTest {
     void unpreparedTargetCannotBeInitializedByMemberAndMissingScopeOrAclDoesNotAllocate() {
         f.context().run(c -> {
             f.prepare(c);
-            var jdbc = f.f.f.f.f.jdbc;
+            var fixtureSql = f.f.f.f.f.fixtureSql;
             var service = c.getBean(ModelUsagePreparationService.class);
             var binding = f.version.publication().binding().definition();
             assertThrows(PlatformException.class, () -> service.status(f.bob, f.target, f.f.model.resource(), binding));
@@ -124,11 +127,11 @@ class TenantModelUsagePreparationIntegrationTest {
             f.grant(c);
             f.scopes(c, 0, Set.of(f.target.workspaceId()));
             f.consumers(c, 1, Set.of(f.bob.principal().subjectId()));
-            jdbc.update("DELETE FROM arte_ai_workspace_budget_rule WHERE tenant_id=? AND workspace_id=?", f.target.tenantId(), f.target.workspaceId());
-            jdbc.update("DELETE FROM arte_ai_workspace_configuration WHERE tenant_id=? AND workspace_id=?", f.target.tenantId(), f.target.workspaceId());
+            fixtureSql.update("DELETE FROM arte_ai_workspace_budget_rule WHERE tenant_id=? AND workspace_id=?", f.target.tenantId(), f.target.workspaceId());
+            fixtureSql.update("DELETE FROM arte_ai_workspace_configuration WHERE tenant_id=? AND workspace_id=?", f.target.tenantId(), f.target.workspaceId());
             assertEquals("WORKSPACE_AI_NOT_PREPARED", service.status(f.bob, f.target, f.f.model.resource(), binding).reason());
             assertThrows(PlatformException.class, () -> service.prepare(f.bob, new CommandMeta("member-init", "a1"), f.target, f.f.model.resource(), binding));
-            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration WHERE tenant_id=? AND workspace_id=?", Integer.class, f.target.tenantId(), f.target.workspaceId()));
+            assertEquals(0, fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration WHERE tenant_id=? AND workspace_id=?", Integer.class, f.target.tenantId(), f.target.workspaceId()));
         });
     }
 }

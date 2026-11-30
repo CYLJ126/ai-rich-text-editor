@@ -55,7 +55,7 @@ class ModelManagementHttpIntegrationTest {
         PlatformAuthenticatedExecutor executor = new SynchronousPlatformAuthenticatedExecutor(f.f.identity, new PlatformPersistenceExecutor(scheduler, f.f.f.tx));
         http = new ManagementHttpHarness(new ModelResourceController(executor, f.f.models, f.migration), new ResourceAccessController(executor, f.f.platform.resources(), f.f.platform.authorization()));
         alice = f.f.f.login(1, "alice");
-        f.f.f.jdbc.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.sql.Timestamp.valueOf("2026-10-30 10:00:00"));
+        f.f.f.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(2,'bob',1,?)", java.time.LocalDateTime.parse("2026-10-30T10:00:00"));
         bobPrincipal = f.f.identity.resolveAuthenticatedName("bob").orElseThrow();
         bob = f.f.f.login(2, "bob");
         f.f.f.tx.required(() -> {
@@ -145,7 +145,7 @@ class ModelManagementHttpIntegrationTest {
 
     @Test
     void publicationRequiresBothModelPublishAndCurrentPlatformConfigurationPermission() {
-        f.f.f.jdbc.update("DELETE FROM arte_rbac_relation");
+        f.f.f.fixtureSql.update("DELETE FROM arte_rbac_relation");
         http.rejected(MODEL + "associateModelResourceVersion", json(Map.of("scope", f.f.scope, "resourceId", f.model.resource().resourceId(), "expectedVersion", 1, "binding", V2, "source", "FIXED")), "denied", alice, 403, "ACCESS_DENIED");
         assertEquals(1, f.f.models.versions(f.f.f.actor, f.f.scope, f.model.resource(), new PageQuery(1, 100)).total());
     }
@@ -198,11 +198,11 @@ class ModelManagementHttpIntegrationTest {
     @Test
     void exactRoleSharingDoesNotIncludeOtherRolesAndRejoiningDoesNotRestoreDirectGrant() {
         JSONObject direct = give("direct", List.of("model:use")).getJSONObject("value").getJSONArray("grants").getJSONObject(0);
-        f.f.f.jdbc.update("UPDATE arte_platform_workspace_member SET generation=generation+1,version=version+1 WHERE subject_id=?", bobPrincipal.subjectId());
+        f.f.f.fixtureSql.update("UPDATE arte_platform_workspace_member SET generation=generation+1,version=version+1 WHERE subject_id=?", bobPrincipal.subjectId());
         assertFalse(check(bob, "model:use"));
         acl("changeResourceVisibility", Map.of("target", target(), "expectedAclVersion", version(), "visibility", "SPACE_SHARED", "sharedGrants", List.of(Map.of("recipient", Map.of("kind", "SPACE_ROLE", "role", "MEMBER"), "actions", List.of("model:use")))), "role");
         assertTrue(check(bob, "model:use"));
-        f.f.f.jdbc.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE subject_id=?", bobPrincipal.subjectId());
+        f.f.f.fixtureSql.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE subject_id=?", bobPrincipal.subjectId());
         assertFalse(check(bob, "model:use"));
         assertNotNull(direct.getStr("id"));
     }
@@ -266,9 +266,9 @@ class ModelManagementHttpIntegrationTest {
     void unauthenticatedDisabledAndRecreatedAccountsCannotUseOldSessions() {
         http.rejected(MODEL + "getModelResource", json(modelTarget()), null, null, 401, "UNAUTHENTICATED");
         http.rejected(ACL + "getResourceAccess", json(Map.of("target", target())), null, null, 401, "UNAUTHENTICATED");
-        f.f.f.jdbc.update("UPDATE arte_rbac_user SET status=0 WHERE id=1");
+        f.f.f.fixtureSql.update("UPDATE arte_rbac_user SET status=0 WHERE id=1");
         http.rejected(MODEL + "getModelResource", json(modelTarget()), null, alice, 401, "UNAUTHENTICATED");
-        f.f.f.jdbc.update("UPDATE arte_rbac_user SET status=1,create_time=? WHERE id=1", java.sql.Timestamp.valueOf("2026-10-31 13:00:00"));
+        f.f.f.fixtureSql.update("UPDATE arte_rbac_user SET status=1,create_time=? WHERE id=1", java.time.LocalDateTime.parse("2026-10-31T13:00:00"));
         http.rejected(MODEL + "getModelResource", json(modelTarget()), null, alice, 401, "UNAUTHENTICATED");
     }
 
@@ -344,7 +344,7 @@ class ModelManagementHttpIntegrationTest {
 
     @Test
     void storageFaultFailsTheWholeBatchAndNeverLeaksSqlOrPartialAllows() {
-        f.f.f.jdbc.execute("DROP TABLE arte_platform_resource_grant");
+        f.f.f.fixtureSql.execute("DROP TABLE arte_platform_resource_grant");
         String request = json(Map.of("target", target(), "action", "model:use"));
         http.rejected(ACL + "checkResourceAccess", request, null, alice, 503, "AUTHORITY_UNAVAILABLE");
         org.springframework.test.web.reactive.server.EntityExchangeResult<String> response = http.execute(ACL + "batchCheckResourceAccess",

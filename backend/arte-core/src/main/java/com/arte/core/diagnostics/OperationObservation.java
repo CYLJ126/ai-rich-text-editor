@@ -96,7 +96,7 @@ public final class OperationObservation {
     }
 
     /**
-     * 同步边界包含真实事务结束；调用方取消等待不会提前结算仍在 JDBC 线程运行的阶段。
+     * 同步边界包含真实事务结束；调用方取消等待不会提前结算仍在执行的阶段。
      */
     public static <T> T call(String stage, String invocationId, String traceId, Instant deadline, Supplier<T> work) {
         var span = new Span(stage, invocationId, traceId, deadline, current());
@@ -201,8 +201,8 @@ public final class OperationObservation {
             values.put("sqlExecuteMs", millis(sqlNanos.sum()));
             values.put("sqlErrors", sqlErrors.sum());
             values.put("forUpdateExecuteMs", millis(lockingNanos.sum()));
-            // 没有 JDBC 事件不能据此断言零 SQL；可能是所用 DataSource 没有接入过滤器。
-            values.put("jdbcObserved", sqlCount.sum() > 0);
+            // 记录当前阶段是否采集到 SQL 执行事件。
+            values.put("sqlObserved", sqlCount.sum() > 0);
             values.put("mysqlConnectionIds", mysqlConnections.stream().sorted().toList());
             values.put("connectionIdsTruncated", connectionIdsTruncated.get());
             values.put("lockWaitMs", null);

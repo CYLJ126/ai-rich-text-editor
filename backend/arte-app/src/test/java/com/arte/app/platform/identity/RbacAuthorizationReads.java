@@ -1,9 +1,9 @@
 package com.arte.app.platform.identity;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import javax.sql.DataSource;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -20,7 +20,7 @@ import java.util.function.Supplier;
  */
 final class RbacAuthorizationReads implements TransactionSynchronization {
 
-    private final DataSource source;
+    private final FixtureDatabase source;
     private Map<Fact, Object> facts;
 
     /**
@@ -32,7 +32,7 @@ final class RbacAuthorizationReads implements TransactionSynchronization {
     /**
      * 创建指定物理数据源的事务容器；授权批次开始时才分配事实集合。
      */
-    private RbacAuthorizationReads(DataSource source) {
+    private RbacAuthorizationReads(FixtureDatabase source) {
         this.source = source;
     }
 
@@ -45,12 +45,12 @@ final class RbacAuthorizationReads implements TransactionSynchronization {
      * @param <T>    授权检查的返回值类型
      * @return 授权检查的原始结果
      */
-    static <T> T during(DataSource source, Supplier<T> work) {
+    static <T> T during(FixtureDatabase source, Supplier<T> work) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()
-                || !TransactionSynchronizationManager.hasResource(source)
+                || !source.transactionActive()
                 || !TransactionSynchronizationManager.isSynchronizationActive()
                 || TransactionSynchronizationManager.isCurrentTransactionReadOnly())
-            throw new IllegalStateException("Authorization reads require a writable appDataSource transaction");
+            throw new IllegalStateException("Authorization reads require a writable platformFixtureDatabase transaction");
         var batch = current(source);
         if (batch == null) {
             batch = new RbacAuthorizationReads(source);
@@ -78,7 +78,7 @@ final class RbacAuthorizationReads implements TransactionSynchronization {
      * @return 已复用或本次加载的事实；null 和空 Optional 不保存
      */
     @SuppressWarnings("unchecked")
-    static <T> T read(DataSource source, Object reader, Object key, Supplier<T> load) {
+    static <T> T read(FixtureDatabase source, Object reader, Object key, Supplier<T> load) {
         var batch = current(source);
         if (batch == null || batch.facts == null) return load.get();
         var fact = new Fact(reader, key);
@@ -99,7 +99,7 @@ final class RbacAuthorizationReads implements TransactionSynchronization {
      * @param key    待登记的查询键或别名键
      * @param value  已读取且可供本批复用的原始事实
      */
-    static void remember(DataSource source, Object reader, Object key, Object value) {
+    static void remember(FixtureDatabase source, Object reader, Object key, Object value) {
         var batch = current(source);
         if (batch != null && batch.facts != null) batch.facts.put(new Fact(reader, key), value);
     }
@@ -110,12 +110,12 @@ final class RbacAuthorizationReads implements TransactionSynchronization {
      * @param source 待匹配的物理数据源，按实例匹配
      * @return 当前事务已有的容器；缺少事务、数据源绑定、同步机制或匹配容器时返回 null
      */
-    private static RbacAuthorizationReads current(DataSource source) {
+    private static RbacAuthorizationReads current(FixtureDatabase source) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()
-                || !TransactionSynchronizationManager.hasResource(source)
+                || !source.transactionActive()
                 || !TransactionSynchronizationManager.isSynchronizationActive()) return null;
         return TransactionSynchronizationManager.getSynchronizations().stream()
-                .filter(value -> value instanceof RbacAuthorizationReads batch && batch.source == source)
+                .filter(value -> value instanceof RbacAuthorizationReads batch && batch.source.transactionKey() == source.transactionKey())
                 .map(RbacAuthorizationReads.class::cast).findFirst().orElse(null);
     }
 }

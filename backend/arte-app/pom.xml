@@ -57,7 +57,7 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-r2dbc</artifactId>
+            <artifactId>spring-boot-starter-r2dbc</artifactId>
             <exclusions>
                 <exclusion>
                     <groupId>org.springframework.boot</groupId>
@@ -66,19 +66,12 @@
             </exclusions>
         </dependency>
         <dependency>
+            <groupId>io.r2dbc</groupId>
+            <artifactId>r2dbc-pool</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.asyncer</groupId>
             <artifactId>r2dbc-mysql</artifactId>
-        </dependency>
-        <!-- JDBC 用于持久化事务对照测试。 -->
-        <dependency>
-            <groupId>org.springframework</groupId>
-            <artifactId>spring-jdbc</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>com.mysql</groupId>
-            <artifactId>mysql-connector-j</artifactId>
-            <scope>test</scope>
         </dependency>
         <!-- Test 说明：test scope是不会传递的，依赖模块应自行引入 -->
         <dependency>
@@ -93,9 +86,20 @@
             </exclusions>
         </dependency>
         <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
-            <scope>test</scope>
+            <groupId>cn.hutool</groupId>
+            <artifactId>hutool-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cn.hutool</groupId>
+            <artifactId>hutool-http</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cn.hutool</groupId>
+            <artifactId>hutool-json</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cn.hutool</groupId>
+            <artifactId>hutool-jwt</artifactId>
         </dependency>
         <dependency>
             <groupId>org.jsoup</groupId>
@@ -145,18 +149,6 @@
                     <!-- 关键：使用分类器，避免覆盖默认 jar；可运行 jar 用于启动服务；默认 library jar 用于为其他模块提供依赖 -->
                     <classifier>boot</classifier>
                     <finalName>${project.name}</finalName>
-                    <!-- 保留旧存储对照测试的编译依赖，服务启动包仅使用 R2DBC。 -->
-                    <excludeGroupIds>com.zaxxer</excludeGroupIds>
-                    <excludes>
-                        <exclude>
-                            <groupId>org.springframework</groupId>
-                            <artifactId>spring-jdbc</artifactId>
-                        </exclude>
-                        <exclude>
-                            <groupId>org.springframework.boot</groupId>
-                            <artifactId>spring-boot-jdbc</artifactId>
-                        </exclude>
-                    </excludes>
                 </configuration>
                 <executions>
                     <execution>

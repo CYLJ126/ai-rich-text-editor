@@ -1,5 +1,6 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionFixture;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
@@ -25,7 +26,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 import java.util.List;
 
@@ -44,7 +44,7 @@ class LegacyWorkspaceFixtureConfiguration {
 
     @Bean
     WorkspaceAccessSupport platformWorkspaceAccessSupport(IdentityProvider identity,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
+                                                          @Qualifier("platformTransactionRunner") SynchronousTransactionRunner transactions,
             TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
             WorkspaceMembershipStore workspaceMembers, PolicyStore policies, PreferenceStore preferences,
             @Qualifier("platformWorkspaceClock") Clock clock, WorkspaceAccessFactsStore facts) {
@@ -54,7 +54,7 @@ class LegacyWorkspaceFixtureConfiguration {
 
     @Bean
     WorkspaceGovernanceLocks platformWorkspaceGovernanceLocks(
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
+            @Qualifier("platformTransactionRunner") SynchronousTransactionRunner transactions,
             TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
             WorkspaceMembershipStore workspaceMembers, PreferenceStore preferences) {
         return new WorkspaceGovernanceLocks(transactions, tenants, workspaces, tenantMembers, workspaceMembers, preferences);
@@ -63,7 +63,7 @@ class LegacyWorkspaceFixtureConfiguration {
     @Bean
     DefaultAuthorizationService platformAuthorizationService(WorkspaceAccessSupport access,
             ResourceGrantStore grants, List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
-            RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource dataSource,
+                                                             RbacIdentityProvider identities, @Qualifier("platformFixtureDatabase") FixtureDatabase dataSource,
             @Qualifier("platformWorkspaceClock") Clock clock) {
         RbacToolPermissionReader permissions = RbacToolPermissionFixture.reader(dataSource);
         TenantUpdatePolicy update = (actor, tenantId, current) -> {
@@ -77,7 +77,7 @@ class LegacyWorkspaceFixtureConfiguration {
 
     @Bean
     WorkspaceWriteGuard workspaceWriteGuard(IdentityProvider identity, WorkspaceGovernanceLocks locks,
-            DefaultAuthorizationService authorization, @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions) {
+                                            DefaultAuthorizationService authorization, @Qualifier("platformTransactionRunner") SynchronousTransactionRunner transactions) {
         return new DefaultWorkspaceWriteGuard(transactions, new CurrentPrincipalResolver(identity), locks, authorization, true);
     }
 
@@ -94,8 +94,8 @@ class LegacyWorkspaceFixtureConfiguration {
     DefaultResourceAccessService platformResourceAccessService(ResourceGrantStore grants,
             List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
             WorkspaceAccessSupport access, DefaultAuthorizationService authorization, WorkspaceGovernanceLocks locks,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
-            IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                                               @Qualifier("platformTransactionRunner") SynchronousTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
+                                                               IdentityProvider identity, CommandReceiptStore receipts, SynchronousOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
             @Qualifier("platformWorkspaceClock") Clock clock) {
         var commands = new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identity), receipts, ids, clock);
         var effects = new WorkspaceMutationEffects(outbox, audit, ids, clock);
@@ -105,10 +105,10 @@ class LegacyWorkspaceFixtureConfiguration {
 
     @Bean
     DefaultWorkspaceServices platformWorkspaceServices(IdentityProvider identity,
-                                                       @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
+                                                       @Qualifier("platformTransactionRunner") SynchronousTransactionRunner transactions,
                                                        TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                                        WorkspaceMembershipStore workspaceMembers, PolicyStore policies, PreferenceStore preferences,
-                                                       CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                                       CommandReceiptStore receipts, SynchronousOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                                        @Qualifier("platformWorkspaceClock") Clock clock,
                                                        @Qualifier("legacyWorkspacePolicies") DefaultWorkspacePolicies defaults,
                                                        WorkspaceAccessFactsStore facts, java.util.List<WorkspaceProvisioningParticipant> provisioning,
@@ -117,7 +117,7 @@ class LegacyWorkspaceFixtureConfiguration {
                                                        java.util.List<com.arte.core.spi.access.ResourceDescriptorProvider> descriptors,
                                                        java.util.List<com.arte.core.spi.access.DomainAccessConditionProvider> conditions,
                                                        TenantGovernanceProperties tenantGovernance, PlatformJson json,
-                                                       RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource dataSource,
+                                                       RbacIdentityProvider identities, @Qualifier("platformFixtureDatabase") FixtureDatabase dataSource,
                                                        ObjectProvider<TenantInvitationStore> tenantInvitations,
                                                        ObjectProvider<InvitationStore> spaceInvitations) {
         RbacToolPermissionReader permissions = RbacToolPermissionFixture.reader(dataSource);

@@ -1,12 +1,12 @@
 package com.arte.app.platform.identity;
 
+import com.arte.app.platform.fixture.FixtureDatabase;
+import com.arte.app.platform.fixture.FixtureTransactionManager;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 
 /**
@@ -21,15 +21,15 @@ import java.time.Clock;
 public class PlatformIdentityConfiguration {
 
     @Bean
-    JdbcPrincipalIdentityStore principalIdentityStore(@Qualifier("appDataSource") DataSource dataSource, RbacAccountReader accounts) {
-        return new JdbcPrincipalIdentityStore(dataSource, accounts);
+    R2dbcPrincipalIdentityFixture principalIdentityStore(@Qualifier("platformFixtureDatabase") FixtureDatabase dataSource, RbacAccountReader accounts) {
+        return new R2dbcPrincipalIdentityFixture(dataSource, accounts);
     }
 
     @Bean
-    RbacIdentityProvider platformIdentityProvider(@Qualifier("appDataSource") DataSource dataSource, RbacAccountReader accounts,
-                                                  JdbcPrincipalIdentityStore identities) {
+    RbacIdentityProvider platformIdentityProvider(@Qualifier("platformFixtureDatabase") FixtureDatabase dataSource, RbacAccountReader accounts,
+                                                  R2dbcPrincipalIdentityFixture identities) {
         // 不注册第二个默认事务管理器，避免改变旧 @Transactional 的选取行为。
-        var template = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        var template = new TransactionTemplate(new FixtureTransactionManager(dataSource));
         return new RbacIdentityProvider(accounts, identities, template, Clock.systemUTC());
     }
 

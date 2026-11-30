@@ -10,7 +10,7 @@ import com.arte.article.infrastructure.ArticleDeliveryStore.Candidate;
 import com.arte.article.infrastructure.ArticleDeliveryStore.Item;
 import com.arte.article.infrastructure.ArticleDeliveryStore.Row;
 import com.arte.article.infrastructure.ArticleDeliveryStore.Session;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore.Relation;
 import com.arte.article.infrastructure.ArticleSharingStore;
@@ -26,7 +26,7 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.TenantStore;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import tools.jackson.databind.JsonNode;
@@ -67,11 +67,11 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
     private static final Set<String> DELIVERY_MEDIA = Set.of("image/png", "image/jpeg", "image/gif");
     private static final Set<String> FOLLOW_ORIGINS = Set.of("CREATE", "COPY", "MANUAL_SAVE", "AUTO_SAVE", "RESTORE", "METADATA", "DRAFT_COMMIT");
     private final ArticleDeliveryStore store;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final ArticleOrganizationStore organization;
     private final ArticleAttachmentService attachments;
     private final ArticleOrganizationCommands commands;
-    private final JdbcTransactionRunner tx;
+    private final SynchronousTransactionRunner tx;
     private final WorkspaceStore workspaces;
     private final TenantStore tenants;
     private final WorkspaceWriteGuard guard;
@@ -79,16 +79,16 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
     private final IdentityProvider identities;
     private final ArticleGovernanceService governance;
 
-    public ArticleDeliveryService(ArticleDeliveryStore store, ArticleJdbcStore articles, ArticleOrganizationStore organization,
+    public ArticleDeliveryService(ArticleDeliveryStore store, ArticleDocumentStore articles, ArticleOrganizationStore organization,
                                   ArticleAttachmentService attachments, ArticleOrganizationCommands commands,
-                                  JdbcTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
+                                  SynchronousTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
                                   WorkspaceWriteGuard guard, ContainerGrantService grants, IdentityProvider identities) {
         this(store, articles, organization, attachments, commands, tx, workspaces, tenants, guard, grants, identities, null);
     }
 
-    public ArticleDeliveryService(ArticleDeliveryStore store, ArticleJdbcStore articles, ArticleOrganizationStore organization,
+    public ArticleDeliveryService(ArticleDeliveryStore store, ArticleDocumentStore articles, ArticleOrganizationStore organization,
                                   ArticleAttachmentService attachments, ArticleOrganizationCommands commands,
-                                  JdbcTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
+                                  SynchronousTransactionRunner tx, WorkspaceStore workspaces, TenantStore tenants,
                                   WorkspaceWriteGuard guard, ContainerGrantService grants, IdentityProvider identities,
                                   ArticleGovernanceService governance) {
         this.store = store;
@@ -247,7 +247,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                     if (!commands.allows(actor, scope, ref(target), ARTICLE_READ)) {
                         continue;
                     }
-                    ArticleJdbcStore.Head head = articles.head(scope.tenantId(), relation.articleId(), false)
+                    ArticleDocumentStore.Head head = articles.head(scope.tenantId(), relation.articleId(), false)
                             .filter(row -> row.view().scope().equals(scope)).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                     long revision = head.view().revisionNo();
                     boolean eligible;
@@ -714,7 +714,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         for (Action action : List.of(ARTICLE_READ, ARTICLE_EXPORT, permission(kind, false))) {
             require(actor, target.scope(), ref(target), action, current);
         }
-        ArticleJdbcStore.Head head = articles.head(target.scope().tenantId(), target.articleId(), current)
+        ArticleDocumentStore.Head head = articles.head(target.scope().tenantId(), target.articleId(), current)
                 .filter(row -> row.view().scope().equals(target.scope())).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
         if (!head.state().equals("ACTIVE") || !head.restriction().equals("UNRESTRICTED")) {
             throw new ArticleFailure(ACCESS_DENIED);

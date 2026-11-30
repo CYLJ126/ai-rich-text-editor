@@ -6,7 +6,7 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
 import com.arte.app.platform.persistence.mapper.PlatformModelSharingQueries;
 import com.arte.app.service.platform.ModelSharingStoreServiceImpl;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -25,7 +25,7 @@ public class PlatformModelSharingConfiguration {
 
     @Bean
     ModelSharingStore modelSharingStore(PlatformModelResourceQueries resources, PlatformModelSharingQueries mapper,
-                                        @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
+                                        @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx, PlatformJson json,
                                         AiProperties properties, Environment environment) {
         if (!environment.getProperty("test.arte.model-publication", Boolean.class, false)) {
             throw new IllegalStateException("Tenant models require DATABASE and enabled model publication");

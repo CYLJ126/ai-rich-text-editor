@@ -6,7 +6,7 @@ import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.workspace.TenantCandidatePage;
 import com.arte.core.pojo.workspace.TenantMembership;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.TenantMembershipStore;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -29,7 +29,7 @@ public class TenantMembershipStoreServiceImpl extends PlatformStoreSupport<Platf
 
     public TenantMembershipStoreServiceImpl(
             @Qualifier("platformTenantMemberQueries") PlatformTenantMemberQueries mapper,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
+            @Qualifier("platformTransactionRunner") SynchronousTransactionRunner tx) {
         super(mapper, tx);
     }
 

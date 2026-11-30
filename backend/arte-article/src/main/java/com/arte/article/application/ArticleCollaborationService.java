@@ -7,14 +7,14 @@ import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleCollaborationStore;
 import com.arte.article.infrastructure.ArticleDeliveryStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.ContainerGrantService;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -40,25 +40,25 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 public final class ArticleCollaborationService {
 
     private final ArticleCollaborationStore store;
-    private final ArticleJdbcStore articles;
+    private final ArticleDocumentStore articles;
     private final ArticleOrganizationStore organization;
     private final ArticleDeliveryStore deliveries;
     private final ArticleOrganizationCommands commands;
     private final ContainerGrantService grants;
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
     private final ArticleGovernanceService governance;
 
-    public ArticleCollaborationService(ArticleCollaborationStore store, ArticleJdbcStore articles,
+    public ArticleCollaborationService(ArticleCollaborationStore store, ArticleDocumentStore articles,
                                        ArticleOrganizationStore organization, ArticleDeliveryStore deliveries,
                                        ArticleOrganizationCommands commands, ContainerGrantService grants,
-                                       JdbcTransactionRunner transactions) {
+                                       SynchronousTransactionRunner transactions) {
         this(store, articles, organization, deliveries, commands, grants, transactions, null);
     }
 
-    public ArticleCollaborationService(ArticleCollaborationStore store, ArticleJdbcStore articles,
+    public ArticleCollaborationService(ArticleCollaborationStore store, ArticleDocumentStore articles,
                                        ArticleOrganizationStore organization, ArticleDeliveryStore deliveries,
                                        ArticleOrganizationCommands commands, ContainerGrantService grants,
-                                       JdbcTransactionRunner transactions, ArticleGovernanceService governance) {
+                                       SynchronousTransactionRunner transactions, ArticleGovernanceService governance) {
         this.store = store;
         this.articles = articles;
         this.organization = organization;
@@ -212,11 +212,11 @@ public final class ArticleCollaborationService {
             long start = (page.current() - 1) * page.size();
             long count = 0;
             while (visible.size() < page.size()) {
-                List<ArticleJdbcStore.Head> rows = store.trashed(scope, after, 100, articles);
+                List<ArticleDocumentStore.Head> rows = store.trashed(scope, after, 100, articles);
                 if (rows.isEmpty()) {
                     break;
                 }
-                for (ArticleJdbcStore.Head row : rows) {
+                for (ArticleDocumentStore.Head row : rows) {
                     Summary item = row.view();
                     after = item.articleId();
                     if (commands.allows(actor, scope, ref(new Target(scope, item.articleId())), ARTICLE_RESTORE)
@@ -356,7 +356,7 @@ public final class ArticleCollaborationService {
         }
     }
 
-    private ArticleJdbcStore.Head head(Target target, boolean current) {
+    private ArticleDocumentStore.Head head(Target target, boolean current) {
         return articles.head(target.scope().tenantId(), target.articleId(), current)
                 .filter(row -> row.view().scope().equals(target.scope())).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
     }

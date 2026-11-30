@@ -20,7 +20,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -67,7 +67,7 @@ final class DatabaseAiTestCatalog {
         if (view.configuration() == null) {
             return view;
         }
-        JdbcTransactionRunner tx = context.getBean(JdbcTransactionRunner.class);
+        SynchronousTransactionRunner tx = context.getBean(SynchronousTransactionRunner.class);
         tx.required(() -> {
             context.getBean(WorkspaceWriteGuard.class).inCurrentTransaction(actor,
                     List.of(DefaultAuthorizationService.workspaceRequest(scope, PlatformActions.WORKSPACE_AI_USE, "fixture")), () -> {

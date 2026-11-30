@@ -1,13 +1,15 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.app.platform.fixture.SqlArguments;
+import com.arte.app.platform.persistence.PlatformFixtureSql;
 import com.arte.app.pojo.platform.PlatformTenantMemberDto;
+import org.springframework.dao.support.DataAccessUtils;
 
 import java.util.List;
-import com.arte.app.platform.persistence.PlatformFixtureSql;
-import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformTenantMemberQueries {
     private final PlatformFixtureSql queries;
 
@@ -16,7 +18,7 @@ public class PlatformTenantMemberQueries {
     }
 
     public PlatformTenantMemberDto selectMember(String tenantId, String subject, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenantId", queries.value(tenantId));
         args.addValue("subject", queries.value(subject));
         var statement = new StringBuilder("SELECT * FROM arte_platform_tenant_member WHERE tenant_id=:tenantId AND subject_id=:subject");
@@ -27,7 +29,7 @@ public class PlatformTenantMemberQueries {
     }
 
     public PlatformTenantMemberDto selectScopedId(String tenantId, String id) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenantId", queries.value(tenantId));
         args.addValue("id", queries.value(id));
         String statement = "SELECT * FROM arte_platform_tenant_member WHERE tenant_id=:tenantId AND id=:id";
@@ -35,14 +37,14 @@ public class PlatformTenantMemberQueries {
     }
 
     public long countMembers(String tenantId) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenantId", queries.value(tenantId));
         String statement = "SELECT COUNT(*) FROM arte_platform_tenant_member WHERE tenant_id=:tenantId";
         return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.scalar(Long.class)));
     }
 
     public List<PlatformTenantMemberDto> pageMembers(String tenantId, long limit, long offset) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenantId", queries.value(tenantId));
         args.addValue("limit", queries.value(limit));
         args.addValue("offset", queries.value(offset));
@@ -51,7 +53,7 @@ public class PlatformTenantMemberQueries {
     }
 
     public int replaceCas(PlatformTenantMemberDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_role", queries.value(row.getRole()));
         args.addValue("row_state", queries.value(row.getState()));
         args.addValue("row_generation", queries.value(row.getGeneration()));
@@ -69,12 +71,12 @@ public class PlatformTenantMemberQueries {
     }
 
     public List<String> scanTenantIds(String subject, String after, int limit) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("subject", queries.value(subject));
-        args.addValue("after", queries.value(after));
         args.addValue("limit", queries.value(limit));
         var statement = new StringBuilder("SELECT tenant_id FROM arte_platform_tenant_member WHERE subject_id=:subject");
         if (after != null) {
+            args.addValue("after", after);
             statement.append(" AND tenant_id>:after");
         }
         statement.append(" ORDER BY tenant_id LIMIT :limit");
@@ -83,7 +85,7 @@ public class PlatformTenantMemberQueries {
 
     public List<PlatformTenantMemberDto> selectTenants(List<String> tenantIds, String subject) {
         if (tenantIds.isEmpty()) return List.of();
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("subject", queries.value(subject));
         args.addValue("tenantIds", queries.value(tenantIds));
         String statement = "SELECT * FROM arte_platform_tenant_member WHERE tenant_id IN (:tenantIds) AND subject_id=:subject";

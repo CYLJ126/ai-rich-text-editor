@@ -103,7 +103,7 @@ AI 提问、改写和生成内容，理解实际发送的资料及费用，通�
 
 | 实现位置                                                                                                                                                                                                                                                                                                       | 职责                           | 集成边界                                                      |
 |----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------|---------------------------------------------------------------|
-| [ArticleWritingService](../../../backend/arte-article/src/main/java/com/arte/article/application/ArticleWritingService.java)、[ArticleJdbcStore](../../../backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleJdbcStore.java)                                                            | 创建、正式版本、私有草稿及保存 | 文章应用服务校验授权、CAS、幂等和事务                         |
+| [ArticleWritingService](../../../backend/arte-article/src/main/java/com/arte/article/application/ArticleWritingService.java)、[旧同步实现 ArticleStore](../../../backend/arte-article/src/main/java/com/arte/article/infrastructure/旧同步实现 ArticleStore.java)                                              | 创建、正式版本、私有草稿及保存 | 文章应用服务校验授权、CAS、幂等和事务                         |
 | [ArticleOrganizationService](../../../backend/arte-article/src/main/java/com/arte/article/application/ArticleOrganizationService.java)                                                                                                                                                                         | 目录、集合、文章组织和分享入口 | 使用 core 的稳定主体、空间及资源授权                          |
 | [ArticleCollaborationService](../../../backend/arte-article/src/main/java/com/arte/article/application/ArticleCollaborationService.java)                                                                                                                                                                       | 评论、协作及交付               | 文章独立锚点、附件关系和版本权限                              |
 | [TiptapJsonParser](../../../backend/arte-article/src/main/java/com/arte/article/application/TiptapJsonParser.java)、[ArticleSemanticProjection](../../../backend/arte-article/src/main/java/com/arte/article/application/ArticleSemanticProjection.java)                                                       | 分块、固定版本投影及向量任务   | 文章分块与本地推理解耦，嵌入调用经 AI 的 LocalEmbeddingModel  |
@@ -1288,7 +1288,7 @@ JSON 转义。结果样本覆盖坏 JSON、分析混入 `text`
 
 文章前端继续使用 Promise、`AbortController` 和现有状态快照轮询。切换文章或关闭面板时清理旧请求及轮询，迟到结果以文章、空间和调用
 ID 隔离。模型在后台执行期间，前端按回执和结果状态控制按钮，用户可以离开并恢复。服务端将文章选区固定、授权快照、操作登记和采纳的
-JDBC 工作放在有界调度及各自短事务中，通过 `Mono` 串接 `AI` 服务。文章事务结束后才跨服务调用模型受理，异步期间凭可信执行上下文传递身份，采纳在新事务中复核当前权限和基准。
+旧同步 SQL 工作放在有界调度及各自短事务中，通过 `Mono` 串接 `AI` 服务。文章事务结束后才跨服务调用模型受理，异步期间凭可信执行上下文传递身份，采纳在新事务中复核当前权限和基准。
 
 文章需验证不同任务并行、切换预设后按原快照恢复已受理调用、不同浏览器标签的迟到结果隔离、采纳冲突与撤销，以及 AI
 聊天和普通正文保存回归。数据变更以
@@ -2323,7 +2323,7 @@ SQL 改成 FOR SHARE。
 
 ### 27.4 连接池、背压与延迟
 
-本地 [common.properties](../../../backend/profile/common.properties) 的默认 `spring.datasource.druid.max-active=10`
+本地 [common.properties](../../../backend/profile/common.properties) 的默认 `spring.datasource.旧数据库组件=10`
 ，不是已确认的云端有效配置。若一次实际数据库占用平均 D 秒，λ 次保存／秒需要的平均占用约为 `λ×D`；例如 λ=500、D=20 ms，已是 10
 个连接的平均占用，尚未为查询、AI、治理和长尾留余量。
 

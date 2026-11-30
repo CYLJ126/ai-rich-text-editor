@@ -1,6 +1,9 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.identity.JdbcPrincipalIdentityStore;
+import com.arte.app.platform.fixture.FixtureDatabase;
+import com.arte.app.platform.fixture.FixtureSql;
+import com.arte.app.platform.fixture.FixtureTransactionManager;
+import com.arte.app.platform.identity.R2dbcPrincipalIdentityFixture;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacAccountTestConfiguration;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -14,9 +17,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -32,10 +32,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlatformPersistenceIntegrationTest {
-    DriverManagerDataSource source;
-    JdbcTemplate jdbc;
+    FixtureDatabase source;
+    FixtureSql fixtureSql;
     AiR2dbcTestDatabase reactiveDatabase;
-    JdbcPublicTransactionRunner tx;
+    FixtureTransactionRunner tx;
     TenantStoreServiceImpl tenants;
     WorkspaceStoreServiceImpl workspaces;
     TenantMembershipStoreServiceImpl tenantMembers;
@@ -83,28 +83,14 @@ class PlatformPersistenceIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         database = "platform_test_" + UUID.randomUUID().toString().replace("-", "");
-        if (mysql == null)
-            source =
-                    new DriverManagerDataSource(
-                            "jdbc:h2:mem:"
-                                    + database
-                                    + ";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000",
-                            "sa",
-                            "");
-        else {
-            var admin =
-                    new JdbcTemplate(new DriverManagerDataSource(mysql, "root", mysqlPassword));
-            admin.execute(
+        if (mysql != null) {
+            new FixtureSql(FixtureDatabase.mysql(mysql, "root", mysqlPassword)).execute(
                     "CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
-            source =
-                    new DriverManagerDataSource(
-                            mysql.replace("/mysql?", "/" + database + "?"),
-                            "root",
-                            mysqlPassword);
         }
-        jdbc = new JdbcTemplate(source);
+        source = FixtureDatabase.forSchema(database, mysql, mysqlPassword);
+        fixtureSql = new FixtureSql(source);
         reactiveDatabase = AiR2dbcTestDatabase.forSchema(database, mysql, mysqlPassword);
-        jdbc.execute(
+        fixtureSql.execute(
                 "CREATE TABLE arte_rbac_user(id BIGINT PRIMARY KEY,user_name VARCHAR(64)"
                         + " UNIQUE,status INT,create_time DATETIME(6) NOT NULL)");
         for (String script :
@@ -115,23 +101,23 @@ class PlatformPersistenceIntegrationTest {
                         "arte-platform-personal-policy-template-ddl-mysql.sql")) {
             installDdl(Path.of("scripts", script));
         }
-        jdbc.update(
+        fixtureSql.update(
                 "INSERT INTO arte_rbac_user VALUES(1,'alice',1,?)",
-                java.sql.Timestamp.valueOf("2026-10-10 10:00:00"));
+                java.time.LocalDateTime.parse("2026-10-10T10:00:00"));
         var accounts =
                 new RbacAccountReader(
                         source, new RbacAccountTestConfiguration().accountQueries(source));
-        var identities = new JdbcPrincipalIdentityStore(source, accounts);
+        var identities = new R2dbcPrincipalIdentityFixture(source, accounts);
         var provider =
                 new RbacIdentityProvider(
                         accounts,
                         identities,
-                        new TransactionTemplate(new DataSourceTransactionManager(source)),
+                        new TransactionTemplate(new FixtureTransactionManager(source)),
                         Clock.systemUTC());
         actor =
                 new TrustedActor(
                         provider.resolveAuthenticatedName("alice").orElseThrow(), Instant.now());
-        tx = new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 15);
+        tx = new FixtureTransactionRunner(source, new FixtureTransactionManager(source), 15);
         json = new PlatformJson();
         var factory = new PlatformServiceTestFactory(source, tx, json, new Cursors());
         tenants = factory.tenants();
@@ -160,7 +146,7 @@ class PlatformPersistenceIntegrationTest {
 
     DefaultWorkspaceServices services(
             com.arte.core.spi.platform.IdentityProvider provider,
-            com.arte.core.spi.platform.JdbcOutboxStore events,
+            com.arte.core.spi.platform.SynchronousOutboxStore events,
             com.arte.core.spi.platform.AuditSink audits) {
         return new DefaultWorkspaceServices(
                 provider,
@@ -183,7 +169,7 @@ class PlatformPersistenceIntegrationTest {
     @AfterEach
     void cleanup() {
         if (mysql != null)
-            new JdbcTemplate(new DriverManagerDataSource(mysql, "root", mysqlPassword))
+            new FixtureSql(FixtureDatabase.mysql(mysql, "root", mysqlPassword))
                     .execute("DROP DATABASE " + database);
     }
 
@@ -206,7 +192,7 @@ class PlatformPersistenceIntegrationTest {
     }
 
     long count(String suffix) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM arte_platform_" + suffix, Long.class);
+        return fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_platform_" + suffix, Long.class);
     }
 
     @Test
@@ -217,8 +203,8 @@ class PlatformPersistenceIntegrationTest {
         var provider =
                 new RbacIdentityProvider(
                         accounts,
-                        new JdbcPrincipalIdentityStore(source, accounts),
-                        new TransactionTemplate(new DataSourceTransactionManager(source)),
+                        new R2dbcPrincipalIdentityFixture(source, accounts),
+                        new TransactionTemplate(new FixtureTransactionManager(source)),
                         Clock.systemUTC());
         var failing =
                 services(
@@ -239,8 +225,8 @@ class PlatformPersistenceIntegrationTest {
     void policyAuditFailureRollsBackPersistedPoliciesParentVersionsAndEpochs() {
         var scope = initialize().value().workspace().scope();
         var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
-        var provider = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
-                new TransactionTemplate(new DataSourceTransactionManager(source)),
+        var provider = new RbacIdentityProvider(accounts, new R2dbcPrincipalIdentityFixture(source, accounts),
+                new TransactionTemplate(new FixtureTransactionManager(source)),
                 Clock.systemUTC());
         var failing = services(provider, outbox, e -> {
             throw new IllegalStateException("Injected policy audit failure");
@@ -266,7 +252,7 @@ class PlatformPersistenceIntegrationTest {
     @Test
     void legacyPolicyWithNoTemplateProvenanceIsNotRebasedByInitializationOrGovernance() {
         var scope = initialize().value().workspace().scope();
-        jdbc.update("UPDATE arte_platform_tenant_policy SET personal_template_version=NULL WHERE tenant_id=?", scope.tenantId());
+        fixtureSql.update("UPDATE arte_platform_tenant_policy SET personal_template_version=NULL WHERE tenant_id=?", scope.tenantId());
         assertNull(policies.findTenantPolicy(scope.tenantId()).orElseThrow().personalTemplateVersion());
         services.personal().initialize(actor, meta("legacy-existing"));
         var old = policies.findTenantPolicy(scope.tenantId()).orElseThrow();
@@ -476,7 +462,7 @@ class PlatformPersistenceIntegrationTest {
                         actor,
                         new WorkspaceCommands.RenameWorkspace(
                                 meta("rename-one"), first.scope(), 0, "Changed", ""));
-        jdbc.update(
+        fixtureSql.update(
                 "DELETE FROM arte_platform_workspace_member WHERE workspace_id=?",
                 second.scope().workspaceId());
         var next =
@@ -568,7 +554,7 @@ class PlatformPersistenceIntegrationTest {
         assertThrows(
                 org.springframework.dao.DataIntegrityViolationException.class,
                 () ->
-                        jdbc.update(
+                        fixtureSql.update(
                                 "UPDATE arte_platform_workspace_member SET workspace_created_at='2000-01-01 00:00:00'"
                                         + " WHERE workspace_id=?",
                                 high.workspaceId()));
@@ -621,29 +607,10 @@ class PlatformPersistenceIntegrationTest {
         ranges.add(scope);
         for (int i = 1; i < 100; i++) ranges.add(new Scope(scope.tenantId(), "absent-" + i));
         var selects = new java.util.concurrent.atomic.AtomicInteger();
-        var counted =
-                new org.springframework.jdbc.datasource.DelegatingDataSource(source) {
-                    @Override
-                    public java.sql.Connection getConnection() throws java.sql.SQLException {
-                        var connection = super.getConnection();
-                        return (java.sql.Connection)
-                                java.lang.reflect.Proxy.newProxyInstance(
-                                        getClass().getClassLoader(),
-                                        new Class[]{java.sql.Connection.class},
-                                        (proxy, method, args) -> {
-                                            if (method.getName().equals("prepareStatement")
-                                                    && args[0].toString().startsWith("SELECT"))
-                                                selects.incrementAndGet();
-                                            try {
-                                                return method.invoke(connection, args);
-                                            } catch (
-                                                    java.lang.reflect.InvocationTargetException
-                                                            failure) {
-                                                throw failure.getCause();
-                                            }
-                                        });
-                    }
-                };
+        var counted = source.observe(sql -> {
+            if (sql.startsWith("SELECT")) selects.incrementAndGet();
+        }, () -> {
+        });
         var batch = new PlatformServiceTestFactory(counted, tx, json, new Cursors()).facts();
         assertEquals(
                 1,

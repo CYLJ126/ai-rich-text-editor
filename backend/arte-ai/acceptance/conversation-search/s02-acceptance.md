@@ -95,7 +95,7 @@ JAVA_HOME=/path/to/jdk-21 mvn -o -f backend/pom.xml -pl arte-ai -am \
 
 - `JAVA_HOME` 指向 JDK 21。
 - `ARTE_SEARCH_IT_ES_URL` 及可选的 ES_USERNAME／ES_PASSWORD（完整前缀为 ARTE_SEARCH_IT_）。
-- `ARTE_SEARCH_S2_IT_MYSQL_URL` 必须是隔离本地实例的 `jdbc:mysql://127.0.0.1:端口/mysql?...`，以及对应
+- `ARTE_SEARCH_S2_IT_MYSQL_URL` 必须是隔离本地实例的 `r2dbc:mysql://127.0.0.1:端口/mysql?sslMode=REQUIRED`，以及对应
   MYSQL_USER／MYSQL_PASSWORD（完整前缀为 ARTE_SEARCH_S2_IT_），允许创建／删除随机测试数据库。
 
 复验只操作随机 `arte_search_s2_*` 数据库及 `arte-search-s2-*`

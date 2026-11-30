@@ -31,7 +31,7 @@ root，密码为 platform-test。验收会创建和删除随机测试库。
 mkdir -p /tmp/arte-tag-acceptance
 mvn -f backend/pom.xml -pl arte-app -am -Pworkspace-baseline \
   -Dtest=ArticleTagBrowserAcceptanceTest -Dsurefire.failIfNoSpecifiedTests=false \
-  '-Dplatform.acl.test.mysql=jdbc:mysql://127.0.0.1:13326/mysql?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true' \
+  '-Dplatform.acl.test.mysql=r2dbc:mysql://127.0.0.1:13326/mysql?sslMode=REQUIRED' \
   -Darticle.search.test.es.port=19200 \
   -Darticle.tag.browser.ready=/tmp/arte-tag-acceptance/ready test
 ```

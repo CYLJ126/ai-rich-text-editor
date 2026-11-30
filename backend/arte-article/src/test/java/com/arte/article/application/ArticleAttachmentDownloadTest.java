@@ -7,7 +7,7 @@ import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.spi.ArticlePrivateObjectStore.ReadRequest;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -173,7 +173,7 @@ class ArticleAttachmentDownloadTest {
         private final int size = 2 * PART_BYTES + 1;
 
         private DownloadFixture() {
-            var transactions = mock(JdbcTransactionRunner.class);
+            var transactions = mock(SynchronousTransactionRunner.class);
             when(transactions.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
             var commands = mock(ArticleOrganizationCommands.class);
             when(commands.allows(eq(actor), eq(scope), any(), eq(ARTICLE_ATTACHMENT_READ))).thenReturn(true);

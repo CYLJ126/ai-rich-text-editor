@@ -50,7 +50,7 @@
 - FIXED Grant：原主体类型字符串及配置字段。
 - vectors：原主体、上下文和归属规范化 JSON、归属摘要、搜索归属键、工具调用幂等键和提交摘要。
 
-新增测试包括 core `ExecutionOwnerTest`、AI `ExecutionIdentityMigrationTest`，以及真实 JDBC／临时 H2 的 RBAC
+新增测试包括 core `ExecutionOwnerTest`、AI `ExecutionIdentityMigrationTest`，以及真实 旧同步 SQL／临时 H2 的 RBAC
 改名重授权、同名新账号与停用状态测试。原主体快照结构、旧文本校验、精确编码与生命周期边界分别验证。
 
 三个模块执行 `clean test -DskipTests`，清除旧 class 后主代码及全部测试源码重新编译通过。

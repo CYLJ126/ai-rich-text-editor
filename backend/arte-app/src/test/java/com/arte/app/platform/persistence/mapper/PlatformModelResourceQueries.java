@@ -1,15 +1,18 @@
 package com.arte.app.platform.persistence.mapper;
 
+import com.arte.app.platform.fixture.FixtureSql;
+import com.arte.app.platform.fixture.SqlArguments;
+import com.arte.app.platform.persistence.PlatformFixtureSql;
 import com.arte.app.pojo.platform.PlatformModelResourceDto;
 import com.arte.app.pojo.platform.PlatformModelVersionDto;
+import org.springframework.dao.support.DataAccessUtils;
 
 import java.util.List;
 import java.util.Map;
-import com.arte.app.platform.persistence.PlatformFixtureSql;
-import org.springframework.dao.support.DataAccessUtils;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/** JDBC queries used by the platform transaction tests. */
+/**
+ * SQL mappings used by the platform transaction tests.
+ */
 public class PlatformModelResourceQueries {
     private final PlatformFixtureSql queries;
 
@@ -18,7 +21,7 @@ public class PlatformModelResourceQueries {
     }
 
     public List<PlatformModelResourceDto> candidates(String tenant, String workspace, String after, int limit) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("tenant", queries.value(tenant));
         args.addValue("workspace", queries.value(workspace));
         args.addValue("after", queries.value(after));
@@ -31,7 +34,7 @@ public class PlatformModelResourceQueries {
     }
 
     public PlatformModelResourceDto resource(String key, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         var statement = new StringBuilder("SELECT * FROM arte_ai_model_resource WHERE resource_key=:key");
         if (current) {
@@ -41,7 +44,7 @@ public class PlatformModelResourceQueries {
     }
 
     public int insertResource(PlatformModelResourceDto row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_resourceKey", queries.value(row.getResourceKey()));
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
         args.addValue("row_resourceId", queries.value(row.getResourceId()));
@@ -56,7 +59,7 @@ public class PlatformModelResourceQueries {
     }
 
     public int replaceResource(PlatformModelResourceDto row, long expected) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_payload", queries.value(row.getPayload()));
         args.addValue("row_version", queries.value(row.getVersion()));
         args.addValue("row_resourceKey", queries.value(row.getResourceKey()));
@@ -73,7 +76,7 @@ public class PlatformModelResourceQueries {
     }
 
     public PlatformModelVersionDto binding(String key, boolean current) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         var statement = new StringBuilder("SELECT * FROM arte_ai_model_version WHERE binding_key=:key");
         if (current) {
@@ -83,7 +86,7 @@ public class PlatformModelResourceQueries {
     }
 
     public int insertVersion(PlatformModelVersionDto row) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("row_bindingKey", queries.value(row.getBindingKey()));
         args.addValue("row_resourceKey", queries.value(row.getResourceKey()));
         args.addValue("row_tenantId", queries.value(row.getTenantId()));
@@ -100,7 +103,7 @@ public class PlatformModelResourceQueries {
     }
 
     public List<PlatformModelVersionDto> versions(String resourceKey, long size, long offset) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(resourceKey));
         args.addValue("size", queries.value(size));
         args.addValue("offset", queries.value(offset));
@@ -109,25 +112,25 @@ public class PlatformModelResourceQueries {
     }
 
     public List<String> currentVersionKeys(String resourceKey) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(resourceKey));
         String statement = "SELECT binding_key FROM arte_ai_model_version WHERE resource_key=:key ORDER BY binding_key LIMIT 10001 FOR UPDATE";
         return queries.sql().query(statement, args, queries.scalar(String.class));
     }
 
     public Map<String, Object> authority(String key) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         String statement = """
                 SELECT definition_type AS "definitionType",definition_id AS "definitionId",definition_version AS
                 "definitionVersion",source AS "source",content_digest AS "digest" FROM arte_ai_model_definition_source WHERE
                 definition_key=:key FOR UPDATE
                 """;
-        return DataAccessUtils.singleResult(queries.sql().query(statement, args, new org.springframework.jdbc.core.ColumnMapRowMapper()));
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, FixtureSql.mapping(new org.springframework.r2dbc.core.ColumnMapRowMapper())));
     }
 
     public int insertAuthority(String key, String type, String id, String version, int source, String digest) {
-        var args = new MapSqlParameterSource();
+        var args = new SqlArguments();
         args.addValue("key", queries.value(key));
         args.addValue("type", queries.value(type));
         args.addValue("id", queries.value(id));

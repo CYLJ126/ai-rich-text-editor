@@ -4,15 +4,14 @@ import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAttachmentStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
+import com.arte.article.infrastructure.ArticleTestSql;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -22,7 +21,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleCollaborationService.ref;
@@ -52,18 +50,19 @@ class ArticleCoverAttachmentTest {
 
     @Test
     void coverReadsRequireArticleAccessAndAnExactRevisionLink() throws Exception {
-        try (var source = new SingleConnectionDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "", true)) {
+        try (var source = ArticleTestSql.open()) {
             for (String stage : new String[]{"ac0", "ac3"}) {
                 String ddl = Files.readString(Path.of("scripts/arte-article-" + stage + "-ddl-mysql.sql"))
                         .replace(" character set ascii collate ascii_bin", "")
-                        .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "").replace("json_valid(canonical_json)", "canonical_json is json");
-                ScriptUtils.executeSqlScript(source.getConnection(), new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
+                        .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "").replace("json_valid(canonical_json)", "canonical_json is json")
+                        .replaceAll("(?i)\\b(?:long|medium)?blob\\b", "VARBINARY");
+                source.install(new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
             }
-            var transactions = mock(JdbcTransactionRunner.class);
+            var transactions = mock(SynchronousTransactionRunner.class);
             when(transactions.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
             var context = new ArticlePersistenceContext(source, transactions);
             var store = new ArticleAttachmentStore(context);
-            var articles = new ArticleJdbcStore(context);
+            var articles = new ArticleDocumentStore(context);
             var commands = mock(ArticleOrganizationCommands.class);
             var author = mock(TrustedActor.class);
             var reader = mock(TrustedActor.class);

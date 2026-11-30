@@ -11,7 +11,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceType;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.PolicyStore;
 import com.arte.core.spi.workspace.TenantStore;
 import com.arte.core.spi.workspace.WorkspaceStore;
@@ -40,13 +40,13 @@ public final class DefaultWorkspacePolicyService implements WorkspacePolicyServi
     private final TenantStore tenants;
     private final WorkspaceStore workspaces;
     private final PolicyStore policies;
-    private final JdbcTransactionRunner transactions;
+    private final SynchronousTransactionRunner transactions;
     private final Clock clock;
 
     public DefaultWorkspacePolicyService(CurrentPrincipalResolver principals, WorkspaceAccessSupport access,
                                          DefaultAuthorizationService authorization, DefaultCommandExecutor commands, WorkspaceGovernanceLocks locks,
                                          WorkspaceMutationEffects effects, TenantStore tenants, WorkspaceStore workspaces, PolicyStore policies,
-                                         JdbcTransactionRunner transactions, Clock clock) {
+                                         SynchronousTransactionRunner transactions, Clock clock) {
         this.principals = principals;
         this.access = access;
         this.authorization = authorization;
