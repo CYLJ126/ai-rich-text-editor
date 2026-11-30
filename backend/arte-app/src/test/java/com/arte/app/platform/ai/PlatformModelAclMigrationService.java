@@ -68,7 +68,7 @@ public final class PlatformModelAclMigrationService implements ModelAclMigration
     private void requireManager(TrustedActor actor, Scope scope) {
         authorization.requireInCurrentTransaction(actor, DefaultAuthorizationService.workspaceRequest(scope,
                 WORKSPACE_POLICY_WRITE, "model-acl-migration"));
-        String name = identities.currentSubjectName(actor.principal().subjectId()).orElseThrow(PlatformModelAclAccess::unavailable);
+        String name = identities.currentSubjectName(actor.principal().subjectId()).orElseThrow(ModelAclRules::unavailable);
         Set<String> current = permissions.current(name);
         if (!current.contains("admin") && !current.contains("aiConfiguration:manage")) {
             throw error(PlatformErrorCodeEnum.ACCESS_DENIED);

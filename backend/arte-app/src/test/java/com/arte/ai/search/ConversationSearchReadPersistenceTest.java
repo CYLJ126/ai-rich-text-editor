@@ -1,7 +1,5 @@
 package com.arte.ai.search;
 
-import java.time.Duration;
-
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.search.SearchFailure;
 import com.arte.ai.pojo.conversation.Conversation;
@@ -13,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,7 +39,7 @@ public class ConversationSearchReadPersistenceTest {
         q.f.conversation("conv", "title");
         for (int n = 1; n <= 12; n++) {
             var t = new Turn("t" + n, "conv", n, null, null, SearchSyncFixture.message("u" + n, com.arte.ai.pojo.generation.ChatMessage.Role.USER, "question " + n), List.of(), null, 0, AT, AT);
-            q.f.jdbc.update("INSERT INTO arte_ai_turn(id_key,conversation_key,sequence_no,workspace_snapshot) VALUES(?,?,?,?)", key(t.turnId()), key("conv"), n, q.f.codec.encode(t));
+            q.f.execute("INSERT INTO arte_ai_turn(id_key,conversation_key,sequence_no,workspace_snapshot) VALUES(?,?,?,?)", key(t.turnId()), key("conv"), n, q.f.codec.encode(t));
         }
     }
 
@@ -67,8 +66,8 @@ public class ConversationSearchReadPersistenceTest {
         assertEquals(List.of("t2", "t3", "t4"), earlier.records().stream().map(Turn::turnId).toList());
         assertEquals(SearchFailure.Code.INVALID_CURSOR, assertThrows(SearchFailure.class, () -> q.service.queryTurnsAround(new ConversationSearch.AroundQuery("other", null, null, 3, page.laterCursor()), q.context()).block()).code());
         assertEquals(SearchFailure.Code.INVALID_CURSOR, assertThrows(SearchFailure.class, () -> q.service.queryTurnsAround(new ConversationSearch.AroundQuery("conv", null, null, 2, page.laterCursor()), q.context()).block()).code());
-        var c = q.f.codec.decode(q.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key=?", String.class, key("conv")), Conversation.class);
-        q.f.jdbc.update("UPDATE arte_ai_conversation SET workspace_snapshot=? WHERE id_key=?", q.f.codec.encode(new Conversation(c.conversationId(), c.owner(), c.title(), 1, null, List.of(), c.state(), AT, AT)), key("conv"));
+        var c = q.f.codec.decode(q.f.scalar("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key=?", String.class, key("conv")), Conversation.class);
+        q.f.execute("UPDATE arte_ai_conversation SET workspace_snapshot=? WHERE id_key=?", q.f.codec.encode(new Conversation(c.conversationId(), c.owner(), c.title(), 1, null, List.of(), c.state(), AT, AT)), key("conv"));
         assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () -> q.service.queryTurnsAround(new ConversationSearch.AroundQuery("conv", null, null, 3, page.laterCursor()), q.context()).block()).getResultCode());
     }
 
@@ -108,7 +107,7 @@ public class ConversationSearchReadPersistenceTest {
         var page = q.search(1, null);
         assertEquals(1, page.records().size());
         assertEquals("current title", page.records().getFirst().title());
-        q.f.jdbc.update("DELETE FROM arte_ai_turn WHERE id_key=?", key("turn"));
+        q.f.execute("DELETE FROM arte_ai_turn WHERE id_key=?", key("turn"));
         assertTrue(q.reads.visible(OWNER, q.index.hits, q.scheduler).block(WAIT).isEmpty());
     }
 }

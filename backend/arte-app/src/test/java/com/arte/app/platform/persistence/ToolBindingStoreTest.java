@@ -24,21 +24,19 @@ import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
+import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryMetadata;
-import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.net.URI;
-import java.sql.Connection;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
@@ -81,8 +79,6 @@ public class ToolBindingStoreTest {
     private final Fixture v1 = fixture("text", "z-old"), v2 = fixture("text", "a-next"), v3 = fixture("text", "m-final");
     private final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
     private final ToolExecutionPolicy limits = policy(60, 10, 0, 100_000, 100_000, ToolExecutionPolicy.ApprovalMode.NONE);
-    private JdbcDataSource ds;
-    private JdbcTemplate jdbc;
     private Connection ddl;
     private Scheduler scheduler;
     private AiR2dbcTestDatabase database;
@@ -92,17 +88,15 @@ public class ToolBindingStoreTest {
 
     @BeforeEach
     public void setup() throws Exception {
-        ds = new JdbcDataSource();
-        ds.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
-        ddl = ds.getConnection();
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddl);
-        jdbc = new JdbcTemplate(ds);
+        var connections = AiR2dbcTestDatabase.h2("mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000", "sa", "");
+        database = AiR2dbcTestDatabase.connect(connections);
+        ddl = Mono.from(connections.create()).block(WAIT);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddl).block(WAIT);
         for (String table : List.of("command", "resolution", "revision"))
-            jdbc.execute("DROP TABLE arte_ai_tool_binding_" + table);
-        jdbc.execute("DROP TABLE arte_ai_tool_binding");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-binding-migration.sql")).populate(ddl);
+            database.execute("DROP TABLE arte_ai_tool_binding_" + table);
+        database.execute("DROP TABLE arte_ai_tool_binding");
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-binding-migration.sql")).populate(ddl).block(WAIT);
         scheduler = Schedulers.newBoundedElastic(6, 64, "tool-binding-test");
-        database = AiR2dbcTestDatabase.connect(ds);
         catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
         releases = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
         first = store(limits);
@@ -112,8 +106,8 @@ public class ToolBindingStoreTest {
     @AfterEach
     public void cleanup() throws Exception {
         scheduler.dispose();
-        jdbc.execute("DROP ALL OBJECTS");
-        ddl.close();
+        database.execute("DROP ALL OBJECTS");
+        Mono.from(ddl.close()).block(WAIT);
     }
 
     @Test
@@ -519,7 +513,7 @@ public class ToolBindingStoreTest {
     @Test
     public void auditInsertFailureRollsBackHeaderAndRevision() {
         publishAll(v1);
-        jdbc.execute("ALTER TABLE arte_ai_tool_binding_command ADD CONSTRAINT fail_audit CHECK (length(snapshot) < 2)");
+        database.execute("ALTER TABLE arte_ai_tool_binding_command ADD CONSTRAINT fail_audit CHECK (length(snapshot) < 2)");
         assertThrows(RuntimeException.class, () -> run(createCommand(settings(v1, PINNED, "one", object()), "fail")));
         assertEquals(0, count("binding"));
         assertEquals(0, count("binding_revision"));
@@ -548,7 +542,7 @@ public class ToolBindingStoreTest {
         publishAll(v1);
         var one = create(settings(v1, PINNED, "one", object()), "create");
         var plan = resolve(one);
-        jdbc.update("UPDATE arte_ai_tool_binding_resolution SET payload_digest=?", "0".repeat(64));
+        database.execute("UPDATE arte_ai_tool_binding_resolution SET payload_digest=?", "0".repeat(64));
         assertThrows(IllegalStateException.class, () -> first.fixed(owner, plan.definition()).block(WAIT));
     }
 
@@ -734,7 +728,7 @@ public class ToolBindingStoreTest {
     }
 
     private int count(String table) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_" + table, Integer.class);
+        return Math.toIntExact(database.scalar("SELECT COUNT(*) FROM arte_ai_tool_" + table, Long.class));
     }
 
     private <T> void roundTrip(T value, Class<T> type) {

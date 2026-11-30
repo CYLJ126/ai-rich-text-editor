@@ -53,7 +53,7 @@ final class SearchQueryFixture implements AutoCloseable {
         service = service(index, sessions, reads, properties);
         // S3 的读取不依赖后台进度表或扫描完成状态。
         for (var table : List.of("arte_ai_search_entry", "arte_ai_search_work", "arte_ai_search_checkpoint", "arte_ai_search_generation"))
-            f.jdbc.execute("DROP TABLE " + table);
+            f.execute("DROP TABLE " + table);
     }
 
     DefaultConversationSearchService service(ConversationSearchIndex i, ConversationSearchSessions s, ConversationSearchReads r, AiSearchProperties p) {

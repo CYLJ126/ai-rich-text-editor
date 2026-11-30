@@ -1,16 +1,12 @@
 package com.arte.ai.tool.chat;
 
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionPrincipal;
-import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.application.execution.LocalExecutionEventNotifier;
 import com.arte.ai.config.AiExecutionProperties;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
-import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
-import com.arte.app.platform.ai.R2dbcToolChatRunStore;
-import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
@@ -23,15 +19,18 @@ import com.arte.ai.pojo.tool.*;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.serialization.ToolCatalogDigests;
 import com.arte.ai.serialization.ToolChatRunDigests;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
+import com.arte.app.platform.ai.R2dbcToolChatRunStore;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
-import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.math.BigDecimal;
@@ -56,9 +55,8 @@ public class ToolChatRunStoreTest {
     private static final Duration LEASE = Duration.ofSeconds(10);
 
     static final class Rig implements AutoCloseable {
-        final JdbcDataSource source = new JdbcDataSource();
         final reactor.core.scheduler.Scheduler io = Schedulers.newBoundedElastic(8, 64, "tool-chat-db-test");
-        final JdbcTemplate jdbc;
+        final DatabaseClient db;
         final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
         final AiR2dbcTestDatabase database;
         final R2dbcBudgetSettlementService budgets;
@@ -69,14 +67,24 @@ public class ToolChatRunStoreTest {
         final Fixture fixture = fixture("text", "v1");
 
         Rig() {
-            source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000");
-            jdbc = new JdbcTemplate(source);
-            new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(source);
-            database = AiR2dbcTestDatabase.connect(source);
+            var connections = AiR2dbcTestDatabase.h2("mem:" + UUID.randomUUID()
+                    + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000", "sa", "");
+            new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(connections).block(WAIT);
+            database = AiR2dbcTestDatabase.connect(connections);
+            db = database.client();
             budgets = new R2dbcBudgetSettlementService(database.client(), database.transactions(), codec, new LocalExecutionEventNotifier());
             outbox = new R2dbcExecutionOutboxStore(database.client(), database.transactions(), budgets,
                     new AiExecutionProperties(false, 0, null, null, null, null));
             store = restart();
+        }
+
+        void execute(String statement) {
+            db.sql(statement).then().block(WAIT);
+        }
+
+        <T> T scalar(String query, Class<T> type) {
+            return db.sql(query).map((row, metadata) -> Optional.ofNullable(row.get(0, type)))
+                    .one().blockOptional(WAIT).flatMap(value -> value).orElse(null);
         }
 
         R2dbcToolChatRunStore restart() {
@@ -143,7 +151,7 @@ public class ToolChatRunStoreTest {
         }
 
         int count(String table) {
-            return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
+            return Math.toIntExact(scalar("SELECT COUNT(*) FROM " + table, Long.class));
         }
 
         ToolChatRun run() {
@@ -151,13 +159,13 @@ public class ToolChatRunStoreTest {
         }
 
         void expireLease() {
-            jdbc.update("UPDATE arte_ai_tool_chat_run_work SET lease_until=0");
+            execute("UPDATE arte_ai_tool_chat_run_work SET lease_until=0");
         }
 
         @Override
         public void close() {
             io.dispose();
-            jdbc.execute("DROP ALL OBJECTS");
+            execute("DROP ALL OBJECTS");
         }
     }
 
@@ -269,8 +277,11 @@ public class ToolChatRunStoreTest {
             String inputJson = r.codec.encode(expired);
             var oldRun = new ToolChatRun(accepted.runId(), accepted.owner(), accepted.state(), accepted.version(), accepted.checkpoint(), 0, 0, null, null, accepted.acceptedAt().minus(age), accepted.updatedAt().minus(age));
             String runJson = r.codec.encode(oldRun);
-            r.jdbc.update("UPDATE arte_ai_tool_chat_run SET input_snapshot=?,input_digest=?,deadline=?,state_snapshot=?,state_digest=?", inputJson, CanonicalJson.sha256(inputJson), old.deadline().toEpochMilli(), runJson, CanonicalJson.sha256(runJson));
-            r.jdbc.update("UPDATE arte_ai_tool_chat_run_work SET available_at=?", old.deadline().toEpochMilli());
+            r.db.sql("UPDATE arte_ai_tool_chat_run SET input_snapshot = :input, input_digest = :inputDigest, deadline = :deadline, state_snapshot = :state, state_digest = :stateDigest")
+                    .bind("input", inputJson).bind("inputDigest", CanonicalJson.sha256(inputJson)).bind("deadline", old.deadline().toEpochMilli())
+                    .bind("state", runJson).bind("stateDigest", CanonicalJson.sha256(runJson)).then().block(WAIT);
+            r.db.sql("UPDATE arte_ai_tool_chat_run_work SET available_at = :deadline")
+                    .bind("deadline", old.deadline().toEpochMilli()).then().block(WAIT);
             var lease = r.claim();
             assertEquals(INVALID_STATE, r.advance(r.model(expired, lease, "late-model")).code());
             var error = new ExecutionError("RUN_TIMED_OUT", ExecutionError.Phase.INVOCATION, false, ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, "trace");
@@ -295,7 +306,7 @@ public class ToolChatRunStoreTest {
             var park = new ToolChatCommands.Advance(next, 1, "park", ToolChatRun.State.RUNNING, WAITING_MODEL, 0, List.of(), null, null, null);
             assertEquals(APPLIED, r.advance(park).code());
             assertTrue(r.store.claim("worker", 1, LEASE).block(WAIT).isEmpty());
-            assertEquals(input.context().deadline().toEpochMilli(), r.jdbc.queryForObject("SELECT available_at FROM arte_ai_tool_chat_run_work", Long.class).longValue());
+            assertEquals(input.context().deadline().toEpochMilli(), r.scalar("SELECT available_at FROM arte_ai_tool_chat_run_work", Long.class).longValue());
             assertEquals(1, r.count("arte_ai_tool_chat_run_step"));
         }
     }
@@ -350,15 +361,15 @@ public class ToolChatRunStoreTest {
             r.accept(input);
             var lease = r.claim();
             var command = r.model(input, lease, "model-0");
-            r.jdbc.execute("ALTER TABLE arte_ai_tool_chat_run_command ADD CONSTRAINT test_fault CHECK (command_key='never')");
+            r.execute("ALTER TABLE arte_ai_tool_chat_run_command ADD CONSTRAINT test_fault CHECK (command_key='never')");
             assertThrows(RuntimeException.class, () -> r.advance(command));
             assertEquals(0, r.run().version());
             assertEquals(0, r.run().modelSteps());
             assertEquals(0, r.count("arte_ai_tool_chat_run_step"));
             assertEquals(0, r.count("arte_ai_tool_chat_run_command"));
-            assertEquals(lease.fence(), r.jdbc.queryForObject("SELECT fence FROM arte_ai_tool_chat_run_work", Long.class).longValue());
-            assertEquals("worker", r.jdbc.queryForObject("SELECT worker_id FROM arte_ai_tool_chat_run_work", String.class));
-            r.jdbc.execute("ALTER TABLE arte_ai_tool_chat_run_command DROP CONSTRAINT test_fault");
+            assertEquals(lease.fence(), r.scalar("SELECT fence FROM arte_ai_tool_chat_run_work", Long.class).longValue());
+            assertEquals("worker", r.scalar("SELECT worker_id FROM arte_ai_tool_chat_run_work", String.class));
+            r.execute("ALTER TABLE arte_ai_tool_chat_run_command DROP CONSTRAINT test_fault");
             assertEquals(APPLIED, r.advance(command).code());
         }
     }
@@ -366,11 +377,11 @@ public class ToolChatRunStoreTest {
     @Test
     public void rollbackWhenFirstWorkItemCannotBeWrittenLeavesNoAcceptedRun() {
         try (var r = new Rig()) {
-            r.jdbc.execute("ALTER TABLE arte_ai_tool_chat_run_work ADD CONSTRAINT test_fault CHECK (fence > 0)");
+            r.execute("ALTER TABLE arte_ai_tool_chat_run_work ADD CONSTRAINT test_fault CHECK (fence > 0)");
             assertThrows(RuntimeException.class, () -> r.accept(r.input("run", "key")));
             assertEquals(0, r.count("arte_ai_tool_chat_run"));
             assertEquals(0, r.count("arte_ai_tool_chat_run_work"));
-            r.jdbc.execute("ALTER TABLE arte_ai_tool_chat_run_work DROP CONSTRAINT test_fault");
+            r.execute("ALTER TABLE arte_ai_tool_chat_run_work DROP CONSTRAINT test_fault");
             assertNotNull(r.accept(r.input("run", "key")));
         }
     }
@@ -448,7 +459,8 @@ public class ToolChatRunStoreTest {
             String encoded = r.codec.encode(input);
             for (String version : List.of("2", "1.5", "\"1\""))
                 assertThrows(IllegalArgumentException.class, () -> r.codec.decode(encoded.replace("\"schemaVersion\":1", "\"schemaVersion\":" + version), ToolChatRunSnapshot.class));
-            r.jdbc.update("UPDATE arte_ai_tool_chat_run SET input_snapshot=?", encoded.replace("fixed config", "tampered"));
+            r.db.sql("UPDATE arte_ai_tool_chat_run SET input_snapshot = :input")
+                    .bind("input", encoded.replace("fixed config", "tampered")).then().block(WAIT);
             assertThrows(IllegalStateException.class, () -> r.store.snapshot(r.owner, "run").block(WAIT));
         }
     }

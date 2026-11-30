@@ -14,17 +14,15 @@ import com.arte.ai.pojo.search.SearchIndexRecord;
 import com.arte.ai.pojo.search.SearchSync.*;
 import com.arte.app.platform.ai.R2dbcConversationSearchIndexLock;
 import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
-import com.zaxxer.hikari.HikariDataSource;
 import io.r2dbc.pool.ConnectionPool;
-import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
+import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
@@ -33,7 +31,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static com.arte.ai.search.SearchSyncFixture.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
@@ -45,8 +46,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class SearchSyncInfrastructureIntegrationTest {
     private static final Duration WAIT = Duration.ofSeconds(10);
     private String database, prefix, g;
-    private DriverManagerDataSource admin;
-    private HikariDataSource pool;
+    private DatabaseClient admin;
     private ConnectionPool r2dbcPool;
     private Rest5ClientTransport transport;
     private ElasticsearchClient es;
@@ -57,23 +57,16 @@ public class SearchSyncInfrastructureIntegrationTest {
 
     @BeforeEach
     public void setup() throws Exception {
-        String jdbc = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_URL"), url = System.getenv("ARTE_SEARCH_IT_ES_URL");
-        Assumptions.assumeTrue(jdbc != null && url != null);
-        if (!jdbc.matches("jdbc:mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
+        String mysqlUrl = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_URL"), url = System.getenv("ARTE_SEARCH_IT_ES_URL");
+        Assumptions.assumeTrue(mysqlUrl != null && url != null);
+        if (!mysqlUrl.matches("(?:r2dbc|jdbc):mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
             throw new IllegalArgumentException("Isolated localhost MySQL admin URL required");
-        admin = new DriverManagerDataSource(jdbc, System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"), System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"));
+        String mysqlUser = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"), mysqlPassword = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD");
+        admin = DatabaseClient.create(AiR2dbcTestDatabase.mysql(mysqlUrl, mysqlUser, mysqlPassword));
         database = "arte_search_s2_" + UUID.randomUUID().toString().replace("-", "");
-        new JdbcTemplate(admin).execute("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
-        pool = new HikariDataSource();
-        pool.setJdbcUrl(jdbc.replace("/mysql", "/" + database));
-        pool.setUsername(System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"));
-        pool.setPassword(System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"));
-        pool.setMaximumPoolSize(8);
-        pool.setMinimumIdle(0);
-        pool.setConnectionTimeout(5000);
-        r2dbcPool = AiR2dbcTestDatabase.mysqlPool(
-                pool.getJdbcUrl(), pool.getUsername(), pool.getPassword(), pool.getMaximumPoolSize());
-        f = new SearchSyncFixture(pool, true, AiR2dbcTestDatabase.connect(r2dbcPool));
+        admin.sql("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin").then().block(SCHEMA_TIMEOUT);
+        r2dbcPool = AiR2dbcTestDatabase.mysqlPool(mysqlUrl.replace("/mysql", "/" + database), mysqlUser, mysqlPassword, 8);
+        f = new SearchSyncFixture(r2dbcPool, true);
         prefix = "arte-search-s2-" + UUID.randomUUID().toString().replace("-", "");
         g = prefix + "-g01";
         var builder = Rest5Client.builder(HttpHost.create(url));
@@ -99,9 +92,8 @@ public class SearchSyncInfrastructureIntegrationTest {
                 if (transport != null) transport.close();
             } finally {
                 if (r2dbcPool != null) r2dbcPool.dispose();
-                if (pool != null) pool.close();
                 if (admin != null && database != null)
-                    new JdbcTemplate(admin).execute("DROP DATABASE IF EXISTS " + database);
+                    admin.sql("DROP DATABASE IF EXISTS " + database).then().block(SCHEMA_TIMEOUT);
             }
         }
     }
@@ -206,8 +198,8 @@ public class SearchSyncInfrastructureIntegrationTest {
             start.countDown();
             for (var future : futures) future.get(25, TimeUnit.SECONDS);
             assertAliases(g);
-            assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_generation", Integer.class).intValue());
-            assertEquals(4, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_checkpoint", Integer.class).intValue());
+            assertEquals(1, f.scalar("SELECT COUNT(*) FROM arte_ai_search_generation", Long.class).longValue());
+            assertEquals(4, f.scalar("SELECT COUNT(*) FROM arte_ai_search_checkpoint", Long.class).longValue());
         } finally {
             pool.shutdownNow();
         }
@@ -354,22 +346,19 @@ public class SearchSyncInfrastructureIntegrationTest {
         assertEquals(3, count(g));
         assertEquals("READY", f.store.status(g).block(WAIT).state());
         // 已扫边界之后才提交的旧键，没有全局提交序；下一轮必须补回。
-        var connection = f.ds.getConnection();
-        connection.setAutoCommit(false);
+        var connection = Mono.from(r2dbcPool.create()).block(WAIT);
         try {
+            Mono.from(connection.beginTransaction()).block(WAIT);
             String lateId = java.util.stream.IntStream.range(0, 10000).mapToObj(i -> "late-" + i).filter(id -> key(id).compareTo(key("conv")) < 0).findFirst().orElseThrow();
             var late = new Conversation(lateId, OWNER, "late committed title", 0, null, List.of(), Conversation.State.ACTIVE, AT.minusSeconds(3600), AT.minusSeconds(3600));
-            try (var statement = connection.prepareStatement("INSERT INTO arte_ai_conversation(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)")) {
-                statement.setString(1, key(lateId));
-                statement.setString(2, key(OWNER.tenantId(), OWNER.workspaceId(), OWNER.subjectId()));
-                statement.setString(3, f.codec.encode(late));
-                statement.executeUpdate();
-            }
-            f.jdbc.update("UPDATE arte_ai_search_checkpoint SET cursor_key=?,next_at=0 WHERE generation=? AND lane='C'", key("conv"), g);
+            Mono.from(connection.createStatement("INSERT INTO arte_ai_conversation(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)")
+                    .bind(0, key(lateId)).bind(1, key(OWNER.tenantId(), OWNER.workspaceId(), OWNER.subjectId()))
+                    .bind(2, f.codec.encode(late)).execute()).flatMap(result -> Mono.from(result.getRowsUpdated())).block(WAIT);
+            f.execute("UPDATE arte_ai_search_checkpoint SET cursor_key=?,next_at=0 WHERE generation=? AND lane='C'", key("conv"), g);
             worker.tick(g, Schedulers.immediate()).block(WAIT);
-            connection.commit();
+            Mono.from(connection.commitTransaction()).block(WAIT);
         } finally {
-            connection.close();
+            Mono.from(connection.close()).block(WAIT);
         }
         worker = new ConversationSearchSyncWorker(f.source((o, ids) -> reactor.core.publisher.Mono.just(Set.of())), f.syncStore(f.database.client()), writer, properties(prefix, g), Schedulers.immediate());
         ticks(g, worker, 18);
@@ -379,7 +368,7 @@ public class SearchSyncInfrastructureIntegrationTest {
         var old = f.store.acquire(g, "old-read", Duration.ofSeconds(60)).block(WAIT);
         var stale = SearchSyncFixture.read(f.source, unit, work.scope()).records().getFirst();
         var entry = f.store.entries(old, unit).block(WAIT).getFirst();
-        f.jdbc.update("UPDATE arte_ai_search_generation SET lease_until=0 WHERE generation=?", g);
+        f.execute("UPDATE arte_ai_search_generation SET lease_until=0 WHERE generation=?", g);
         var newer = f.store.acquire(g, "new-read", Duration.ofSeconds(60)).block(WAIT);
         f.rename("conv", "updated title");
         var current = SearchSyncFixture.read(f.source, unit, work.scope()).records().getFirst();
@@ -399,7 +388,7 @@ public class SearchSyncInfrastructureIntegrationTest {
         }
         var doc = es.get(b -> b.index(g).id(current.entryKey()), Map.class);
         assertEquals("updated title", doc.source().get("title"));
-        assertEquals(Long.valueOf(0), f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_outbox", Long.class));
+        assertEquals(Long.valueOf(0), f.scalar("SELECT COUNT(*) FROM arte_ai_outbox", Long.class));
     }
 
     @Test

@@ -1,10 +1,6 @@
 package com.arte.ai.search;
 
-import com.arte.ai.pojo.search.SearchSync.Kind;
-import com.arte.ai.pojo.search.SearchSync.Lease;
-import com.arte.ai.pojo.search.SearchSync.Unit;
-import com.arte.ai.pojo.search.SearchSync.Work;
-import com.arte.ai.pojo.search.SearchSync.LostLease;
+import com.arte.ai.pojo.search.SearchSync.*;
 import com.arte.app.platform.ai.R2dbcConversationSearchSyncStore;
 import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -47,13 +43,13 @@ class SearchSyncLeaseClockTest {
     @Test
     void expiredLeaseCannotBeRenewedAfterTheRowIsLocked() {
         long now = store.now().block(WAIT);
-        fixture.jdbc.update("UPDATE arte_ai_search_generation SET lease_until=? WHERE generation=?", now - 100, GENERATION);
+        fixture.execute("UPDATE arte_ai_search_generation SET lease_until=? WHERE generation=?", now - 100, GENERATION);
         probe.statements.clear();
         assertThrows(LostLease.class, () -> store.renew(lease, LEASE_TIME).block(WAIT));
         assertTrue(probe.statements.getFirst().endsWith("FOR UPDATE"));
         assertTrue(clockQuery(probe.statements.get(1)));
         assertTrue(probe.statements.stream().noneMatch(sql -> sql.startsWith("UPDATE")));
-        assertEquals(now - 100, fixture.jdbc.queryForObject("SELECT lease_until FROM arte_ai_search_generation WHERE generation=?",
+        assertEquals(now - 100, fixture.scalar("SELECT lease_until FROM arte_ai_search_generation WHERE generation=?",
                 Long.class, GENERATION));
     }
 
@@ -71,7 +67,7 @@ class SearchSyncLeaseClockTest {
         long before = store.now().block(WAIT);
         probe.prepare = sql -> clockQuery(sql) ? sampledTime(before - 10_000) : sql;
         store.renew(lease, LEASE_TIME).block(WAIT);
-        long until = fixture.jdbc.queryForObject("SELECT lease_until FROM arte_ai_search_generation WHERE generation=?", Long.class, GENERATION);
+        long until = fixture.scalar("SELECT lease_until FROM arte_ai_search_generation WHERE generation=?", Long.class, GENERATION);
         assertTrue(until >= before + LEASE_TIME.toMillis());
     }
 
@@ -84,14 +80,14 @@ class SearchSyncLeaseClockTest {
         long oldSample = before - 10_000;
         probe.prepare = sql -> clockQuery(sql) ? sampledTime(oldSample) : sql;
         store.fail(lease, work, "TEST_RETRY", Duration.ofSeconds(1)).block(WAIT);
-        long retry = fixture.jdbc.queryForObject("SELECT next_at FROM arte_ai_search_work WHERE generation=?", Long.class, GENERATION);
+        long retry = fixture.scalar("SELECT next_at FROM arte_ai_search_work WHERE generation=?", Long.class, GENERATION);
         assertTrue(retry >= before + 1000);
         assertTrue(store.pending(lease, 1).block(WAIT).isEmpty());
         assertEquals(retry, store.schedule(lease).block(WAIT).nextWorkAt());
         store.continueWork(lease, work, Duration.ofSeconds(2)).block(WAIT);
-        assertTrue(fixture.jdbc.queryForObject("SELECT next_at FROM arte_ai_search_work WHERE generation=?", Long.class, GENERATION) >= before + 2000);
+        assertTrue(fixture.scalar("SELECT next_at FROM arte_ai_search_work WHERE generation=?", Long.class, GENERATION) >= before + 2000);
         store.complete(lease, work, null).block(WAIT);
-        assertTrue(fixture.jdbc.queryForObject("SELECT last_success_at FROM arte_ai_search_generation WHERE generation=?", Long.class, GENERATION) >= before);
+        assertTrue(fixture.scalar("SELECT last_success_at FROM arte_ai_search_generation WHERE generation=?", Long.class, GENERATION) >= before);
         assertNull(store.schedule(lease).block(WAIT).nextWorkAt());
     }
 
@@ -104,15 +100,15 @@ class SearchSyncLeaseClockTest {
     @Test
     void leaseExpiringDuringEnqueueRollsBackReconciliationWorkAndCheckpoint() {
         long now = store.now().block(WAIT);
-        fixture.jdbc.update("UPDATE arte_ai_search_generation SET lease_until=? WHERE generation=?", now - 100, GENERATION);
+        fixture.execute("UPDATE arte_ai_search_generation SET lease_until=? WHERE generation=?", now - 100, GENERATION);
         var samples = new AtomicInteger();
         probe.prepare = sql -> clockQuery(sql) ? sampledTime(samples.getAndIncrement() == 0 ? now - 1000 : now) : sql;
         var work = new Work(new Unit(Kind.C, "b".repeat(64)), null, false, 0);
         assertThrows(LostLease.class, () -> store.reconcileDiscovered(lease, List.of(work), work.unit().taskKey(),
                 true, Duration.ofSeconds(1)).block(WAIT));
         assertEquals(2, samples.get());
-        assertEquals(0L, fixture.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_work", Long.class));
-        assertEquals(0L, fixture.jdbc.queryForObject(
+        assertEquals(0L, fixture.scalar("SELECT COUNT(*) FROM arte_ai_search_work", Long.class));
+        assertEquals(0L, fixture.scalar(
                 "SELECT rounds FROM arte_ai_search_checkpoint WHERE generation=? AND lane='E'", Long.class, GENERATION));
     }
 

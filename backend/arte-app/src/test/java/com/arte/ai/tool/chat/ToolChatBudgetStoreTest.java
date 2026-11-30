@@ -1,16 +1,9 @@
 package com.arte.ai.tool.chat;
 
+import com.arte.ai.application.execution.LocalDispatchNotifier;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionError;
-import com.arte.ai.application.execution.LocalDispatchNotifier;
 import com.arte.ai.config.AiExecutionProperties;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
-import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
-import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
-import com.arte.app.platform.ai.R2dbcExecutionReadStore;
-import com.arte.app.platform.ai.R2dbcGenerationAdmissionStore;
-import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import com.arte.ai.pojo.budget.BudgetCommands;
 import com.arte.ai.pojo.budget.BudgetReservation;
 import com.arte.ai.pojo.budget.BudgetSettlement;
@@ -21,7 +14,9 @@ import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.pojo.generation.ToolCall;
 import com.arte.ai.pojo.tool.*;
 import com.arte.ai.spi.persistence.DispatchPreparationStore;
+import com.arte.app.platform.ai.*;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import reactor.core.publisher.Flux;
 
 import java.math.BigDecimal;
@@ -87,8 +82,9 @@ public class ToolChatBudgetStoreTest {
             var plan = new ToolChatBudgetPlan(List.of(money(limit), new Money(new BigDecimal("2"), Currency.getInstance("USD"))), choices);
             s = budgeted ? new ToolChatRunSnapshot(old.context(), old.initialContext(), old.model(), old.generation(), old.tools(), old.limits(), old.receivedAt(), plan) : old;
             var account = new BudgetCommands.Account("wallet", r.owner, money(accountLimit), money("0"), money("0"), s.model().rate(), 0);
-            r.jdbc.update("INSERT INTO arte_ai_account(id_key,owner_key,workspace_snapshot) VALUES(?,?,?)",
-                    key("wallet"), key(r.owner.tenantId(), r.owner.workspaceId(), r.owner.subjectId()), r.codec.encode(account));
+            r.db.sql("INSERT INTO arte_ai_account(id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :snapshot)")
+                    .bind("id", key("wallet")).bind("owner", key(r.owner.tenantId(), r.owner.workspaceId(), r.owner.subjectId()))
+                    .bind("snapshot", r.codec.encode(account)).then().block(WAIT);
             assertTrue(r.store.acceptReactive(s, ignored -> r.authorize()).block(WAIT).successful());
             var step = r.advance(r.model(s, r.claim(), "first-model")).value().steps().getFirst();
             accept(step, "wallet");
@@ -268,7 +264,8 @@ public class ToolChatBudgetStoreTest {
             var old = f.first.reservation(f.r.owner, p.attempt().budgetReservationId()).block(WAIT);
             var expired = new BudgetReservation(old.reservationId(), old.budgetRef(), old.invocationId(), old.attemptId(), old.reserved(), old.rateVersion(), old.state(), old.version(),
                     old.reservedAt().minusSeconds(120), old.expiresAt().minusSeconds(120));
-            f.r.jdbc.update("UPDATE arte_ai_reservation SET workspace_snapshot=? WHERE id_key=?", f.r.codec.encode(expired), key(old.reservationId()));
+            f.r.db.sql("UPDATE arte_ai_reservation SET workspace_snapshot = :snapshot WHERE id_key = :id")
+                    .bind("snapshot", f.r.codec.encode(expired)).bind("id", key(old.reservationId())).then().block(WAIT);
             assertTrue(expired.expiresAt().isBefore(Instant.now()));
             // 过期及根取消不是退款证据，原占用仍保留到下面的可信账单。
             assertEquals(APPLIED, f.settle(p.attempt(), "late-bill", "0.6").code());
@@ -297,7 +294,7 @@ public class ToolChatBudgetStoreTest {
     @Test
     public void dispatchFailureRollsBackAccountRunAllocationAttemptAndOutboxTogether() {
         try (var f = new Rig()) {
-            f.r.jdbc.execute("ALTER TABLE arte_ai_attempt ADD CONSTRAINT fail_dispatch CHECK (workspace_snapshot NOT LIKE '%MAY_HAVE_EXECUTED%')");
+            f.r.execute("ALTER TABLE arte_ai_attempt ADD CONSTRAINT fail_dispatch CHECK (workspace_snapshot NOT LIKE '%MAY_HAVE_EXECUTED%')");
             assertThrows(RuntimeException.class, f::prepare);
             assertEquals(money("0"), f.budget().held());
             assertEquals(money("0"), f.account().held());
@@ -313,12 +310,12 @@ public class ToolChatBudgetStoreTest {
         try (var f = new Rig()) {
             var p = f.prepare();
             var bill = f.bill(p.attempt(), "bill", "0.4");
-            f.r.jdbc.execute("ALTER TABLE arte_ai_settlement ADD CONSTRAINT fail_settle CHECK (evidence_kind <> 'PROVIDER_BILL')");
+            f.r.execute("ALTER TABLE arte_ai_settlement ADD CONSTRAINT fail_settle CHECK (evidence_kind <> 'PROVIDER_BILL')");
             assertThrows(RuntimeException.class, () -> f.first.settle(bill).block(WAIT));
             assertEquals(money("0.7"), f.budget().held());
             assertEquals(money("0"), f.budget().charged());
             assertEquals(money("0.7"), f.account().held());
-            f.r.jdbc.execute("ALTER TABLE arte_ai_settlement DROP CONSTRAINT fail_settle");
+            f.r.execute("ALTER TABLE arte_ai_settlement DROP CONSTRAINT fail_settle");
             assertTrue(f.second.settle(bill).block(WAIT).successful());
             assertEquals(money("0.4"), f.budget().charged());
         }

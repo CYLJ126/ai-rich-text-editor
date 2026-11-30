@@ -9,7 +9,7 @@ import java.time.ZoneOffset;
 import java.util.Objects;
 
 /**
- * Instant 与 UTC DATETIME(6) 的显式映射，使用 LocalDateTime 避免 JVM 默认时区介入 JDBC 转换。
+ * Instant 与 UTC DATETIME(6) 的显式映射，使用 LocalDateTime 避免 JVM 默认时区影响日期转换。
  * 写入前检查微秒精度及 MySQL 日期范围，不依赖隐式舍入；读取同样拒绝损坏的精度。
  *
  * @author CYLJ126 ≧◔◡◔≦

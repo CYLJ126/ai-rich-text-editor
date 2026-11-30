@@ -103,7 +103,7 @@ public final class ModelPublicationRuntimeAdapter implements ModelPublicationRun
             ModelResourceVersion version = version(release, true);
             publications.lock(actor, release.scope());
             ModelResource model = publications.current(release.scope(), release.resource());
-            PlatformModelAclAccess.validate(scope, candidate, version, model);
+            ModelAclRules.validate(scope, candidate, version, model);
             if (publications.readiness(actor, release, scope) != null) {
                 continue;
             }

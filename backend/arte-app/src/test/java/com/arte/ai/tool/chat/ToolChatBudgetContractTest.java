@@ -72,7 +72,7 @@ public class ToolChatBudgetContractTest {
     @Test
     public void corruptOrMissingBudgetProjectionCannotBeDisplayedAsZero() {
         try (var f = new ToolChatBudgetStoreTest.Rig()) {
-            f.r.jdbc.update("DELETE FROM arte_ai_tool_chat_budget WHERE currency='CNY'");
+            f.r.execute("DELETE FROM arte_ai_tool_chat_budget WHERE currency='CNY'");
             assertThrows(IllegalStateException.class, f::budget);
         }
     }
@@ -82,7 +82,7 @@ public class ToolChatBudgetContractTest {
         try (var f = new ToolChatBudgetStoreTest.Rig()) {
             var old = f.r.input("another", "another-key");
             var other = new ToolChatRunSnapshot(old.context(), old.initialContext(), old.model(), old.generation(), old.tools(), old.limits(), old.receivedAt(), f.s.budgetPlan());
-            f.r.jdbc.execute("ALTER TABLE arte_ai_tool_chat_budget ADD CONSTRAINT fail_new_budget CHECK (run_key <> '" + com.arte.ai.serialization.CanonicalJson.key("another") + "')");
+            f.r.execute("ALTER TABLE arte_ai_tool_chat_budget ADD CONSTRAINT fail_new_budget CHECK (run_key <> '" + com.arte.ai.serialization.CanonicalJson.key("another") + "')");
             assertThrows(RuntimeException.class, () -> f.r.store.acceptReactive(other, ignored -> f.r.authorize()).block(ToolChatBudgetStoreTest.WAIT));
             assertEquals(1, f.r.count("arte_ai_tool_chat_run"));
             assertEquals(1, f.r.count("arte_ai_tool_chat_run_work"));

@@ -75,7 +75,6 @@ import com.arte.ai.spi.search.ConversationSearchIndex;
 import com.arte.ai.spi.search.ConversationSearchReads;
 import com.arte.ai.spi.search.ConversationSearchWriter;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
-import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.ElasticsearchConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.platform.ai.*;
@@ -162,8 +161,6 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -176,7 +173,6 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionManager;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
-import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -185,7 +181,6 @@ import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.function.Tuples;
 
-import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -239,8 +234,6 @@ class R2dbcMySqlIT {
         String database = options.getRequiredValue(ConnectionFactoryOptions.DATABASE).toString();
         assertTrue(Set.of("arte", "arte_verify").contains(database), "Use an isolated acceptance database");
         context = new AnnotationConfigApplicationContext();
-        String jdbcUrl = "jdbc:mysql://" + host + ":" + options.getRequiredValue(ConnectionFactoryOptions.PORT)
-                + "/" + database + "?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai";
         String user = System.getenv("ARTE_R2_TEST_MYSQL_USER");
         String password = System.getenv("ARTE_R2_TEST_MYSQL_PASSWORD");
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("testMySql", Map.of(
@@ -249,13 +242,10 @@ class R2dbcMySqlIT {
                 "spring.r2dbc.password", password,
                 "spring.r2dbc.pool.initial-size", 0,
                 "spring.r2dbc.pool.max-size", 4,
-                "spring.r2dbc.pool.max-acquire-time", System.getProperty("arte.reactive.it.acquire-timeout", "3s"),
-                "spring.datasource.druid.app.url", jdbcUrl,
-                "spring.datasource.druid.app.username", user,
-                "spring.datasource.druid.app.password", password
+                "spring.r2dbc.pool.max-acquire-time", System.getProperty("arte.reactive.it.acquire-timeout", "3s")
         )));
         context.register(R2dbcAutoConfiguration.class, R2dbcTransactionManagerAutoConfiguration.class,
-                DataSourceConfig.class, R2dbcTransactionConfiguration.class, R2dbcRbacAccountService.class);
+                R2dbcTransactionConfiguration.class, R2dbcRbacAccountService.class);
         context.registerBean(PublicOutboxStore.class, () -> {
             var store = new R2dbcPublicOutboxStore(context.getBean(DatabaseClient.class), context.getBean(PublicTransactionRunner.class));
             return event -> {
@@ -268,7 +258,7 @@ class R2dbcMySqlIT {
         assertInstanceOf(ConnectionPool.class, factory);
         manager = context.getBean(R2dbcTransactionManager.class);
         assertSame(factory, manager.getConnectionFactory());
-        assertInstanceOf(JdbcTransactionManager.class, context.getBean(TransactionManager.class));
+        assertSame(manager, context.getBean(TransactionManager.class));
         db = context.getBean(DatabaseClient.class);
         assertSame(factory, db.getConnectionFactory());
         transactions = context.getBean(PublicTransactionRunner.class);
@@ -276,10 +266,8 @@ class R2dbcMySqlIT {
         insert(ACTOR, "1").then(insert(TARGET, "2")).block(FIXTURE_DEADLINE);
         actorId = db.sql("SELECT id FROM arte_rbac_user WHERE user_name = :name").bind("name", ACTOR)
                 .mapValue(Long.class).one().block(FIXTURE_DEADLINE);
-        // The existing servlet login obtains the account birth fingerprint via JDBC.
-        var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
-        actorCreatedAt = jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id = ?",
-                (row, index) -> row.getObject("create_time", LocalDateTime.class), actorId);
+        actorCreatedAt = db.sql("SELECT create_time FROM arte_rbac_user WHERE id = :id").bind("id", actorId)
+                .mapValue(LocalDateTime.class).one().block(FIXTURE_DEADLINE);
     }
 
     @AfterAll
@@ -766,9 +754,6 @@ class R2dbcMySqlIT {
         var users = new UserServiceImpl();
         ReflectionTestUtils.setField(users, "databaseClient", db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
-        var source = context.getBean(DataSource.class);
-        var jdbc = new JdbcTemplate(source);
-        var caller = new TransactionTemplate(new JdbcTransactionManager(source));
         try {
             db.sql("""
                             INSERT INTO arte_rbac_role (role_code, role_name, status, create_by, update_by)
@@ -777,20 +762,24 @@ class R2dbcMySqlIT {
                     .then(grant(ACTOR, "user_to_role", ROLE))
                     .then(grant(ROLE, "role_to_operation", "tag:list"))
                     .block(DEADLINE);
-            caller.executeWithoutResult(transaction -> {
-                jdbc.update("UPDATE arte_rbac_user SET password = 'fixture-uncommitted', status = '3' WHERE id = ?", actorId);
-                var details = (JwtUserDto) users.findByUsername(ACTOR).block(DEADLINE);
-                assertEquals("unused", details.getPassword());
-                assertTrue(details.isEnabled());
-                assertEquals(actorId, details.userOnlineInfo().getId());
-                assertEquals(actorCreatedAt, details.userOnlineInfo().getAccountCreatedAt());
-                assertEquals(ACTOR + "@test.invalid", details.userOnlineInfo().getEmail());
-                assertEquals(List.of(ROLE), details.userOnlineInfo().getRoles());
-                assertEquals(Set.of("tag:list", "user:delete"), new HashSet<>(details.userOnlineInfo().getMenuOperations()));
-                assertEquals("fixture-uncommitted", jdbc.queryForObject(
-                        "SELECT password FROM arte_rbac_user WHERE id = ?", String.class, actorId));
-                transaction.setRollbackOnly();
-            });
+            var rollback = new IllegalStateException("rollback account fixture");
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    db.sql("UPDATE arte_rbac_user SET password = 'fixture-uncommitted', status = '3' WHERE id = :id")
+                            .bind("id", actorId).then()
+                            // Login reads the committed account on its own connection while the writer holds its lock.
+                            .then(users.findByUsername(ACTOR).contextWrite(ignored -> reactor.util.context.Context.empty())
+                                    .cast(JwtUserDto.class).doOnNext(details -> {
+                                        assertEquals("unused", details.getPassword());
+                                        assertTrue(details.isEnabled());
+                                        assertEquals(actorId, details.userOnlineInfo().getId());
+                                        assertEquals(actorCreatedAt, details.userOnlineInfo().getAccountCreatedAt());
+                                        assertEquals(ACTOR + "@test.invalid", details.userOnlineInfo().getEmail());
+                                        assertEquals(List.of(ROLE), details.userOnlineInfo().getRoles());
+                                        assertEquals(Set.of("tag:list", "user:delete"), new HashSet<>(details.userOnlineInfo().getMenuOperations()));
+                                    }).switchIfEmpty(Mono.error(new AssertionError("Missing committed account"))))
+                            .then(db.sql("SELECT password FROM arte_rbac_user WHERE id = :id").bind("id", actorId)
+                                    .mapValue(String.class).one().doOnNext(value -> assertEquals("fixture-uncommitted", value)))
+                            .then(Mono.error(rollback))).block(DEADLINE)));
             db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role")
                     .bind("role", ROLE).then().block(DEADLINE);
             var current = (JwtUserDto) users.readLoginDetails(ACTOR).block(DEADLINE);
@@ -1578,11 +1567,10 @@ class R2dbcMySqlIT {
             assertNotNull(session);
             assertTrue(session.age().isPositive() && session.age().compareTo(Duration.ofSeconds(120)) <= 0);
             assertEquals(1L, countOrganizationRows("arte_article_link_session", "token_digest", ArticleDeliveryService.digest(session.value())));
-            var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
-            assertEquals(2L, jdbc.queryForObject("SELECT credential_generation FROM arte_article_link_session WHERE delivery_id = ?",
-                    Long.class, delivery));
-            assertEquals(expires, jdbc.queryForObject("SELECT expires_at FROM arte_article_link_session WHERE delivery_id = ?",
-                    (row, index) -> row.getTimestamp(1).toInstant(), delivery));
+            assertEquals(2L, db.sql("SELECT credential_generation FROM arte_article_link_session WHERE delivery_id = :id")
+                    .bind("id", delivery).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(expires, db.sql("SELECT expires_at FROM arte_article_link_session WHERE delivery_id = :id")
+                    .bind("id", delivery).mapValue(Instant.class).one().block(DEADLINE));
             assertThrows(ArticleFailure.class, () -> sessions.content(DeliveryKind.LINK, delivery, null).block(DEADLINE));
             var linked = sessions.content(DeliveryKind.LINK, delivery, session.value()).block(DEADLINE);
             var published = sessions.content(DeliveryKind.PUBLICATION, publication, null).block(DEADLINE);
@@ -6752,8 +6740,8 @@ class R2dbcMySqlIT {
             assertEquals(com.arte.core.application.access.DefaultResourceAccessService.initialActions(type).size(),
                     db.sql("SELECT COUNT(*) FROM arte_platform_resource_grant WHERE resource_key = :key")
                             .bind("key", key).mapValue(Integer.class).one().block(DEADLINE));
-            var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
-            assertEquals("UPLOADING", jdbc.queryForObject("SELECT state FROM arte_article_attachment WHERE id = ?", String.class, ticket.value().id()));
+            assertEquals("UPLOADING", db.sql("SELECT state FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", ticket.value().id()).mapValue(String.class).one().block(DEADLINE));
             assertEquals(2L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(CommandDeliveryEnum.REPLAYED, service.createAttachmentTicket(auth, meta, scope, "image.png", "image/png", 3, digest)
                     .block(DEADLINE).delivery());
@@ -6776,12 +6764,14 @@ class R2dbcMySqlIT {
                     service.retireAttachment(auth, retire, scope, largeId, 1)
                             .then(Mono.error(new IllegalStateException("retire rollback")))).block(DEADLINE)).getMessage());
             assertEquals(1L, countOrganizationRows("arte_article_attachment_part", "attachment_id", largeId));
-            assertEquals("READY", jdbc.queryForObject("SELECT state FROM arte_article_attachment WHERE id = ?", String.class, largeId));
+            assertEquals("READY", db.sql("SELECT state FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", largeId).mapValue(String.class).one().block(DEADLINE));
             var retired = service.retireAttachment(auth, retire, scope, largeId, 1).block(DEADLINE);
             assertEquals("RETIRED", retired.value().state());
             assertEquals(2L, retired.resultVersion());
             assertEquals(0L, countOrganizationRows("arte_article_attachment_part", "attachment_id", largeId));
-            assertEquals("DELETE_PARTS", jdbc.queryForObject("SELECT storage_state FROM arte_article_attachment WHERE id = ?", String.class, largeId));
+            assertEquals("DELETE_PARTS", db.sql("SELECT storage_state FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", largeId).mapValue(String.class).one().block(DEADLINE));
             assertEquals(retired.acceptedAt().plusSeconds(120), db.sql("SELECT storage_retry_at FROM arte_article_attachment WHERE id = :id")
                     .bind("id", largeId).mapValue(Instant.class).one().block(DEADLINE));
             assertEquals(CommandDeliveryEnum.REPLAYED, service.retireAttachment(auth, retire, scope, largeId, 1).block(DEADLINE).delivery());
@@ -6796,12 +6786,14 @@ class R2dbcMySqlIT {
             assertEquals(com.arte.article.contract.ArticleErrorCode.ATTACHMENT_UPLOAD_MISMATCH, assertThrows(ArticleFailure.class,
                     () -> service.completeAttachment(auth, completeMeta, scope, uploadTicket.id(),
                             new java.io.ByteArrayInputStream(new byte[]{0, 1, 2}), 3).block(DEADLINE)).code());
-            assertEquals("UPLOADING", jdbc.queryForObject("SELECT state FROM arte_article_attachment WHERE id = ?", String.class, uploadTicket.id()));
+            assertEquals("UPLOADING", db.sql("SELECT state FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", uploadTicket.id()).mapValue(String.class).one().block(DEADLINE));
             var completed = service.completeAttachment(auth, completeMeta, scope, uploadTicket.id(),
                     new java.io.ByteArrayInputStream(inline), inline.length).block(DEADLINE);
             assertEquals("READY", completed.value().state());
             assertEquals(1L, completed.resultVersion());
-            assertArrayEquals(inline, jdbc.queryForObject("SELECT payload FROM arte_article_attachment WHERE id = ?", byte[].class, uploadTicket.id()));
+            assertArrayEquals(inline, db.sql("SELECT payload FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", uploadTicket.id()).mapValue(byte[].class).one().block(DEADLINE));
             assertEquals(CommandDeliveryEnum.REPLAYED, service.completeAttachment(auth, completeMeta, scope, uploadTicket.id(),
                     new java.io.ByteArrayInputStream(inline), -1).block(DEADLINE).delivery());
             byte[] chunked = new byte[com.arte.article.application.ArticleAttachmentService.INLINE_BYTES + 1];
@@ -6811,7 +6803,8 @@ class R2dbcMySqlIT {
             var chunkDone = service.completeAttachment(auth, new CommandMeta(RUN + "-chunked-complete", RUN), scope, chunkTicket.id(),
                     new java.io.ByteArrayInputStream(chunked), chunked.length).block(FIXTURE_DEADLINE);
             assertEquals("READY", chunkDone.value().state());
-            assertEquals("LOCAL_PARTS", jdbc.queryForObject("SELECT storage_state FROM arte_article_attachment WHERE id = ?", String.class, chunkTicket.id()));
+            assertEquals("LOCAL_PARTS", db.sql("SELECT storage_state FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", chunkTicket.id()).mapValue(String.class).one().block(DEADLINE));
             assertEquals(com.arte.article.application.ArticleAttachmentService.partCount(chunked.length),
                     countOrganizationRows("arte_article_attachment_part", "attachment_id", chunkTicket.id()));
             assertEquals(chunked.length, db.sql("SELECT SUM(OCTET_LENGTH(payload)) FROM arte_article_attachment_part WHERE attachment_id = :id")
@@ -10700,9 +10693,9 @@ class R2dbcMySqlIT {
             assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED),
                     Set.of(results.getT1().delivery(), results.getT2().delivery()));
             assertEquals(results.getT1().operationId(), results.getT2().operationId());
-            var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
             String profileId = ArticleGovernanceStore.profileId(scope, subject);
-            String persisted = jdbc.queryForObject("SELECT profile_json FROM arte_article_writing_profile WHERE id = ?", String.class, profileId);
+            String persisted = db.sql("SELECT profile_json FROM arte_article_writing_profile WHERE id = :id")
+                    .bind("id", profileId).mapValue(String.class).one().block(DEADLINE);
             assertEquals("清楚", ArticleGovernanceStore.readProfile(persisted, ArticleGovernance.Profile.class).tone());
             var differentProfile = new ArticleGovernance.Profile(false, "", "", "", "", "", false);
             var conflict = new ArticleGovernance.ChangeProfile(scope, 0, differentProfile);
@@ -10715,7 +10708,8 @@ class R2dbcMySqlIT {
             var rollback = new ArticleGovernance.ChangeProfile(scope, 1, differentProfile);
             assertThrows(IllegalStateException.class, () -> transactions.required(() -> settings.saveProfile(auth, rollback,
                     new CommandMeta(RUN + "-rollback-profile", RUN)).then(Mono.error(new IllegalStateException("rollback settings")))).block(DEADLINE));
-            assertEquals(persisted, jdbc.queryForObject("SELECT profile_json FROM arte_article_writing_profile WHERE id = ?", String.class, profileId));
+            assertEquals(persisted, db.sql("SELECT profile_json FROM arte_article_writing_profile WHERE id = :id")
+                    .bind("id", profileId).mapValue(String.class).one().block(DEADLINE));
             var expected = new ArticleGovernance.WritingSettings(1, ArticleGovernanceService.normalizeProfile(profile), 1, terms, true);
             assertEquals(expected, settings.settings(auth, scope).block(DEADLINE));
             db.sql("UPDATE arte_article_writing_profile SET profile_json = JSON_QUOTE(:profile) WHERE id = :id")
@@ -11277,7 +11271,6 @@ class R2dbcMySqlIT {
         var skills = new DefaultSkillRegistry(state, authorization, actions, bindings, clock);
         var workflow = new DefaultAutomationRuntime(state, authorization, bindings, catalog, actions, null, null, null,
                 clock, Duration.ofSeconds(60), false);
-        var legacy = new com.arte.app.platform.automation.JdbcAutomationTestStore(R2dbcMySqlIT.context.getBean(DataSource.class));
         var draft = new WritingSkill.Draft(RUN + "-skill", 0, "草稿", "校验写作规范", "按固定来源写作", List.of(), List.of(),
                 action, capability, binding, "返回原文对应摘要");
         String ownerKey = CanonicalJson.digest(owner);
@@ -11288,14 +11281,14 @@ class R2dbcMySqlIT {
             assertTrue(skills.list(context).block(DEADLINE).isEmpty());
             var saved = skills.draft(draft, context).block(DEADLINE);
             assertEquals(saved, skills.draft(draft, context).block(DEADLINE));
-            assertEquals(saved, legacy.skill(owner, saved.reference()).orElseThrow());
+            assertEquals(saved, state.skill(owner, saved.reference(), false).block(DEADLINE));
 
             var target = new ResourceVersionRef("article", RUN + "-automation-source", "1", null, null, "4".repeat(64));
             var intent = new Automation.Start(Automation.Kind.SKILL_TRIAL, saved.reference(), target, List.of(), capability, binding,
                     RUN + "-budget", limit, 128, 64, 1, 4, 180, "进行试用", "");
             var run = workflow.start(intent, context).block(DEADLINE);
             assertEquals(run, workflow.start(intent, context).block(DEADLINE));
-            assertEquals(run, legacy.run(owner, run.id()).orElseThrow());
+            assertEquals(run, state.run(owner, run.id()).block(DEADLINE));
             assertEquals(List.of(run), workflow.recent(target.resourceType(), target.resourceId(), context).block(DEADLINE));
             var verify = new WritingSkill.Transition(saved.reference(), WritingSkill.State.DRAFT, WritingSkill.State.VERIFIED, run.id());
             assertEquals(ResultCodeEnum.AI_INVALID_STATE,
@@ -11313,7 +11306,7 @@ class R2dbcMySqlIT {
             var publish = new WritingSkill.Transition(saved.reference(), WritingSkill.State.VERIFIED, WritingSkill.State.PUBLISHED, null);
             var published = skills.transition(publish, context).block(DEADLINE);
             assertEquals(WritingSkill.State.PUBLISHED, published.state());
-            assertEquals(published, legacy.skill(owner, saved.reference()).orElseThrow());
+            assertEquals(published, state.skill(owner, saved.reference(), false).block(DEADLINE));
             assertTrue(state.skills(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other-automation-owner")).block(DEADLINE).isEmpty());
         } finally {
             db.sql("DELETE FROM arte_ai_automation_run WHERE owner_key = :owner").bind("owner", ownerKey).then()
@@ -15129,6 +15122,10 @@ class R2dbcMySqlIT {
             var material = new ProviderContinuationMaterial("a".repeat(64),
                     "{\"reasoning_content\":\"private supplier material\"}".getBytes(StandardCharsets.UTF_8));
             var source = continuationScope(first, fixed, connection);
+            assertEquals(List.of(), continuation.load(source, List.of()).block(DEADLINE));
+            var wrongVersion = new ExecutionCommands.Guard(new ExecutionCommands.Version(owner, source.invocationId(),
+                    first.invocation().version() + 1), guard.attemptId(), guard.expectedAttemptVersion(), guard.workerId(), guard.fencingToken());
+            assertEquals(StoreOutcome.Code.VERSION_CONFLICT, continuation.save(wrongVersion, source, material).block(DEADLINE).code());
             var saved = continuation.save(guard, source, material).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, saved.code());
             var reference = saved.value();
@@ -15136,6 +15133,14 @@ class R2dbcMySqlIT {
             assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, continuation.save(guard, source,
                             new ProviderContinuationMaterial(material.messageDigest(), new byte[]{1}))
                     .block(DEADLINE).code());
+
+            byte[] ciphertext = db.sql("SELECT ciphertext FROM arte_ai_provider_continuation WHERE material_key = :id")
+                    .bind("id", reference.material().id()).mapValue(byte[].class).one().block(DEADLINE);
+            assertNotNull(ciphertext);
+            assertFalse(new String(ciphertext, StandardCharsets.UTF_8).contains("private supplier material"));
+            assertEquals("PROVIDER_CONTINUATION_SOURCE_UNAVAILABLE",
+                    assertThrows(GenerationException.class, () ->
+                            continuation.verify(fixed, connection, List.of(reference), List.of(material.messageDigest())).block(DEADLINE)).getMessage());
 
             var invocation = first.invocation();
             var attempt = first.attempt();
@@ -15163,14 +15168,36 @@ class R2dbcMySqlIT {
             db.sql("UPDATE arte_ai_tool_chat_run SET version = 2, state_snapshot = :payload, state_digest = :digest WHERE run_key = :id")
                     .bind("payload", payload).bind("digest", CanonicalJson.sha256(payload)).bind("id", runKey).then().block(DEADLINE);
             var target = continuationScope(resumed, fixed, connection);
-            var loaded = continuation.load(target, List.of(reference)).block(DEADLINE);
+            var rotatedKeys = new AiContinuationProperties("next", Map.of("fixture", keys.keys().get("fixture"),
+                    "next", Base64.getEncoder().encodeToString("fixture-next-key".getBytes(StandardCharsets.UTF_8))));
+            var reopened = new R2dbcProviderContinuationStore(db, manager, budgets, codec, rotatedKeys);
+            var loaded = reopened.load(target, List.of(reference)).block(DEADLINE);
             assertEquals(material.messageDigest(), loaded.getFirst().messageDigest());
             assertArrayEquals(material.payload(), loaded.getFirst().payload());
+            assertEquals("PROVIDER_CONTINUATION_MISSING",
+                    assertThrows(GenerationException.class, () -> reopened.load(target, List.of()).block(DEADLINE)).getMessage());
+            var tooLarge = new ProviderContinuationMaterial(material.messageDigest(), new byte[ProviderContinuationMaterial.MAX_BYTES]);
+            var targetGuard = ExecutionCommands.Guard.from(owner, resumed.invocation(), resumed.attempt());
+            assertEquals("PROVIDER_CONTINUATION_LIMIT_EXCEEDED",
+                    assertThrows(GenerationException.class, () -> reopened.save(targetGuard, target, tooLarge).block(DEADLINE)).getMessage());
+            var wrongAttempt = ProviderContinuationRef.of(target.route(), reference.invocationId(), "different-attempt");
+            assertEquals("PROVIDER_CONTINUATION_SOURCE_UNAVAILABLE",
+                    assertThrows(GenerationException.class, () -> reopened.load(target, List.of(wrongAttempt)).block(DEADLINE)).getMessage());
+            var changedConnection = new ConnectionDefinition(connection.definition(), connection.providerId(), connection.protocol(),
+                    connection.endpoint(), new DefinitionRef("secret", "replacement", "v2"), connection.state(),
+                    connection.connectTimeout(), connection.responseTimeout(), connection.maxResponseBytes());
+            var changedScope = continuationScope(resumed, fixed, changedConnection);
+            assertEquals("INVALID_PROVIDER_CONTINUATION",
+                    assertThrows(GenerationException.class, () -> reopened.load(changedScope, List.of(reference)).block(DEADLINE)).getMessage());
 
             db.sql("UPDATE arte_ai_provider_continuation SET nonce = :nonce WHERE material_key = :id")
                     .bind("nonce", new byte[12]).bind("id", reference.material().id()).then().block(DEADLINE);
             assertEquals("INVALID_PROVIDER_CONTINUATION",
                     assertThrows(GenerationException.class, () -> continuation.load(target, List.of(reference)).block(DEADLINE)).getMessage());
+            db.sql("UPDATE arte_ai_tool_chat_run SET deadline = :expires WHERE run_key = :id")
+                    .bind("expires", now.minusSeconds(1).toEpochMilli()).bind("id", runKey).then().block(DEADLINE);
+            assertEquals("PROVIDER_CONTINUATION_EXPIRED",
+                    assertThrows(GenerationException.class, () -> reopened.load(target, List.of(reference)).block(DEADLINE)).getMessage());
         } finally {
             var children = List.of(first.step().childExecutionId(), ToolChatStep.modelChildId(id, 1)).stream().map(CanonicalJson::key).toList();
             db.sql("DELETE FROM arte_ai_provider_continuation WHERE run_key = :id").bind("id", runKey).then()
@@ -15801,7 +15828,10 @@ class R2dbcMySqlIT {
             public ExecutionOwner owner() { return owner; }
             public ToolManagementAccess.Operation operation() { return ToolManagementAccess.Operation.RECONCILE; }
             public Set<String> executionScopes() { return Set.of("ai:read"); }
-            public void requireInCurrentTransaction(Set<String> required) { throw new AssertionError("JDBC permit invoked"); }
+
+            public void requireInCurrentTransaction(Set<String> required) {
+                throw new AssertionError("Synchronous permit invoked");
+            }
             public Mono<Void> requireInReactiveTransaction(Set<String> required) { return transactions.requireWritable(); }
         };
     }
@@ -17888,7 +17918,7 @@ class R2dbcMySqlIT {
                             INSERT INTO arte_platform_workspace_closure_work (operation_id, domain, work_key, version, fencing, lease_until, payload)
                             VALUES (:id, 'ai', 'retention', :version, 1, NULL, :payload)
                             """).bind("id", id).bind("version", item.version())
-                            .bind("payload", json.write(new JdbcWorkspaceClosureStore.Work(item, List.of(blocker)))).then()).block(DEADLINE);
+                            .bind("payload", json.write(Map.of("item", item, "blockers", List.of(blocker)))).then()).block(DEADLINE);
             assertFalse(service.capabilities(auth, scope).block(DEADLINE).close());
             var progress = service.progress(auth, scope, id).block(DEADLINE);
             assertEquals(ClosureWorkStateEnum.WAITING_EVIDENCE, progress.state());
@@ -18068,7 +18098,7 @@ class R2dbcMySqlIT {
                             INSERT INTO arte_platform_workspace_closure_work (operation_id, domain, work_key, version, fencing, lease_until, payload)
                             VALUES (:id, 'ai', 'retention', 1, 5, :until, :payload)
                             """).bind("id", id).bind("until", com.arte.app.service.platform.PlatformUtcTimes.encode(claim.leaseUntil()))
-                            .bind("payload", json.write(new JdbcWorkspaceClosureStore.Work(claim, List.of()))).then())
+                            .bind("payload", json.write(Map.of("item", claim, "blockers", List.of()))).then())
                     .then(scopeSql(scope, """
                             INSERT INTO arte_article_attachment (id, tenant_id, workspace_id, owner_id, file_name, media_type, byte_size,
                                 digest, state, storage_state, version, expires_at, created_at)

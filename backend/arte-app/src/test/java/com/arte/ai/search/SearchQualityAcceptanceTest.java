@@ -30,7 +30,6 @@ import com.arte.ai.web.controller.AiConversationSearchController;
 import com.arte.ai.web.controller.AiInvocationController;
 import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import com.zaxxer.hikari.HikariDataSource;
 import io.r2dbc.pool.ConnectionPool;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +41,7 @@ import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -100,7 +99,6 @@ public class SearchQualityAcceptanceTest {
     final Clock clock = Clock.systemUTC();
     ExecutionAuthorizationResolver resolver;
     long started;
-    HikariDataSource pool;
     ConnectionPool r2dbcPool;
 
     @BeforeEach
@@ -108,17 +106,12 @@ public class SearchQualityAcceptanceTest {
         env.setup("s5");
         env.app.dispose();
         env.app = Schedulers.newBoundedElastic(2, 1000, "s5-it-app");
-        pool = new HikariDataSource();
-        pool.setJdbcUrl(((org.springframework.jdbc.datasource.DriverManagerDataSource) env.f.ds).getUrl());
-        pool.setUsername(System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"));
-        pool.setPassword(System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"));
-        pool.setMaximumPoolSize(MYSQL_POOL_SIZE);
-        pool.setMinimumIdle(2);
-        pool.setConnectionTimeout(5000);
-        r2dbcPool = AiR2dbcTestDatabase.mysqlPool(pool.getJdbcUrl(), pool.getUsername(), pool.getPassword(), MYSQL_POOL_SIZE);
-        env.f = new SearchSyncFixture(pool, false, AiR2dbcTestDatabase.connect(r2dbcPool));
+        r2dbcPool = AiR2dbcTestDatabase.mysqlPool(env.databaseUrl, System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"),
+                System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"), MYSQL_POOL_SIZE);
+        env.f = new SearchSyncFixture(r2dbcPool, false);
         f = env.f;
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-search-sync-migration.sql")).execute(f.ds);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-search-sync-migration.sql"))
+                .populate(r2dbcPool).block(SearchSyncFixture.SCHEMA_TIMEOUT);
         StandardEnvironment deployment = new StandardEnvironment();
         new SpringApplicationJsonEnvironmentPostProcessor().postProcessEnvironment(deployment, new SpringApplication());
         Binder binder = Binder.get(deployment);
@@ -195,7 +188,7 @@ public class SearchQualityAcceptanceTest {
                     var inv = f.invocation(id, "turn-" + id, candidate, body, partial, true);
                     var a = new Attempt(inv.activeAttemptId(), candidate, 1, "s5", 1, AT.plusSeconds(60), 1, partial ? Attempt.State.CANCELLED : Attempt.State.SUCCEEDED,
                             Attempt.Dispatch.CONFIRMED, null, null, Usage.unknown(), null, AT, AT);
-                    f.jdbc.update("INSERT INTO arte_ai_attempt(id_key,invocation_key,attempt_number,purpose,workspace_snapshot) VALUES(?,?,1,'EXECUTE',?)", key(a.attemptId()), key(candidate), f.codec.encode(a));
+                    f.execute("INSERT INTO arte_ai_attempt(id_key,invocation_key,attempt_number,purpose,workspace_snapshot) VALUES(?,?,1,'EXECUTE',?)", key(a.attemptId()), key(candidate), f.codec.encode(a));
                     targets.put(candidate, SearchIndexRecord.message(OWNER, id, "turn-" + id, "answer-" + candidate, candidate, n + 1, 1, body, AT, partial, 1));
                 }
             }
@@ -214,16 +207,16 @@ public class SearchQualityAcceptanceTest {
         for (String id : List.of("foreign-user", "foreign-space")) {
             var owner = new ExecutionOwner(OWNER.tenantId(), id.equals("foreign-space") ? "other-space" : OWNER.workspaceId(), id.equals("foreign-user") ? "bob" : OWNER.subjectId());
             var c = new Conversation(id, owner, "灰度验收 旅行 行程 端口冲突", 0, null, List.of(), Conversation.State.ACTIVE, AT, AT);
-            f.jdbc.update("INSERT INTO arte_ai_conversation(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)", key(id), key(owner.tenantId(), owner.workspaceId(), owner.subjectId()), f.codec.encode(c));
+            f.execute("INSERT INTO arte_ai_conversation(id_key,owner_key,version_no,workspace_snapshot) VALUES(?,?,0,?)", key(id), key(owner.tenantId(), owner.workspaceId(), owner.subjectId()), f.codec.encode(c));
             targets.put(id, SearchIndexRecord.title(owner, id, c.title(), AT, 1));
         }
         var metadata = new ArrayList<Object[]>();
-        for (var raw : f.jdbc.queryForList("SELECT workspace_snapshot FROM arte_ai_conversation", String.class)) {
+        for (var raw : f.column("SELECT workspace_snapshot FROM arte_ai_conversation", String.class)) {
             var c = f.codec.decode(raw, Conversation.class);
             long micros = AT.getEpochSecond() * 1_000_000 + AT.getNano() / 1000;
             metadata.add(new Object[]{key(c.conversationId()), key(c.owner().tenantId(), c.owner().workspaceId(), c.owner().subjectId()), c.conversationId(), c.title(), micros, micros});
         }
-        f.jdbc.batchUpdate("INSERT INTO arte_ai_conversation_metadata(id_key,owner_key,conversation_id,title,active,metadata_version,pinned,title_manually_edited,auto_title_resolved,preview_sequence,user_message_count,sort_micros,created_micros,statistics_ready) VALUES(?,?,?,?,1,0,0,1,1,0,0,?,?,1)", metadata);
+        f.insertBatch("INSERT INTO arte_ai_conversation_metadata(id_key,owner_key,conversation_id,title,active,metadata_version,pinned,title_manually_edited,auto_title_resolved,preview_sequence,user_message_count,sort_micros,created_micros,statistics_ready) VALUES(?,?,?,?,1,0,0,1,1,0,0,?,?,1)", metadata);
     }
 
     void startScan() {
@@ -541,7 +534,6 @@ public class SearchQualityAcceptanceTest {
     public void cleanup() throws Exception {
         if (lifecycle != null) lifecycle.stop();
         if (r2dbcPool != null) r2dbcPool.dispose();
-        if (pool != null) pool.close();
         env.clean();
     }
 }

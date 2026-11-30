@@ -2,30 +2,28 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.app.platform.ai.R2dbcToolCatalogStore;
-import io.r2dbc.spi.Connection;
-import io.r2dbc.spi.ConnectionFactory;
-import io.r2dbc.spi.ConnectionFactoryMetadata;
-import org.springframework.r2dbc.core.DatabaseClient;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ExecutionTarget;
 import com.arte.ai.pojo.tool.*;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.serialization.ToolCatalogDigests;
 import com.arte.ai.spi.persistence.ToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.pojo.value.StructuredValue.ArrayValue;
 import com.arte.core.pojo.value.StructuredValue.BooleanValue;
 import com.arte.core.pojo.value.StructuredValue.ObjectValue;
 import com.arte.core.pojo.value.StructuredValue.StringValue;
-import org.h2.jdbcx.JdbcDataSource;
+import io.r2dbc.spi.Connection;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryMetadata;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -50,8 +48,6 @@ public class ToolCatalogStoreTest {
     private static final Duration WAIT = Duration.ofSeconds(20);
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-10-17T01:02:03.123456789Z"), ZoneOffset.UTC);
     private final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
-    private JdbcDataSource dataSource;
-    private JdbcTemplate jdbc;
     private AiR2dbcTestDatabase database;
     private R2dbcToolCatalogStore first, second;
 
@@ -92,13 +88,13 @@ public class ToolCatalogStoreTest {
         var replacement = schema(original.definition(), object("type", text("object"), "properties", object("changed", object("type", text("string"))),
                 "required", new ArrayValue(List.of(text("changed")))));
         var payload = CanonicalJson.normalize(codec.encode(replacement));
-        jdbc.update("UPDATE arte_ai_tool_schema SET workspace_snapshot=?,payload_digest=? WHERE id_key=?", payload,
+        database.execute("UPDATE arte_ai_tool_schema SET workspace_snapshot=?,payload_digest=? WHERE id_key=?", payload,
                 CanonicalJson.sha256(payload), CanonicalJson.key(original.definition().type(), original.definition().id(), original.definition().version()));
         var loaded = first.findArtifacts(ref).block(WAIT);
         assertEquals(replacement, loaded.schemas().getFirst());
         assertFalse(new ToolSchemaValidator().compile(replacement.definition(), replacement.document(), ToolSchemaValidator.Purpose.INPUT)
                 .validate(object(), 128).valid());
-        jdbc.update("UPDATE arte_ai_tool_schema SET payload_digest=?", "0".repeat(64));
+        database.execute("UPDATE arte_ai_tool_schema SET payload_digest=?", "0".repeat(64));
         assertThrows(IllegalStateException.class, () -> first.findArtifacts(ref).block(WAIT));
         assertThrows(IllegalStateException.class, () -> first.findSchemas(List.of(original.definition())).block(WAIT));
     }
@@ -108,36 +104,34 @@ public class ToolCatalogStoreTest {
         var values = batch("dependency-drift");
         first.put(values).block(WAIT);
         var tool = values.tools().getFirst().tool();
-        jdbc.update("UPDATE arte_ai_tool_definition SET input_schema_key=?", CanonicalJson.key(tool.outputSchema().type(), tool.outputSchema().id(), tool.outputSchema().version()));
+        database.execute("UPDATE arte_ai_tool_definition SET input_schema_key=?", CanonicalJson.key(tool.outputSchema().type(), tool.outputSchema().id(), tool.outputSchema().version()));
         assertThrows(IllegalStateException.class, () -> first.findArtifacts(tool.definition()).block(WAIT));
     }
 
     @BeforeEach
     public void setup() {
-        dataSource = new JdbcDataSource();
-        dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
+        var connections = AiR2dbcTestDatabase.h2("mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000", "sa", "");
+        database = AiR2dbcTestDatabase.connect(connections);
         // 在既有基线之上执行增量，证明脚本不依赖从空库重新开始。
         var baseline = new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql"));
-        baseline.execute(dataSource);
-        jdbc = new JdbcTemplate(dataSource);
-        jdbc.execute("DROP TABLE arte_ai_tool_binding_command");
-        jdbc.execute("DROP TABLE arte_ai_tool_binding_resolution");
-        jdbc.execute("DROP TABLE arte_ai_tool_binding_revision");
-        jdbc.execute("DROP TABLE arte_ai_tool_binding");
-        jdbc.execute("DROP TABLE arte_ai_tool_release_command");
-        jdbc.execute("DROP TABLE arte_ai_tool_release");
-        jdbc.execute("DROP TABLE arte_ai_tool_definition");
-        jdbc.execute("DROP TABLE arte_ai_tool_schema");
-        jdbc.execute("DROP TABLE arte_ai_tool_provider");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-catalog-migration.sql")).execute(dataSource);
-        database = AiR2dbcTestDatabase.connect(dataSource);
+        baseline.populate(connections).block(WAIT);
+        database.execute("DROP TABLE arte_ai_tool_binding_command");
+        database.execute("DROP TABLE arte_ai_tool_binding_resolution");
+        database.execute("DROP TABLE arte_ai_tool_binding_revision");
+        database.execute("DROP TABLE arte_ai_tool_binding");
+        database.execute("DROP TABLE arte_ai_tool_release_command");
+        database.execute("DROP TABLE arte_ai_tool_release");
+        database.execute("DROP TABLE arte_ai_tool_definition");
+        database.execute("DROP TABLE arte_ai_tool_schema");
+        database.execute("DROP TABLE arte_ai_tool_provider");
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-catalog-migration.sql")).populate(connections).block(WAIT);
         first = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, CLOCK);
         second = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, CLOCK);
     }
 
     @AfterEach
     public void cleanup() {
-        if (jdbc != null) jdbc.execute("DROP ALL OBJECTS");
+        if (database != null) database.execute("DROP ALL OBJECTS");
     }
 
     @Test
@@ -172,7 +166,7 @@ public class ToolCatalogStoreTest {
         assertEquals(1, count("provider"));
         assertEquals(2, count("schema"));
         assertEquals(1, count("definition"));
-        assertEquals(Long.valueOf(1_792_198_923_123456L), jdbc.queryForObject("SELECT created_micros FROM arte_ai_tool_provider", Long.class));
+        assertEquals(Long.valueOf(1_792_198_923_123456L), database.scalar("SELECT created_micros FROM arte_ai_tool_provider", Long.class));
     }
 
     @Test
@@ -182,7 +176,7 @@ public class ToolCatalogStoreTest {
         var later = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, Clock.offset(CLOCK, Duration.ofDays(1)));
         assertEquals(REPLAYED, later.put(batch).block(WAIT).code());
         assertEquals(1, count("definition"));
-        assertEquals(Long.valueOf(1_792_198_923_123456L), jdbc.queryForObject("SELECT created_micros FROM arte_ai_tool_definition", Long.class));
+        assertEquals(Long.valueOf(1_792_198_923_123456L), database.scalar("SELECT created_micros FROM arte_ai_tool_definition", Long.class));
     }
 
     @Test
@@ -242,13 +236,13 @@ public class ToolCatalogStoreTest {
 
     @Test
     public void sqlFailureAfterEarlierInsertsRollsBackTheWholeBatch() {
-        jdbc.execute("ALTER TABLE arte_ai_tool_definition ADD CONSTRAINT injected_failure CHECK (created_micros < 0)");
+        database.execute("ALTER TABLE arte_ai_tool_definition ADD CONSTRAINT injected_failure CHECK (created_micros < 0)");
         assertThrows(org.springframework.dao.DataAccessException.class, () -> first.put(batch("v1")).block(WAIT));
         assertEquals(0, count("provider"));
         assertEquals(0, count("schema"));
         assertEquals(0, count("definition"));
-        assertEquals(Integer.valueOf(0), jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_lock", Integer.class));
-        jdbc.execute("ALTER TABLE arte_ai_tool_definition DROP CONSTRAINT injected_failure");
+        assertEquals(Long.valueOf(0), database.scalar("SELECT COUNT(*) FROM arte_ai_lock", Long.class));
+        database.execute("ALTER TABLE arte_ai_tool_definition DROP CONSTRAINT injected_failure");
         assertEquals(APPLIED, second.put(batch("v1")).block(WAIT).code());
     }
 
@@ -296,7 +290,7 @@ public class ToolCatalogStoreTest {
     @Test
     public void databaseUniquenessAlsoRejectsDuplicateIdentityAndVersionProjections() {
         first.put(batch("v1")).block(WAIT);
-        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update(
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> database.execute(
                 "INSERT INTO arte_ai_tool_provider SELECT ?,identity_key,version_key,payload_digest,workspace_snapshot,created_micros FROM arte_ai_tool_provider",
                 "f".repeat(64)));
         assertEquals(1, count("provider"));
@@ -305,9 +299,9 @@ public class ToolCatalogStoreTest {
     @Test
     public void databaseForeignKeysRejectOrphanedDefinitions() {
         first.put(batch("v1")).block(WAIT);
-        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update(
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> database.execute(
                 "UPDATE arte_ai_tool_definition SET provider_key=?", "f".repeat(64)));
-        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.execute("DELETE FROM arte_ai_tool_schema"));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> database.execute("DELETE FROM arte_ai_tool_schema"));
         assertEquals(2, count("schema"));
     }
 
@@ -366,9 +360,9 @@ public class ToolCatalogStoreTest {
     public void corruptedPayloadAndIndexFactsFailInsteadOfLookingMissing() {
         var batch = batch("v1");
         first.put(batch).block(WAIT);
-        jdbc.update("UPDATE arte_ai_tool_definition SET payload_digest=?", "0".repeat(64));
+        database.execute("UPDATE arte_ai_tool_definition SET payload_digest=?", "0".repeat(64));
         assertThrows(IllegalStateException.class, () -> first.findTool(batch.tools().getFirst().tool().definition()).block(WAIT));
-        jdbc.update("UPDATE arte_ai_tool_provider SET identity_key=?", "0".repeat(64));
+        database.execute("UPDATE arte_ai_tool_provider SET identity_key=?", "0".repeat(64));
         assertThrows(IllegalStateException.class, () -> first.findProvider(provider("v1").definition()).block(WAIT));
     }
 
@@ -378,7 +372,7 @@ public class ToolCatalogStoreTest {
         first.put(batch).block(WAIT);
         var other = provider("v2");
         String payload = CanonicalJson.normalize(codec.encode(other));
-        jdbc.update("UPDATE arte_ai_tool_provider SET workspace_snapshot=?,payload_digest=?", payload, CanonicalJson.sha256(payload));
+        database.execute("UPDATE arte_ai_tool_provider SET workspace_snapshot=?,payload_digest=?", payload, CanonicalJson.sha256(payload));
         assertThrows(IllegalStateException.class, () -> first.findProvider(provider("v1").definition()).block(WAIT));
     }
 
@@ -414,7 +408,7 @@ public class ToolCatalogStoreTest {
     public void missingReferencesAreEmptyButInfrastructureFailuresPropagate() {
         assertNull(first.findProvider(provider("missing").definition()).block(WAIT));
         assertNull(first.findSchema(ref("schema", "missing", "v1")).block(WAIT));
-        jdbc.execute("DROP TABLE arte_ai_tool_definition");
+        database.execute("DROP TABLE arte_ai_tool_definition");
         assertThrows(org.springframework.dao.DataAccessException.class, () -> first.findTool(ref("tool", "text.count", "v1")).block(WAIT));
     }
 
@@ -475,7 +469,7 @@ public class ToolCatalogStoreTest {
     }
 
     private int count(String table) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_" + table, Integer.class);
+        return Math.toIntExact(database.scalar("SELECT COUNT(*) FROM arte_ai_tool_" + table, Long.class));
     }
 
     private static ToolProviderDefinition provider(String version) {

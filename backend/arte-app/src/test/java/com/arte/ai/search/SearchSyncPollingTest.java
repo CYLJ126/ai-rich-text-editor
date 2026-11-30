@@ -1,7 +1,5 @@
 package com.arte.ai.search;
 
-import reactor.core.scheduler.Schedulers;
-
 import com.arte.ai.application.search.ConversationSearchSyncWorker;
 import com.arte.ai.pojo.search.SearchSync.Checkpoint;
 import com.arte.ai.pojo.search.SearchSync.Kind;
@@ -11,13 +9,17 @@ import com.arte.ai.spi.search.ConversationSearchSyncStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import reactor.core.scheduler.Schedulers;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.arte.ai.search.SearchSyncFixture.properties;
@@ -48,7 +50,7 @@ public class SearchSyncPollingTest {
     public void registersOnceAndReadsFreshCheckpointsOncePerTick() {
         var worker = worker(probe.store);
         worker.tick(G, Schedulers.immediate()).block(WAIT);
-        f.jdbc.update("UPDATE arte_ai_search_checkpoint SET rounds=41,next_at=? WHERE generation=? AND lane='C'", Long.MAX_VALUE, G);
+        f.execute("UPDATE arte_ai_search_checkpoint SET rounds=41,next_at=? WHERE generation=? AND lane='C'", Long.MAX_VALUE, G);
         worker.tick(G, Schedulers.immediate()).block(WAIT);
         assertEquals(1, probe.calls("register"));
         assertEquals(2, probe.calls("acquire"));
@@ -66,7 +68,7 @@ public class SearchSyncPollingTest {
         worker.tick(G, Schedulers.immediate()).block(WAIT);
         worker.tick(G, Schedulers.immediate()).block(WAIT);
         assertEquals(2, probe.calls("register"));
-        f.jdbc.update("UPDATE arte_ai_search_checkpoint SET rounds=9,next_at=? WHERE generation=?", Long.MAX_VALUE, G);
+        f.execute("UPDATE arte_ai_search_checkpoint SET rounds=9,next_at=? WHERE generation=?", Long.MAX_VALUE, G);
         worker(probe.store).tick(G, Schedulers.immediate()).block(WAIT);
         assertEquals(3, probe.calls("register"));
         assertTrue(probe.lastCheckpoints.values().stream().allMatch(cp -> cp.rounds() == 9));
@@ -76,7 +78,7 @@ public class SearchSyncPollingTest {
     public void changingGenerationRevalidatesAndKeepsProgressIsolated() {
         var worker = worker(probe.store);
         worker.tick(G, Schedulers.immediate()).block(WAIT);
-        f.jdbc.update("UPDATE arte_ai_search_checkpoint SET rounds=7,next_at=? WHERE generation=?", Long.MAX_VALUE, G);
+        f.execute("UPDATE arte_ai_search_checkpoint SET rounds=7,next_at=? WHERE generation=?", Long.MAX_VALUE, G);
         worker.tick("search-test-g02", Schedulers.immediate()).block(WAIT);
         worker.tick("search-test-g02", Schedulers.immediate()).block(WAIT);
         assertEquals(2, probe.calls("register"));
@@ -104,11 +106,11 @@ public class SearchSyncPollingTest {
     public void checkpointSnapshotRejectsStaleLeaseAndMissingLane() {
         f.store.register(G, "v2").block(WAIT);
         var old = f.store.acquire(G, "old", Duration.ofSeconds(60)).block(WAIT);
-        f.jdbc.update("UPDATE arte_ai_search_generation SET lease_until=0 WHERE generation=?", G);
+        f.execute("UPDATE arte_ai_search_generation SET lease_until=0 WHERE generation=?", G);
         var current = f.store.acquire(G, "current", Duration.ofSeconds(60)).block(WAIT);
         assertThrows(LostLease.class, () -> f.store.checkpoints(old).block(WAIT));
         assertEquals(4, f.store.checkpoints(current).block(WAIT).size());
-        f.jdbc.update("DELETE FROM arte_ai_search_checkpoint WHERE generation=? AND lane='I'", G);
+        f.execute("DELETE FROM arte_ai_search_checkpoint WHERE generation=? AND lane='I'", G);
         assertThrows(IllegalStateException.class, () -> f.store.checkpoints(current).block(WAIT));
         f.store.release(current).block(WAIT);
     }
@@ -130,8 +132,8 @@ public class SearchSyncPollingTest {
             start.countDown();
             for (var result : results) result.get(5, TimeUnit.SECONDS);
             assertEquals(2, probe.calls("acquire"));
-            assertEquals(1L, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_generation WHERE generation=?", Long.class, G));
-            assertEquals(4L, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_checkpoint WHERE generation=?", Long.class, G));
+            assertEquals(1L, f.scalar("SELECT COUNT(*) FROM arte_ai_search_generation WHERE generation=?", Long.class, G));
+            assertEquals(4L, f.scalar("SELECT COUNT(*) FROM arte_ai_search_checkpoint WHERE generation=?", Long.class, G));
             int registrations = probe.calls("register");
             worker.tick(G, Schedulers.immediate()).block(WAIT);
             assertEquals(registrations, probe.calls("register"));
@@ -148,7 +150,7 @@ public class SearchSyncPollingTest {
                 new com.arte.app.platform.persistence.PlatformJson(), properties("search-test", G));
         var worker = worker(store);
         worker.tick(G, Schedulers.immediate()).block(WAIT);
-        f.jdbc.update("UPDATE arte_ai_search_checkpoint SET rounds=1,next_at=? WHERE generation=?", Long.MAX_VALUE, G);
+        f.execute("UPDATE arte_ai_search_checkpoint SET rounds=1,next_at=? WHERE generation=?", Long.MAX_VALUE, G);
         queries.statements.clear();
         worker.tick(G, Schedulers.immediate()).block(WAIT);
         assertEquals(19, queries.statements.size(), queries.statements.toString());
@@ -193,7 +195,7 @@ public class SearchSyncPollingTest {
             f.due();
             clock.advanceTimeBy(Duration.ofMillis(1));
             assertEquals(4, probe.calls("acquire"));
-            assertEquals(Long.valueOf(1), f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_entry", Long.class));
+            assertEquals(Long.valueOf(1), f.scalar("SELECT COUNT(*) FROM arte_ai_search_entry", Long.class));
             clock.advanceTimeBy(Duration.ofMillis(99));
             assertEquals(4, probe.calls("acquire"));
             clock.advanceTimeBy(Duration.ofMillis(1));

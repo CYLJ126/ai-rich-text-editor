@@ -70,7 +70,8 @@ public class ToolChatHistoryStoreTest {
             c.archived.set(true);
             assertThrows(AdmissionException.class, () -> c.conversations.executionState("conversation", c.context).block(WAIT));
             c.archived.set(false);
-            c.r.jdbc.update("UPDATE arte_ai_tool_chat_run SET state_digest=?", "0".repeat(64));
+            c.r.db.sql("UPDATE arte_ai_tool_chat_run SET state_digest = :digest")
+                    .bind("digest", "0".repeat(64)).then().block(WAIT);
             assertThrows(IllegalStateException.class, () -> c.conversations.executionState("conversation", c.context).block(WAIT));
             assertEquals(key("run"), c.gate());
         }
@@ -137,7 +138,7 @@ public class ToolChatHistoryStoreTest {
         }
 
         Object gate() {
-            return r.jdbc.queryForObject("SELECT active_invocation FROM arte_ai_conversation", String.class);
+            return r.scalar("SELECT active_invocation FROM arte_ai_conversation", String.class);
         }
 
         ToolChatCommands.Advance finish(ToolChatRun.State state, ResultRef result) {
@@ -164,9 +165,19 @@ public class ToolChatHistoryStoreTest {
             var invocation = new Invocation(request, "0".repeat(64), null, input.initialContext().snapshotId(), null,
                     Invocation.State.SUCCEEDED, 3, "attempt-" + id, ref, null, input.receivedAt(), Instant.now());
             String owner = key("tenant", "workspace", "subject");
-            r.jdbc.update("INSERT INTO arte_ai_invocation(id_key,owner_key,workspace_snapshot,next_sequence,next_attempt,next_fence,retained_after,written_bytes) VALUES(?,?,?,0,1,1,0,0)", key(id), owner, r.codec.encode(invocation));
-            r.jdbc.update("INSERT INTO arte_ai_result(id_key,owner_key,invocation_key,attempt_key,result_key,result_type,schema_version,partial,payload_digest,workspace_snapshot) VALUES(?,?,?,?,?,'model-result',1,0,?,?)",
-                    ref.resultId(), owner, key(id), key(invocation.activeAttemptId()), key("result-operation", id), digest, bytes);
+            r.db.sql("""
+                            INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot,
+                                next_sequence, next_attempt, next_fence, retained_after, written_bytes)
+                            VALUES (:id, :owner, :snapshot, 0, 1, 1, 0, 0)
+                            """).bind("id", key(id)).bind("owner", owner).bind("snapshot", r.codec.encode(invocation))
+                    .then().block(WAIT);
+            r.db.sql("""
+                            INSERT INTO arte_ai_result (id_key, owner_key, invocation_key, attempt_key, result_key,
+                                result_type, schema_version, partial, payload_digest, workspace_snapshot)
+                            VALUES (:id, :owner, :invocation, :attempt, :result, 'model-result', 1, 0, :digest, :snapshot)
+                            """).bind("id", ref.resultId()).bind("owner", owner).bind("invocation", key(id))
+                    .bind("attempt", key(invocation.activeAttemptId())).bind("result", key("result-operation", id))
+                    .bind("digest", digest).bind("snapshot", bytes).then().block(WAIT);
             return invocation;
         }
 
@@ -201,7 +212,7 @@ public class ToolChatHistoryStoreTest {
     @Test
     public void outboxFailureRollsBackRootTurnGateMetadataAndEventsTogether() {
         try (var c = new Chat()) {
-            c.r.jdbc.execute("ALTER TABLE arte_ai_outbox ADD CONSTRAINT injected_failure CHECK (kind <> 'RUN_EVENT')");
+            c.r.execute("ALTER TABLE arte_ai_outbox ADD CONSTRAINT injected_failure CHECK (kind <> 'RUN_EVENT')");
             assertThrows(RuntimeException.class, c::accept);
             assertEquals(0, c.r.count("arte_ai_tool_chat_run"));
             assertEquals(0, c.r.count("arte_ai_turn"));
@@ -289,7 +300,7 @@ public class ToolChatHistoryStoreTest {
             try (var c = new Chat()) {
                 c.accept();
                 var child = c.finalModel(ModelResult.FinishReason.STOP);
-                c.r.jdbc.update(mutation);
+                c.r.execute(mutation);
                 assertEquals(INVALID_STATE, c.r.advance(c.finish(ToolChatRun.State.SUCCEEDED, child.result())).code());
                 assertNotNull(c.gate());
                 assertEquals(1, c.version());
@@ -302,7 +313,7 @@ public class ToolChatHistoryStoreTest {
         try (var c = new Chat()) {
             c.accept();
             var child = c.finalModel(ModelResult.FinishReason.STOP);
-            c.r.jdbc.execute("ALTER TABLE arte_ai_tool_chat_run_event ADD CONSTRAINT fail_final CHECK (sequence_no < 3)");
+            c.r.execute("ALTER TABLE arte_ai_tool_chat_run_event ADD CONSTRAINT fail_final CHECK (sequence_no < 3)");
             var command = c.finish(ToolChatRun.State.SUCCEEDED, child.result());
             assertThrows(RuntimeException.class, () -> c.r.advance(command));
             assertNull(c.turn().selectedCandidate());
@@ -310,7 +321,7 @@ public class ToolChatHistoryStoreTest {
             assertEquals(1, c.version());
             assertNull(c.r.store.link(c.r.owner, "run").block(WAIT).finalInvocationId());
             assertEquals(1, c.r.count("arte_ai_tool_chat_run_command"));
-            c.r.jdbc.execute("ALTER TABLE arte_ai_tool_chat_run_event DROP CONSTRAINT fail_final");
+            c.r.execute("ALTER TABLE arte_ai_tool_chat_run_event DROP CONSTRAINT fail_final");
             assertEquals(APPLIED, c.r.advance(command).code());
             assertNull(c.gate());
         }
@@ -357,7 +368,7 @@ public class ToolChatHistoryStoreTest {
             c.accept();
             long version = c.states.conversationMetadata(c.r.owner, "conversation").block(WAIT).metadataVersion();
             assertTrue(c.states.changeConversationMetadata(c.r.owner, new ConversationList.Command("conversation", version, "renamed", null, "rename")).block(WAIT).successful());
-            assertEquals("TOOL_CHAT_RUN", c.r.jdbc.queryForObject("SELECT active_kind FROM arte_ai_conversation", String.class));
+            assertEquals("TOOL_CHAT_RUN", c.r.scalar("SELECT active_kind FROM arte_ai_conversation", String.class));
             assertEquals(key("run"), c.gate());
             var child = c.finalModel(ModelResult.FinishReason.STOP);
             assertTrue(c.r.advance(c.finish(ToolChatRun.State.SUCCEEDED, child.result())).successful());

@@ -26,14 +26,13 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import org.h2.jdbcx.JdbcDataSource;
+import io.r2dbc.spi.Connection;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -47,7 +46,6 @@ import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.sql.Connection;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -76,8 +74,6 @@ public class ToolManagementHttpTest {
     private final AtomicBoolean revokeAfterSource = new AtomicBoolean();
     private final AtomicInteger sourceReads = new AtomicInteger(), finalChecks = new AtomicInteger();
     private final AtomicReference<List<Fixture>> definitions = new AtomicReference<>(List.of(v1, v2));
-    private JdbcDataSource ds;
-    private JdbcTemplate jdbc;
     private Connection ddl;
     private Scheduler scheduler;
     private LocalValidatorFactoryBean beanValidator;
@@ -112,14 +108,12 @@ public class ToolManagementHttpTest {
         messages.setDefaultEncoding("UTF-8");
         messages.setFallbackToSystemLocale(false);
         com.arte.core.i18n.MessageUtils.setMessageSource(messages);
-        ds = new JdbcDataSource();
-        ds.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000");
-        ddl = ds.getConnection();
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddl);
-        jdbc = new JdbcTemplate(ds);
+        var connections = AiR2dbcTestDatabase.h2("mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000", "sa", "");
+        database = AiR2dbcTestDatabase.connect(connections);
+        ddl = Mono.from(connections.create()).block(WAIT);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddl).block(WAIT);
         scheduler = Schedulers.newBoundedElastic(6, 64, "tool-http-test");
         var codec = new JacksonExecutionRecordCodec();
-        database = AiR2dbcTestDatabase.connect(ds);
         catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
         releases = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
         var config = new AiProperties(true, "release", new AiProperties.Limits(100_000, 4096, 100_000, Duration.ofSeconds(60), Duration.ofHours(1)));
@@ -164,8 +158,8 @@ public class ToolManagementHttpTest {
         com.arte.core.i18n.MessageUtils.setMessageSource(null);
         beanValidator.close();
         scheduler.dispose();
-        jdbc.execute("DROP ALL OBJECTS");
-        ddl.close();
+        database.execute("DROP ALL OBJECTS");
+        Mono.from(ddl.close()).block(WAIT);
     }
 
     @Test
@@ -463,7 +457,7 @@ public class ToolManagementHttpTest {
     public void refreshAuditFailureRollsBackNewDefinitionsAndDoesNotInstallAView() throws Exception {
         definitions.set(List.of(v1, v2, v3));
         String before = discovery.state().snapshot().checksum();
-        jdbc.execute("ALTER TABLE arte_ai_tool_discovery_command ADD CONSTRAINT fail_audit CHECK(length(snapshot)<2)");
+        database.execute("ALTER TABLE arte_ai_tool_discovery_command ADD CONSTRAINT fail_audit CHECK(length(snapshot)<2)");
         request("refreshLocalCatalog", Map.of("scope", SCOPE, "reason", "rollback"), "rollback", "alice", 503);
         assertNull(catalog.findTool(v3.revision().tool().definition()).block(WAIT));
         assertEquals(0, count("discovery_command"));
@@ -513,7 +507,7 @@ public class ToolManagementHttpTest {
 
     @Test
     public void sqlFailuresAreSafeServiceErrorsAndDoNotReturnSqlOrConfiguration() throws Exception {
-        jdbc.execute("DROP TABLE arte_ai_tool_discovery_command");
+        database.execute("DROP TABLE arte_ai_tool_discovery_command");
         var result = request("refreshLocalCatalog", Map.of("scope", SCOPE, "reason", "storage"), "storage", "alice", 503);
         assertEquals("305002", result.path("code").asString());
         assertFalse(result.toString().contains("SELECT"));
@@ -623,7 +617,7 @@ public class ToolManagementHttpTest {
         assertTrue(raw.contains("0.12345678901234567890123456789"));
         assertTrue(raw.contains("9007199254740993"));
         assertTrue(ok("getTool", Map.of("scope", SCOPE, "tool", v1.revision().tool().definition())).path("data").path("configurationSchema").path("documentJson").asString().contains("properties"));
-        var snapshot = jdbc.queryForObject("SELECT snapshot FROM arte_ai_tool_binding_command WHERE command_key=?", String.class, created.path("data").path("commandId").asString());
+        var snapshot = database.scalar("SELECT snapshot FROM arte_ai_tool_binding_command WHERE command_key=?", String.class, created.path("data").path("commandId").asString());
         assertTrue(snapshot.contains("\"schemaVersion\":2"));
         assertNotNull(new JacksonExecutionRecordCodec().decode(snapshot, com.arte.ai.pojo.tool.ToolBindingReceipt.class));
         assertThrows(IllegalArgumentException.class, () -> new JacksonExecutionRecordCodec().decode(snapshot.replace("\"schemaVersion\":2", "\"schemaVersion\":1"), com.arte.ai.pojo.tool.ToolBindingReceipt.class));
@@ -646,7 +640,7 @@ public class ToolManagementHttpTest {
         body.put("owner", Map.of("subjectId", "someone"));
         request("prepareDefaultBinding", body, "forged", "alice", 400);
         body.remove("owner");
-        jdbc.execute("ALTER TABLE arte_ai_tool_binding_command ADD CONSTRAINT reject_default_audit CHECK(1=0)");
+        database.execute("ALTER TABLE arte_ai_tool_binding_command ADD CONSTRAINT reject_default_audit CHECK(1=0)");
         request("prepareDefaultBinding", body, "audit-fail", "alice", 503);
         assertEquals(0, count("binding"));
         assertEquals(0, count("binding_revision"));
@@ -750,6 +744,6 @@ public class ToolManagementHttpTest {
     }
 
     private int count(String table) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_" + table, Integer.class);
+        return Math.toIntExact(database.scalar("SELECT COUNT(*) FROM arte_ai_tool_" + table, Long.class));
     }
 }

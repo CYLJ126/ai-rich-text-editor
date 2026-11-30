@@ -1,7 +1,5 @@
 package com.arte.ai.search;
 
-import reactor.core.scheduler.Schedulers;
-
 import com.arte.ai.application.search.ConversationSearchSyncWorker;
 import com.arte.ai.pojo.search.ConversationSearch;
 import com.arte.ai.pojo.search.SearchIndexRecord;
@@ -11,6 +9,7 @@ import com.arte.ai.spi.search.ConversationSearchWriter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
 import java.util.*;
@@ -142,8 +141,8 @@ public class SearchSyncWorkerTest {
         assertEquals(1, writer.docs.values().stream().filter(SearchIndexRecord::partial).count());
         assertFalse(writer.docs.values().toString().contains("internal must not index"));
         assertEquals("READY", f.store.status(G).block(WAIT).state());
-        assertEquals(Long.valueOf(0), f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_outbox", Long.class));
-        String identities = String.join("", f.jdbc.queryForList("SELECT identity_json FROM arte_ai_search_entry", String.class));
+        assertEquals(Long.valueOf(0), f.scalar("SELECT COUNT(*) FROM arte_ai_outbox", Long.class));
+        String identities = String.join("", f.column("SELECT identity_json FROM arte_ai_search_entry", String.class));
         assertFalse(identities.contains("用户问题"));
         assertFalse(identities.contains("完整新回答"));
         assertEquals("READY", f.store.status(G, OWNER).block(WAIT).state());
@@ -153,7 +152,7 @@ public class SearchSyncWorkerTest {
     public void realMetadataRenameOverridesUnchangedConversationSnapshot() {
         f.conversation("conv", "old title");
         tick(8);
-        f.jdbc.update("INSERT INTO arte_ai_conversation_metadata(id_key,owner_key,conversation_id,title,active,metadata_version,pinned,title_manually_edited,auto_title_resolved,preview_sequence,sort_micros,created_micros,statistics_ready) VALUES(?,?,?,'renamed',TRUE,1,FALSE,TRUE,TRUE,0,0,0,TRUE)", key("conv"), key(OWNER.tenantId(), OWNER.workspaceId(), OWNER.subjectId()), "conv");
+        f.execute("INSERT INTO arte_ai_conversation_metadata(id_key,owner_key,conversation_id,title,active,metadata_version,pinned,title_manually_edited,auto_title_resolved,preview_sequence,sort_micros,created_micros,statistics_ready) VALUES(?,?,?,'renamed',TRUE,1,FALSE,TRUE,TRUE,0,0,0,TRUE)", key("conv"), key(OWNER.tenantId(), OWNER.workspaceId(), OWNER.subjectId()), "conv");
         tick(10);
         assertEquals("renamed", writer.docs.values().iterator().next().title());
         assertEquals(2, writer.docs.values().iterator().next().sourceRevision());
@@ -163,7 +162,7 @@ public class SearchSyncWorkerTest {
     public void restartKeepsProgressAndAcknowledgementsAndDoesNotInventNewVersions() {
         history();
         tick(1);
-        var count = f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_entry", Long.class);
+        var count = f.scalar("SELECT COUNT(*) FROM arte_ai_search_entry", Long.class);
         var restarted = f.syncStore(f.database.client());
         worker = new ConversationSearchSyncWorker(f.source, restarted, writer, properties("search-test", G), Schedulers.immediate());
         tick(20);
@@ -182,7 +181,7 @@ public class SearchSyncWorkerTest {
         assertEquals("ERROR", f.store.status(G).block(WAIT).state());
         assertEquals("ERROR", f.store.status(G, OWNER).block(WAIT).state());
         assertEquals(1, f.store.status(G, OWNER).block(WAIT).missingResults());
-        assertTrue(f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_work WHERE error_code='MISSING_RESULT' AND pending=TRUE", Long.class) > 0);
+        assertTrue(f.scalar("SELECT COUNT(*) FROM arte_ai_search_work WHERE error_code='MISSING_RESULT' AND pending=TRUE", Long.class) > 0);
     }
 
     @Test
@@ -192,7 +191,7 @@ public class SearchSyncWorkerTest {
         tick(15);
         assertEquals(3, writer.docs.size());
         assertTrue(f.store.status(G).block(WAIT).failures() > 0);
-        assertEquals(Long.valueOf(1), f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_entry WHERE acknowledged < revision", Long.class));
+        assertEquals(Long.valueOf(1), f.scalar("SELECT COUNT(*) FROM arte_ai_search_entry WHERE acknowledged < revision", Long.class));
         writer.reject = null;
         worker = new ConversationSearchSyncWorker(f.source, f.store, writer, properties("search-test", G), Schedulers.immediate());
         tick(15);
@@ -205,7 +204,7 @@ public class SearchSyncWorkerTest {
         history();
         tick(15);
         writer.docs.clear();
-        f.jdbc.update("DELETE FROM arte_ai_invocation WHERE id_key=?", key("first"));
+        f.execute("DELETE FROM arte_ai_invocation WHERE id_key=?", key("first"));
         tick(30);
         assertEquals(4, writer.docs.size());
         var tombstone = writer.docs.values().stream().filter(r -> "first".equals(r.invocationId())).findFirst().orElseThrow();
@@ -268,7 +267,7 @@ public class SearchSyncWorkerTest {
                 return f.store.stage(a, work, read.scope(), identity(r), "a".repeat(64), Desired.LIVE).block(WAIT);
             });
             assertTrue(readDone.await(5, TimeUnit.SECONDS));
-            f.jdbc.update("UPDATE arte_ai_search_generation SET lease_until=0 WHERE generation=?", G);
+            f.execute("UPDATE arte_ai_search_generation SET lease_until=0 WHERE generation=?", G);
             var b = f.store.acquire(G, "new", Duration.ofSeconds(60)).block(WAIT);
             assertTrue(b.fence() > a.fence());
             f.rename("conv", "new");
@@ -357,8 +356,8 @@ public class SearchSyncWorkerTest {
         f.archived.add("conv");
         tick(20);
         assertTrue(writer.docs.isEmpty());
-        assertEquals(Long.valueOf(0), f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_entry", Long.class));
-        assertEquals(Long.valueOf(4), f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_work WHERE source_state='ARCHIVED'", Long.class));
+        assertEquals(Long.valueOf(0), f.scalar("SELECT COUNT(*) FROM arte_ai_search_entry", Long.class));
+        assertEquals(Long.valueOf(4), f.scalar("SELECT COUNT(*) FROM arte_ai_search_work WHERE source_state='ARCHIVED'", Long.class));
     }
 
     @Test
@@ -436,7 +435,7 @@ public class SearchSyncWorkerTest {
         tick(15);
         assertTrue(writer.docs.isEmpty());
         assertEquals("ERROR", f.store.status(G, OWNER).block(WAIT).state());
-        assertTrue(f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_work WHERE error_code='ARCHIVE_READ_FAILED'", Long.class) > 0);
+        assertTrue(f.scalar("SELECT COUNT(*) FROM arte_ai_search_work WHERE error_code='ARCHIVE_READ_FAILED'", Long.class) > 0);
     }
 
     @Test

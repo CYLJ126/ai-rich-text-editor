@@ -4,11 +4,7 @@ import io.r2dbc.h2.H2ConnectionConfiguration;
 import io.r2dbc.h2.H2ConnectionFactory;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
-import io.r2dbc.spi.Connection;
-import io.r2dbc.spi.ConnectionFactories;
-import io.r2dbc.spi.ConnectionFactory;
-import io.r2dbc.spi.ConnectionFactoryMetadata;
-import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.r2dbc.spi.*;
 import org.h2.jdbcx.JdbcDataSource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
@@ -22,6 +18,24 @@ import java.time.Duration;
 
 /** Connects R2DBC to the isolated test database used by both test fixtures. */
 public record AiR2dbcTestDatabase(DatabaseClient client, R2dbcPublicTransactionRunner transactions) {
+    private static final Duration WAIT = Duration.ofSeconds(10);
+
+    public DatabaseClient.GenericExecuteSpec sql(String sql, Object... args) {
+        var statement = client.sql(sql);
+        for (int index = 0; index < args.length; index++) {
+            statement = statement.bind(index, args[index]);
+        }
+        return statement;
+    }
+
+    public void execute(String statement, Object... args) {
+        sql(statement, args).then().block(WAIT);
+    }
+
+    public <T> T scalar(String statement, Class<T> type, Object... args) {
+        return sql(statement, args).mapValue(type).one().block(WAIT);
+    }
+
     public static AiR2dbcTestDatabase connect(DataSource source) {
         ConnectionFactory connections = switch (source) {
             case JdbcDataSource h2 -> h2(h2.getURL().substring("jdbc:h2:".length()), h2.getUser(), h2.getPassword());
@@ -33,8 +47,9 @@ public record AiR2dbcTestDatabase(DatabaseClient client, R2dbcPublicTransactionR
         return connect(connections);
     }
 
-    private static ConnectionFactory mysql(String url, String user, String password) {
-        return ConnectionFactories.get(ConnectionFactoryOptions.parse("r2dbc:" + url.substring("jdbc:".length()))
+    public static ConnectionFactory mysql(String url, String user, String password) {
+        String reactiveUrl = url.startsWith("jdbc:") ? "r2dbc:" + url.substring("jdbc:".length()) : url;
+        return ConnectionFactories.get(ConnectionFactoryOptions.parse(reactiveUrl)
                 .mutate().option(ConnectionFactoryOptions.USER, user).option(ConnectionFactoryOptions.PASSWORD, password).build());
     }
 
@@ -48,7 +63,7 @@ public record AiR2dbcTestDatabase(DatabaseClient client, R2dbcPublicTransactionR
                 new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(connections), 10));
     }
 
-    static ConnectionFactory h2(String url, String user, String password) {
+    public static ConnectionFactory h2(String url, String user, String password) {
         var source = new H2ConnectionFactory(H2ConnectionConfiguration.builder().url(url).username(user).password(password).build());
         return new ConnectionFactory() {
             @Override

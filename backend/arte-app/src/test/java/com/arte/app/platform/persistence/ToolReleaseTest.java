@@ -6,33 +6,31 @@ import com.arte.ai.application.tool.release.StaticToolPublicationValidator;
 import com.arte.ai.application.tool.release.ToolReleaseService;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.app.platform.ai.R2dbcToolCatalogStore;
-import com.arte.app.platform.ai.R2dbcToolReleaseStore;
-import io.r2dbc.spi.ConnectionFactory;
-import io.r2dbc.spi.ConnectionFactoryMetadata;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.pojo.tool.*;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.adapter.BusinessToolAdapter;
 import com.arte.ai.spi.adapter.StaticToolDefinitionSource;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolReleaseStore;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.h2.jdbcx.JdbcDataSource;
+import io.r2dbc.spi.Connection;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryMetadata;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
-import java.sql.Connection;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
@@ -69,8 +67,6 @@ public class ToolReleaseTest {
     private final Fixture tool = fixture("text", "v1");
     private final TrustedActor actor = actor("admin");
     private final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
-    private JdbcDataSource dataSource;
-    private JdbcTemplate jdbc;
     private Scheduler scheduler;
     private Connection ddlConnection;
     private AiR2dbcTestDatabase database;
@@ -79,17 +75,15 @@ public class ToolReleaseTest {
 
     @BeforeEach
     public void setup() throws Exception {
-        dataSource = new JdbcDataSource();
-        dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
+        var connections = AiR2dbcTestDatabase.h2("mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000", "sa", "");
+        database = AiR2dbcTestDatabase.connect(connections);
         // H2 的 IN 常量检查保留创建会话；保持 DDL 连接存活，事务操作仍使用其他独立连接。
-        ddlConnection = dataSource.getConnection();
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddlConnection);
-        jdbc = new JdbcTemplate(dataSource);
-        jdbc.execute("DROP TABLE arte_ai_tool_release_command");
-        jdbc.execute("DROP TABLE arte_ai_tool_release");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-release-migration.sql")).populate(ddlConnection);
+        ddlConnection = Mono.from(connections.create()).block(WAIT);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddlConnection).block(WAIT);
+        database.execute("DROP TABLE arte_ai_tool_release_command");
+        database.execute("DROP TABLE arte_ai_tool_release");
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-release-migration.sql")).populate(ddlConnection).block(WAIT);
         scheduler = Schedulers.newBoundedElastic(4, 64, "tool-release-test");
-        database = AiR2dbcTestDatabase.connect(dataSource);
         catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
         first = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
         second = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
@@ -98,8 +92,8 @@ public class ToolReleaseTest {
     @AfterEach
     public void cleanup() throws Exception {
         scheduler.dispose();
-        jdbc.execute("DROP ALL OBJECTS");
-        ddlConnection.close();
+        database.execute("DROP ALL OBJECTS");
+        Mono.from(ddlConnection.close()).block(WAIT);
     }
 
     @Test
@@ -419,19 +413,19 @@ public class ToolReleaseTest {
         var node = discoverNode(tool);
         publish(node, tool, "publish");
         var original = first.find(tool.revision().tool().definition()).block(WAIT);
-        jdbc.execute("ALTER TABLE arte_ai_tool_release_command ADD CONSTRAINT injected_failure CHECK (action <> 'DISABLE')");
+        database.execute("ALTER TABLE arte_ai_tool_release_command ADD CONSTRAINT injected_failure CHECK (action <> 'DISABLE')");
         var command = command(tool, DISABLE, 1, "retry");
         assertThrows(RuntimeException.class, () -> node.service.execute(actor, command).block(WAIT));
         assertEquals(original, second.find(command.tool()).block(WAIT));
         assertEquals(1, count("release_command"));
-        jdbc.execute("ALTER TABLE arte_ai_tool_release_command DROP CONSTRAINT injected_failure");
+        database.execute("ALTER TABLE arte_ai_tool_release_command DROP CONSTRAINT injected_failure");
         assertEquals(APPLIED, run(node, command).outcome());
     }
 
     @Test
     public void failedFirstAuditRollsBackThePublicationRowAndCompatibilityReservation() {
         var node = discoverNode(tool);
-        jdbc.execute("ALTER TABLE arte_ai_tool_release_command ADD CONSTRAINT injected_failure CHECK (action <> 'PUBLISH')");
+        database.execute("ALTER TABLE arte_ai_tool_release_command ADD CONSTRAINT injected_failure CHECK (action <> 'PUBLISH')");
         assertThrows(RuntimeException.class, () -> publish(node, tool, "publish"));
         assertEquals(0, count("release"));
         assertEquals(0, count("release_command"));
@@ -475,9 +469,9 @@ public class ToolReleaseTest {
         run(node, publication(two, "second", review(two, tool.revision().tool().definition())));
         String source = CanonicalJson.key("tool", "text.count", "v2");
         String target = CanonicalJson.key("tool", "text.count", "v3");
-        assertThrows(RuntimeException.class, () -> jdbc.update("INSERT INTO arte_ai_tool_release " +
+        assertThrows(RuntimeException.class, () -> database.execute("INSERT INTO arte_ai_tool_release " +
                 "SELECT ?,compatible_from_key,row_version,state,payload_digest,release_snapshot,updated_micros FROM arte_ai_tool_release WHERE tool_key=?", target, source));
-        assertThrows(RuntimeException.class, () -> jdbc.update("INSERT INTO arte_ai_tool_release " +
+        assertThrows(RuntimeException.class, () -> database.execute("INSERT INTO arte_ai_tool_release " +
                 "SELECT ?,NULL,row_version,state,payload_digest,release_snapshot,updated_micros FROM arte_ai_tool_release WHERE tool_key=?", "0".repeat(64), source));
         assertEquals(2, count("release"));
     }
@@ -501,10 +495,10 @@ public class ToolReleaseTest {
     public void governanceSnapshotAndAuditIndexesAreVerifiedOnRead() {
         var node = discoverNode(tool);
         publish(node, tool, "publish");
-        jdbc.execute("UPDATE arte_ai_tool_release SET row_version=99");
+        database.execute("UPDATE arte_ai_tool_release SET row_version=99");
         assertThrows(IllegalStateException.class, () -> first.find(tool.revision().tool().definition()).block(WAIT));
-        jdbc.execute("UPDATE arte_ai_tool_release SET row_version=1");
-        jdbc.execute("UPDATE arte_ai_tool_release_command SET request_digest='" + "0".repeat(64) + "'");
+        database.execute("UPDATE arte_ai_tool_release SET row_version=1");
+        database.execute("UPDATE arte_ai_tool_release_command SET request_digest='" + "0".repeat(64) + "'");
         assertThrows(IllegalStateException.class, () -> first.history(tool.revision().tool().definition(), null, 10).block(WAIT));
     }
 
@@ -633,6 +627,6 @@ public class ToolReleaseTest {
     }
 
     private int count(String table) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_" + table, Integer.class);
+        return Math.toIntExact(database.scalar("SELECT COUNT(*) FROM arte_ai_tool_" + table, Long.class));
     }
 }

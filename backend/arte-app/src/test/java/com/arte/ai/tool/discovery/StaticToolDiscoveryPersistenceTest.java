@@ -4,17 +4,16 @@ import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
 import com.arte.ai.application.tool.discovery.StaticToolRegistry;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.app.platform.ai.R2dbcToolCatalogStore;
-import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.ai.pojo.tool.ToolDefinitionRevision;
 import com.arte.ai.spi.adapter.StaticToolDefinitionSource;
-import org.h2.jdbcx.JdbcDataSource;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
+import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
@@ -38,24 +37,24 @@ import static org.junit.jupiter.api.Assertions.*;
 public class StaticToolDiscoveryPersistenceTest {
     private static final Duration WAIT = Duration.ofSeconds(15);
     private Scheduler scheduler;
-    private JdbcTemplate jdbc;
+    private DatabaseClient db;
     private R2dbcToolCatalogStore store;
 
     @BeforeEach
     public void setup() {
-        var dataSource = new JdbcDataSource();
-        dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(dataSource);
-        jdbc = new JdbcTemplate(dataSource);
+        var connections = AiR2dbcTestDatabase.h2("mem:" + UUID.randomUUID()
+                + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(connections).block(WAIT);
         scheduler = Schedulers.newBoundedElastic(2, 16, "tool-discovery-sql-test");
-        var database = AiR2dbcTestDatabase.connect(dataSource);
+        var database = AiR2dbcTestDatabase.connect(connections);
+        db = database.client();
         store = new R2dbcToolCatalogStore(database.client(), database.transactions(), new JacksonExecutionRecordCodec(), Clock.systemUTC());
     }
 
     @AfterEach
     public void cleanup() {
         scheduler.dispose();
-        jdbc.execute("DROP ALL OBJECTS");
+        db.sql("DROP ALL OBJECTS").then().block(WAIT);
     }
 
     private StaticToolDiscovery service(StaticToolRegistry.Registration... registrations) {
@@ -71,7 +70,7 @@ public class StaticToolDiscoveryPersistenceTest {
         assertEquals(REPLAYED, two.refresh().block(WAIT).code());
         assertEquals(one.state().snapshot().checksum(), two.state().snapshot().checksum());
         assertEquals(fixture.revision(), store.findTool(fixture.revision().tool().definition()).block(WAIT));
-        assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_definition", Integer.class));
+        assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_ai_tool_definition").mapValue(Long.class).one().block(WAIT));
     }
 
     @Test
@@ -83,7 +82,7 @@ public class StaticToolDiscoveryPersistenceTest {
         var restarted = service(original.registration(() -> Mono.just(new StaticToolDefinitionSource.Definitions(List.of(original.schema()), List.of(changed)))), newProvider.registration());
         assertEquals(CONTRACT_DRIFT, restarted.refresh().block(WAIT).code());
         assertNull(restarted.state().snapshot());
-        assertEquals(Integer.valueOf(1), jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_provider", Integer.class));
+        assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_ai_tool_provider").mapValue(Long.class).one().block(WAIT));
         assertNull(store.findProvider(newProvider.provider().definition()).block(WAIT));
         assertEquals(original.revision(), store.findTool(original.revision().tool().definition()).block(WAIT));
     }
@@ -97,13 +96,13 @@ public class StaticToolDiscoveryPersistenceTest {
         var previous = discovery.state().snapshot();
         var extraSchema = schema(ref("schema", "extra", "v1"), original.schema().document());
         definitions.set(new StaticToolDefinitionSource.Definitions(List.of(original.schema(), extraSchema), List.of(original.revision())));
-        jdbc.execute("ALTER TABLE arte_ai_tool_schema ADD CONSTRAINT injected_failure CHECK (id_key <> '" +
-                com.arte.ai.serialization.CanonicalJson.key("schema", "extra", "v1") + "')");
+        db.sql("ALTER TABLE arte_ai_tool_schema ADD CONSTRAINT injected_failure CHECK (id_key <> '" +
+                com.arte.ai.serialization.CanonicalJson.key("schema", "extra", "v1") + "')").then().block(WAIT);
         assertEquals(STORE_FAILED, discovery.refresh().block(WAIT).code());
         assertSame(previous, discovery.state().snapshot());
         assertFalse(discovery.state().discoveryHealthy());
         assertNull(store.findSchema(extraSchema.definition()).block(WAIT));
-        jdbc.execute("ALTER TABLE arte_ai_tool_schema DROP CONSTRAINT injected_failure");
+        db.sql("ALTER TABLE arte_ai_tool_schema DROP CONSTRAINT injected_failure").then().block(WAIT);
         assertEquals(APPLIED, discovery.refresh().block(WAIT).code());
         assertNotNull(store.findSchema(extraSchema.definition()).block(WAIT));
     }

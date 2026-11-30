@@ -107,7 +107,7 @@ public final class R2dbcModelDispatchEligibility {
         return workspaces.lockGovernanceScope(facts.principal(), release.scope())
                 .then(Mono.defer(() -> selected.resource() == null ? model(release.resource()) : Mono.just(selected.resource())))
                 .flatMap(resource -> {
-                    PlatformModelAclAccess.validate(facts.settings().scope(), candidate, selected.version(), resource);
+                    ModelAclRules.validate(facts.settings().scope(), candidate, selected.version(), resource);
                     return requireCurrent(facts, resource, release, publication, sharing.get(resource.resource()), versions);
                 }).flatMap(allowed -> acl.currentAccess(allowed.resource().descriptor())
                         .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable)).map(root -> {
@@ -310,7 +310,7 @@ public final class R2dbcModelDispatchEligibility {
     }
 
     private static RuntimeException unavailable() {
-        return PlatformModelAclAccess.unavailable();
+        return ModelAclRules.unavailable();
     }
 
     private static AdmissionException rejected() {

@@ -19,7 +19,7 @@ import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.search.ConversationSearch;
 import com.arte.ai.pojo.search.SearchIndexRecord;
 import com.arte.ai.pojo.search.SearchSession;
-import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.junit.jupiter.api.AfterEach;
@@ -30,8 +30,8 @@ import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
 import org.redisson.config.Config;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
+import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
@@ -56,8 +56,8 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class ConversationSearchInfrastructureIntegrationTest {
 
-    DriverManagerDataSource admin;
-    String database, prefix, g, namespace;
+    DatabaseClient admin;
+    String database, databaseUrl, prefix, g, namespace;
     SearchSyncFixture f;
     Rest5ClientTransport transport;
     ElasticsearchClient es;
@@ -76,16 +76,19 @@ public class ConversationSearchInfrastructureIntegrationTest {
 
     void setup(String stage) throws Exception {
         if (!stage.matches("s[1-5]")) throw new IllegalArgumentException("Invalid acceptance stage");
-        String jdbc = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_URL"), url = System.getenv("ARTE_SEARCH_IT_ES_URL"), redisUrl = System.getenv("ARTE_SEARCH_IT_REDIS_URL");
-        Assumptions.assumeTrue(jdbc != null && url != null && redisUrl != null);
-        if (!jdbc.matches("jdbc:mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
+        String mysqlUrl = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_URL"), url = System.getenv("ARTE_SEARCH_IT_ES_URL"), redisUrl = System.getenv("ARTE_SEARCH_IT_REDIS_URL");
+        Assumptions.assumeTrue(mysqlUrl != null && url != null && redisUrl != null);
+        if (!mysqlUrl.matches("(?:r2dbc|jdbc):mysql://(127\\.0\\.0\\.1|localhost):[0-9]+/mysql(?:\\?.*)?"))
             throw new IllegalArgumentException("Isolated local MySQL admin URL required");
-        admin = new DriverManagerDataSource(jdbc, System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"), System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"));
+        String mysqlUser = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"), mysqlPassword = System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD");
+        admin = DatabaseClient.create(AiR2dbcTestDatabase.mysql(mysqlUrl, mysqlUser, mysqlPassword));
         database = "arte_search_" + stage + "_" + UUID.randomUUID().toString().replace("-", "");
-        new JdbcTemplate(admin).execute("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
-        f = new SearchSyncFixture(new DriverManagerDataSource(jdbc.replace("/mysql", "/" + database), System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"), System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD")));
+        databaseUrl = mysqlUrl.replace("/mysql", "/" + database);
+        admin.sql("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
+                .then().block(SearchSyncFixture.SCHEMA_TIMEOUT);
+        f = new SearchSyncFixture(AiR2dbcTestDatabase.mysql(databaseUrl, mysqlUser, mysqlPassword), true);
         for (var table : List.of("arte_ai_search_entry", "arte_ai_search_work", "arte_ai_search_checkpoint", "arte_ai_search_generation"))
-            f.jdbc.execute("DROP TABLE " + table);
+            f.execute("DROP TABLE " + table);
         String id = UUID.randomUUID().toString().replace("-", "");
         prefix = "arte-search-" + stage + "-" + id;
         g = prefix + "-g01";
@@ -139,7 +142,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
             batch.add(new Object[]{key(t.turnId()), key("conv"), n, f.codec.encode(t)});
             records.add(SearchIndexRecord.message(OWNER, "conv", t.turnId(), t.userMessage().messageId(), null, 0, n, body, n % 3 == 0 ? null : AT, false, 1));
         }
-        f.jdbc.batchUpdate("INSERT INTO arte_ai_turn(id_key,conversation_key,sequence_no,workspace_snapshot) VALUES(?,?,?,?)", batch);
+        f.insertBatch("INSERT INTO arte_ai_turn(id_key,conversation_key,sequence_no,workspace_snapshot) VALUES(?,?,?,?)", batch);
         return records;
     }
 
@@ -173,7 +176,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
                 if (transport != null) transport.close();
             } finally {
                 if (admin != null && database != null)
-                    new JdbcTemplate(admin).execute("DROP DATABASE IF EXISTS " + database);
+                    admin.sql("DROP DATABASE IF EXISTS " + database).then().block(SearchSyncFixture.SCHEMA_TIMEOUT);
             }
         }
     }
