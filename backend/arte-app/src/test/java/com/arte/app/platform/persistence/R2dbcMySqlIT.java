@@ -1117,6 +1117,32 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void rbacGrantAdministrationRechecksCurrentPermissionInsideTransaction() {
+        var relations = new com.arte.app.service.rbac.RbacRelationServiceImpl();
+        ReflectionTestUtils.setField(relations, "databaseClient", db);
+        ReflectionTestUtils.setField(relations, "publicTransactionRunner", transactions);
+        ReflectionTestUtils.setField(relations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+        ReflectionTestUtils.setField(relations, "caches", new RbacCaches(null, false));
+        var administration = new com.arte.app.service.rbac.RbacGrantAdministration(db, transactions, relations);
+        var actor = authenticationFor(ACTOR);
+        var type = com.arte.app.common.enums.RbacRelationEnum.USER_TO_OPERATION;
+        try {
+            clearGrants().block(DEADLINE);
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    () -> administration.replace(actor, TARGET, List.of("admin"), type).block(DEADLINE));
+            grant(ACTOR, "user_to_operation", "rbac:grant").block(DEADLINE);
+            assertTrue(administration.replace(actor, TARGET, List.of("tag:list"), type).block(DEADLINE));
+            clearGrants().block(DEADLINE);
+            assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    () -> administration.replace(actor, TARGET, List.of("admin"), type).block(DEADLINE));
+            assertEquals(List.of("tag:list"), bindingTargets(TARGET, type.getValue()));
+        } finally {
+            db.sql("DELETE FROM arte_rbac_relation WHERE source = :source AND binding_type = 'user_to_operation'")
+                    .bind("source", TARGET).then().then(clearGrants()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveRbacBindingReplacementCommitsRelationsAndCacheEventsAtomically() {
         var relations = new com.arte.app.service.rbac.RbacRelationServiceImpl();
         ReflectionTestUtils.setField(relations, "databaseClient", db);

@@ -1,11 +1,12 @@
 package com.arte.app.web.controller.test;
 
-import com.arte.core.annotations.AnonymousAccess;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.arte.core.cache.CacheManager;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.context.ApplicationContext;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
@@ -23,6 +24,7 @@ import java.util.Map;
  */
 @Slf4j
 @RestController
+@ConditionalOnProperty(name = "arte.diagnostics.start-test-enabled", havingValue = "true")
 @RequestMapping("/test")
 public class StartTestController {
 
@@ -32,7 +34,7 @@ public class StartTestController {
     @Resource
     private CacheManager cacheManager;
 
-    @AnonymousAccess
+    @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
     @GetMapping(value = "/start", produces = "application/json")
     @ResponseBody
     public Mono<Map<String, Object>> start() {

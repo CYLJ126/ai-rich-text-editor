@@ -95,12 +95,6 @@ VALUES (41, 'menuOperation', 'update', '修改菜单操作', 1, '修改、启用
         sysdate());
 INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
                                       create_by, create_time, update_by, update_time)
-VALUES (43, 'summary', 'add', '新增总结', 1, '新增总结记录', 0, 'system', sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
-                                      create_by, create_time, update_by, update_time)
-VALUES (44, 'summary', 'list', '总结列表', 1, '查看总结列表', 0, 'system', sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
-                                      create_by, create_time, update_by, update_time)
 VALUES (45, 'summary', 'format', '总结格式化', 1, '格式化总结数据', 0, 'system', sysdate(), 'system', sysdate());
 INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
                                       create_by, create_time, update_by, update_time)
@@ -132,9 +126,6 @@ VALUES (66, 'role', 'list', '用户角色', 1, '查看角色列表', 0, 'system'
 INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
                                       create_by, create_time, update_by, update_time)
 VALUES (67, 'role', 'update', '修改角色', 1, '修改角色信息', 0, 'system', sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
-                                      create_by, create_time, update_by, update_time)
-VALUES (70, 'summary', 'update', '更新总结', 1, '更新总结记录', 0, 'system', sysdate(), 'system', sysdate());
 INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status, description, row_version,
                                       create_by, create_time, update_by, update_time)
 VALUES (73, 'user', 'export', '导出用户列表', 1, '导出用户列表', 0, 'system', sysdate(), 'system', sysdate());
@@ -176,8 +167,6 @@ INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, cre
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (26, 'admin', 'menuOperation:add', 'role_to_operation', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (27, 'admin', 'menuOperation:list', 'role_to_operation', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (28, 'admin', 'menuOperation:update', 'role_to_operation', 'system', sysdate());
-INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (29, 'admin', 'summary:add', 'role_to_operation', 'system', sysdate());
-INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (30, 'admin', 'summary:list', 'role_to_operation', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (31, 'admin', 'summary:format', 'role_to_operation', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (32, 'admin', 'website:list', 'role_to_operation', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (33, 'admin', 'website:refresh', 'role_to_operation', 'system', sysdate());
@@ -591,3 +580,9 @@ VALUES ('tenantModel', 'create', '创建租户模型', 1, '另须当前租户治
 INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
 VALUES ('admin', 'aiConfiguration:manage', 'user_to_operation', 'system', CURRENT_TIMESTAMP),
        ('admin', 'aiSecurity:manageEgress', 'user_to_operation', 'system', CURRENT_TIMESTAMP);
+
+-- 完整授权管理权限：可向任何主体授予任意权限，仅授予受信管理员。
+INSERT INTO arte_rbac_menu_operation (menu_code, operation_code, operation_name, status, description, create_by, create_time)
+VALUES ('rbac', 'grant', '管理授权', 1, '可分配任意角色和操作权限，仅供受信管理员使用', 'system', CURRENT_TIMESTAMP);
+INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
+VALUES ('admin', 'rbac:grant', 'user_to_operation', 'system', CURRENT_TIMESTAMP);

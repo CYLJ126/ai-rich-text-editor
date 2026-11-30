@@ -7,6 +7,7 @@ import com.arte.app.api.rbac.UserService;
 import com.arte.app.api.rbac.RbacRelationService;
 import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
+import com.arte.app.service.rbac.RbacGrantAdministration;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.enums.ResultCodeEnum;
@@ -46,21 +47,24 @@ public class UserController {
     @Resource
     private R2dbcRbacAccountService r2dbcAccounts;
 
+    @Resource
+    private RbacGrantAdministration grants;
+
     @PostMapping("/addUser")
-    @PreAuthorize("hasAnyAuthority('admin','user:add')")
+    @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
     public Mono<ResultContext<Boolean>> addUser(Authentication authentication, @RequestBody UserDto param, Locale locale) {
-        return write(() -> userService.addUser(authentication.getName(), param), locale);
+        return write(() -> grants.maintainIdentity(authentication, () -> userService.addUser(authentication.getName(), param)), locale);
     }
 
     @PostMapping("/updateUser")
-    @PreAuthorize("hasAnyAuthority('admin','user:update')")
+    @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
     public Mono<ResultContext<Boolean>> updateUser(Authentication authentication, @RequestBody UserDto param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.userIdRequired"));
-        return write(() -> userService.updateUser(authentication.getName(), param), locale);
+        return write(() -> grants.maintainIdentity(authentication, () -> userService.updateUser(authentication.getName(), param)), locale);
     }
 
     @PostMapping("/deactivateUser")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('admin','user:delete')")
     public Mono<ResultContext<Boolean>> deactivateUser(@RequestBody UserParam param, Authentication authentication) {
         String targetName = param.getUserName();
         Assert.notBlank(targetName, MessageUtils.get("error.field.userNameRequired"));
@@ -90,7 +94,7 @@ public class UserController {
     }
 
     @PostMapping("/assignRolesToUser")
-    @PreAuthorize("hasAnyAuthority('admin','user:update')")
+    @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
     public Mono<ResultContext<Boolean>> assignRolesToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
         return replaceBindings(authentication, param.getUserName(), param.getRoles(), RbacRelationEnum.USER_TO_ROLE, locale);
@@ -104,7 +108,7 @@ public class UserController {
     }
 
     @PostMapping("/assignOperationsToUser")
-    @PreAuthorize("hasAnyAuthority('admin','user:update')")
+    @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
     public Mono<ResultContext<Boolean>> assignOperationsToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
         return replaceBindings(authentication, param.getUserName(), param.getMenuOperations(), RbacRelationEnum.USER_TO_OPERATION, locale);
@@ -112,7 +116,9 @@ public class UserController {
 
     private Mono<ResultContext<Boolean>> replaceBindings(Authentication authentication, String source, List<String> targets,
                                                          RbacRelationEnum type, Locale locale) {
-        return write(() -> rbacRelationService.replaceBindings(authentication.getName(), source, targets, type), locale);
+        return write(() -> type == RbacRelationEnum.USER_TO_MENU
+                ? rbacRelationService.replaceBindings(authentication.getName(), source, targets, type)
+                : grants.replace(authentication, source, targets, type), locale);
     }
 
     private static Mono<ResultContext<Boolean>> write(Supplier<Mono<Boolean>> operation, Locale locale) {

@@ -257,13 +257,13 @@ export default function UserPage() {
   const actionButtons: ActionButton[] = [
     {
       text: i18nText("app.administration.usermanagement.27d8ddf2"),
-      authority: 'user:add',
+      authority: 'rbac:grant',
       handler: () =>
         navigate('/Administration/UserManagement/UserForm?mode=create'),
     },
     {
       text: i18nText("app.administration.usermanagement.c8855b36"),
-      authority: 'user:update',
+      authority: 'rbac:grant',
       requiresSelection: true,
       handler: (records: any) => {
         if (records?.length !== 1) {
@@ -306,7 +306,7 @@ export default function UserPage() {
     },
     {
       text: i18nText("app.administration.usermanagement.89cb5e5c"),
-      authority: 'user:update',
+      authority: 'rbac:grant',
       requiresSelection: true,
       handler: (records: any) => {
         if (records?.length !== 1) {
@@ -332,7 +332,7 @@ export default function UserPage() {
     },
     {
       text: i18nText("app.administration.usermanagement.e09d88c1"),
-      authority: 'user:update',
+      authority: 'rbac:grant',
       requiresSelection: true,
       handler: (records: any) => {
         if (records?.length !== 1) {

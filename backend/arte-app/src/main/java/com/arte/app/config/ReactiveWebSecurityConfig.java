@@ -71,7 +71,7 @@ public class ReactiveWebSecurityConfig {
                 .requestCache(cache -> cache.requestCache(NoOpServerRequestCache.getInstance()))
                 .authorizeExchange(routes -> {
                     routes.pathMatchers(HttpMethod.GET, "/", "/*.html", "/article-covers/**").permitAll()
-                            .pathMatchers("/auth/login", "/webSocket/**", mcpEndpoint, mcpEndpoint + "/**", "/user/register", "/test/**").permitAll()
+                            .pathMatchers("/auth/login", "/webSocket/**", mcpEndpoint, mcpEndpoint + "/**", "/user/register").permitAll()
                             .pathMatchers(HttpMethod.OPTIONS, "/**").permitAll();
                     var anonymous = new ArrayList<PathPatternParserServerWebExchangeMatcher>();
                     var unclassified = new ArrayList<PathPatternParserServerWebExchangeMatcher>();

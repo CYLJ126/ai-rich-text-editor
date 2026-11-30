@@ -242,13 +242,13 @@ export default function RolePage() {
   const actionButtons: ActionButton[] = [
     {
       text: i18nText("app.administration.rolemanagement.5091206d"),
-      authority: 'role:add',
+      authority: 'rbac:grant',
       handler: () =>
         navigate('/Administration/RoleManagement/RoleForm?mode=create'),
     },
     {
       text: i18nText("app.administration.rolemanagement.69104da2"),
-      authority: 'role:update',
+      authority: 'rbac:grant',
       requiresSelection: true,
       handler: (records: any) => {
         if (records?.length !== 1) {
@@ -262,7 +262,7 @@ export default function RolePage() {
     },
     {
       text: i18nText("app.administration.rolemanagement.c4241368"),
-      authority: 'role:delete',
+      authority: 'rbac:grant',
       requiresSelection: true,
       handler: (records: any) => {
         if (records?.length !== 1) {
@@ -289,7 +289,7 @@ export default function RolePage() {
     },
     {
       text: i18nText("app.administration.rolemanagement.63cdb38c"),
-      authority: 'role:update',
+      authority: 'rbac:grant',
       requiresSelection: true,
       handler: (records: any) => {
         if (records?.length !== 1) {
@@ -315,7 +315,7 @@ export default function RolePage() {
     },
     {
       text: i18nText("app.administration.rolemanagement.f513b216"),
-      authority: 'role:update',
+      authority: 'rbac:grant',
       requiresSelection: true,
       handler: (records: any) => {
         if (records?.length !== 1) {

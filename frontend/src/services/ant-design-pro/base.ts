@@ -152,25 +152,6 @@ export async function changePassword(param: any) {
 
 /**  ----------------- SummaryController start ----------------- */
 /**
- * 获取总结内容
- *
- * @param type 对应类型
- * @param targetId 对应目标 ID
- */
-export async function getSummaryByTargetIdAndType(type: string, targetId: number) {
-  return jsonPost('/base/summary/getSummaryByTargetIdAndType', {type: type, targetId: targetId});
-}
-
-/**
- * 插入或更新总结
- *
- * @param data 总结对象，无 id 字段说明是插入，有 id 则为更新
- */
-export async function saveSummary(data: any) {
-  return jsonPost('/base/summary/saveSummary', data);
-}
-
-/**
  * 格式化总结内容
  *
  * @param content 总结内容
