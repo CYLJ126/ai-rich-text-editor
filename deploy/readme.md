@@ -1,7 +1,10 @@
 # Docker 部署
 
-全新数据库先执行基础和 RBAC 初始化，再由 `mysql/sql/arte-current-schema.sql` 按依赖顺序加载平台、AI 和 article
-Schema。发布包同时包含该清单引用的 `backend/arte-*/scripts` SQL，解压时保留与 deploy 相邻的目录结构。SQL 出错会停止初始化。
+全新数据库统一从 `mysql/sql/arte-current-schema.sql` 依次加载站点基础与首页、RBAC、平台、AI 和文章 SQL。
+站点建表使用 `backend/arte-app/scripts/arte-site-init-mysql.sql`。RBAC、平台和 arte-app 的 AI 各有一份 DDL 和一份 DML，
+由清单按组先建表、再写入种子数据。
+发布包包含初始化清单引用的 `backend/arte-*/scripts` SQL，解压时保留与 deploy 相邻的目录结构。
+SQL 出错会停止初始化。
 
 Compose 默认使用镜像自带的 BGE Small，开启 AI 时装配本地 Embedding。
 聊天模型通过当前模型管理流程配置连接、发布、空间启用和本人预算。验收范围和实测结果见 [ARTE AI 部署验收](../docs/verification/ARTE%20AI%20部署验收.md)。

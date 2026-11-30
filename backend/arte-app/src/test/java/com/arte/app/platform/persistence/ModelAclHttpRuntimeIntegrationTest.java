@@ -33,7 +33,8 @@ class ModelAclHttpRuntimeIntegrationTest {
     void bareCatalogBindingCannotCreateAModelVersionOrActivateAnAclManifest() throws Exception {
         try (var fixture = new R2dbcPlatformTestFixture()) {
             R2dbcModelTestFixture.install(fixture);
-            fixture.installDdl("../arte-ai/scripts/arte-ai-ddl-mysql.sql", "scripts/arte-platform-ai-control-ddl-mysql.sql");
+            fixture.installDdl("../arte-ai/scripts/arte-ai-ddl-mysql.sql");
+            fixture.installSchema(AppSchemaSql.AI_CONTROL);
             var owner = fixture.alice();
             var scope = fixture.initialize(owner).value().workspace().scope();
             seedBareCatalog(fixture, fixture.actor(owner).principal().subjectId());

@@ -22,8 +22,6 @@ import org.springframework.security.core.Authentication;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Mono;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.*;
@@ -93,13 +91,9 @@ class PlatformPersistenceIntegrationTest {
         fixtureSql.execute(
                 "CREATE TABLE arte_rbac_user(id BIGINT PRIMARY KEY,user_name VARCHAR(64)"
                         + " UNIQUE,status INT,create_time DATETIME(6) NOT NULL)");
-        for (String script :
-                List.of(
-                        "arte-platform-identity-ddl-mysql.sql",
-                        "arte-platform-workspace-ddl-mysql.sql",
-                        "arte-platform-membership-invitation-ddl-mysql.sql",
-                        "arte-platform-personal-policy-template-ddl-mysql.sql")) {
-            installDdl(Path.of("scripts", script));
+        for (var section : List.of(AppSchemaSql.IDENTITY, AppSchemaSql.WORKSPACE, AppSchemaSql.MEMBERSHIP_INVITATION,
+                AppSchemaSql.PERSONAL_POLICY_TEMPLATE)) {
+            installSql(section.read());
         }
         fixtureSql.update(
                 "INSERT INTO arte_rbac_user VALUES(1,'alice',1,?)",
@@ -133,8 +127,7 @@ class PlatformPersistenceIntegrationTest {
         services = services(provider, outbox, audit);
     }
 
-    void installDdl(Path script) throws Exception {
-        String sql = Files.readString(script);
+    void installSql(String sql) {
         if (mysql == null) {
             sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
                     .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "")

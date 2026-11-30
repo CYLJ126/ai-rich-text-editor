@@ -58,9 +58,8 @@ CurrentUser 已增加 id?: string，用户编辑页原本按字符串 URL 参数
 的账号／会话可以往返读写。此变更无需批量删除当前 JSON 用户缓存或强制退出具备有效创建记录的旧会话；升级前缺少
 accountCreatedAt 的会话仍沿用已有重新登录要求。
 
-已有库执行 scripts/arte-rbac-user-id-bigint-migration.sql，新建库使用已更新的
-arte-rbac-ddl-mysql.sql。先升级数据库，再整体切换应用；保留现有账号值、自增及主键约束。迁移不调整角色／菜单等其他主键或按用户名保存的
-RBAC 关系。仓库中未发现指向账号表的外键；部署前以实际库为准核对外键及表定义。脚本已提供，尚未连接实际 MySQL 执行。
+当时的旧库升级方案把账号主键扩大为 BIGINT，并保留已有账号值、自增、主键约束和按用户名保存的 RBAC 关系。该批次未连接实际 MySQL 执行。
+当前空库由 [RBAC 建表 SQL](../../../scripts/arte-rbac-ddl-mysql.sql)直接创建 BIGINT 主键。
 
 ## 部署与旧主体核对
 

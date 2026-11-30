@@ -85,10 +85,10 @@ runner 共享；失败标记实际连接回滚，即使外层捕获异常也不�
 
 1. 第一批身份功能及旧 AI 主体核对已完成，先部署／执行 `scripts/arte-platform-identity-ddl-mysql.sql`。
 2. 经数据库迁移执行 `scripts/arte-platform-workspace-ddl-mysql.sql`，MySQL 8+／InnoDB；这是新建表脚本，按迁移版本执行一次，不用于覆盖既有库。
-   已有秒／纳秒结构须先停止旧版写入并备份，执行 `scripts/arte-platform-workspace-time-micros-migration-mysql.sql`，随后启动
-   v3 应用；新建表脚本不能用于覆盖旧库。
-   新装和升级均须在启动新版工作空间模块前执行 [成员邀请表 DDL](../../../scripts/arte-platform-membership-invitation-ddl-mysql.sql)。
-   在工作空间表之后执行 [公共标签表 DDL](../../../scripts/arte-platform-tag-ddl-mysql.sql)。公共标签随工作空间模块启用，启动时校验两张标签表。
+   当时的秒／纳秒结构升级在停写和备份后单独执行。当前空库的微秒字段、索引和约束由
+   [平台建表 SQL](../../../scripts/arte-platform-ddl-mysql.sql)直接创建。
+   新装和升级均须在启动新版工作空间模块前执行 成员邀请表 DDL（当时的 `arte-platform-membership-invitation-ddl-mysql.sql`）。
+   在工作空间表之后执行 公共标签表 DDL（当时的 `arte-platform-tag-ddl-mysql.sql`）。公共标签随工作空间模块启用，启动时校验两张标签表。
 3. 所有 app 库连接的会话时区设为 UTC（例如 旧数据库组件 connection-init-sqls 执行 SET time_zone = '+00:00'），旧同步 SQL
    serverTimezone
    同样设为 UTC。DDL 中的 SET 只影响执行脚本的连接，不能替代连接池设置。

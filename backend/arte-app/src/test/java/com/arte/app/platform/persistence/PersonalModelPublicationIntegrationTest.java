@@ -40,14 +40,15 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.spi.workspace.*;
+import io.r2dbc.spi.R2dbcException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
+import org.springframework.dao.DataAccessException;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -75,8 +76,8 @@ class PersonalModelPublicationIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        f.f.f.installDdl(Path.of("scripts/arte-ai-model-draft-ddl-mysql.sql"));
-        f.f.f.installDdl(Path.of("scripts/arte-ai-model-publication-ddl-mysql.sql"));
+        f.f.f.installSql(AppSchemaSql.MODEL_DRAFT.read());
+        f.f.f.installSql(AppSchemaSql.MODEL_PUBLICATION.read());
     }
 
     @AfterEach
@@ -338,17 +339,18 @@ class PersonalModelPublicationIntegrationTest {
     }
 
     @Test
-    void mysqlSourceConstraintMigrationAcceptsPersonalAndRejectsRepeatedExecution() throws Exception {
+    void mysqlSourceConstraintAcceptsResourceAndRejectsUnknownSource() {
         org.junit.jupiter.api.Assumptions.assumeTrue(f.f.f.mysql != null, "Requires isolated MySQL");
         var database = f.f.f.reactiveDatabase;
-        database.execute("ALTER TABLE arte_ai_model_definition_source DROP CHECK ck_ai_model_definition_source, ADD CONSTRAINT old_source_check CHECK (source >= 0 AND source <= 1)");
-        Path script = Path.of("scripts/arte-ai-model-personal-source-migration-mysql.sql");
-        f.f.f.installDdl(script);
-        assertThrows(org.springframework.r2dbc.connection.init.ScriptStatementFailedException.class, () -> f.f.f.installDdl(script));
-        assertEquals(1L, database.sql("INSERT INTO arte_ai_model_definition_source VALUES(?,?,?,?,?,?)",
-                        "a".repeat(64), "binding", "migration-test", "v1", 2, "b".repeat(64))
+        String insertSource = """
+                INSERT INTO arte_ai_model_definition_source
+                    (definition_key, definition_type, definition_id, definition_version, source, content_digest)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """;
+        assertEquals(1L, database.sql(insertSource, "a".repeat(64), "binding", "resource-source", "v1", 3, "b".repeat(64))
                 .fetch().rowsUpdated().block(WAIT));
-        assertThrows(org.springframework.dao.DataAccessException.class, () -> database.execute("INSERT INTO arte_ai_model_definition_source VALUES(?,?,?,?,?,?)",
-                "c".repeat(64), "binding", "invalid-source", "v1", 3, "d".repeat(64)));
+        var invalidSource = assertThrows(DataAccessException.class, () -> database.execute(insertSource,
+                "c".repeat(64), "binding", "invalid-source", "v1", 4, "d".repeat(64)));
+        assertEquals(3819, assertInstanceOf(R2dbcException.class, invalidSource.getRootCause()).getErrorCode());
     }
 }

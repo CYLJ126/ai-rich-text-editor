@@ -71,7 +71,7 @@ class ResourceTagIntegrationTest {
     void setup() throws Exception {
         fixture.setup();
         sessionDatabase = fixture.reactiveDatabase();
-        String sql = Files.readString(Path.of("scripts/arte-platform-tag-ddl-mysql.sql"));
+        String sql = AppSchemaSql.TAG.read();
         if (fixture.mysql == null) {
             sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
                     .replaceAll("(?i)ENGINE=InnoDB", "")

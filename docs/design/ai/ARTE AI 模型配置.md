@@ -466,7 +466,7 @@ WORKSPACE_AI_NOT_PREPARED、WORKSPACE_AI_DISABLED、MODEL_NOT_ENABLED、MODEL_VE
 
 新预算规则表使用现有 scope 外键及 CAS，模型资源／绑定唯一映射约束不放宽。API 完整字段与 SQL 评论同步，不把 JSON 载荷当免校验区。
 
-更新新装 DDL／基线，包括 `arte-platform-ai-control-ddl-mysql.sql`、模型 resource／draft／publication／sharing 脚本及测试
+更新新装 DDL／基线，包括[平台建表 SQL](../../../backend/arte-app/scripts/arte-platform-ddl-mysql.sql)、[AI 建表 SQL](../../../backend/arte-app/scripts/arte-ai-ddl-mysql.sql)及测试
 schema，依赖顺序为公共身份／空间／ACL → 审核和模型表／规则表 → 业务配置。旧 personal-source
 数据迁移脚本不用于新装流程；历史脚本保留历史说明，不在本批执行或提供全库删除脚本。
 

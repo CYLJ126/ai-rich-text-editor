@@ -433,7 +433,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                 + " status INT, description VARCHAR(256), create_by VARCHAR(32), create_time TIMESTAMP, UNIQUE(menu_code, operation_code))");
         fixture.fixtureSql.update("INSERT INTO arte_rbac_menu VALUES('EnvironmentTenants')");
         try (FixtureDatabase.Session connection = fixture.source.session()) {
-            org.springframework.core.io.Resource install = new org.springframework.core.io.FileSystemResource("scripts/arte-tenant-governance-rbac-dml-mysql.sql");
+            org.springframework.core.io.Resource install = AppSchemaSql.TENANT_GOVERNANCE_PERMISSIONS.resource();
             connection.install(install);
             connection.install(install);
         }
@@ -858,7 +858,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
             fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(?,?,1,?)", id, id == 2 ? "bob" : "carol",
                     java.time.LocalDateTime.parse("2026-10-10T10:00:00"));
         }
-        fixture.installDdl(java.nio.file.Path.of("scripts/arte-platform-membership-invitation-ddl-mysql.sql"));
+        fixture.installSql(AppSchemaSql.MEMBERSHIP_INVITATION.read());
         PolicyRules rules = new PolicyRules(Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), Map.of(),
                 false, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
         return context().withPropertyValues("arte.platform.tenant-governance.organization-creation-enabled=true",

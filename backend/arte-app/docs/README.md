@@ -42,7 +42,7 @@
 - [模型配置 M1：审核方案与运行定义分离](history/models/model-configuration-m1.md)
 - [模型配置 M2：实际模型统一后端](history/models/model-configuration-m2.md)
 - [模型配置 M3：目标空间、独立预算与执行贯通](history/models/model-configuration-m3.md)
-- [模型配置 M0～M5 全新数据重置清单](history/models/model-configuration-m3-reset.md)
+- [模型配置 M0～M5 旧库重置记录](history/models/model-configuration-m3-reset.md)
 - [模型配置 M4：统一详情与工作空间 AI 入口](history/models/model-configuration-m4.md)
 - [模型配置 M5 综合验收与交付](history/models/model-configuration-m5.md)
 - [数据库模型管理第一批：唯一来源、空目录与审核连接页面](history/models/model-database-authority-batch1.md)

@@ -1543,7 +1543,7 @@ Attempt 或结算状态。
 | `location`                                        | article_id、folder_id（可空根目录）、rank、version                                                                                           | UNIQUE(scope,article_id)；INDEX(scope,folder_id,rank,article_id)                                                                                                      |
 | `collection`                                      | id、name、description、cover_ref、state、version、membership_version                                                                         | 文章模块持久化并映射 core 集合模型。UNIQUE(scope,id)，INDEX(scope,state,updated_at,id)。元信息及成员版本分别控制并发。                                                |
 | `collection_item`                                 | collection_id、article_id、rank、added_by、added_at、relation_generation、关系状态                                                           | 两端同 scope。按集合与文章约束有效关系唯一，按集合和位置稳定分页，并支持按文章反查。新代次与成员版本同事务更新。                                                      |
-| `arte_platform_tag`／`arte_platform_resource_tag` | 平台标签字典与资源关联，文章关系的 `resource_type=article`                                                                                   | 文章标签的权威数据。公共表约束见[标签 DDL](../../../backend/arte-app/scripts/arte-platform-tag-ddl-mysql.sql)                                                         |
+| `arte_platform_tag`／`arte_platform_resource_tag` | 平台标签字典与资源关联，文章关系的 `resource_type=article`                                                                                   | 文章标签的权威数据。公共表约束见[平台建表 SQL](../../../backend/arte-app/scripts/arte-platform-ddl-mysql.sql)                                                         |
 | `comment_thread`                                  | id、article_id、anchor_snapshot、anchor_state、state、version                                                                                | UNIQUE(scope,article_id,id)；INDEX(scope,article_id,state,created_at,id)                                                                                              |
 | `comment`                                         | id、thread_id、article_id、author_subject_id、body、state、version                                                                           | 线程与文章一致；INDEX(scope,thread_id,created_at,id)；保留编辑审计                                                                                                    |
 | `attachment`                                      | id、subject_id、object_key、storage_kind、media_type、size、digest、state、version                                                           | UNIQUE(scope,id)；对象 key 不对外暴露；INDEX(scope,state,updated_at,id)                                                                                               |
@@ -1797,8 +1797,7 @@ WT01～WT08 和本文 AV76～AV82。
 新表和对应政策／动作配置，最后启用新模块。安装后检查外键、唯一键、事务管理器、提供者、路由及缺项响应；启动只校验，不自动修改表。
 
 旧文章后端数据继续由原入口维护。测试／开发重建限明确的新文章表和索引，旧后端 API
-的退役另行决定。启动工作空间模块前执行[公共标签表 DDL](../../../backend/arte-app/scripts/arte-platform-tag-ddl-mysql.sql)
-，初始标签和绑定均为空。平台工作空间与新版文章组织能力启用后，侧栏、主页筛选和搜索投影自动使用平台标签数据，新版文章通过公共接口读写绑定。旧版写作入口继续使用原接口。
+的退役另行决定。[平台建表 SQL](../../../backend/arte-app/scripts/arte-platform-ddl-mysql.sql)创建公共标签表，初始标签和绑定均为空。平台工作空间与新版文章组织能力启用后，侧栏、主页筛选和搜索投影自动使用平台标签数据，新版文章通过公共接口读写绑定。旧版写作入口继续使用原接口。
 
 ## 17. 验收矩阵
 

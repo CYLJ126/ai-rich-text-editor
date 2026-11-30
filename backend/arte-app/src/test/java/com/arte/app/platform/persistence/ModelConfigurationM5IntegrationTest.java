@@ -117,9 +117,8 @@ class ModelConfigurationM5IntegrationTest {
     @Test
     void newSchemaAndMenuInstallPreserveBusinessGrantsAndExposeMissingOldRoleMenu() throws Exception {
         try (var fixture = new R2dbcPlatformTestFixture()) {
-            fixture.installDdl("scripts/arte-platform-resource-acl-ddl-mysql.sql",
-                    "scripts/arte-ai-model-resource-ddl-mysql.sql", "scripts/arte-ai-model-draft-ddl-mysql.sql",
-                    "scripts/arte-ai-model-publication-ddl-mysql.sql", "scripts/arte-platform-ai-control-ddl-mysql.sql");
+            fixture.installSchema(AppSchemaSql.RESOURCE_ACL, AppSchemaSql.MODEL_RESOURCE, AppSchemaSql.MODEL_DRAFT,
+                    AppSchemaSql.MODEL_PUBLICATION, AppSchemaSql.AI_CONTROL);
             var db = fixture.database;
             db.execute("""
                     CREATE TABLE arte_rbac_menu (id BIGINT AUTO_INCREMENT PRIMARY KEY, menu_code VARCHAR(96), menu_name VARCHAR(100),
@@ -137,7 +136,7 @@ class ModelConfigurationM5IntegrationTest {
                     VALUES ('governor', 'role_to_menu', 'aiModels'), ('governor', 'role_to_operation', 'aiConfiguration:manage')
                     """);
 
-            fixture.installDdl("scripts/arte-environment-menu-dml-mysql.sql", "scripts/arte-environment-menu-dml-mysql.sql");
+            fixture.installSchema(AppSchemaSql.ENVIRONMENT_MENU, AppSchemaSql.ENVIRONMENT_MENU);
             assertEquals(5L, db.scalar("SELECT COUNT(*) FROM arte_rbac_menu WHERE menu_code LIKE 'Environment%'", Long.class));
             assertEquals(1L, db.scalar("""
                     SELECT COUNT(*) FROM arte_rbac_relation

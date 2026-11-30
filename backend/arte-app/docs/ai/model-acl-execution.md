@@ -68,11 +68,10 @@ UNKNOWN 处理。
 
 ## 部署次序
 
-1. 先按原说明部署公共身份／空间、公共 ACL 和模型资源三表。
-2. 执行 [arte-ai-model-acl-scope-ddl-mysql.sql](../../scripts/arte-ai-model-acl-scope-ddl-mysql.sql)
-   ，新增第四张模型相关表。脚本无旧模型回填、无自动切换。
-3. 升级全部 API／Worker 节点并排空旧版本，再用第二批内部服务明确登记管理资源和精确版本。
-4. 确认模型、空间配置、预算和凭据可用后，通过上述内部命令逐空间激活。
+1. 按[空库初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)建库。模型 ACL 范围表由
+   [AI 建表 SQL](../../scripts/arte-ai-ddl-mysql.sql)中的 `model-acl-scope` 段创建。
+2. 登记管理资源和精确版本。
+3. 确认模型、空间配置、预算和凭据可用后，通过上述内部命令逐空间激活。
 
 已迁移后不能回滚到不含本批功能的旧二进制，也不能删除清单伪造未迁移。当前版本的 `ModelAclStartupSafety`
 在发现已有清单时拒绝关闭公共门控、安装旧资格服务或使用其他执行数据源；它不能约束尚未升级的旧节点，因此激活前必须完成全节点升级。当前启动检查不执行

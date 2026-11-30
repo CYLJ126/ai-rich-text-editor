@@ -104,7 +104,7 @@ class ModelDraftIntegrationTest {
                 original.credential(), original.state(), original.connectTimeout(), original.responseTimeout(), original.maxResponseBytes());
         f.seed = new ControlConfiguration(false, f.seed.releaseRef(), f.seed.limits(), f.seed.grants(),
                 f.seed.capabilities(), f.seed.bindings(), List.of(reviewed), f.seed.rates(), f.seed.budgets());
-        f.f.installDdl(Path.of("scripts/arte-ai-model-draft-ddl-mysql.sql"));
+        f.f.installSql(AppSchemaSql.MODEL_DRAFT.read());
         var cfg = new PlatformFixtureSqlConfiguration();
         var session = cfg.platformFixtureSql(f.f.source);
         store = new ModelDraftStoreServiceImpl(cfg.platformModelResourceQueries(session), cfg.platformModelDraftQueries(session), f.f.tx, f.f.json);

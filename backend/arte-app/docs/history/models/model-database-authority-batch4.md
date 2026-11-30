@@ -123,7 +123,7 @@ ExecutionOwner、固定发布、当前用途和兼容预算，随后才解密。
 ## 部署顺序
 
 1. 备份并核对已有公共平台、ACL、模型资源、草稿／凭据及个人发布表。
-2. 显式执行一次 [arte-ai-model-sharing-ddl-mysql.sql](../../../scripts/arte-ai-model-sharing-ddl-mysql.sql)：
+2. 显式执行一次 `arte-ai-model-sharing-ddl-mysql.sql`：
    为原模型资源增加组合唯一索引，新建 arte_ai_model_sharing、arte_ai_model_use_scope。 脚本不回填旧模型、不更改原归属、不转交任何密钥用途；应用启动不执行
    DDL。
 3. 升级全部 API／Worker 节点并排空旧二进制，再显式配置：

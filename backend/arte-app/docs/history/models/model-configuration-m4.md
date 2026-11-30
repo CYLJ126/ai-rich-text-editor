@@ -62,7 +62,7 @@ Tab 挂载。没有新增第二份业务配置状态。
 `EnvironmentWorkspaces`。 复用 `Environment`、`EnvironmentModels`、`EnvironmentWorkspaces`
 ，没有新菜单编码或业务动作。新装脚本只更新工作空间菜单说明，已安装环境无需为 M4 重跑 DML。
 
-[只读核对 SQL](../../../scripts/arte-model-m4-menu-audit-mysql.sql)用于人工核对目标环境菜单、角色和直接用户绑定，本批未执行。
+本批交付了用于人工核对目标环境菜单、角色和直接用户绑定的只读查询，交付时未在目标环境执行。
 缺菜单与 `getConfiguration.canManage`／业务拒绝分别提示；按原职责分配现有入口、刷新受影响角色缓存，再核对
 `/arte/auth/onlineInfo.menus`。 真实账号菜单、JWT、角色缓存及供应商验收由 M5／上线前核实，不能用本次源码核对代替。
 

@@ -60,8 +60,8 @@ final class R2dbcPlatformTestFixture implements AutoCloseable {
         personal = personalService(database, identities, receipts, outbox);
         try {
             ddl = Mono.from(client.getConnectionFactory().create()).block(WAIT);
-            installDdl("scripts/arte-platform-identity-ddl-mysql.sql", "scripts/arte-platform-workspace-ddl-mysql.sql",
-                    "scripts/arte-platform-membership-invitation-ddl-mysql.sql", "scripts/arte-platform-personal-policy-template-ddl-mysql.sql");
+            installSchema(AppSchemaSql.IDENTITY, AppSchemaSql.WORKSPACE,
+                    AppSchemaSql.MEMBERSHIP_INVITATION, AppSchemaSql.PERSONAL_POLICY_TEMPLATE);
             if (mysql == null) {
                 database.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN created_at TIMESTAMP(6) WITH TIME ZONE");
                 database.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN retired_at TIMESTAMP(6) WITH TIME ZONE");
@@ -81,15 +81,22 @@ final class R2dbcPlatformTestFixture implements AutoCloseable {
         }
     }
 
-    void installDdl(String... paths) throws IOException {
-        for (String path : paths) {
-            String sql = Files.readString(Path.of(path));
-            if (mysql == null) {
-                sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
-                        .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
-            }
-            new ResourceDatabasePopulator(new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8))).populate(ddl).block(WAIT);
+    void installSchema(AppSchemaSql... sections) throws IOException {
+        for (AppSchemaSql section : sections) {
+            installSql(section.read());
         }
+    }
+
+    void installDdl(String path) throws IOException {
+        installSql(Files.readString(Path.of(path)));
+    }
+
+    private void installSql(String sql) {
+        if (mysql == null) {
+            sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
+                    .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
+        }
+        new ResourceDatabasePopulator(new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8))).populate(ddl).block(WAIT);
     }
 
     Authentication alice() {

@@ -83,8 +83,9 @@ class ModelResourceIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        for (String file : List.of("arte-platform-resource-acl-ddl-mysql.sql", "arte-platform-ai-control-ddl-mysql.sql", "arte-ai-model-egress-policy-ddl-mysql.sql", "arte-ai-model-resource-ddl-mysql.sql")) {
-            var sql = Files.readString(Path.of("scripts", file));
+        for (var section : List.of(AppSchemaSql.RESOURCE_ACL, AppSchemaSql.AI_CONTROL,
+                AppSchemaSql.MODEL_EGRESS_POLICY, AppSchemaSql.MODEL_RESOURCE)) {
+            var sql = section.read();
             if (f.mysql == null)
                 sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "").replaceAll("(?i)ENGINE=InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
             try (var connection = f.source.session()) {

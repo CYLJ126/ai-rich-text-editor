@@ -1087,9 +1087,7 @@ ACL 完成。
 
 ### 9.2 操作权限及实施映射
 
-S1-08 已实现 `aiTool:list`、`aiTool:invoke`、`aiTool:manage` 的管理入口映射，并交付
-[操作定义脚本](../../../backend/arte-app/scripts/arte-ai-tool-rbac-dml-mysql.sql)，RBAC 基线 DML
-也包含该段。脚本仅补缺失定义，保留已有停用／修改，不自动授予用户或角色，不创建前端菜单；本次未在业务数据库执行。
+S1-08 已实现 `aiTool:list`、`aiTool:invoke`、`aiTool:manage` 的管理入口映射。[RBAC 种子 SQL](../../../backend/arte-app/scripts/arte-rbac-dml-mysql.sql)的 `tool-permissions` 段仅补缺失定义，保留已有停用／修改，不自动授予用户或角色，不创建前端菜单；本次未在业务数据库执行。
 执行与审批权限已接入当前平台，S3-04 后台自动核对使用受限系统收尾资格；S3-05 已补显式核对资格与原空间治理交集，操作定义不等于资源权限。
 
 | 操作                               | TOOL 资格        | 额外约束                                                        |
@@ -1361,8 +1359,7 @@ S2-07 已在 `frontend/src/pages/AI/Tools/index.tsx` 实现 `/AI/Tools`，服务
 **2026-11-02 配置入口整理。** 当前主入口为“环境配置 → 工具配置”（`EnvironmentTools`，`/Environment/Tools`），父菜单为
 `Environment`（`/Environment`）。 新入口复用原工具页面，`/AI/Tools` 继续兼容；上述 S2-07 的 `aiTool` 菜单交付记录保留，旧菜单仍可按需使用。
 只使用新菜单的账号可调整用户／角色菜单绑定，仍须保留原工具业务动作权限；父菜单不会自动授予子菜单，菜单可见不替代当前空间、资源和执行资格。
-新菜单部署使用[环境配置菜单脚本](../../../backend/arte-app/scripts/arte-environment-menu-dml-mysql.sql)
-，权限缓存刷新及排查见[环境配置入口说明](../../../backend/arte-app/docs/operations/environment-configuration.md)。
+新菜单由[RBAC 种子 SQL](../../../backend/arte-app/scripts/arte-rbac-dml-mysql.sql)登记，权限缓存刷新及排查见[环境配置入口说明](../../../backend/arte-app/docs/operations/environment-configuration.md)。
 
 当前工具配置页提供已有工具目录、个人配置、直接调用和执行记录；空间选择及管理继续使用原公共空间能力。
 本轮菜单整理没有增加全局工具／提供者登记、实现编辑或发布表单，不改变工具契约、执行、审批、凭据、预算或发布规则，也不新增业务 API
@@ -1704,8 +1701,7 @@ S1-08 新增 `tool-discovery-receipt` v1 白名单根；同一真实主体／类
 
 已有环境按 S1-04 → S1-06 → S1-07 → [S1-08 增量](../../../backend/arte-ai/scripts/arte-ai-tool-management-migration.sql)
 → [S2-03 增量](../../../backend/arte-ai/scripts/arte-ai-tool-admission-migration.sql) 部署；新环境完整基线已含全部十一张
-TOOL 表。 另需部署 [TOOL RBAC 定义增量](../../../backend/arte-app/scripts/arte-ai-tool-rbac-dml-mysql.sql)，新环境 RBAC 基线
-DML 已包含。 执行前停写、备份、核对结构；权限授予通过既有 RBAC 管理按需完成。S2-06 分类调度另须执行
+TOOL 表。空库由 [RBAC 种子 SQL](../../../backend/arte-app/scripts/arte-rbac-dml-mysql.sql)登记工具操作。 执行前停写、备份、核对结构；权限授予通过既有 RBAC 管理按需完成。S2-06 分类调度另须执行
 [调度增量](../../../backend/arte-ai/scripts/arte-ai-dispatch-scheduling-migration.sql)，停止旧受理／消费者并排空旧
 DISPATCH，部署步骤见实施记录 §14。 当前未连接、检查或修改配置中的业务数据库，未执行上述增量或授权。
 

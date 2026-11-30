@@ -92,7 +92,7 @@ ACL 管理者仍须持有拟授予动作。分享对象还须符合两级政策�
 `arte_platform_resource_access` 保存 ACL 根，`arte_platform_resource_grant`
 保存独立授权。摘要用于物理索引，读取仍校验完整资源身份和归属。文章修订等业务版本由资源领域维护。R2DBC ACL 读取单资源授权记录时上限为
 10,000 条，超限返回 `AUTHORITY_UNAVAILABLE`
-。数据库初始化和已有库迁移遵循部署清单。 [ACL DDL](../../scripts/arte-platform-resource-acl-ddl-mysql.sql) · [初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)
+。ACL 表定义见[平台建表 SQL](../../scripts/arte-platform-ddl-mysql.sql)，空库执行顺序见[初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)。
 
 ## 验证范围与历史证据
 

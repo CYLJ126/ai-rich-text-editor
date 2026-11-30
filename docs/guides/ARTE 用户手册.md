@@ -12,8 +12,8 @@
 ## 系统部署与公共配置
 
 新装、升级和回退按 [C12 交付说明](../archive/config-management/ARTE%20配置管理%20C12%20交付说明.md)
-执行。公共身份、租户与工作空间的表、配置和验证步骤见下文对应的运维小节。部署前可用只读账号运行 [C12 核对 SQL](../../backend/arte-app/scripts/arte-configuration-c12-audit-mysql.sql)
-，检查菜单、操作登记和依赖表。
+执行。公共身份、租户与工作空间的表、配置和验证步骤见下文对应的运维小节。菜单和权限的核对步骤见
+[环境配置部署与排障](../../backend/arte-app/docs/operations/environment-configuration.md#验证与排查)。
 
 ## 功能指南
 
@@ -343,8 +343,7 @@ Outbox。
 
 关闭前点击「关闭预检」，核对资源保留计数与阻塞原因，再显式确认申请。关闭一经受理不能取消；受理不代表删除完成。普通访问随 CLOSING 停止，在工作空间配置的「关闭记录」查看进度。执行、未知结果或费用未收敛时持续显示阻塞，不能靠等待超时清零费用；已有账户核对权限的人可在记录中输入对应预算账户，按真实账单与结束证据进行核对。治理身份不自动获得财务权限。
 
-全部领域检查通过后才软删除；资源、原执行归属、账本及审计保留，本版不恢复、不物理清理。关闭表需提前执行 [生命周期 DDL](../../backend/arte-app/scripts/arte-platform-workspace-lifecycle-ddl-mysql.sql)
-安装；未安装时关闭不可用。关闭检查暂限平台与 AI 同库，候选过多、领域缺失或检查异常时保留阻塞。
+全部领域检查通过后才软删除；资源、原执行归属、账本及审计保留，本版不恢复、不物理清理。关闭表由[平台建表 SQL](../../backend/arte-app/scripts/arte-platform-ddl-mysql.sql)创建。关闭检查暂限平台与 AI 同库，候选过多、领域缺失或检查异常时保留阻塞。
 
 ### 租户与工作空间成员治理
 
@@ -358,8 +357,7 @@ Outbox。
 7. 发送邀请时选择 1～30 天内的预设有效期，默认 7 天。已有有效邀请时先等待或撤销再发；账号已是成员时使用成员目录调整角色。
 8. 空间目录、详情和快捷选择器显示可读的个人托管／组织归属及本人创建／已加入关系，创建者标记不代表永久访问权限。
 
-已有成员邀请表的安装需先执行 [邀请状态升级脚本](../../backend/arte-app/scripts/arte-platform-membership-invitation-identification-migration-mysql.sql)
-，再统一升级前后端及全部节点；新增拒绝状态不能由旧版本节点读取。
+空库初始化时，[平台建表 SQL](../../backend/arte-app/scripts/arte-platform-ddl-mysql.sql)创建成员邀请表，并支持已拒绝状态。
 
 角色操作范围、邀请有效期与回执见 [C11 交付说明](../archive/config-management/ARTE%20配置管理%20C11%20交付说明.md)。
 

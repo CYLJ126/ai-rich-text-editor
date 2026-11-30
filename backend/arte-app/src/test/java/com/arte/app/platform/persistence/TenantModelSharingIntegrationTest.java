@@ -75,7 +75,7 @@ class TenantModelSharingIntegrationTest {
     void setup() throws Exception {
         f.setup();
         f.f.f.f.reactiveDatabase.execute("UPDATE arte_platform_tenant SET type=1,personal_subject_id=NULL,name='Model team' WHERE id=?", f.f.scope.tenantId());
-        f.f.f.f.installDdl(Path.of("scripts/arte-ai-model-sharing-ddl-mysql.sql"));
+        f.f.f.f.installSql(AppSchemaSql.MODEL_SHARING.read());
     }
 
     @AfterEach

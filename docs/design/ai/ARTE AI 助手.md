@@ -118,7 +118,7 @@ Workflow 编排。
 ### 4.1 新增 MySQL 表
 
 首版持久化范围见下表，DDL
-位于 [arte-ai-assistant-ddl-mysql.sql](../../../backend/arte-app/scripts/arte-ai-assistant-ddl-mysql.sql)。ID 由服务端分配。新助手
+位于 [AI 建表 SQL](../../../backend/arte-app/scripts/arte-ai-ddl-mysql.sql)的 `assistant` 段。ID 由服务端分配。新助手
 ID、聊天配置 ID、试用 ID 使用 ASCII `CHAR(36)` 保存 UUID。租户、空间、主体标识沿用平台表的 `VARCHAR(256)` 与二进制排序规则。版本列使用非负
 `BIGINT`，时间列使用 UTC `DATETIME(6)`
 ，摘要列使用 ASCII `CHAR(64)`。首版 `schema_version` 为 1。快照和执行 ID 沿用各自现有的原始标识契约。

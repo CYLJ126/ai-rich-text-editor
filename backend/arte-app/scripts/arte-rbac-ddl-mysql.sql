@@ -1,5 +1,9 @@
+-- RBAC schema for a fresh database.
+SET NAMES utf8mb4;
+
+-- section: tables
 -- auto-generated definition
-create table arte_rbac_menu
+create table if not exists arte_rbac_menu
 (
     id          int auto_increment comment 'ID'
         primary key,
@@ -21,7 +25,7 @@ create table arte_rbac_menu
     comment '菜单表';
 
 -- auto-generated definition
-create table arte_rbac_menu_operation
+create table if not exists arte_rbac_menu_operation
 (
     id             int auto_increment comment 'ID'
         primary key,
@@ -41,7 +45,7 @@ create table arte_rbac_menu_operation
     comment '菜单操作表';
 
 -- auto-generated definition
-create table arte_rbac_relation
+create table if not exists arte_rbac_relation
 (
     id           int auto_increment comment 'ID'
         primary key,
@@ -56,7 +60,7 @@ create table arte_rbac_relation
     comment 'RBAC 关系表';
 
 -- auto-generated definition
-create table arte_rbac_role
+create table if not exists arte_rbac_role
 (
     id          int auto_increment comment '主键'
         primary key,
@@ -77,9 +81,13 @@ create table arte_rbac_role
     comment '角色表';
 
 -- auto-generated definition
-create table arte_rbac_user
+create table if not exists arte_rbac_user
 (
-    id bigint auto_increment comment '主键'
+    id
+    bigint
+    auto_increment
+    comment
+    '主键'
         primary key,
     user_name   varchar(64)                         not null comment '用户名',
     status      char                                not null comment '状态：0-初始（未激活）；1-正常；3-注销；',
@@ -100,4 +108,3 @@ create table arte_rbac_user
         unique (user_name)
 )
     comment '用户表';
-

@@ -171,11 +171,11 @@ class WorkspaceDirectoryBaselineTest {
         }
     }
 
-    private static Scope initialize(AiR2dbcTestDatabase database, PlatformJson json, Authentication login, LocalDateTime created) {
+    private static Scope initialize(AiR2dbcTestDatabase database, PlatformJson json, Authentication login, LocalDateTime created) throws java.io.IOException {
         new ResourceDatabasePopulator(
-                new FileSystemResource("scripts/arte-platform-identity-ddl-mysql.sql"),
-                new FileSystemResource("scripts/arte-platform-workspace-ddl-mysql.sql"),
-                new FileSystemResource("scripts/arte-platform-personal-policy-template-ddl-mysql.sql"))
+                AppSchemaSql.IDENTITY.resource(),
+                AppSchemaSql.WORKSPACE.resource(),
+                AppSchemaSql.PERSONAL_POLICY_TEMPLATE.resource())
                 .populate(database.client().getConnectionFactory()).block(WAIT);
         database.execute("CREATE TABLE arte_rbac_user(id BIGINT PRIMARY KEY,user_name VARCHAR(64) UNIQUE,status CHAR(1),create_time DATETIME(6) NOT NULL)");
         database.execute("INSERT INTO arte_rbac_user VALUES (1, 'alice', '1', ?)", created);

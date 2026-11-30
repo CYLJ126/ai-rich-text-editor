@@ -158,8 +158,8 @@ audience-migration；已有 S3-01 库从以下步骤开始：
 1. 停写、备份并统一升级读写节点／消费者，执行 `scripts/arte-ai-tool-approval-audience-migration.sql`。
 2. 有符合上述新结构的 S3-01 审批记录时执行 `scripts/arte-ai-tool-approval-audience-backfill-mysql.sql`（MySQL
    8.0+），按快照固定主体回填；核对每条审批至少含原 owner，以及固定独立审批主体对应索引。脚本不授予权限。全新空库不需要回填。
-3. 执行 arte-app 的 `scripts/arte-ai-tool-approval-rbac-dml-mysql.sql`，只增加 aiTool:approve
-   操作定义；现有管理机制向实际审核者明确分配此操作，不自动授予角色或用户。
+3. [RBAC 种子 SQL](../../../../arte-app/scripts/arte-rbac-dml-mysql.sql)登记 `aiTool:approve`。
+   通过 RBAC 管理向实际审核者显式分配此操作。
 4. 配置足够长且经过发布校验的只读工具契约、服务器总期限及可信名单，再开启人工模式。仅安装表或增加审批操作不等于可使用人工模式。
 
 `arte_ai_tool_approval_audience` 只作参与者定位投影，主键为 actor_key／invocation_key，含 pending

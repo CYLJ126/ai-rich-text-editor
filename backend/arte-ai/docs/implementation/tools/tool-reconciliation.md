@@ -92,9 +92,8 @@ evidence：source、decision、reference、digest、sideEffect、
 新增责任表、不可变人工命令表及空间分页索引；原核对状态、计数、期限、证据和业务／费用事实不重置。 缺少 S3-04
 三张基础表时先按 [自动核对说明](tool-outcome.md) 安装。运行时不建表、不用 IF NOT EXISTS 掩盖结构漂移。
 
-再部署 [RBAC 定义脚本](../../../../arte-app/scripts/arte-ai-tool-rbac-dml-mysql.sql)；仅补 `aiTool:reconcile`
-等缺失定义，保留已有停用和版本。 通过既有 RBAC 管理向合格人员显式授予工具菜单及核对操作，本脚本不自动授予用户或角色，RBAC
-完整基线已同步。 共享数据库的节点／消费者统一升级，保留相关基础 Worker 和核对开关处理既有事实。
+空库的 [RBAC 种子 SQL](../../../../arte-app/scripts/arte-rbac-dml-mysql.sql)登记 `aiTool:reconcile`。
+通过 RBAC 管理向合格人员显式授予工具菜单及核对操作。共享数据库的节点／消费者统一升级，保留相关基础 Worker 和核对开关处理既有事实。
 
 继续使用 `arte.ai-tool-outcome.enabled=true` 开启核对接口及后台；自动处理和提醒还需要原 worker-enabled=true。 原
 AI／TOOL／执行、分类调度和同构清单条件仍适用。写工具开关独立，关闭新写入口不取消已有核对。 本批不改变已发布 v1 契约、TOOL

@@ -36,19 +36,12 @@ Schema、角色预设版本、权限代次或模板来源版本。
 分享目标类型均被检查，超出上限返回 `POLICY_DENIED`（403）。租户收紧时不批量重写空间政策；实际授权继续同时受两级
 政策约束，空间的下一次治理更新须符合当时租户上限。新增空间从已保存租户政策创建，沿用原规则。
 
-## 数据库模板与迁移
+## 数据库模板与初始化
 
 生产装配始终从数据库读取新个人租户的策略模板。代码中的保守模板辅助工厂用于独立装配和测试。
 
-新安装依次执行身份 DDL、空间 DDL、
-[
-`arte-platform-personal-policy-template-ddl-mysql.sql`](../../scripts/arte-platform-personal-policy-template-ddl-mysql.sql)。
-已有空间表的安装先执行
-[
-`arte-platform-policy-provenance-migration-mysql.sql`](../../scripts/arte-platform-policy-provenance-migration-mysql.sql)
-，再执行模板 DDL。 既有租户的 `personal_template_version` 保持 NULL，不推断来源，不修改规则、政策版本或权限代次。 模板 DDL 的
-v1 为保守默认值；若原部署自定义了个人默认政策，应在首次应用前将种子规则调整为已审核的部署值。 应用启动、构建和初始化均不自动执行
-DDL。
+空库的身份、空间和个人策略模板表由[平台建表 SQL](../../scripts/arte-platform-ddl-mysql.sql)按顺序创建，[平台种子 SQL](../../scripts/arte-platform-dml-mysql.sql)登记默认模板和发布指针。
+租户政策表的 `personal_template_version` 可为空或为正整数。个人政策模板 v1 提供保守的默认规则，定制部署可在初始化前调整为已审核的值。应用启动和构建不执行 DDL。
 
 `arte_platform_personal_policy_template` 保存修订内容、Schema／角色预设、版本及部署发布人／时间；
 `arte_platform_personal_policy_template_head` 保存唯一发布指针。每次新个人租户创建在初始化原事务内锁定当前发布指针并读取

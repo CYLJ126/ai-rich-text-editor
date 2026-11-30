@@ -163,8 +163,9 @@ class ResourceAclIntegrationTest {
         }
         source = FixtureDatabase.forSchema(database, mysql, mysqlPassword);
         fixtureSql = new FixtureSql(source);
-        for (String script : List.of("identity", "workspace", "personal-policy-template", "resource-acl")) {
-            String sql = Files.readString(Path.of("scripts/arte-platform-" + script + "-ddl-mysql.sql"));
+        for (var section : List.of(AppSchemaSql.IDENTITY, AppSchemaSql.WORKSPACE,
+                AppSchemaSql.PERSONAL_POLICY_TEMPLATE, AppSchemaSql.RESOURCE_ACL)) {
+            String sql = section.read();
             if (mysql == null) sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
                     .replaceAll("(?i)ENGINE=InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
             try (var connection = source.session()) {
@@ -1945,7 +1946,7 @@ class ResourceAclIntegrationTest {
     AnnotationConfigApplicationContext publicTagContext(ArticleSearchIndex index,
                                                         java.util.function.Supplier<TrustedActor> actor) throws Exception {
         collaborationFixture(null, index);
-        String ddl = Files.readString(Path.of("scripts/arte-platform-tag-ddl-mysql.sql"));
+        String ddl = AppSchemaSql.TAG.read();
         if (mysql == null) ddl = ddl.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
                 .replaceAll("(?i)ENGINE=InnoDB", "").replace("resource_id(192)", "resource_id");
         articleSchemaSession.install(new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));

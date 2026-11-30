@@ -52,7 +52,7 @@ Outbox。写组合在同一响应式事务链内完成，当前读按业务锁�
 ## 工作空间级公共标签管理
 
 **目录与治理。**
-公共标签树按工作空间维护。具备空间读取资格的用户可查看目录，改动目录须具备标签管理权限。支持创建、改名、排序、调整父级、归档和恢复。规范化名称在空间内唯一，归档后仍保留该名称。移动须核验同空间的有效父级、落点及相关版本，并防止形成环路。仍有活跃子标签时须先处理子标签，再归档父标签。 [标签 HTTP 入口](../../src/main/java/com/arte/app/web/controller/platform/ResourceTagController.java) · [标签存储约束](../../scripts/arte-platform-tag-ddl-mysql.sql)
+公共标签树按工作空间维护。具备空间读取资格的用户可查看目录，改动目录须具备标签管理权限。支持创建、改名、排序、调整父级、归档和恢复。规范化名称在空间内唯一，归档后仍保留该名称。移动须核验同空间的有效父级、落点及相关版本，并防止形成环路。仍有活跃子标签时须先处理子标签，再归档父标签。 [标签 HTTP 入口](../../src/main/java/com/arte/app/web/controller/platform/ResourceTagController.java) · [平台初始化 SQL 中的标签存储约束](../../scripts/arte-platform-ddl-mysql.sql)
 
 **绑定与筛选。**
 当前生产接入文章。查看绑定须有文章读取权限，变更还须有编辑权限。按标签反查只对当前可读文章计数和分页。父子标签独立绑定，筛选匹配直接关联。改名、移动和归档保留标签标识及原绑定。归档标签可继续用于筛选，已有绑定可保留或移除，恢复后可重新添加。 [文章标签绑定](../../src/main/java/com/arte/app/platform/article/R2dbcArticleTagBindings.java) · [文章侧栏与筛选](../../../../docs/design/article/ARTE%20文章.md#77-接入工作空间公共标签)

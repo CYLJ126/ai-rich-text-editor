@@ -59,8 +59,8 @@ model:publish 不能单独认领任意平台配置。 这是对已有审核发�
 
 ## 持久化和部署
 
-迁移：[arte-ai-model-resource-ddl-mysql.sql](../../scripts/arte-ai-model-resource-ddl-mysql.sql)。先部署公共身份／空间、公共
-ACL，以及数据库控制面表（采用 DATABASE 时）。
+空库按[初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)先创建平台表，再通过
+[AI 建表 SQL](../../scripts/arte-ai-ddl-mysql.sql)创建模型资源表。
 
 三张新增表：
 

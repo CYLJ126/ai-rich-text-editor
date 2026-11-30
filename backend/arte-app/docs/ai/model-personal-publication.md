@@ -104,14 +104,11 @@ WORKSPACE_AI_UNAVAILABLE，发布不暗中调用 ensure。
 
 ## 数据库与启用
 
-新增 [个人发布表 DDL](../../scripts/arte-ai-model-personal-publication-ddl-mysql.sql)，表
-`arte_ai_model_personal_publication` 保存不可变附加证据及摘要。 模型精确内容仍由原 `arte_ai_model_version` 保存；密文仍在
-4-01 独立凭据表。
+个人模型发布使用 `arte_ai_model_publication` 保存不可变发布证据和摘要。`arte_ai_model_version` 保存精确发布版本，
+`arte_ai_model_credential` 保存独立的加密凭据记录。
 
-新装：执行公共平台、ACL、当前模型资源、模型 ACL 清单、4-01 草稿凭据表，再执行个人发布表 DDL。
-既有旧模型资源表：停写并备份，先显式执行 [来源约束升级](../../scripts/arte-ai-model-personal-source-migration-mysql.sql)，将
-source 上限 1 扩为 2，再执行个人发布表 DDL。 来源升级唯一确认原 CHECK 后，以单条 ALTER 替换约束；无法确认或重复执行报错，不猜测、不自动跳过。新装基线已有
-source=2，不执行该升级脚本。
+空库按[部署初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)建库。发布表由
+[AI 建表 SQL](../../scripts/arte-ai-ddl-mysql.sql)的 `model-publication` 段创建。
 
 需要全部节点具备本批协议，再显式启用：
 
@@ -122,14 +119,14 @@ arte.ai-model-publication.enabled=true
 
 沿用 4-01 的 SM4 密钥环、公共身份／持久化／空间及 AI enabled，并启用原生成、执行及 Worker 配置才能自动处理聊天任务。
 平台审核目录、当前空间 AI 准备及租户／空间个人凭据和出口政策须已有效；本批不自动导入目录、激活旧空间或开放默认政策。
-个人发布开关默认关闭，不要求旧部署安装新表。显式开启则缺表或不兼容配置拒绝启动；已有个人发布记录时，关闭开关或丢失个人门控／凭据解析器同样拒绝启动。
+显式开启个人模型发布时，应用会检查发布表和配置。已有个人发布记录时，关闭开关或丢失个人门控／凭据解析器同样拒绝启动。
 默认解析器保留环境变量能力；已有自定义凭据 Bean 的部署需要显式整合用途解析，不能同时安装多个模糊来源。
 
 ## 验证边界
 
 专项覆盖实际 Spring／R2DBC／ACL／严格 HTTP、普通用户发布、CAS 并发、幂等、审计回滚、验证及目录依赖、凭据轮换／撤销、分享不转交凭据用途、预算过滤和受理／外发撤权。
 回环服务验证认证 GET /models、个人密钥 POST /chat/completions、SSE、真实 Invocation／Attempt、结果和 PROVIDER_BILL 结算。
-MySQL 专项只连接本批单独创建的一次性 8.4 实例，逐例新建删除随机库，包含来源约束升级及重复执行拒绝。
+MySQL 专项使用一次性 8.4 实例，逐例新建和清理随机库，并验证新库的来源约束允许 `source=3`、拒绝 `source=4`。
 未调用真实供应商、迁移业务库、重启现有服务或实施前端／文章改造。
 
 测试命令（backend，JDK 21、离线 Maven；受限 JVM 沿用 Mockito javaagent）：

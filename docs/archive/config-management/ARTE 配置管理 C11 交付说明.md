@@ -37,7 +37,7 @@
 1. 确认目标环境已安装平台身份和工作空间基础表，且平台身份、持久化、工作空间模块已启用。若需要新建组织租户，还需按 C10
    配置组织创建权限与模板。
 2.
-在目标环境审批后，执行 [邀请表 DDL](../../../backend/arte-app/scripts/arte-platform-membership-invitation-ddl-mysql.sql)
+在目标环境审批后，执行 邀请表 DDL（当时的 `arte-platform-membership-invitation-ddl-mysql.sql`）
 。可重复执行。邀请表使用同一个 `appDataSource`，以空 `workspace_id` 区分租户邀请。
 3. 部署并重启后端。成员治理随工作空间模块一起启用，启动时会核验邀请表。
 
@@ -70,9 +70,8 @@
 
 ### 升级顺序
 
-1. 新装使用已更新的邀请表
-   DDL；已有安装先执行 [邀请状态升级脚本](../../../backend/arte-app/scripts/arte-platform-membership-invitation-identification-migration-mysql.sql)
-   ，扩展旧的 CHECK 约束。脚本兼容旧自动命名约束并可重复执行，不清理历史数据。
+1. C11 交付时，新装使用已更新的邀请表 DDL。旧环境通过当时的升级脚本扩展邀请状态约束，原数据保持原样。当前空库使用
+   [平台建表 SQL](../../../backend/arte-app/scripts/arte-platform-ddl-mysql.sql)创建邀请表。
 2. 统一升级后端所有节点及前端，再开放拒绝写入。旧节点无法解释新状态 4；回退前须评估这些历史记录的读取兼容性，不能通过删除拒绝记录回退。
 3. 成员治理继续随工作空间模块启用，不新增独立成员开关。本批不执行目标业务库升级或部署。
 
@@ -109,7 +108,7 @@
 
 -
 
-已有及新装在启用关闭前显式执行 [生命周期 DDL](../../../backend/arte-app/scripts/arte-platform-workspace-lifecycle-ddl-mysql.sql)
+已有及新装在启用关闭前显式执行 生命周期 DDL（当时的 `arte-platform-workspace-lifecycle-ddl-mysql.sql`）
 。脚本不清理数据，可重复执行，并附两张表的执行后检查。未装表时归档按既有空间表工作，关闭按钮不可用；后台不自动建表。
 
 - 新端点均在 `/arte/workspace`：`getWorkspaceLifecycleCapabilities`、`archiveWorkspace`、`unarchiveWorkspace`、

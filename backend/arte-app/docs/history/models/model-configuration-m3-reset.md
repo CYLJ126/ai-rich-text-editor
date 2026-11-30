@@ -1,4 +1,4 @@
-> 当前版本已移除固定文件模式和模式选择键；部署升级以 [数据库单一来源](../../ai/ai-database-only.md) 为准。本文保留阶段性设计与验收记录。
+> 本文保留 M0～M5 阶段的重置设计与验收记录，配套脚本已退役。当前空库安装见[部署说明](../../../../../deploy/readme.md)和[初始化清单](../../../../../deploy/mysql/sql/arte-current-schema.sql)。数据库单一来源的现行约定见[数据库单一来源](../../ai/ai-database-only.md)。
 
 # 模型配置 M0～M5 全新数据重置清单
 
@@ -24,9 +24,9 @@ M4／M5 没有新增模型业务表或结构迁移，物理结构仍以 M1～M3 
   profile。公共身份／持久化／空间、AI、模型管理及模型发布能力应按当前部署开启；创建租户模型还需开启
   `arte.ai-model-sharing.enabled` 并满足原业务资格。
 - 模型凭据加密及指纹密钥配置由原部署密钥系统提供，不因清表生成或替换。供应商 API Key 已随凭据表清理，重建模型时需重新填写；两者不是同一类密钥。
-- 菜单与业务授权保留。工作空间完整 AI 编辑入口为 `/Environment/Workspaces`，模型配置入口为 `/Environment/Models`
-  。现有治理角色是否有工作空间菜单，按[只读菜单核对 SQL](../../../scripts/arte-model-m4-menu-audit-mysql.sql)
-  检查；清数据不会自动补菜单、模型权限或凭据用途，也不要求重跑全部 RBAC 初始化。
+- 菜单与业务授权保留。工作空间完整 AI 编辑入口为 `/Environment/Workspaces`，模型配置入口为 `/Environment/Models`。
+  现有治理角色的工作空间菜单按[环境配置排障说明](../../operations/environment-configuration.md#验证与排查)核对。
+  清数据不会自动补菜单、模型权限或凭据用途，也不要求重跑全部 RBAC 初始化。
 
 ## 1. 清空数据，保留结构
 
@@ -189,13 +189,13 @@ head，或仅删除某个空间配置来替代全段数据重建。
 
 初始化定义按依赖对应以下文件：
 
-1. [arte-platform-ai-control-ddl-mysql.sql](../../../scripts/arte-platform-ai-control-ddl-mysql.sql)
+1. `arte-platform-ai-control-ddl-mysql.sql`
    ：控制面、空间配置、独立预算规则及预算定义。
-2. [arte-ai-model-resource-ddl-mysql.sql](../../../scripts/arte-ai-model-resource-ddl-mysql.sql)：资源、版本、0～3 来源约束。
-3. [arte-ai-model-acl-scope-ddl-mysql.sql](../../../scripts/arte-ai-model-acl-scope-ddl-mysql.sql)：保留的 FIXED／迁移清单表。
-4. [arte-ai-model-draft-ddl-mysql.sql](../../../scripts/arte-ai-model-draft-ddl-mysql.sql)：工作空间索引、草稿、凭据与验证。
-5. [arte-ai-model-publication-ddl-mysql.sql](../../../scripts/arte-ai-model-publication-ddl-mysql.sql)：中性发布证据，依赖资源和版本。
-6. [arte-ai-model-sharing-ddl-mysql.sql](../../../scripts/arte-ai-model-sharing-ddl-mysql.sql)：租户模型复合索引、共享与使用范围。
+2. `arte-ai-model-resource-ddl-mysql.sql`：资源、版本、0～3 来源约束。
+3. `arte-ai-model-acl-scope-ddl-mysql.sql`：保留的 FIXED／迁移清单表。
+4. `arte-ai-model-draft-ddl-mysql.sql`：工作空间索引、草稿、凭据与验证。
+5. `arte-ai-model-publication-ddl-mysql.sql`：中性发布证据，依赖资源和版本。
+6. `arte-ai-model-sharing-ddl-mysql.sql`：租户模型复合索引、共享与使用范围。
 
 这些是初始化定义，不是“对已有表反复执行”的脚本。已有且一致的表只清空；缺表／索引或确需重建的表才执行对应语句，避免重复 CREATE
 TABLE／CREATE INDEX；尤其不要重复执行控制面脚本中的 head 插入，或在索引已存在时重复执行草稿／共享脚本的 CREATE INDEX。
@@ -329,18 +329,17 @@ UNION ALL SELECT 'model_acl', COUNT(*) FROM arte_platform_resource_access WHERE 
 
 ### A.0 章节对应与执行顺序
 
-SQL 正文保存在 [model-reset 脚本目录](../../../scripts/model-reset)，下面的 `SOURCE` 命令可在 MySQL 命令行客户端执行。使用
-MySQL 8.0.16+（支持 CHECK 与本文语法）；SQL 编辑器执行时须支持 `DELIMITER`，并按同样顺序保持同一连接。不要一次跳过核对直接运行所有分支。
+以下保留当时的执行顺序和核对依据。数据库脚本当时要求 MySQL 8.0.16+，各阶段使用同一维护连接。
 
 | 顺序 | 对应正文                                         | 脚本／动作                                                                                                                             | 是否修改数据           |
 |------|--------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------|------------------------|
-| A.1  | 第 0、2、4 节；第 5 节步骤 1～2                  | 停写、备份、[01-precheck.sql](../../../scripts/model-reset/01-precheck.sql) 与原菜单只读核对                                           | 只读                   |
+| A.1  | 第 0、2、4 节；第 5 节步骤 1～2                  | 停写、备份、数据库只读预检 与原菜单只读核对                                           | 只读                   |
 | A.2  | 第 0、3、5 节                                    | 明确库名、工具分支、旧搜索代际和 source 结构修复参数                                                                                   | 仅设置连接变量         |
-| A.3  | 第 1.1／1.2／1.3／1.4、3、4 节；第 5 节步骤 2～7 | [02-reset-data.sql](../../../scripts/model-reset/02-reset-data.sql)：先删废弃旧表，再按依赖清理；默认保留工具配置                      | 删除数据及唯一旧表     |
-| A.4  | 第 2 节；第 5 节步骤 6～7                        | [03-repair-structure.sql](../../../scripts/model-reset/03-repair-structure.sql)：补缺表／索引，条件修复空的 source 表，确保 head=(1,0) | 结构及 head 初始化     |
-| A.5  | 第 1.4 节；第 5 节步骤 9                         | [04-reset-search.py](../../../scripts/model-reset/04-reset-search.py)：仅在有旧搜索残留时处理确切旧索引／独占缓存命名空间              | 条件删除搜索数据       |
+| A.3  | 第 1.1／1.2／1.3／1.4、3、4 节；第 5 节步骤 2～7 | 旧数据重置：先删废弃旧表，再按依赖清理；默认保留工具配置                      | 删除数据及唯一旧表     |
+| A.4  | 第 2 节；第 5 节步骤 6～7                        | 结构修复：补缺表／索引，条件修复空的 source 表，确保 head=(1,0) | 结构及 head 初始化     |
+| A.5  | 第 1.4 节；第 5 节步骤 9                         | 旧搜索环境清理：仅在有旧搜索残留时处理确切旧索引／独占缓存命名空间              | 条件删除搜索数据       |
 | A.6  | 第 5 节步骤 8                                    | 当前应用 origin 的浏览器存储脚本                                                                                                       | 删除匹配的本地恢复记录 |
-| A.7  | 第 4、6 节；第 5 节步骤 10 的启动前核对          | [05-verify.sql](../../../scripts/model-reset/05-verify.sql) 和再次预检                                                                 | 只读                   |
+| A.7  | 第 4、6 节；第 5 节步骤 10 的启动前核对          | 只读结果核验 和再次预检                                                                 | 只读                   |
 | A.8  | 第 7 节                                          | 启动并按页面重建；调用成功后核对账本                                                                                                   | 页面上的显式配置及调用 |
 
 A.5／A.6 是数据库清理后的独立环境清理，在启动前依次完成，再运行最终核对。涉及搜索时，查询须保持关闭直至新代际创建、登记及别名核验完成。
@@ -360,13 +359,6 @@ A.5／A.6 是数据库清理后的独立环境清理，在启动前依次完成�
 ```sh
 cd /Users/cylj126/Workspace/my_project/arte_dev/backend/arte-app
 mysql --login-path=arte-reset --database=your_arte_database --show-warnings
-```
-
-在此 MySQL 连接中执行：
-
-```sql
-SOURCE scripts/model-reset/01-precheck.sql;
-SOURCE scripts/arte-model-m4-menu-audit-mysql.sql;
 ```
 
 预检返回实际数据库／版本、表清单、source 类型和 CHECK、资源索引及入向外键。InnoDB 的 `estimated_rows`
@@ -403,11 +395,6 @@ SET @arte_reset_rebuild_source = 0;
 
 ### A.3 执行数据清理（正文第 1、3、4 节；第 5 节步骤 2～7）
 
-```sql
-SOURCE scripts/model-reset/02-reset-data.sql;
-SELECT @arte_reset_data_done AS completed_database;
-```
-
 脚本内部顺序与正文对应：
 
 1. 核验实际库名、确认值、分支参数和公共 ACL／命令／Outbox／审计前置表。
@@ -426,11 +413,6 @@ SELECT @arte_reset_data_done AS completed_database;
 
 ### A.4 补齐结构及 head（正文第 2 节；第 5 节步骤 6～7）
 
-```sql
-SOURCE scripts/model-reset/03-repair-structure.sql;
-SELECT @arte_reset_structure_done AS completed_database;
-```
-
 该阶段只接受同一连接中 A.3 成功的库；再次确认模型／控制面表为空、head 未推进，然后按当前初始化定义补齐第 1.1 节 15
 张模型／控制面表以及两个资源索引。已有表通过 `CREATE TABLE IF NOT EXISTS` 保留，已有同名索引不重复创建；同名索引列序／唯一性不符时停止；source
 仅按 A.2 明确选择重建空表。DDL 定义来自正文列出的原始脚本，不新增 JSON 独立列，不安装旧个人来源迁移。
@@ -441,36 +423,16 @@ DDL 有隐式提交，结构阶段不能整体回滚；`IF NOT EXISTS` 也不能
 
 ### A.5 条件处理旧搜索环境（正文第 1.4 节；第 5 节步骤 9）
 
-没有安装或使用过搜索时跳过本节。有残留时，A.2 的 SQL 旧代际数组与下方 `ARTE_RESET_ES_OLD_GENERATIONS` 必须列出同一范围。ES／Redis
+没有安装或使用过搜索时跳过本节。有残留时，A.2 的 SQL 旧代际数组与搜索清理脚本接收的旧代际列表 必须列出同一范围。ES／Redis
 脚本会先核验别名均只指向这些旧代际、旧代际没有额外使用者、新代际尚不存在，以及 Redis
 连接／命名空间格式，然后才删除。若旧命名空间被其他环境共用，不能填写独占确认值执行此脚本，应先拆分并制定分范围方案。
 
-保持 API／Worker／搜索停写，另开终端执行，参数按真实环境修改：
-
-```sh
-cd /Users/cylj126/Workspace/my_project/arte_dev/backend/arte-app
-export ARTE_RESET_SEARCH_CONFIRM='RESET_OLD_SEARCH_GENERATIONS'
-export ARTE_RESET_ES_URL='http://127.0.0.1:9200'
-export ARTE_RESET_ES_OLD_GENERATIONS='["conversation-search-v2-g01"]'
-export ARTE_RESET_ES_NEW_GENERATION='conversation-search-v2-reset-20261103'
-export ARTE_RESET_ES_READ_ALIAS='conversation-search-read'
-export ARTE_RESET_ES_WRITE_ALIAS='conversation-search-write'
-export ARTE_RESET_REDIS_OLD_NAMESPACE='arte:ai:conversation-search:v1'
-export ARTE_RESET_REDIS_NEW_NAMESPACE='arte:ai:conversation-search:reset-20261103'
-export ARTE_RESET_REDIS_NAMESPACE_EXCLUSIVE='YES'
-export ARTE_RESET_REDIS_ARGS_JSON='["-h","127.0.0.1","-p","6379","-n","0"]'
-# ES 若需要认证／TLS，指定已安全保存的 curl 配置；不使用 -k：
-# export ARTE_RESET_ES_CURL_CONFIG='/absolute/path/to/es.curl.conf'
-# Redis 认证沿用 REDISCLI_AUTH；不要把密码写入参数数组。
-# 若已记录本次旧会话的 PIT，可明确传入；不会使用 _all 关闭其他会话：
-# export ARTE_RESET_ES_OLD_PIT_IDS_JSON='["known-old-pit-id"]'
-python3 scripts/model-reset/04-reset-search.py
-```
+当时的搜索清理要求 API、Worker 和搜索保持停写。
 
 脚本只 DELETE 明确旧物理索引，按旧搜索命名空间扫描并 UNLINK 匹配键，不执行 FLUSHDB／FLUSHALL、通配索引删除或自动构造新映射。已知旧
 PIT 会关闭，未传入的由其 keep_alive 到期释放。索引／缓存清理跨服务不具备单一事务；失败后按输出检查实际完成范围，不宣称整体回滚。
 
-启动新环境前，将部署配置改为下列新值（变量示例沿用上面参数；实际配置需重建资源时按项目部署方式生效）：
+启动新环境前，将部署配置改为下列新值（实际配置需重建资源时按项目部署方式生效）：
 
 ```sh
 export ARTE_AI_SEARCH_GENERATION="$ARTE_RESET_ES_NEW_GENERATION"
@@ -510,13 +472,6 @@ sessionStorage。先修改 `expectedOrigin` 为真实应用 origin；首次 `app
 
 ### A.7 最终只读核对（正文第 4、6 节）
 
-返回原 MySQL 连接执行：
-
-```sql
-SOURCE scripts/model-reset/05-verify.sql;
-SOURCE scripts/model-reset/01-precheck.sql;
-```
-
 完成标记应均等于目标库；head 恰有 `(1,0)`；41 张运行表、其余模型／控制面表和可识别模型 ACL／命令／事件应为 0。非模型
 ACL／grant、全部审计的计数应与 A.3 基线一致；工具表默认允许有原数据，仅分支为 1 时要求为 0。NULL
 基线、缺表错误或不符结果均不算通过。原有其他公共／业务表不在写脚本的修改目标内，仍应与备份核对需要保留的内容。
@@ -540,4 +495,4 @@ WHERE JSON_CONTAINS(@arte_reset_search_generations, JSON_QUOTE(generation));
 统一个人／租户模型 → 目标工作空间 AI → 本人准备／手动应用 → 调用及结算核对”。head=0
 可直接发布第一份审核连接；不提供绕过正式验证／发布、授权、空间治理或账本门控的直写业务 SQL。
 
-本附录提供的是可由维护人员按参数执行的脚本；本次编写仅作静态／离线检查，未连接 MySQL、Redis 或 Elasticsearch，也未执行浏览器清理或页面重建。
+本附录记录的脚本编写阶段仅作静态／离线检查，未连接 MySQL、Redis 或 Elasticsearch，也未执行浏览器清理或页面重建。

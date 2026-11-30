@@ -113,7 +113,7 @@ jobs:
                   if source not in template:
                       raise ValueError(f"Missing image version placeholder in {path}")
                   bundle.writestr(path, template.replace(source, target))
-              for line in Path("deploy/mysql/sql/arte-current-schema.sql").read_text().splitlines():
+              for line in Path("deploy/mysql/sql/arte-current-schema.sql").read_text(encoding="utf-8").splitlines():
                   if line.startswith("SOURCE "):
                       module, name = line.removeprefix("SOURCE /arte-schema/").removesuffix(";").split("/", 1)
                       path = Path("backend") / f"arte-{module}" / "scripts" / name

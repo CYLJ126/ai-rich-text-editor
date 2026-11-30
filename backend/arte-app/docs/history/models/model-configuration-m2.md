@@ -91,11 +91,11 @@ M2 完成个人／租户实际模型的统一创建、方案草稿、验证、�
   credentialKind，其完整性摘要一并覆盖新字段。
 - 新装定义来源约束扩展至 0～3；3 为 RESOURCE，不重新解释 2。固定发布及共享精确费率的原内容权威、冲突拒绝规则保持。
 - 中性证据表为 `arte_ai_model_publication`
-  ，使用新脚本 [arte-ai-model-publication-ddl-mysql.sql](../../../scripts/arte-ai-model-publication-ddl-mysql.sql)
+  ，使用新脚本 `arte-ai-model-publication-ddl-mysql.sql`
   。保存精确绑定、管理 scope、方案／连接摘要、草稿／凭据代次、种类、验证 ID、目录修订、输出上限、发布者及时间，不含密钥明文或密文。
 - 新装仍先安装公共空间及
-  ACL，再按模型资源、草稿／凭据、中性发布证据和租户共享的依赖安装。本批更新 [模型资源 DDL](../../../scripts/arte-ai-model-resource-ddl-mysql.sql)
-  与 [草稿 DDL](../../../scripts/arte-ai-model-draft-ddl-mysql.sql)。旧 PERSONAL 发布／来源迁移脚本保留历史用途，不属于本轮全新安装链路。
+  ACL，再按模型资源、草稿／凭据、中性发布证据和租户共享的依赖安装。本批更新 模型资源 DDL（当时的 `arte-ai-model-resource-ddl-mysql.sql`）
+  与 草稿 DDL（当时的 `arte-ai-model-draft-ddl-mysql.sql`）。旧 PERSONAL 发布／来源迁移脚本保留历史用途，不属于本轮全新安装链路。
 - 启用 publication 必须同时启用 DATABASE 控制面及 model-management，使用同一 appDataSource，并提供 SM4 密钥配置、完整表、资源
   ACL 与外发凭据解析器；StartupSafety 只核验，不建表或迁移。
 - 没有对旧业务数据、旧 JSON 或旧浏览器恢复记录做双格式兼容；本批也没有代替用户清理。安装与部署仍须在完整后续链路交付后单独执行。

@@ -18,8 +18,7 @@ Timestamp 进行元数据转换，也不依赖数据库隐式舍入。 新回执
 这是有意保留的历史兼容边界，不能将这些列当作尚未迁移的空间排序键。
 
 公开游标版本与 Redis 前缀升级为 v3，微秒内部边界拒绝非规范精度。旧 v2 token 返回 410，前端原有重新加载流程继续适用。
-新建库使用更新后的 `arte-platform-workspace-ddl-mysql.sql`；已有开发库使用
-[增量迁移脚本](../../../scripts/arte-platform-workspace-time-micros-migration-mysql.sql)。
+该批次提供了旧开发库到微秒结构的增量升级。当前空库通过[平台建表 SQL](../../../scripts/arte-platform-ddl-mysql.sql)直接创建微秒结构。
 
 脚本先检查范围、纳秒值和父子创建键，再增加新列、显式 `nano DIV 1000` 回填，安装新完整性约束，最后移除旧列及索引。
 全程保持外键检查开启。采用普通 DDL 与 PREPARE，不需要存储过程权限；错误诊断通过 `ARTE_TIME_STOP_*` 明确停止后续语句。 DDL
@@ -111,12 +110,4 @@ mvn -o -Pworkspace-baseline -pl arte-app -am \
   -Dplatform.workspace.baseline.output=target/workspace-directory-micros-browse-final.json test
 ```
 
-已有开发库迁移须由数据库迁移会话执行：
-
-```sql
-USE arte;
-SET @arte_workspace_time_migration_confirmed=1;
-SOURCE scripts/arte-platform-workspace-time-micros-migration-mysql.sql;
-```
-
-该确认变量意味着已停写并保存可恢复备份；脚本不会自动替操作者完成停写或备份。
+历史升级要求操作者先停写并保存可恢复的备份，再在迁移会话中确认。

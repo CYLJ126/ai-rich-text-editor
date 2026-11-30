@@ -842,7 +842,7 @@ SQL、配置、审核原文或原始异常。 日志只记录方法、路径、�
 - 新环境：[AI 完整基线](../../../scripts/arte-ai-ddl-mysql.sql) 已包含十张 TOOL 表；不要再重复执行各 TOOL 建表增量。
 - 已有环境：S1-04 → S1-06 → S1-07 → [S1-08 刷新审计增量](../../../scripts/arte-ai-tool-management-migration.sql)
   。停写、备份并核对目标表／索引，运行时不建表。
-- RBAC：[TOOL 操作定义增量](../../../../arte-app/scripts/arte-ai-tool-rbac-dml-mysql.sql)；新环境原 RBAC 基线 DML 已包含相同段。
+- RBAC：TOOL 操作定义增量（当时的 `arte-ai-tool-rbac-dml-mysql.sql`）；新环境原 RBAC 基线 DML 已包含相同段。
   只补缺失定义，重复执行保留已有定义／停用状态；不新增菜单、不授予角色／用户。授予通过现有 RBAC 管理按需完成。
 - 未连接、检查或修改配置中的业务数据库，未执行生产 MySQL 增量、权限授予或工具发现；TOOL 保持默认关闭。
 

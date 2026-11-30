@@ -16,8 +16,8 @@ DATABASE 模式以应用数据库中的全局白名单为模型出口权威。�
 AI 及 HTTP／MCP 工具使用各自的配置。
 
 1. 新装或升级时，在 `appDataSource` 对应的 MySQL
-   库执行[建表脚本](../../../scripts/arte-ai-model-egress-policy-ddl-mysql.sql)
-   及[权限注册脚本](../../../scripts/arte-ai-model-egress-rbac-dml-mysql.sql)，然后启动新版后端。启动时会核验策略表和单例记录可读。
+   库执行建表脚本（当时的 `arte-ai-model-egress-policy-ddl-mysql.sql`）
+   及权限注册脚本（当时的 `arte-ai-model-egress-rbac-dml-mysql.sql`），然后启动新版后端。启动时会核验策略表和单例记录可读。
 2. 在「系统管理 → 用户管理」或「角色管理」的「分配权限」中授予 **管理平台模型出口策略**（`aiSecurity:manageEgress`
    ）。权限脚本只登记操作，持有 `aiConfiguration:manage` 或通用 `admin` 的账号也须显式获得此权限。页面入口还需要「环境配置」和「模型配置」菜单。
 3. 在「环境配置 → 模型配置 → 平台出口策略」保存允许的 origin，每行一项，最多 64 项。按协议、主机、端口匹配，填写
@@ -37,7 +37,7 @@ AI 及 HTTP／MCP 工具使用各自的配置。
 本节记录早期首次导入流程。当前版本已移除固定文件配置及其自动回退；新安装使用数据库管理入口创建定义。
 
 1. 确保公共身份、租户／工作空间和AI 执行表已完成原有建表迁移。在 `appDataSource` 所在业务库执行
-   [`arte-platform-ai-control-ddl-mysql.sql`](../../../scripts/arte-platform-ai-control-ddl-mysql.sql) 一次，新增四张控制面表。
+   `arte-platform-ai-control-ddl-mysql.sql` 一次，新增四张控制面表。
    此脚本不应重复执行，不清理历史会话、执行记录或预算账本。
 2. 当前部署删除旧模式选择键，保留 `arte.ai.enabled=true`、
    `arte.platform.identity.enabled=true`、`arte.platform.persistence.enabled=true`、

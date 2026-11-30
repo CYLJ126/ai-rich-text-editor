@@ -72,7 +72,7 @@ allowedActions。 聊天公开配置字段继续为 `data.modelOptions`。发布
 
 ## 5. 安装与数据边界
 
-初始化定义更新在[AI 控制面 DDL](../../../scripts/arte-platform-ai-control-ddl-mysql.sql)，包括独立规则表及空间配置新载荷说明。
+初始化定义更新在AI 控制面 DDL（当时的 `arte-platform-ai-control-ddl-mysql.sql`），包括独立规则表及空间配置新载荷说明。
 先安装公共空间与 AI 执行 schema，再安装本控制面 schema，以及 M2 模型／发布／共享等对应 schema。启动校验规则表可读，不自动建表或迁移。
 
 本轮按用户明确的全新数据方案实施；新载荷不兼容旧空间 preset 和旧回执 schema，不提供隐式转换、旧 Grant 或文件目录兜底。

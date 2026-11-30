@@ -75,8 +75,8 @@ final class ToolAcceptanceRig implements AutoCloseable {
         database = base.f.reactiveDatabase;
         ddl = Mono.from(database.client().getConnectionFactory().create()).block(DB_WAIT);
         // H2 约束表达式持有建表会话；验收期间保持此连接存活，MySQL 仍执行原始 DDL。
-        for (String file : List.of("../arte-ai/scripts/arte-ai-ddl-mysql.sql", "scripts/arte-platform-ai-control-ddl-mysql.sql", "scripts/arte-ai-model-egress-policy-ddl-mysql.sql")) {
-            String sql = Files.readString(Path.of(file));
+        for (String sql : List.of(Files.readString(Path.of("../arte-ai/scripts/arte-ai-ddl-mysql.sql")),
+                AppSchemaSql.AI_CONTROL.read(), AppSchemaSql.MODEL_EGRESS_POLICY.read())) {
             if (base.f.mysql == null) sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
                     .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
             new ResourceDatabasePopulator(new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)))

@@ -59,9 +59,8 @@ class ModelAclRuntimeIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        for (String file : List.of("arte-platform-resource-acl-ddl-mysql.sql", "arte-ai-model-resource-ddl-mysql.sql",
-                "arte-ai-model-acl-scope-ddl-mysql.sql")) {
-            f.f.installDdl(Path.of("scripts", file));
+        for (var section : List.of(AppSchemaSql.RESOURCE_ACL, AppSchemaSql.MODEL_RESOURCE, AppSchemaSql.MODEL_ACL_SCOPE)) {
+            f.f.installSql(section.read());
         }
         f.f.reactiveDatabase.execute("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
         scope = f.f.initialize().value().workspace().scope();

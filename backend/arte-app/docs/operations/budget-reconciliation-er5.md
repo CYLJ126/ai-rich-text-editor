@@ -25,9 +25,7 @@ SUBJECT。
 ## 部署准备
 
 1. 使用现有预算准备入口初始化目标账户。显式准备会登记一个空 EXPLICIT 公共授权根；普通预算读取不创建根或授权。已有账户可再次显式准备，仍不修改费用或自动补授责任。
-2. 已有数据库按既有数据库变更流程执行 [独立操作定义 DML](../../scripts/arte-ai-budget-reconciliation-rbac-dml-mysql.sql)
-   。全新数据库的 `arte-rbac-dml-mysql.sql` 已包含同一段。该 DML 只登记 `menu_code=ai`、`operation_code=budget:admin`
-   ，完整操作码为 `ai:budget:admin`，保留已有停用状态；不授予任何用户或角色。
+2. [RBAC 种子 SQL](../../scripts/arte-rbac-dml-mysql.sql)登记预算对账操作 `ai:budget:admin`，权限由管理员显式授予。
 3. 用现有 RBAC 管理明确授予所需人员独立操作。部署账户与实际核对人不同；初始治理人可只具备账户指派权。
 4. 对没有初始治理授权的具体账户，使用下述生成器准备待审阅 SQL。只在核对账户、成员代次、实际签发人和操作编号后，由可信部署身份按数据库变更流程应用并留档。
    **本轮仅验证生成内容，未对真实 MySQL 执行。**

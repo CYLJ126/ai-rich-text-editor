@@ -19,7 +19,7 @@
 - `/Environment/Models` 和原模型路径共用页面。平台能力在模型页按资格展示，模型列表按局部管理空间查询。模型版本定位到执行空间后可返回原管理空间或原聊天范围。
 -
 
-旧政策路径带完整空间定位时跳转空间政策，租户定位保留在租户政策。检查入口分配、操作码、部署表和缓存时使用 [C12 只读核对](../../../scripts/arte-configuration-c12-audit-mysql.sql)。
+旧政策路径带完整空间定位时跳转空间政策，租户定位保留在租户政策。C12 交付时通过只读脚本核对菜单分配、操作码和依赖表，并单独检查权限缓存。
 
 -
 安装、权限、回退及验收矩阵见 [C12 交付说明](../../../../../docs/archive/config-management/ARTE%20配置管理%20C12%20交付说明.md)
@@ -38,8 +38,8 @@ JWT／菜单缓存、外部供应商与部署仍待目标环境验收；以下�
   Tab 刷新。
 - 真实 MySQL 8.4 的四项专项及环境菜单 DML 重复安装通过；原有 governor 仅有 aiModels 时仍缺
   EnvironmentWorkspaces，脚本不会自动给此角色新增入口或业务 operation。
-- 目标环境上线前仍按[只读菜单核对 SQL](../../../scripts/arte-model-m4-menu-audit-mysql.sql)核对真实分配／启停、角色缓存与
-  onlineInfo；本次未查询或修改业务库。菜单可见不代替 canManage 或模型／凭据／预算资格。
+- 目标环境上线前按[环境配置排障说明](../../operations/environment-configuration.md#验证与排查)核对菜单分配、启用状态、角色缓存和
+  onlineInfo。本次未查询或修改业务库。菜单可见时仍需核对 canManage 及模型／凭据／预算资格。
 - M5 无新增表或结构迁移；当前代码须匹配 M1～M3 全新数据契约，安装顺序见 [M3](../models/model-configuration-m3.md)
   ，重建范围见[重建清单](../models/model-configuration-m3-reset.md)。不自动转换旧 Catalog 或清理业务数据。
 - 个人与租户各完成本机 HTTP 回环及耐久结算，全部测试服务与专用容器已关闭；完整生产认证／供应商／多节点仍未验收。
@@ -56,8 +56,8 @@ JWT／菜单缓存、外部供应商与部署仍待目标环境验收；以下�
 
 菜单复用 `Environment`、`EnvironmentWorkspaces`、`EnvironmentModels`，没有新增权限编码或自动赋权。 现有初始化／菜单脚本只给既有
 admin 分配环境菜单；旧 aiModels 菜单沿用 Chat 分配，不能据此假定其他治理角色已有 EnvironmentWorkspaces。
-已提供[只读菜单核对 SQL](../../../scripts/arte-model-m4-menu-audit-mysql.sql)，本批未执行业务查询或关系变更；上线前核对菜单启停、直接用户及角色分配、角色缓存和
-`/arte/auth/onlineInfo.menus`。 缺失菜单由管理员按原职责分配现有入口；实际 canManage、创建、凭据和预算动作仍由业务端点独立检查。
+本批交付了只读菜单核对查询，未执行业务查询或关系变更。上线检查包括菜单启用状态、直接用户及角色分配、角色缓存和
+`/arte/auth/onlineInfo.menus`。缺失菜单由管理员按原职责分配现有入口。实际 canManage、创建、凭据和预算动作仍由业务端点独立检查。
 本批只更新新装菜单描述，不要求已安装环境重跑菜单脚本；无 M4 业务 DDL，沿用 M1～M3 schema。真实角色／供应商及故障综合验收仍为
 M5。
 
@@ -183,7 +183,7 @@ ID，名称只采用政策接口返回的受权信息，不额外批量探测租
 
 1. 部署本次前端代码。后端无新增接口、配置项或业务 DDL；登录、公共平台及对应模型／工具开关和既有表仍须满足原要求。
 2. 新环境执行 RBAC 基线 `scripts/arte-rbac-dml-mysql.sql`，已包含本次菜单定义；已有环境在目标应用库（如 `arte`）执行
-   [`scripts/arte-environment-menu-dml-mysql.sql`](../../../scripts/arte-environment-menu-dml-mysql.sql)
+   `arte-environment-menu-dml-mysql.sql`
    。执行前暂停并发菜单维护，核对同编码／路径冲突。
 3. 脚本按自增 ID 新增顶级菜单及四个子菜单；可以复用此前手工登记的 `Environment`、`/Environment` 顶级菜单。
    同编码或同路径的已有菜单（包括停用状态）不覆盖、不重新启用；异常父级或冲突记录不会被自动修复。

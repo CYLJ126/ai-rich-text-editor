@@ -13,7 +13,7 @@
   `POST /arte/workspace/getWorkspaceCommandReceipt` 按操作 ID 查询，服务端复核原操作者及当前结果可见性和对应操作资格。
 -
 
-数据库沿用已有租户、成员、政策、审计及回执表。先安装工作环境菜单，再执行 [租户治理 RBAC 操作登记脚本](../../../backend/arte-app/scripts/arte-tenant-governance-rbac-dml-mysql.sql)
+数据库沿用已有租户、成员、政策、审计及回执表。先安装工作环境菜单，再执行 租户治理 RBAC 操作登记脚本（当时的 `arte-tenant-governance-rbac-dml-mysql.sql`）
 。脚本只登记操作，管理员按业务需要另行授予 `EnvironmentTenants:update` 或 `EnvironmentTenants:create`。租户角色或通用
 `admin` 操作均不足以取得这些资格。
 

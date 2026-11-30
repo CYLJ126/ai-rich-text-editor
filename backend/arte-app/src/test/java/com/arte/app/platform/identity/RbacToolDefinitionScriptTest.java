@@ -1,12 +1,10 @@
 package com.arte.app.platform.identity;
 
 import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
+import com.arte.app.platform.persistence.AppSchemaSql;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
 
@@ -23,16 +21,12 @@ class RbacToolDefinitionScriptTest {
     void registersMissingDefinitionsWithoutGrantsOrOverwritingDisabledDefinitions() throws Exception {
         var source = AiR2dbcTestDatabase.h2("mem:tool-rbac-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         var database = AiR2dbcTestDatabase.connect(source);
-        var toolDefinitions = Path.of("scripts/arte-ai-tool-rbac-dml-mysql.sql");
-        var script = Files.readString(toolDefinitions);
-        var baseline = Files.readString(Path.of("scripts/arte-rbac-dml-mysql.sql"));
-        assertEquals(script.trim(), baseline.substring(baseline.indexOf("-- AI TOOL S1-08:"), baseline.indexOf("-- S2-07：")).trim());
         try {
             var wait = Duration.ofSeconds(10);
-            new ResourceDatabasePopulator(new FileSystemResource("scripts/arte-rbac-ddl-mysql.sql")).populate(source).block(wait);
+            new ResourceDatabasePopulator(AppSchemaSql.RBAC_TABLES.resource()).populate(source).block(wait);
             database.execute("INSERT INTO arte_rbac_menu_operation(menu_code,operation_code,operation_name,status,row_version,create_time) VALUES('aiTool','list','保留已有定义',3,7,CURRENT_TIMESTAMP)");
             database.execute("INSERT INTO arte_rbac_relation(source,target,binding_type,create_time) VALUES('alice','aiTool:list','user_to_operation',CURRENT_TIMESTAMP)");
-            var populator = new ResourceDatabasePopulator(new FileSystemResource(toolDefinitions));
+            var populator = new ResourceDatabasePopulator(AppSchemaSql.TOOL_PERMISSIONS.resource());
             populator.populate(source).then(populator.populate(source)).block(wait);
             assertEquals(6L, database.scalar("SELECT COUNT(*) FROM arte_rbac_menu_operation", Long.class));
             assertEquals(1L, database.scalar("SELECT COUNT(*) FROM arte_rbac_menu_operation WHERE menu_code='aiTool' AND operation_code='approve'", Long.class));

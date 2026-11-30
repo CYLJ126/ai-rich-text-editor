@@ -16,12 +16,7 @@ services:
       - --default-time-zone=+08:00
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./mysql/sql/arte-base-ddl-mysql.sql:/docker-entrypoint-initdb.d/10-arte-base-ddl-mysql.sql:ro
-      - ./mysql/sql/arte-home-ddl-mysql.sql:/docker-entrypoint-initdb.d/20-arte-home-ddl-mysql.sql:ro
-      - ./mysql/sql/arte-home-dml-mysql.sql:/docker-entrypoint-initdb.d/30-arte-home-dml-mysql.sql:ro
-      - ./mysql/sql/arte-rbac-ddl-mysql.sql:/docker-entrypoint-initdb.d/40-arte-rbac-ddl-mysql.sql:ro
-      - ./mysql/sql/arte-rbac-dml-mysql.sql:/docker-entrypoint-initdb.d/50-arte-rbac-dml-mysql.sql:ro
-      - ./mysql/sql/arte-current-schema.sql:/docker-entrypoint-initdb.d/60-current-schema.sql:ro
+      - ./mysql/sql/arte-current-schema.sql:/docker-entrypoint-initdb.d/arte-current-schema.sql:ro
       - ../backend/arte-app/scripts:/arte-schema/app:ro
       - ../backend/arte-ai/scripts:/arte-schema/ai:ro
       - ../backend/arte-article/scripts:/arte-schema/article:ro

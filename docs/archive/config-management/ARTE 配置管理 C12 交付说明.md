@@ -89,8 +89,7 @@ Chat
 
 ## 安装、上线检查和回退
 
-1. 用只读账号运行 [C12 核对 SQL](../../../backend/arte-app/scripts/arte-configuration-c12-audit-mysql.sql)
-   。确认库、菜单同编码／同路径冲突、子菜单父级、启用状态、租户操作登记、关系分配及依赖表。表存在性用于预检，结构和索引按对应 DDL
+1. C12 交付时用只读账号运行核对脚本，确认库、菜单同编码／同路径冲突、子菜单父级、启用状态、租户操作登记、关系分配及依赖表。表存在性用于预检，结构和索引按对应 DDL
    核对。
 2.
 
@@ -100,14 +99,14 @@ Chat
 核对执行、控制面、模型与 ACL 结构、DATABASE 模式及加密配置。
 
 3.
-缺少环境菜单时先处理冲突，再执行现有 [环境菜单脚本](../../../backend/arte-app/scripts/arte-environment-menu-dml-mysql.sql)
-。若要改名或新建组织，再登记 [C10 操作项](../../../backend/arte-app/scripts/arte-tenant-governance-rbac-dml-mysql.sql)
+缺少环境菜单时先处理冲突，再执行现有 环境菜单脚本（当时的 `arte-environment-menu-dml-mysql.sql`）
+。若要改名或新建组织，再登记 C10 操作项（当时的 `arte-tenant-governance-rbac-dml-mysql.sql`）
 ，按职责分配
 `EnvironmentTenants:update`、`EnvironmentTenants:create`
 。组织创建另需部署开关和版本化初始模板。见 [C10 说明](ARTE%20配置管理%20C10%20交付说明.md)。
 4.
 
-在启动新版工作空间模块前，执行 [C11 邀请表 DDL](../../../backend/arte-app/scripts/arte-platform-membership-invitation-ddl-mysql.sql)
+在启动新版工作空间模块前，执行 C11 邀请表 DDL（当时的 `arte-platform-membership-invitation-ddl-mysql.sql`）
 。邀请沿用应用数据源，成员治理随工作空间模块一起启用。部署时统一前后端版本并核对所有节点配置。
 
 5. 分配菜单后刷新受影响角色、用户及在线权限缓存，再检查 `/arte/auth/onlineInfo`

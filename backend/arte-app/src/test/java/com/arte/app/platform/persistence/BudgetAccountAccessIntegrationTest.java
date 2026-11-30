@@ -62,7 +62,7 @@ class BudgetAccountAccessIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         fixture = new R2dbcPlatformTestFixture();
-        fixture.installDdl("scripts/arte-platform-resource-acl-ddl-mysql.sql");
+        fixture.installSchema(AppSchemaSql.RESOURCE_ACL);
         db = fixture.database;
         alice = fixture.alice();
         scope = fixture.initialize(alice).value().workspace().scope();

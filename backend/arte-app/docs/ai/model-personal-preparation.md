@@ -27,8 +27,8 @@ aiConfiguration:manage。 草稿和凭据不进入既有发布目录，不修改
 - arte-core：继续负责身份、成员／政策、公共授权、治理门控、回执、审计和 Outbox，没有引入 AI 类型。
 
 新增 arte_ai_model_draft、arte_ai_model_credential、arte_ai_model_validation 三表，并为模型资源表增加空间候选索引。
-[`arte-ai-model-draft-ddl-mysql.sql`](../../scripts/arte-ai-model-draft-ddl-mysql.sql)须在公共 ACL 和模型资源 DDL
-后执行一次；应用不自动建表、回填或激活空间。
+[AI 建表 SQL](../../scripts/arte-ai-ddl-mysql.sql)在模型资源表之后创建这些表。空库按
+[初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)执行。
 
 模型身份及发布状态、草稿版本、凭据版本独立。首次草稿／凭据写入 expectedVersion=0，成功版本为 1；以后 CAS
 递增。修改已发布资源的草稿不改变旧发布；草稿名称也是待发布配置，不直接改写已有资源名称。 业务数据、回执、审计和 Outbox

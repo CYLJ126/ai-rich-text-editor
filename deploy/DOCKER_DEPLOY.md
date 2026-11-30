@@ -38,8 +38,9 @@ this password immediately after first login. Set `JWT_DEFAULT_PASSWORD` in the d
 users in the administration panel. It supplies the initial password for newly created users. Login sessions last two
 hours by default and are renewed after successful authentication.
 
-Fresh initialization uses base and RBAC seed files followed by `mysql/sql/arte-current-schema.sql`. That manifest
-sources the platform, AI and article module schemas in dependency order. The release bundle includes the referenced
+Fresh initialization starts with `mysql/sql/arte-current-schema.sql`, which loads site, RBAC, platform, AI and article
+SQL in dependency order. Each RBAC, platform and arte-app AI seed file runs after its corresponding DDL.
+The release bundle includes the referenced
 SQL under its adjacent `backend/arte-*/scripts` paths. Preserve that layout when extracting or copying a deployment
 bundle. SQL errors stop initialization. The bundled MySQL service creates the database and application user from
 `MYSQL_DATABASE` and `MYSQL_USER`. The backend connection uses the same defaults.

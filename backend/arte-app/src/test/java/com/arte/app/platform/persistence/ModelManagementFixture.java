@@ -28,7 +28,7 @@ final class ModelManagementFixture {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        String sql = Files.readString(Path.of("scripts", "arte-ai-model-acl-scope-ddl-mysql.sql"));
+        String sql = AppSchemaSql.MODEL_ACL_SCOPE.read();
         if (f.f.mysql == null) {
             sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "").replaceAll("(?i)ENGINE=InnoDB", "").replaceAll("(?im)^SET\\s+[^;]*;", "");
         }

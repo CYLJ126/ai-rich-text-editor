@@ -82,8 +82,8 @@ class DatabaseAiControlIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        for (String file : List.of("../arte-ai/scripts/arte-ai-ddl-mysql.sql", "scripts/arte-platform-ai-control-ddl-mysql.sql", "scripts/arte-ai-model-egress-policy-ddl-mysql.sql")) {
-            String sql = Files.readString(Path.of(file));
+        for (String sql : List.of(Files.readString(Path.of("../arte-ai/scripts/arte-ai-ddl-mysql.sql")),
+                AppSchemaSql.AI_CONTROL.read(), AppSchemaSql.MODEL_EGRESS_POLICY.read())) {
             if (f.mysql == null) sql = sql.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
                     .replaceAll("(?i)ENGINE\\s*=\\s*InnoDB", "")
                     .replaceAll("(?i)ROW_FORMAT\\s*=\\s*dynamic\\s+DEFAULT CHARSET\\s*=\\s*utf8mb4\\s+COLLATE\\s*=\\s*utf8mb4_bin", "")

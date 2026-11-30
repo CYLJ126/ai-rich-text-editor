@@ -27,9 +27,8 @@ final class R2dbcModelTestFixture {
     }
 
     static void install(R2dbcPlatformTestFixture fixture) throws IOException {
-        fixture.installDdl("scripts/arte-platform-resource-acl-ddl-mysql.sql", "scripts/arte-ai-model-resource-ddl-mysql.sql",
-                "scripts/arte-ai-model-acl-scope-ddl-mysql.sql", "scripts/arte-ai-model-draft-ddl-mysql.sql",
-                "scripts/arte-ai-model-sharing-ddl-mysql.sql");
+        fixture.installSchema(AppSchemaSql.RESOURCE_ACL, AppSchemaSql.MODEL_RESOURCE, AppSchemaSql.MODEL_ACL_SCOPE,
+                AppSchemaSql.MODEL_DRAFT, AppSchemaSql.MODEL_SHARING);
     }
 
     static ApplicationContextRunner context(R2dbcPlatformTestFixture fixture) {

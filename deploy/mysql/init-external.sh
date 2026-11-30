@@ -18,26 +18,18 @@ append_sql() {
     printf '\n'
 }
 
-{
-    append_sql "$mysql_dir/sql/arte-base-ddl-mysql.sql"
-    append_sql "$mysql_dir/sql/arte-home-ddl-mysql.sql"
-    append_sql "$mysql_dir/sql/arte-home-dml-mysql.sql"
-    append_sql "$mysql_dir/sql/arte-rbac-ddl-mysql.sql"
-    append_sql "$mysql_dir/sql/arte-rbac-dml-mysql.sql"
-
-    while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in
-            "SOURCE /arte-schema/"*";")
-                path=${line#SOURCE /arte-schema/}
-                path=${path%;}
-                module=${path%%/*}
-                append_sql "$backend_dir/arte-$module/scripts/${path#*/}"
-                ;;
-            *)
-                printf '%s\n' "$line"
-                ;;
-        esac
-    done < "$mysql_dir/sql/arte-current-schema.sql"
-} > "$schema"
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+        "SOURCE /arte-schema/"*";")
+            path=${line#SOURCE /arte-schema/}
+            path=${path%;}
+            module=${path%%/*}
+            append_sql "$backend_dir/arte-$module/scripts/${path#*/}"
+            ;;
+        *)
+            printf '%s\n' "$line"
+            ;;
+    esac
+done < "$mysql_dir/sql/arte-current-schema.sql" > "$schema"
 
 mysql "$@" --batch --skip-force --database="$database" < "$schema"
