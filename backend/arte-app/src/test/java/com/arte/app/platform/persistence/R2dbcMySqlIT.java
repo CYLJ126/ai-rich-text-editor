@@ -147,7 +147,10 @@ import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
 import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.crypto.Sm3Util;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import io.r2dbc.pool.ConnectionPool;
+import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
@@ -155,6 +158,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.redisson.Redisson;
@@ -193,9 +197,13 @@ import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
@@ -207,7 +215,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -1921,11 +1931,15 @@ class R2dbcMySqlIT {
     }
 
     private static DatabaseClient measureArticleSearchSql(List<String> statements) {
-        DatabaseClient measured = Mockito.mock(DatabaseClient.class, AdditionalAnswers.delegatesTo(db));
+        return measureArticleSearchSql(db, statements::add);
+    }
+
+    private static DatabaseClient measureArticleSearchSql(DatabaseClient delegate, Consumer<String> record) {
+        DatabaseClient measured = Mockito.mock(DatabaseClient.class, AdditionalAnswers.delegatesTo(delegate));
         Mockito.doAnswer(call -> {
             String sql = call.getArgument(0);
-            return db.sql(sql).filter((statement, execute) -> {
-                statements.add(sql);
+            return delegate.sql(sql).filter((statement, execute) -> {
+                record.accept(sql);
                 return execute.execute(statement);
             });
         }).when(measured).sql(ArgumentMatchers.anyString());
@@ -1935,14 +1949,7 @@ class R2dbcMySqlIT {
     private static void verifyArticleFallbackScanLimit(Scope scope, Authentication auth, R2dbcArticleWritingQueries queries,
                                                        ArticleSearchIndex index, ArticleSearch.Query query, PlatformJson json,
                                                        List<String> statements) {
-        List<String> ids = IntStream.range(0, 400).mapToObj(i -> RUN + "-fallback-%03d".formatted(i)).toList();
-        scopeSql(scope, """
-                INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision,
-                    version, created_by, updated_by, created_at, updated_at)
-                SELECT seed.id, :tenant, :workspace, 'ACTIVE', 'Fallback fixture', 'fixture', 1,
-                       0, 'fixture', 'fixture', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
-                FROM JSON_TABLE(:ids, '$[*]' COLUMNS (id VARCHAR(256) PATH '$')) seed
-                """).bind("ids", json.write(ids)).then().block(FIXTURE_DEADLINE);
+        seedInaccessibleArticleCandidates(scope, json, 400).block(FIXTURE_DEADLINE);
         Mockito.doThrow(new IllegalStateException("fixture index unavailable"))
                 .when(index).match(ArgumentMatchers.anyString(), ArgumentMatchers.eq(ArticleSearch.Kind.PRIVATE),
                         ArgumentMatchers.eq(scope), ArgumentMatchers.anyList(), ArgumentMatchers.eq(query.keyword()));
@@ -1957,6 +1964,194 @@ class R2dbcMySqlIT {
         assertEquals(9L, candidateStatements, "One indexed candidate query followed by eight fallback batches");
         System.out.printf("ARTICLE_SEARCH_SQL_COST scenario=scan-limit seededCandidates=401 candidateStatements=%d fallbackStatements=%d%n",
                 candidateStatements, statements.size());
+    }
+
+    private static Mono<Void> seedInaccessibleArticleCandidates(Scope scope, PlatformJson json, int count) {
+        List<String> ids = IntStream.range(0, count).mapToObj(i -> RUN + "-fallback-%03d".formatted(i)).toList();
+        return scopeSql(scope, """
+                INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision,
+                    version, created_by, updated_by, created_at, updated_at)
+                SELECT seed.id, :tenant, :workspace, 'ACTIVE', 'Fallback fixture', 'fixture', 1,
+                       0, 'fixture', 'fixture', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
+                FROM JSON_TABLE(:ids, '$[*]' COLUMNS (id VARCHAR(256) PATH '$')) seed
+                """).bind("ids", json.write(ids)).then();
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "arte.article.capacity", matches = "true")
+    void privateSearchFallbackCapacityUnderWorkspaceWrites() throws Exception {
+        ConnectionPool fixturePool = assertInstanceOf(ConnectionPool.class, factory);
+        ConnectionPool pool = new ConnectionPool(ConnectionPoolConfiguration.builder(fixturePool.unwrap())
+                .initialSize(4).maxSize(4).maxAcquireTime(Duration.ofSeconds(3)).build());
+        try (AutoCloseable closePool = () -> pool.disposeLater().block(FIXTURE_DEADLINE)) {
+            pool.warmup().block(FIXTURE_DEADLINE);
+            measurePrivateSearchFallbackCapacity(pool);
+        }
+    }
+
+    private void measurePrivateSearchFallbackCapacity(ConnectionPool pool) throws Exception {
+        ElasticsearchConfig healthyConfig = verificationElasticsearch();
+        assertNotNull(healthyConfig, "The capacity test needs a real isolated Elasticsearch endpoint");
+        assertTrue(Set.of("127.0.0.1", "localhost").contains(URI.create(System.getenv("ARTE_SEARCH_IT_ES_URL")).getHost()));
+        int seconds = Integer.getInteger("arte.article.capacity.seconds", 10);
+        int writesPerSecond = Integer.getInteger("arte.article.capacity.writes-per-second", 1);
+        assertTrue(seconds >= 5 && seconds <= 120);
+        assertTrue(writesPerSecond >= 1 && writesPerSecond <= 20);
+        AtomicLong searchSql = new AtomicLong();
+        AtomicLong faultRequests = new AtomicLong();
+        AtomicLong fallbackResponses = new AtomicLong();
+        ArticleSearchCapacityProbe probe = new ArticleSearchCapacityProbe(pool, Duration.ofSeconds(seconds), writesPerSecond,
+                searchSql, faultRequests, fallbackResponses);
+        ConnectionFactory connection = probe.measuredConnections();
+        PublicTransactionRunner tx = new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(connection), 15);
+        DatabaseClient capacityDb = DatabaseClient.create(connection);
+        DatabaseClient searchDb = measureArticleSearchSql(capacityDb, sql -> searchSql.incrementAndGet());
+        Clock clock = Clock.systemUTC();
+        PlatformJson json = new PlatformJson();
+        Authentication auth = authentication(actorCreatedAt, "user:list");
+        Authentication writeAuth = authenticationFor(TARGET);
+        R2dbcRbacIdentityService searchIdentity = new R2dbcRbacIdentityService(searchDb, tx);
+        R2dbcRbacIdentityService writeIdentity = new R2dbcRbacIdentityService(capacityDb, tx);
+        R2dbcPublicOutboxStore eventStore = new R2dbcPublicOutboxStore(capacityDb, tx);
+        PublicOutboxStore outbox = event -> {
+            EVENT_IDS.add(event.id());
+            return eventStore.append(event);
+        };
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        R2dbcCommandReceiptStore writeReceipts = new R2dbcCommandReceiptStore(capacityDb, tx, json);
+        R2dbcCommandReceiptStore searchReceipts = new R2dbcCommandReceiptStore(searchDb, tx, json);
+        R2dbcWorkspaceWriteService writer = new R2dbcWorkspaceWriteService(capacityDb, tx, writeIdentity, writeReceipts, outbox, json,
+                ids, clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        R2dbcArticleRevisionCommands articles = new R2dbcArticleRevisionCommands(searchDb, tx, searchIdentity, searchReceipts, json,
+                ids, outbox, new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock, true, true, true, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(ArticlePrivateObjectStore.class));
+
+        Scope searchScope = new Scope(RUN + "-capacity-search", RUN + "-capacity-search-space");
+        Scope writeScope = new Scope(RUN + "-capacity-write", RUN + "-capacity-write-space");
+        String subject = Objects.requireNonNull(tx.required(() -> writeIdentity.requireCurrentActor(auth)).block(FIXTURE_DEADLINE))
+                .actor().principal().subjectId();
+        String writerSubject = Objects.requireNonNull(tx.required(() -> writeIdentity.requireCurrentActor(writeAuth)).block(FIXTURE_DEADLINE))
+                .actor().principal().subjectId();
+        String generation = "capacity";
+        String namespace = "capacity-" + RUN;
+        String keyword = "Fallback fixture";
+        String indexedId = RUN + "-fallback-000";
+        try (Rest5Client healthyRest = healthyConfig.rest5Client()) {
+            ReactiveElasticsearchClient healthyClient = healthyConfig.reactiveElasticsearchClient(healthyConfig.elasticsearchTransport(healthyRest));
+            ArticleElasticsearchIndex healthyIndex = new ArticleElasticsearchIndex(healthyClient, namespace);
+            HttpServer fault = capacityFaultEndpoint(faultRequests);
+            try (AutoCloseable stopFault = () -> fault.stop(0)) {
+                ElasticsearchConfig faultConfig = new ElasticsearchConfig(new ElasticsearchProperties(
+                        List.of("http://127.0.0.1:" + fault.getAddress().getPort()), null, null, Duration.ofSeconds(5),
+                        Duration.ofSeconds(10), Duration.ofSeconds(5), new ElasticsearchProperties.Pool(20, 10)));
+                try (Rest5Client faultRest = faultConfig.rest5Client()) {
+                    ArticleElasticsearchIndex failedIndex = new ArticleElasticsearchIndex(
+                            faultConfig.reactiveElasticsearchClient(faultConfig.elasticsearchTransport(faultRest)), namespace);
+                    seedRenameWorkspace(searchScope, subject, json)
+                            .then(seedRenameWorkspace(writeScope, writerSubject, json, writeScope.workspaceId() + "-member"))
+                            .then(seedInaccessibleArticleCandidates(searchScope, json, 401)).then(scopeSql(searchScope, """
+                                    INSERT INTO arte_article_search_scope (tenant_id, workspace_id, active_generation, build_generation,
+                                        state, version, phase, after_id, indexed_count, attempts, run_at, fencing)
+                                    VALUES (:tenant, :workspace, 'capacity', NULL, 'READY', 1, 'PRIVATE', '', 0, 0, UTC_TIMESTAMP(6), 0)
+                                    """).then()).block(FIXTURE_DEADLINE);
+                    healthyIndex.putBatch(generation, List.of(new ArticleSearchIndex.Projection(searchScope,
+                                    ArticleSearch.Kind.PRIVATE, indexedId, 1, 1, List.of(new ArticleSearchIndex.Text(keyword, "")))))
+                            .then(healthyIndex.refreshReactive(generation)).block(FIXTURE_DEADLINE);
+                    assertTrue(Objects.requireNonNull(healthyIndex.matchReactive(generation, ArticleSearch.Kind.PRIVATE,
+                            searchScope, List.of(indexedId), keyword).block(FIXTURE_DEADLINE)).contains(new ArticleSearchIndex.Ref(indexedId, 1)));
+                    ArticleSearch.Query page = new ArticleSearch.Query(List.of(searchScope), keyword, null, 20, ArticleSearch.Mode.INDEXED, null, null);
+                    Supplier<Mono<ArticleSearch.Results>> indexed = capacitySearch(searchDb, tx, searchIdentity, searchReceipts, articles,
+                            json, healthyIndex, auth, page, fallbackResponses);
+                    Supplier<Mono<ArticleSearch.Results>> fallback = capacitySearch(searchDb, tx, searchIdentity, searchReceipts, articles,
+                            json, failedIndex, auth, page, fallbackResponses);
+                    assertEquals(ArticleSearch.Mode.INDEXED, Objects.requireNonNull(indexed.get().block(FIXTURE_DEADLINE)).mode());
+                    assertEquals(ArticleSearch.Mode.SQL, Objects.requireNonNull(fallback.get().block(FIXTURE_DEADLINE)).mode());
+                    assertTrue(faultRequests.get() > 0);
+
+                    AtomicLong version = new AtomicLong();
+                    Supplier<Mono<Void>> write = () -> writer.rename(writeAuth, new RenameWorkspace(new CommandMeta(ids.nextId(), RUN),
+                                    writeScope, version.get(), "Capacity " + version.get(), ""))
+                            .doOnNext(receipt -> {
+                                assertEquals(CommandDeliveryEnum.APPLIED, receipt.delivery());
+                                assertEquals(version.incrementAndGet(), receipt.resultVersion());
+                            }).then();
+                    recordSearchCapacity(probe, seconds, writesPerSecond, indexed, fallback, write, writeScope, version);
+                    assertEquals(ArticleSearch.Mode.INDEXED, Objects.requireNonNull(indexed.get().block(FIXTURE_DEADLINE)).mode());
+                }
+            } finally {
+                healthyClient.indices().delete(request -> request.index("arte-article-private-v2-" + namespace + "-" + generation,
+                        "arte-article-public-v1-" + namespace + "-" + generation).ignoreUnavailable(true)).block(FIXTURE_DEADLINE);
+            }
+        } finally {
+            scopeSql(searchScope, "DELETE FROM arte_article_search_scope WHERE tenant_id = :tenant AND workspace_id = :workspace").then()
+                    .then(scopeSql(searchScope, "DELETE FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(purgeWorkspaceTenant(searchScope.tenantId(), subject))
+                    .then(purgeWorkspaceTenant(writeScope.tenantId(), writerSubject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static HttpServer capacityFaultEndpoint(AtomicLong requests) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 16);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().transferTo(OutputStream.nullOutputStream());
+                requests.incrementAndGet();
+                exchange.sendResponseHeaders(503, -1);
+            }
+        });
+        server.start();
+        return server;
+    }
+
+    private static Supplier<Mono<ArticleSearch.Results>> capacitySearch(DatabaseClient database, PublicTransactionRunner tx,
+            R2dbcRbacIdentityService identity, R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
+            ArticleSearchIndex index, Authentication auth, ArticleSearch.Query page, AtomicLong fallbackResponses) {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory(Map.of("titleIndex", index));
+        R2dbcArticleWritingQueries queries = new R2dbcArticleWritingQueries(database, tx, identity, receipts, articles, json, false, false, null,
+                beans.getBeanProvider(ArticleSearchIndex.class), null);
+        return () -> queries.searchIndexed(auth, page).doOnNext(result -> {
+            assertTrue(result.items().isEmpty(), "Search exposed an inaccessible article");
+            assertTrue(result.scanLimited());
+            assertNotNull(result.nextCursor());
+            if (result.mode() == ArticleSearch.Mode.SQL) {
+                fallbackResponses.incrementAndGet();
+            }
+        });
+    }
+
+    private static void recordSearchCapacity(ArticleSearchCapacityProbe probe, int seconds, int writesPerSecond,
+            Supplier<Mono<ArticleSearch.Results>> indexed, Supplier<Mono<ArticleSearch.Results>> fallback, Supplier<Mono<Void>> write,
+            Scope writeScope, AtomicLong version) throws IOException {
+        List<Map<String, Object>> stages = new ArrayList<>();
+        Path output = Path.of(System.getProperty("arte.article.capacity.output", "target/article-search-capacity-s7.json"));
+        Files.createDirectories(output.toAbsolutePath().getParent());
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> report = Map.of("observedAt", Instant.now().toString(), "measurementSeconds", seconds, "writeRatePerSecond", writesPerSecond,
+                "poolMaxSize", 4, "poolAcquireTimeoutMs", 3000, "candidateCount", 401, "stages", stages);
+        stages.add(runCapacityStage(probe, "write-only", 0, Mono::empty, write, writeScope, version));
+        mapper.writerWithDefaultPrettyPrinter().writeValue(output.toFile(), report);
+        for (int concurrency : new int[]{1, 4, 8}) {
+            stages.add(runCapacityStage(probe, "indexed", concurrency, () -> indexed.get().then(), write, writeScope, version));
+            mapper.writerWithDefaultPrettyPrinter().writeValue(output.toFile(), report);
+            stages.add(runCapacityStage(probe, "es-503", concurrency, () -> fallback.get().then(), write, writeScope, version));
+            mapper.writerWithDefaultPrettyPrinter().writeValue(output.toFile(), report);
+        }
+        stages.add(runCapacityStage(probe, "restored", 4, () -> indexed.get().then(), write, writeScope, version));
+        mapper.writerWithDefaultPrettyPrinter().writeValue(output.toFile(), report);
+        System.out.printf("ARTICLE_SEARCH_CAPACITY stages=%d output=%s%n", stages.size(), output);
+    }
+
+    private static Map<String, Object> runCapacityStage(ArticleSearchCapacityProbe probe, String stage, int concurrency,
+            Supplier<Mono<Void>> search, Supplier<Mono<Void>> write, Scope writeScope, AtomicLong version) {
+        Map<String, Object> result = new LinkedHashMap<>(probe.run(stage, concurrency, search, write));
+        Long persistedVersion = transactions.required(() -> scopeSql(writeScope, """
+                SELECT version FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace FOR UPDATE
+                """).mapValue(Long.class).one()).block(FIXTURE_DEADLINE);
+        assertNotNull(persistedVersion);
+        long acknowledgedVersion = version.getAndSet(persistedVersion);
+        assertTrue(persistedVersion >= acknowledgedVersion, "A write acknowledged by the service must be visible in MySQL");
+        result.put("commitsWithoutAcknowledgement", persistedVersion - acknowledgedVersion);
+        return result;
     }
 
     private static void revokeArticleRead(ArticleWriting.Target target) {
@@ -18636,6 +18831,10 @@ class R2dbcMySqlIT {
     }
 
     private static Mono<Void> seedRenameWorkspace(Scope scope, String subject, PlatformJson json) {
+        return seedRenameWorkspace(scope, subject, json, RUN + "-rename-wm");
+    }
+
+    private static Mono<Void> seedRenameWorkspace(Scope scope, String subject, PlatformJson json, String memberId) {
         String rules = json.write(DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules());
         return seedWorkspaceTenant(scope.tenantId(), subject, json)
                 .then(scopeSql(scope, """
@@ -18647,7 +18846,7 @@ class R2dbcMySqlIT {
                             workspace_created_at, role, state, generation, version)
                         SELECT :id, tenant_id, id, :subject, :digest, created_at, 0, 0, 0, 0
                         FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace
-                        """).bind("id", RUN + "-rename-wm").bind("subject", subject).bind("digest", ContentDigests.sha256(subject)).then())
+                        """).bind("id", memberId).bind("subject", subject).bind("digest", ContentDigests.sha256(subject)).then())
                 .then(scopeSql(scope, """
                         INSERT INTO arte_platform_workspace_policy (tenant_id, workspace_id, rules, policy_schema_version, role_preset_version, version)
                         VALUES (:tenant, :workspace, :rules, 1, 1, 0)

@@ -52,6 +52,41 @@ Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失�
 
 本轮定向回归通过 17 个单测和 9 个真实服务集成用例，零失败、零跳过。投影任务实测从 `PENDING` 领取为 `RUNNING`，在真实 HTTP 429 后回到无租约的 `PENDING`，重试进入 `DONE`。领取令牌依次为 1、2、3，失败回写时仍为 2。前次状态断言波动本轮未复现，历史原因仍未确认。迟到写入保护和索引代次重建均通过。401 候选回源再次测得 828 条应用 SQL。
 
+## 第 7 步搜索回源容量与降级
+
+容量用例从真实的文章搜索服务和工作空间改名服务入口发起，不同主体和工作空间共用一个 MySQL 连接池。搜索范围有 401 个当前主体无权阅读的候选，其中一个候选带有可被真实索引命中的陈旧投影。每次成功响应均检查权限、扫描上限和续页游标。写入使用独立的操作键，校验提交回执，并在每档结束后按数据库版本核对未确认提交。
+
+先采只写，然后以相同的数据和写入到达速率比较真实 Elasticsearch 与 HTTP 503 故障。503 由回环 HTTP 端点返回，请求仍经过应用 Elasticsearch 客户端。恢复窗口重新使用真实索引。负载按 1、4、8 个闭环搜索执行单元逐档采集，默认每秒安排一次写入。写入串行提交，延迟和 40 秒请求期限均从计划到达时计算。每档独立保存成功、异常、回源次数、搜索 SQL 和实际完成吞吐。压测池预热 4 个连接，`maxAcquireTime` 配置为 3 秒，每 50 毫秒采样待获取与已借出连接数，同时分别计时搜索和写入获得连接的耗时。成功请求的 P95/P99 采用最邻近秩，样本数较少时接近最大值。
+
+这是单进程服务层对照。生产发布需要以目标环境的资源、峰值与故障模型、写入延迟目标和持续时间复验。依赖超时、Redis 故障、Worker 竞争和多实例流量需要在对应放行场景实测。
+
+主机端口转发的试跑出现 MySQL 握手和 Elasticsearch 健康检查超时。正常索引混合档也出现超时，同账号并发还出现账号行锁等待。最初的每秒 4 次写入试跑在第一个正常混合窗口超时，诊断表采用随后每秒 1 次写入的记录。表中 SQL 包含该档全部已执行的搜索 SQL，吞吐按包含排空的档位总时长计算。
+
+| 诊断档位 | 搜索成功／异常 | 成功搜索 QPS | 搜索 SQL | 写入成功／安排 | 最大连接池排队 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 只写 | 0／0 | 0 | 0 | 10／10 | 0 |
+| 正常索引，并发 1 | 0／1 | 0 | 11 | 1／10 | 0 |
+| HTTP 503，并发 4 | 2／4 | 0.08 | 1,654 | 0／10 | 3 |
+| 正常索引，并发 8 | 359／0 | 30.01 | 26,566 | 0／10 | 5 |
+| HTTP 503，并发 8 | 16／12 | 0.32 | 13,258 | 0／10 | 5 |
+
+成功的故障档响应均走 SQL 回源，权限过滤、扫描上限和续页断言通过。只写档写入 P95/P99 均为 1,200 毫秒。主机混合档的写入样本和环境稳定性不足以估算故障对写入 P95/P99 的影响。完整八档原始记录保存在 `backend/arte-app/target/article-search-capacity-s7.json`。
+
+在同一专用 Docker 网络内使用 Elasticsearch 镜像自带的 JVM（`27.0.1.0.3`）执行由 JDK 21 编译的同一个 JUnit 用例，并改用不同主体以减少基准中的账号行锁竞争。以下为正常对照中的部分观测值。
+
+| 同网对照档位 | 搜索成功／异常 | 搜索 P95/P99 | 写入成功／安排 | 写入 P95/P99 | 最大连接池排队 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 只写 | 0／0 | — | 10／10 | 890／890 ms | 0 |
+| 正常索引，并发 4 | 143／3 | 332／930 ms | 0／10 | — | 1 |
+| 正常索引，并发 8 | 7／5 | 11,989／11,989 ms | 9／10 | 9,863／9,863 ms | 5 |
+| 恢复真实索引，并发 4 | 1／4 | 31,662／31,662 ms | 10／10 | 31,190／31,190 ms | 1 |
+
+同网复跑的三个 503 测量档均未向故障端点发出请求，异常发生在依赖匹配前。功能降级证据来自预检和主机试跑的实际 503。两轮的正常混合档均有写入超时或事务创建失败，连接池和账号锁的现有记录不足以解释完整的延迟链路。同网记录保存在 `backend/arte-app/target/article-search-capacity-s7-linux.json`。
+
+两组各八档的请求计数、百分位样本数和连接池采样均已核对。容量用例编译通过，搜索错误响应、目录浏览和工作空间写入副作用的 7 个定向单测通过。主机侧容量用例未通过。同网复跑已取得完整采样，执行器在采样后的恢复复核阶段没有返回最终 JUnit 通过结果。
+
+**本轮功能降级已验证，容量放行未通过。** 目前无法从混合负载证据确定生产回源 QPS、并发上限或写入 P95/P99 的允许增幅。目标等价环境应先取得连续稳定的正常混合负载数据，再以相同写入到达率和热点分布比较故障档，分别记录连接获取、事务执行和锁等待。使用目标业务的写入延迟与错误率预算决定回源限流阈值。
+
 ## 放行结论与回退
 
 **首批功能试点通过，可在开发或测试环境继续验证同类低风险读取。** 优先选择查询频繁、范围和投影明确的单表读，继续以现有 SQL 为对照。工作空间 Store 的职责划分可复用。写入扩围、搜索回源和跨模块迁移各自评审。
@@ -90,3 +125,14 @@ mvn -B -ntp -f backend/pom.xml -pl arte-app -am -Pdev,workspace-baseline \
 ```
 
 单测和集成测试的 XML 生成在各模块 `target/surefire-reports` 和 `target/failsafe-reports`。真实投影恢复、迟到写入和 SQL 计数分别查看 `ARTICLE_PROJECTION_RECOVERY`、`ARTICLE_PROJECTION_LATE_WRITE` 与 `ARTICLE_SEARCH_SQL_COST`。目录采样成功时生成 `backend/arte-app/target/workspace-directory-s6-browse.json`，`WORKSPACE_BASELINE_PHASE` 记录采样和清理阶段。
+
+使用同一组隔离服务变量单独复跑容量采样。每档默认为 10 秒，停止提交新请求后排空已安排的工作。以下连接获取时限只用于集成夹具初始化，压力用例另外使用 3 秒的池。
+
+```sh
+mvn -B -ntp -f backend/pom.xml -pl arte-app -am -Pdev,arte-reactive-it \
+  -Dtest=NoUnitTestsSelected -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false \
+  '-Dit.test=R2dbcMySqlIT#privateSearchFallbackCapacityUnderWorkspaceWrites' \
+  -Darte.article.capacity=true -Darte.article.capacity.seconds=10 -Darte.article.capacity.writes-per-second=1 \
+  -Darte.reactive.it.fixture-timeout-seconds=240 -Darte.reactive.it.acquire-timeout=45s -Darte.reactive.it.operation-timeout-seconds=180 \
+  "-Darte.article.capacity.output=$PWD/backend/arte-app/target/article-search-capacity-s7.json" verify
+```
