@@ -1,0 +1,82 @@
+# ARTE 响应式持久层试点验收
+
+> 验收日期 2026-12-01 · 业务源码基准 `37bb0852b` · 范围为默认工作空间查询、退出工作空间和文章搜索投影
+
+首批试点按 [ARTE 响应式持久层设计](../architecture/ARTE%20响应式持久层设计.md) 验证调用契约、事务一致性和跨存储恢复。评审分别判断试点功能、后续开发范围和生产灰度条件。通过隔离环境的功能用例后，可以在开发或测试环境继续试做同类单表只读查询。生产灰度与全面扩围仍需要目标环境的容量、告警和回退证据。
+
+## 验收环境与覆盖范围
+
+真实服务回归使用 JDK 21、回环地址上的独立 MySQL 8.4.11、Redis 7.4 和 Elasticsearch 9.4.9（含 IK）。目录采样使用 4 个连接、101 个候选，按 100% 和 10% 两种可见比例及 1、8、32 三档并发运行，每组 32 个样本。这里的样本用来比较 SQL 形状和次数。延迟与故障结果适用于此次隔离环境。
+
+**最终定向回归通过 17 个单测和 9 个真实服务集成用例，零失败、零跳过。** 首轮 401 候选回源超过 90 秒的测试等待上限，放宽测试等待时间后复验通过。第二轮未查到满足 `PENDING`、`INDEX_UNAVAILABLE` 及租约清空条件的工作项。测试随后改为按租户、工作空间、投影类型和资源 ID 读取该行，再逐项断言这三个条件，以便失败时判断是哪项状态有偏差。单独复跑和最终整轮回归均通过了索引故障恢复、代次重建和迟到写入。第二轮断言波动的原因尚未定位。
+
+| 操作 | 回归覆盖 | 主要证据 |
+| --- | --- | --- |
+| 默认工作空间查询 | 浏览及兼容分页正确标记默认空间。缺少偏好时可正常读取目录。另一连接删除偏好时原只读快照仍可见旧结果，下一个快照看到缺失。目录仍按当前授权过滤。 | [目录 SQL 基准](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/WorkspaceDirectoryBaselineTest.java)与 MySQL 目录集成用例。 |
+| 退出工作空间 | 负责人被拒绝。成员或空间版本不符返回冲突。同键不同摘要被拒绝，并发重放只得到一份生效结果。空间邀请被撤销，同一主体的租户级邀请仍待处理。强制失败时成员、邀请、空间版本、审计、Outbox 和回执一起回滚。 | MySQL 退出用例和共享成员治理、当前读取、回执及审计用例。 |
+| 文章搜索投影 | 正式修订、授权、投影工作项及回执一起提交。索引写入失败后工作项保留并可恢复。新 Worker 接管后旧 Worker 的迟到写入无法覆盖新版确认或索引撤销标记。同版本回放及索引重建通过。查询复核当前权限，回源保留扫描上限和续页语义。 | [MySQL 与 Elasticsearch 集成用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)中的投影、权限与回源断言。 |
+
+工作空间并发命令使用独立事务，投影接管用例在同一测试进程中运行两个 Worker，通过独立领取和可控时钟制造迟到写入。目标部署中的多实例切换、入口流控和依赖故障容量需要单独验证。
+
+## 实现边界评审
+
+- 默认空间读取通过 `WorkspaceDefaultScopeStore` 共用两列映射，目录服务仍控制授权、读事务和分页。这个接口适用于业务语义明确且有多个调用入口的查询。 [查询接口](../../backend/arte-app/src/main/java/com/arte/app/platform/workspace/WorkspaceDefaultScopeStore.java) · [目录服务](../../backend/arte-app/src/main/java/com/arte/app/platform/workspace/R2dbcWorkspaceDirectoryService.java)
+- 退出命令将成员、邀请和工作空间版本更新的 SQL 集中到模块内的 Store。写服务仍编排鉴权、锁、幂等回执以及审计和 Outbox，同一命令由现有事务执行器管理。后续写操作的拆分成本主要在梳理调用顺序和补足失败、重放与并发证据。 [退出存储实现](../../backend/arte-app/src/main/java/com/arte/app/platform/workspace/R2dbcWorkspaceLeaveStore.java) · [写服务](../../backend/arte-app/src/main/java/com/arte/app/platform/workspace/R2dbcWorkspaceWriteService.java)
+- 读取与写入沿用 `Mono` 和 R2DBC。试点未引入通用 CRUD 接口、SQL 框架、依赖或 Schema 变更。文章阶段验证现有异步投影和权限复核，发现故障回源的容量成本需要单独评估。
+
+## 改造前后与回源成本
+
+| 目录浏览实现 | 样本数 | 默认偏好 SQL | 整次浏览的应用 SQL |
+| --- | ---: | --- | --- |
+| 改造前直接查询 | 192 | 1 条，两列为 `default_tenant_id` 和 `default_workspace_id` | 8 或 10 条 |
+| Spring Data R2DBC 对照 | 192 | 1 条、同样两列 | 8 或 10 条 |
+| 改造后 `DatabaseClient` | 192 | 1 条、同样两列 | 8 或 10 条 |
+
+Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失语义一致。保留 `DatabaseClient`，它可在现有依赖下直接表达这条两列查询。兼容分页已通过功能回归。表中数字来自前序阶段的浏览采样。本轮三次复跑均在 `DROP DATABASE` 清理步骤报出 10 秒等待超时，均未生成新 JSON。复核采用原始对照产物 `workspace-directory-before-store-browse.json`、`workspace-directory-default-scope-entity-template.json` 和 `workspace-directory-default-scope-final.json`。产出最后一份对照之后，目录浏览实现和采样用例均未变更。这些文件由对应阶段的测试写入 `backend/arte-app/target`。
+
+| 文章检索场景 | 应用 SQL 实测 | 结果 |
+| --- | ---: | --- |
+| 单篇命中，索引正常 | 19 条 | 返回授权结果。 |
+| 同一单篇命中，索引故障后回源 | 18 条 | 返回相同结果。 |
+| 401 个候选均不可见，索引故障后回源 | 828 条 | 含索引尝试时 1 次候选查询和后续 SQL 回源的 8 批。返回空结果及有效续页游标，标记达到扫描上限。 |
+
+计数来自实际执行的应用语句，包含身份校验、索引尝试前的数据库读取、授权及匹配查询。单篇结果对应这组数据的调用形状。401 个候选的样本说明八批上限仍可能带来数百条应用 SQL，故障期间需要把搜索回源和前台关键写入放到同一 MySQL 容量模型内核算。本批保留既有搜索故障响应。影响对外行为的回源策略由所属设计和发布评审决定。
+
+## 放行结论与回退
+
+**首批功能试点通过，可在开发或测试环境继续验证同类低风险读取。** 优先选择查询频繁、范围和投影明确的单表读，继续以现有 SQL 为对照。工作空间 Store 的职责划分可复用。写入扩围、搜索回源和跨模块迁移各自评审。
+
+**生产灰度待评审。** 先在目标或明确的等价环境测量正常峰值、Elasticsearch 不可用和 Redis 回源场景。填写连接池总预算、搜索回源 QPS／并发上限、查询延迟与错误率目标、积压和索引新鲜度阈值、超限响应及 RTO／RPO，验证告警能送达值班人员。确认多实例新旧版本并存及回退演练结果，并补齐目标发布所需的安全扫描和审计证据。
+
+试点沿用现有 Schema、HTTP 契约、回执、Outbox 及索引格式。若后续获准实例灰度，越权、已确认写入丢失或旧投影覆盖新结果时立即停止扩批。达到容量或错误率停线条件时先摘除灰度流量，按已验证的旧应用包和配置恢复，核对在途命令及其原操作键、回执、Outbox 和投影工作项。回退应用时保留已提交数据与待处理记录，按现有回执和重放规则核对结果。实际演练结果记录在对应发布批次。
+
+## 复跑方法
+
+使用 [响应式基线的独立服务启动方式](../../deploy/tests/reactive-baseline/README.md#复现)，在仓库根目录执行。由隔离环境提供以下变量，数据库和服务地址使用实际回环端口，凭据通过临时环境注入。
+
+| 用途 | 环境变量或参数 |
+| --- | --- |
+| MySQL 集成回归 | `ARTE_R2_TEST_R2DBC_URL` 指向隔离 `arte` 库，使用 `sslMode=REQUIRED`。另设 `ARTE_R2_TEST_MYSQL_USER` 和 `ARTE_R2_TEST_MYSQL_PASSWORD`。 |
+| Redis 游标 | `ARTE_R3_TEST_REDIS_URL` 指向隔离 Redis。 |
+| 真实 Elasticsearch | 设置 `ARTE_SEARCH_IT_ES_URL`、`ARTE_SEARCH_IT_ES_USERNAME` 和 `ARTE_SEARCH_IT_ES_PASSWORD`，确保实际执行真实索引子场景。 |
+| 目录采样 | `PLATFORM_TEST_MYSQL` 为隔离 MySQL 的管理库 R2DBC URL，库名为 `mysql`。设置 `ARTE_R4_MYSQL_ADMIN_PASSWORD`，采样器创建并清理独立 Schema。 |
+
+定向回归用同一次 Maven 执行覆盖三条链路。若测试 JVM 无法动态加载 Mockito，可按本地依赖路径通过 Maven `argLine` 显式传入 Mockito Java agent。复验使用 `-Darte.reactive.it.acquire-timeout=45s`、`-Darte.reactive.it.fixture-timeout-seconds=120`、`-Darte.reactive.it.operation-timeout-seconds=240`，这些参数只作用于测试。
+
+```sh
+workspace_cases='workspaceListAndCountScanMultipleBatchesAndCountOnlyCurrentMembers+workspaceDirectoryUsesCompositeKeysAndCurrentCapabilitiesBetweenPages+workspaceLeaveRevokesPendingInvitationsAndReplaysOnlyWhileMembershipRemainsRevoked+ownershipTransfersAndMembershipRemovalsPreserveScopeAndAtomicity+workspaceRenameCurrentReceiptSeesCommitAfterTheCallerSnapshotWasEstablished+workspaceRenameReauthorizesReplayAndCommitsOrRollsBackAllWrites'
+article_cases='privateArticleIndexesRecheckCurrentAclGenerationAndSemanticFence+articleIncrementalProjectionKeepsSourceSnapshotAndLeaseFence+articleRevisionsKeepAclBindingsProjectionsAndReceiptsAtomic'
+units='WorkspaceDirectoryBrowserTest,ReactiveWorkspaceOperationsTest,R2dbcWorkspaceMutationEffectsTest,ArticleSearchFailureHttpTest,ArticleSemanticSearchTest'
+mvn -B -ntp -f backend/pom.xml -pl arte-app -am -Pdev,arte-reactive-it \
+  "-Dtest=$units" "-Dit.test=R2dbcMySqlIT#$workspace_cases+$article_cases" \
+  -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false verify
+
+mvn -B -ntp -f backend/pom.xml -pl arte-app -am -Pdev,workspace-baseline \
+  -Dtest=WorkspaceDirectoryBaselineTest -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dplatform.workspace.baseline=true -Dplatform.workspace.baseline.mode=browse \
+  -Dplatform.workspace.baseline.sizes=100 -Dplatform.workspace.baseline.workers=4 \
+  "-Dplatform.test.mysql=$PLATFORM_TEST_MYSQL" "-Dplatform.test.redis=$ARTE_R3_TEST_REDIS_URL" \
+  "-Dplatform.workspace.baseline.output=$PWD/backend/arte-app/target/workspace-directory-s5-browse.json" test
+```
+
+单测和集成测试的 XML 生成在各模块 `target/surefire-reports` 和 `target/failsafe-reports`。真实投影和 SQL 计数的执行证据分别为 `ARTICLE_PROJECTION_LATE_WRITE` 与 `ARTICLE_SEARCH_SQL_COST`。目录采样成功时生成 `backend/arte-app/target/workspace-directory-s5-browse.json`。

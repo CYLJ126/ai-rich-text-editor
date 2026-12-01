@@ -2248,10 +2248,14 @@ class R2dbcMySqlIT {
                                     List.of(new ArticleSearchIndex.Text("增量检索文章", ""))))).block(DEADLINE));
                     assertTrue(rejected.getMessage().contains("HTTP 429"), rejected::getMessage);
                     worker.poll(index, false).block(FIXTURE_DEADLINE);
-                    assertEquals("PENDING", db.sql("""
-                            SELECT state FROM arte_article_search_work WHERE resource_id = :id
-                                AND error_code = 'INDEX_UNAVAILABLE' AND lease_until IS NULL
-                            """).bind("id", article).mapValue(String.class).one().block(DEADLINE));
+                    Map<String, Object> failedWork = scopeSql(scope, """
+                            SELECT state, error_code, lease_until, attempts, fencing FROM arte_article_search_work
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND kind = 'PRIVATE' AND resource_id = :id
+                            """).bind("id", article).fetch().one().block(DEADLINE);
+                    assertNotNull(failedWork, "The failed projection must retain its work item");
+                    assertEquals("PENDING", failedWork.get("state"), failedWork::toString);
+                    assertEquals("INDEX_UNAVAILABLE", failedWork.get("error_code"), failedWork::toString);
+                    assertNull(failedWork.get("lease_until"), failedWork::toString);
                 } finally {
                     client.indices().putSettings(request -> request.index(blockedIndex)
                             .settings(settings -> settings.blocks(blocks -> blocks.readOnlyAllowDelete(false)))).block(DEADLINE);
