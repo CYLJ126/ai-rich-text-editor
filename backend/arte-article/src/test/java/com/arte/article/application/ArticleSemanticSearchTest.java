@@ -25,8 +25,11 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
 
+import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -84,6 +87,29 @@ class ArticleSemanticSearchTest {
         assertThrows(IllegalArgumentException.class,
                 () -> service.query(ACTOR, new Query(List.of(SCOPE), KEYWORD, "k.old-cursor", 10, Mode.SEMANTIC, ALL, null)));
         verifyNoInteractions(articles, store, authorization);
+    }
+
+    @Test
+    void reactiveIndexTransportErrorsUseTheIndexUnavailableContract() {
+        ArticleSemanticIndex chunks = mock(ArticleSemanticIndex.class);
+        ArticleSearchIndex titles = mock(ArticleSearchIndex.class);
+        ArticleSemanticProjection projection = new ArticleSemanticProjection(null, chunks, Clock.systemUTC(),
+                mock(ArticleSemanticProjection.ReactiveState.class));
+        ArticleSemanticSearchService service = new ArticleSemanticSearchService(projection, chunks, titles, null);
+        ArticleSemanticSearchService.IndexedFacts facts = mock(ArticleSemanticSearchService.IndexedFacts.class);
+        when(facts.validateFilters()).thenReturn(Mono.empty());
+        when(chunks.fullTextReactive(eq(projection.model()), eq(List.of(SCOPE)), eq(KEYWORD), anyCollection(), anyInt(), isNull()))
+                .thenReturn(Mono.error(new IOException("chunk index returned HTTP 503")));
+        when(titles.searchTitlesReactive(eq(List.of(SCOPE)), eq(KEYWORD), anyCollection(), anyInt(), isNull(), eq(true)))
+                .thenReturn(Mono.error(new IOException("title index returned HTTP 503")));
+
+        Query fullText = new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.INDEXED, ALL, null);
+        Query titleOnly = new Query(List.of(SCOPE), KEYWORD, null, 10, Mode.INDEXED, ALL, null, null, true);
+        assertEquals(INDEX_NOT_READY, assertThrows(ArticleFailure.class,
+                () -> service.queryIndexed("reader", fullText, facts).block(Duration.ofSeconds(2))).code());
+        assertEquals(INDEX_NOT_READY, assertThrows(ArticleFailure.class,
+                () -> service.queryIndexed("reader", titleOnly, facts).block(Duration.ofSeconds(2))).code());
+        verify(facts, never()).verify(anySet(), anyString(), any());
     }
 
     @Test

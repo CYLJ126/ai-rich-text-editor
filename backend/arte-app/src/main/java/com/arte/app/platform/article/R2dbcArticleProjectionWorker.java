@@ -306,7 +306,7 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
         return Mono.defer(() -> index.putBatch(generations.active(), documents))
                 .then(Mono.defer(() -> generations.building() == null ? Mono.empty() : index.putBatch(generations.building(), documents)))
                 .thenMany(Flux.fromIterable(group))
-                .onErrorResume(RuntimeException.class, failure -> Flux.empty());
+                .onErrorResume(Exception.class, failure -> Flux.empty());
     }
 
     private Mono<Void> finish(Work work, Long version, Instant now) {

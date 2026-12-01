@@ -271,7 +271,7 @@ public final class ArticleSemanticSearchService {
 
     private static Mono<Boolean> recallReactive(Map<Version, Hit> ranked, Function<Set<String>, Mono<List<Hit>>> query,
                                                  Set<String> seen, int window) {
-        return Mono.defer(() -> query.apply(seen)).onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY))
+        return Mono.defer(() -> query.apply(seen)).onErrorMap(Exception.class, failure -> new ArticleFailure(INDEX_NOT_READY))
                 .flatMap(hits -> {
                     mergeRecall(ranked, seen, hits);
                     if (hits.size() < CHUNK_WINDOW) return Mono.just(false);
@@ -285,7 +285,7 @@ public final class ArticleSemanticSearchService {
         if (titles == null) return Mono.just(false);
         var scopes = query.tagSelection() == null ? query.workspaceFilters() : List.of(query.tagSelection().scope());
         return Mono.defer(() -> titles.searchTitlesReactive(scopes, query.keyword(), seen, CHUNK_WINDOW, filters, query.titleOnly()))
-                .onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY))
+                .onErrorMap(Exception.class, failure -> new ArticleFailure(INDEX_NOT_READY))
                 .flatMap(page -> {
                     hits.addAll(page);
                     page.forEach(hit -> seen.add(ArticleSearchIndex.projectionKey(hit.target().articleId(), hit.generation())));

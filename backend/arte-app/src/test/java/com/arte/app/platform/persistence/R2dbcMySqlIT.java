@@ -2355,7 +2355,7 @@ class R2dbcMySqlIT {
             org.mockito.Mockito.doAnswer(call -> {
                 List<ArticleSearchIndex.Projection> batch = call.getArgument(1);
                 submissions.add(batch);
-                return batch.size() > 1 ? Mono.error(new IllegalStateException("partial batch failure")) : Mono.empty();
+                return batch.size() > 1 ? Mono.error(new IOException("article index returned HTTP 503")) : Mono.empty();
             }).when(batchIndex).putBatch(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList());
             var requeueBatch = scopeSql(scope, """
                     UPDATE arte_article_search_work SET state = 'PENDING', run_at = :time
