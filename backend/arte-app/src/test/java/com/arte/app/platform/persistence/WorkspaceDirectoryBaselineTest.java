@@ -18,7 +18,6 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Flux;
@@ -34,7 +33,9 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,6 +50,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WorkspaceDirectoryBaselineTest {
     private static final String SAMPLE = WorkspaceDirectoryBaselineTest.class.getName();
     private static final Duration WAIT = Duration.ofSeconds(30);
+    private static final Pattern PREFERENCE_TABLE = Pattern.compile("\\bFROM\\s+`?arte_platform_workspace_preference`?(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE);
+    private static final List<String> DEFAULT_SCOPE_COLUMNS = List.of("default_tenant_id", "default_workspace_id");
 
     @Test
     void recordDirectoryBaseline() throws Exception {
@@ -115,6 +119,10 @@ class WorkspaceDirectoryBaselineTest {
                             }
                             assertTrue(samples.stream().allMatch(sample -> sample.sqlCount > 0
                                     && sample.candidateBatches > 0 && sample.candidateRowsFetched > 0));
+                            for (var sample : samples) {
+                                assertEquals(1, sample.defaultScopeQueries, "Default workspace queries per directory request");
+                                assertEquals(DEFAULT_SCOPE_COLUMNS, sample.defaultScopeColumns, "Default workspace query projection");
+                            }
                             var scenario = new LinkedHashMap<String, Object>();
                             scenario.put("candidates", count + 1);
                             scenario.put("visiblePercentOfSeeded", visiblePercent);
@@ -307,8 +315,7 @@ class WorkspaceDirectoryBaselineTest {
                     return wrap(Connection.class, (proxy, method, args) -> {
                         Object result = invoke(connection, method, args);
                         if (!method.getName().equals("createStatement")) return result;
-                        boolean candidates = ((String) args[0]).contains("SELECT tenant_id, workspace_id, workspace_created_at");
-                        return measuredStatement((Statement) result, sample, candidates);
+                        return measuredStatement((Statement) result, (String) args[0], sample);
                     });
                 });
             });
@@ -320,15 +327,22 @@ class WorkspaceDirectoryBaselineTest {
         }
     }
 
-    private static Statement measuredStatement(Statement statement, Sample sample, boolean candidates) {
+    private static Statement measuredStatement(Statement statement, String sql, Sample sample) {
+        boolean candidates = sql.contains("SELECT tenant_id, workspace_id, workspace_created_at");
+        boolean preference = PREFERENCE_TABLE.matcher(sql).find();
+        Consumer<RowMetadata> observeRow = candidates ? metadata -> sample.candidateRowsFetched++
+                : preference ? metadata -> sample.defaultScopeColumns = metadata.getColumnMetadatas().stream()
+                        .map(ColumnMetadata::getName).sorted().toList()
+                : null;
         return wrap(Statement.class, (proxy, method, args) -> {
             if (method.getName().equals("execute")) {
                 return Flux.defer(() -> {
                     sample.sqlCount++;
                     if (candidates) sample.candidateBatches++;
+                    if (preference) sample.defaultScopeQueries++;
                     long start = System.nanoTime();
                     return Flux.from(statement.execute())
-                            .map(result -> candidates ? measuredResult(result, sample) : result)
+                            .map(result -> observeRow == null ? result : measuredResult(result, observeRow))
                             .doOnComplete(() -> sample.sqlMs += millis(System.nanoTime() - start));
                 });
             }
@@ -338,17 +352,17 @@ class WorkspaceDirectoryBaselineTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static Result measuredResult(Result result, Sample sample) {
+    private static Result measuredResult(Result result, Consumer<RowMetadata> observeRow) {
         return wrap(Result.class, (proxy, method, args) -> {
             if (method.getName().equals("map") && args[0] instanceof BiFunction<?, ?, ?> mapping) {
                 return result.map((row, metadata) -> {
-                    sample.candidateRowsFetched++;
+                    observeRow.accept(metadata);
                     return ((BiFunction<Row, RowMetadata, ?>) mapping).apply(row, metadata);
                 });
             }
             if (method.getName().equals("map") && args[0] instanceof Function<?, ?> mapping) {
                 return result.map(readable -> {
-                    sample.candidateRowsFetched++;
+                    if (readable instanceof Row row) observeRow.accept(row.getMetadata());
                     return ((Function<Object, ?>) mapping).apply(readable);
                 });
             }
@@ -376,5 +390,7 @@ class WorkspaceDirectoryBaselineTest {
         private final long submitted = System.nanoTime();
         public double totalMs, queueMs, sqlMs, connectionMs;
         public long sqlCount, redisReads, redisWrites, candidateBatches, candidateRowsFetched, returnedRecords;
+        public int defaultScopeQueries;
+        public List<String> defaultScopeColumns = List.of();
     }
 }

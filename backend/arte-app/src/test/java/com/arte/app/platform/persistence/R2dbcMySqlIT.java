@@ -16288,12 +16288,16 @@ class R2dbcMySqlIT {
             seedWorkspaceTenant(tenant, subject, json).then(seedWorkspaceTenant(other.tenantId(), subject, json))
                     .thenMany(Flux.concat(Flux.fromIterable(scopes), Mono.just(other)))
                     .concatMap(scope -> seedDirectoryWorkspace(scope, subject, json,
-                            LocalDateTime.of(scope.equals(other) ? 2026 : 2025, 1, 1, 0, 0))).then()
-                    .then(db.sql("""
-                            INSERT INTO arte_platform_workspace_preference (subject_id, default_tenant_id, default_workspace_id, favorites, version)
-                            VALUES (:subject, :tenant, :workspace, '{"scopes":[]}', 0)
-                            """).bind("subject", subject).bind("tenant", tenant)
-                            .bind("workspace", scopes.getFirst().workspaceId()).then()).block(FIXTURE_DEADLINE);
+                            LocalDateTime.of(scope.equals(other) ? 2026 : 2025, 1, 1, 0, 0))).then().block(FIXTURE_DEADLINE);
+            var withoutPreference = browser.browse(auth, null, query).block(DEADLINE);
+            assertEquals(List.of(scopes.getFirst()), withoutPreference.records().stream().map(WorkspaceSummary::scope).toList());
+            assertFalse(withoutPreference.records().getFirst().defaultWorkspace());
+
+            db.sql("""
+                    INSERT INTO arte_platform_workspace_preference (subject_id, default_tenant_id, default_workspace_id, favorites, version)
+                    VALUES (:subject, :tenant, :workspace, '{"scopes":[]}', 0)
+                    """).bind("subject", subject).bind("tenant", tenant)
+                    .bind("workspace", scopes.getFirst().workspaceId()).then().block(FIXTURE_DEADLINE);
             var first = browser.browse(auth, null, query).block(DEADLINE);
             assertEquals(List.of(scopes.getFirst()), first.records().stream().map(WorkspaceSummary::scope).toList());
             assertTrue(first.records().getFirst().defaultWorkspace());
@@ -17743,11 +17747,25 @@ class R2dbcMySqlIT {
                             """).bind("id", invitation).bind("subject", subject).then()).block(DEADLINE);
             var invitationState = db.sql("SELECT state FROM arte_platform_membership_invitation WHERE id = :id")
                     .bind("id", invitation).mapValue(Integer.class).one();
-            assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.leave(auth, command)
-                    .then(Mono.error(new IllegalStateException("rollback after leave")))).block(DEADLINE));
+            var workspaceAndMember = scopeSql(scope, """
+                    SELECT space.version, space.auth_epoch, member.state, member.version AS member_version, member.generation
+                    FROM arte_platform_workspace space JOIN arte_platform_workspace_member member
+                      ON member.tenant_id = space.tenant_id AND member.workspace_id = space.id
+                    WHERE space.tenant_id = :tenant AND space.id = :workspace AND member.subject_id = :subject
+                    """).bind("subject", subject).fetch().one();
+            var leaveEvents = db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'workspace:member:leave'
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one();
+            var rollback = new IllegalStateException("rollback after leave");
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.leave(auth, command)
+                    .flatMap(ignored -> Mono.error(rollback))).block(DEADLINE)));
+            assertEquals(Map.of("version", 0L, "auth_epoch", 4L, "state", 0, "member_version", 0L, "generation", 0L),
+                    workspaceAndMember.block(DEADLINE));
             assertEquals(0, invitationState.block(DEADLINE));
             assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(0L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(0L, leaveEvents.block(DEADLINE));
 
             var concurrent = Mono.zip(service.leave(auth, command), service.leave(auth, command)).block(DEADLINE);
             var first = concurrent.getT1();
@@ -17759,17 +17777,11 @@ class R2dbcMySqlIT {
             assertEquals(CommandDeliveryEnum.REPLAYED, leaveReceipt.delivery());
             assertEquals(first.resultVersion(), leaveReceipt.resultVersion());
             assertNull(leaveReceipt.value());
-            var persisted = scopeSql(scope, """
-                    SELECT space.version, space.auth_epoch, member.state, member.version AS member_version, member.generation
-                    FROM arte_platform_workspace space JOIN arte_platform_workspace_member member
-                      ON member.tenant_id = space.tenant_id AND member.workspace_id = space.id
-                    WHERE space.tenant_id = :tenant AND space.id = :workspace
-                    """).fetch().one().block(DEADLINE);
-            assertEquals(Map.of("version", 1L, "auth_epoch", 5L, "state", 1, "member_version", 1L, "generation", 0L), persisted);
-            assertEquals(1L, db.sql("""
-                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'workspace:member:leave'
-                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
-                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(Map.of("version", 1L, "auth_epoch", 5L, "state", 1, "member_version", 1L, "generation", 0L),
+                    workspaceAndMember.block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(1L, leaveEvents.block(DEADLINE));
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 0, version = 2, generation = 1
                     WHERE tenant_id = :tenant AND workspace_id = :workspace
