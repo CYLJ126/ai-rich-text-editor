@@ -118,6 +118,12 @@ jobs:
                       module, name = line.removeprefix("SOURCE /arte-schema/").removesuffix(";").split("/", 1)
                       path = Path("backend") / f"arte-{module}" / "scripts" / name
                       bundle.write(path, str(path))
+              for name in (
+                  "arte-article-tags-location-upgrade-mysql.sql",
+                  "arte-article-tags-location-retire-mysql.sql",
+              ):
+                  path = Path("backend/arte-article/scripts") / name
+                  bundle.write(path, str(path))
           PYTHON
 
       - name: Upload release asset

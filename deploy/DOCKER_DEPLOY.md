@@ -53,6 +53,9 @@ Chat model connections, credentials,
 publication, space enablement and user budgets are configured through the current model-management flow. Article
 attachments use the article storage configuration and authenticated API.
 
+Existing databases with the legacy article tag and folder membership tables must complete the
+[article schema upgrade](readme.md#已有数据库升级文章标签与目录位置) before starting the new backend.
+
 ## Persistent encryption keys
 
 Leave `SECURITY_SM2_PRIVATE_KEY`, `SECURITY_SM2_PUBLIC_KEY` and `JWT_BASE64_SECRET_KEY` empty. At first backend startup, the container generates an SM2 key pair and a random 64-byte JWT signing secret in the `backend-secrets` volume. Rebuilds, restarts and container recreation reuse them; each new installation gets independent keys. Private files are owner-readable only and are not baked into images or printed in logs.

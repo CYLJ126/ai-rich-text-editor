@@ -1,5 +1,6 @@
 package com.arte.article.infrastructure;
 
+import com.arte.article.contract.ArticleFailure;
 import com.arte.article.infrastructure.ArticleSql.Row;
 import com.arte.article.infrastructure.ArticleSql.RowMapper;
 import com.arte.article.contract.ArticleOrganization.Folder;
@@ -17,11 +18,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
+import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
- * 保存目录、集合、标签和个人阅读状态。
+ * 保存目录、集合和个人阅读状态。
  */
 public final class ArticleOrganizationStore {
 
@@ -43,8 +45,8 @@ public final class ArticleOrganizationStore {
     }
 
     public void verifySchema() {
-        for (String table : List.of("collection", "collection_item", "personal", "tag", "document_tag",
-                "access_restriction_subject", "share_rule", "share_rule_exclusion", "share_rule_grant", "folder_membership",
+        for (String table : List.of("collection", "collection_item", "personal",
+                "access_restriction_subject", "share_rule", "share_rule_exclusion", "share_rule_grant",
                 "share_job")) {
             database.queryForList("SELECT * FROM arte_article_" + table + " WHERE 1=0");
         }
@@ -270,20 +272,16 @@ public final class ArticleOrganizationStore {
     }
 
     public long folderGeneration(Target target, boolean current) {
-        return database.query("SELECT generation FROM arte_article_folder_membership WHERE " + SCOPE + "article_id=?" + lock(current),
+        return database.query("SELECT membership_generation FROM arte_article_location WHERE " + SCOPE + "article_id=?" + lock(current),
                 (row, index) -> row.getLong(1), target.scope().tenantId(), target.scope().workspaceId(),
                 target.articleId()).stream().findFirst().orElse(0L);
     }
 
     public long advanceFolderGeneration(Target target) {
         long prior = folderGeneration(target, true);
-        if (prior == 0) {
-            database.update("INSERT INTO arte_article_folder_membership(tenant_id,workspace_id,article_id,generation) VALUES(?,?,?,1)",
-                    target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
-        } else {
-            database.update("UPDATE arte_article_folder_membership SET generation=generation+1 WHERE " + SCOPE + "article_id=?",
-                    target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
-        }
+        int affected = database.update("UPDATE arte_article_location SET membership_generation=membership_generation+1 WHERE " + SCOPE + "article_id=?",
+                target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
+        if (affected != 1) throw new ArticleFailure(NOT_FOUND);
         return prior + 1;
     }
 
@@ -292,10 +290,8 @@ public final class ArticleOrganizationStore {
         args.add(limit);
         args.add(offset);
         return database.query("""
-                        SELECT l.article_id,COALESCE(g.generation,0),l.sort_rank FROM arte_article_location l
+                        SELECT l.article_id,l.membership_generation,l.sort_rank FROM arte_article_location l
                         JOIN arte_article_document d ON d.tenant_id=l.tenant_id AND d.workspace_id=l.workspace_id AND d.id=l.article_id
-                        LEFT JOIN arte_article_folder_membership g ON g.tenant_id=l.tenant_id AND g.workspace_id=l.workspace_id
-                            AND g.article_id=l.article_id
                         WHERE l.tenant_id=? AND l.workspace_id=? AND d.state='ACTIVE' AND
                         """ + nullable("l.folder_id", folder) + " ORDER BY l.sort_rank,l.article_id LIMIT ? OFFSET ?",
                 (row, index) -> new Relation(row.getString(1), row.getLong(2), row.getLong(3)), args.toArray());
@@ -316,34 +312,6 @@ public final class ArticleOrganizationStore {
             database.update("INSERT INTO arte_article_personal(tenant_id,workspace_id,article_id,subject_id,read_at,favorite_at) "
                             + "VALUES(?,?,?,?,?,?)", target.scope().tenantId(), target.scope().workspaceId(), target.articleId(),
                     subject, time(personal.readAt()), time(personal.favoriteAt()));
-        }
-    }
-
-    public List<String> tags(Target target) {
-        return database.queryForList("""
-                SELECT t.name FROM arte_article_document_tag d JOIN arte_article_tag t
-                  ON t.tenant_id=d.tenant_id AND t.workspace_id=d.workspace_id AND t.id=d.tag_id
-                WHERE d.tenant_id=? AND d.workspace_id=? AND d.article_id=? ORDER BY t.normalized_name
-                """, String.class, target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
-    }
-
-    public String tag(Scope scope, String normalized, String display, String id) {
-        List<String> matches = database.queryForList("SELECT id FROM arte_article_tag WHERE " + SCOPE + "normalized_name=? FOR UPDATE",
-                String.class, scope.tenantId(), scope.workspaceId(), normalized);
-        if (!matches.isEmpty()) {
-            return matches.getFirst();
-        }
-        database.update("INSERT INTO arte_article_tag(id,tenant_id,workspace_id,name,normalized_name) VALUES(?,?,?,?,?)",
-                id, scope.tenantId(), scope.workspaceId(), display, normalized);
-        return id;
-    }
-
-    public void setTags(Target target, List<String> ids) {
-        database.update("DELETE FROM arte_article_document_tag WHERE " + SCOPE + "article_id=?",
-                target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
-        for (String id : ids) {
-            database.update("INSERT INTO arte_article_document_tag(tenant_id,workspace_id,article_id,tag_id) VALUES(?,?,?,?)",
-                    target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), id);
         }
     }
 

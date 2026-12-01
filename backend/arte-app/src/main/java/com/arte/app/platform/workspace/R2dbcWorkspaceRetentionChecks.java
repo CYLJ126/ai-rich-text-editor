@@ -38,7 +38,7 @@ public final class R2dbcWorkspaceRetentionChecks {
     private static final int AI_SCAN_LIMIT = 10_000;
     private static final Set<String> AI_CORE = Set.of("arte_ai_invocation", "arte_ai_account", "arte_ai_reservation");
     private static final List<String> ARTICLE_REQUIRED = List.of("folder", "location", "revision_checkpoint", "collection", "collection_item",
-            "tag", "document_tag", "access_restriction_subject", "share_rule", "share_rule_exclusion", "share_rule_grant", "folder_membership",
+            "access_restriction_subject", "share_rule", "share_rule_exclusion", "share_rule_grant",
             "personal", "attachment_link", "comment_thread", "delivery_item", "delivery_asset", "delivery_policy", "link_session", "search_work", "notice");
     private final DatabaseClient database;
     private final PlatformJson json;

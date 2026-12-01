@@ -117,6 +117,20 @@ Elasticsearch 后再启动应用。默认开启的文章投影和检索需要外
 
 配置文件在其他位置时，在 `.env` 设置 `ARTE_BACKEND_CONFIG_FILE`；Release 部署包不包含你的私有后端配置，因此必须提供该文件。容器需能访问配置中的 MySQL/Elasticsearch 地址；如果服务在 Docker 宿主机上，请在配置中使用 `host.docker.internal` 或宿主机局域网 IP，不要使用 `localhost`。
 
+## 已有数据库升级文章标签与目录位置
+
+旧库如有 `arte_article_tag`、`arte_article_document_tag` 和 `arte_article_folder_membership`，在启动新版前先备份并停掉所有应用写入。
+使用 MySQL 客户端的批处理模式依次执行以下步骤。新库只使用空库初始化入口。
+
+1. 执行 [数据回填 SQL](../backend/arte-article/scripts/arte-article-tags-location-upgrade-mysql.sql)。它会保留旧表，把目录代次回填到
+   `arte_article_location.membership_generation`，并把旧标签和绑定分别迁入 `arte_platform_tag`、`arte_platform_resource_tag`。
+   同空间同规范名沿用平台标签及其现有状态，已归档标签不会被重新激活，历史绑定仍可查询。
+2. 确认回填成功后启动新版，核对文章标签、按标签筛选、目录共享及匿名链接。使用 Elasticsearch 的工作空间需要从文章主页的索引管理发起
+   一次重建，使索引中旧标签 ID 和名称与迁移结果一致。
+3. 所有节点切换且验收通过后，执行 [旧表清理 SQL](../backend/arte-article/scripts/arte-article-tags-location-retire-mysql.sql) 删除三张旧表。
+   回填 DDL 会先提交，标签和代次回填在一个事务内提交。回填失败时修复报错后可在停写期间重试。新版开始写入后，如需回滚，请使用升级前的备份和恢复方案，
+   旧表中的数据不会随新写入同步。
+
 ## 可选 Kibana
 
     .\compose-up.ps1 -Observability

@@ -1549,13 +1549,9 @@ class R2dbcMySqlIT {
                                     'fixture', 'fixture', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
                             """).bind("folder", folder).then())
                     .then(scopeSql(scope, """
-                            INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at)
-                            VALUES (:tenant, :workspace, :article, :folder, 1, 0, UTC_TIMESTAMP(6))
+                            INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at, membership_generation)
+                            VALUES (:tenant, :workspace, :article, :folder, 1, 0, UTC_TIMESTAMP(6), 1)
                             """).bind("article", article).bind("folder", folder).then())
-                    .then(scopeSql(scope, """
-                            INSERT INTO arte_article_folder_membership (tenant_id, workspace_id, article_id, generation)
-                            VALUES (:tenant, :workspace, :article, 1)
-                            """).bind("article", article).then())
                     .then(scopeSql(scope, """
                             INSERT INTO arte_article_delivery
                                 (id, tenant_id, workspace_id, source_kind, source_id, kind, state, mode, mode_epoch, version,
@@ -1620,7 +1616,7 @@ class R2dbcMySqlIT {
             changeCredential.bind("generation", 2).then().block(DEADLINE);
 
             scopeSql(scope, """
-                    UPDATE arte_article_folder_membership SET generation = 2
+                    UPDATE arte_article_location SET membership_generation = 2
                     WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
                     """).bind("article", article).then().block(DEADLINE);
             assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
@@ -1707,7 +1703,7 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_article_delivery_asset WHERE delivery_id IN (:ids)")
                             .bind("ids", List.of(delivery, publication)).then())
                     .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_location",
-                            "arte_article_folder_membership", "arte_article_collection_item", "arte_article_collection",
+                            "arte_article_collection_item", "arte_article_collection",
                             "arte_article_revision", "arte_article_document", "arte_article_folder",
                             "arte_article_delivery_policy", "arte_platform_workspace"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
@@ -2982,7 +2978,7 @@ class R2dbcMySqlIT {
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
                             "arte_article_reference", "arte_article_maintenance", "arte_article_review",
                             "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",
-                            "arte_article_personal", "arte_article_location", "arte_article_folder_membership",
+                            "arte_article_personal", "arte_article_location",
                             "arte_article_attachment_link", "arte_article_attachment", "arte_article_access_restriction_subject"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(db.sql("""
@@ -3005,7 +3001,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
-                new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, false, true, false, true, false, false,
+                new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(), true, true, true, true, true, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -3433,19 +3429,34 @@ class R2dbcMySqlIT {
                     SELECT COUNT(*) FROM arte_platform_command WHERE tenant_id = :tenant AND command_type = 'article:move'
                       AND operation_key IN (:keys)
                     """).bind("tenant", scope.tenantId()).bind("keys", childKeys).mapValue(Long.class).one().block(DEADLINE));
-            var tagMeta = new CommandMeta(RUN + "-legacy-tags", RUN);
-            var tags = List.of(" Beta ", "alpha", "beta");
-            var savedTags = service.setTags(auth, tagMeta, target, 4, tags).block(DEADLINE);
-            assertEquals(List.of("alpha", "Beta"), savedTags.value().names());
+            String alpha = RUN + "-organization-alpha";
+            String beta = RUN + "-organization-beta";
+            scopeSql(scope, """
+                    INSERT INTO arte_platform_tag (tenant_id, workspace_id, id, sort_rank, name, normalized_name, state,
+                        version, created_by, created_at)
+                    VALUES (:tenant, :workspace, :alpha, 0, 'alpha', 'alpha', 'ACTIVE', 0, :subject, UTC_TIMESTAMP(6)),
+                           (:tenant, :workspace, :beta, 1, 'Beta', 'beta', 'ACTIVE', 0, :subject, UTC_TIMESTAMP(6))
+                    """).bind("alpha", alpha).bind("beta", beta).bind("subject", subject).then().block(DEADLINE);
+            var tagQueries = new com.arte.app.platform.tag.R2dbcResourceTagQueries(db, transactions, identity, json, Clock.systemUTC());
+            var tagEnvironment = new org.springframework.mock.env.MockEnvironment().withProperty("arte.article.writing.enabled", "true")
+                    .withProperty("arte.article.search.elasticsearch.enabled", "true");
+            var bindings = new com.arte.app.platform.article.R2dbcArticleTagBindings(db, transactions, tagQueries,
+                    new R2dbcCommandReceiptStore(db, transactions, json), json, () -> UUID.randomUUID().toString(),
+                    context.getBean(PublicOutboxStore.class), Clock.systemUTC(), tagEnvironment);
+            var tagged = new com.arte.core.pojo.tag.ResourceTags.Target(scope,
+                    new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article));
+            var tagMeta = new CommandMeta(RUN + "-organization-tags", RUN);
+            var savedTags = bindings.set(auth, tagged, List.of(beta, alpha), 4, tagMeta).block(DEADLINE);
+            assertEquals(Set.of("alpha", "Beta"), savedTags.value().tags().stream().map(node -> node.name()).collect(Collectors.toSet()));
             assertEquals(5L, savedTags.resultVersion());
-            assertEquals(savedTags.value(), queries.tags(auth, target).block(DEADLINE));
-            assertEquals(CommandDeliveryEnum.REPLAYED, service.setTags(auth, tagMeta, target, 4, tags).block(DEADLINE).delivery());
-            assertEquals(savedTags.value(), service.setTags(auth, new CommandMeta(RUN + "-legacy-tags-no-change", RUN), target, 5,
-                    List.of("ALPHA", "BETA")).block(DEADLINE).value());
+            assertEquals(savedTags.value(), bindings.get(auth, tagged).block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, bindings.set(auth, tagged, List.of(alpha, beta), 4, tagMeta).block(DEADLINE).delivery());
+            assertEquals(savedTags.value(), bindings.set(auth, tagged, List.of(alpha, beta), 5,
+                    new CommandMeta(RUN + "-organization-tags-no-change", RUN)).block(DEADLINE).value());
             assertEquals("tag rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    service.setTags(auth, new CommandMeta(RUN + "-legacy-tags-rollback", RUN), target, 5, List.of())
+                    bindings.set(auth, tagged, List.of(), 5, new CommandMeta(RUN + "-organization-tags-rollback", RUN))
                             .then(Mono.error(new IllegalStateException("tag rollback")))).block(DEADLINE)).getMessage());
-            assertEquals(savedTags.value(), queries.tags(auth, target).block(DEADLINE));
+            assertEquals(savedTags.value(), bindings.get(auth, tagged).block(DEADLINE));
             assertEquals(5L, db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PRIVATE' AND resource_id = :id")
                     .bind("id", article).mapValue(Long.class).one().block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", folderKey).then().block(DEADLINE);
@@ -3506,7 +3517,7 @@ class R2dbcMySqlIT {
                             .bind("rules", destinationRules).then()).block(DEADLINE);
             var destination = service.createFolder(auth, new CommandMeta(RUN + "-restore-destination", RUN), scope,
                     "Restored articles", null, 1).block(DEADLINE).value();
-            long beforeRestoreGeneration = db.sql("SELECT generation FROM arte_article_folder_membership WHERE article_id = :id")
+            long beforeRestoreGeneration = db.sql("SELECT membership_generation FROM arte_article_location WHERE article_id = :id")
                     .bind("id", article).mapValue(Long.class).one().block(DEADLINE);
             assertEquals("restore rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.restoreArticle(auth, restoreMeta, target, 6, destination.id())
@@ -3518,7 +3529,7 @@ class R2dbcMySqlIT {
             assertEquals(7L, restored.resultVersion());
             assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, destination.id(), 0, 8),
                     queries.position(auth, target).block(DEADLINE));
-            assertEquals(beforeRestoreGeneration + 1, db.sql("SELECT generation FROM arte_article_folder_membership WHERE article_id = :id")
+            assertEquals(beforeRestoreGeneration + 1, db.sql("SELECT membership_generation FROM arte_article_location WHERE article_id = :id")
                     .bind("id", article).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(1L, db.sql("SELECT version FROM arte_article_folder WHERE id = :id").bind("id", destination.id()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals("REVOKED", db.sql("SELECT state FROM arte_article_delivery WHERE id = :id").bind("id", publication).mapValue(String.class).one().block(DEADLINE));
@@ -3539,8 +3550,7 @@ class R2dbcMySqlIT {
                     """).bind("ids", orderedTrash).then().block(DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.position(auth, target).block(DEADLINE)).code());
-            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
-                    () -> queries.tags(auth, target).block(DEADLINE)).code());
+            assertThrows(PlatformException.class, () -> bindings.get(auth, tagged).block(DEADLINE));
             var remaining = queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE);
             assertEquals(4L, remaining.membershipVersion());
             assertEquals(1L, remaining.members().total());
@@ -3565,8 +3575,8 @@ class R2dbcMySqlIT {
                             "arte_article_comment", "arte_article_comment_thread",
                             "arte_article_share_job", "arte_article_share_rule_grant", "arte_article_share_rule",
                             "arte_article_collection_item", "arte_article_collection",
-                            "arte_article_notice", "arte_article_search_work", "arte_article_document_tag", "arte_article_tag", "arte_article_folder_membership",
-                            "arte_article_location", "arte_article_revision",
+                            "arte_platform_resource_tag", "arte_platform_tag", "arte_article_notice", "arte_article_search_work",
+                            "arte_article_location", "arte_article_semantic_work", "arte_article_revision",
                             "arte_article_document", "arte_article_folder"))
                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
@@ -3678,7 +3688,7 @@ class R2dbcMySqlIT {
                                 (SELECT id FROM arte_article_attachment WHERE tenant_id = :tenant)
                             """).bind("tenant", tenant).then())
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment",
-                                    "arte_article_folder_membership", "arte_article_location", "arte_article_revision", "arte_article_document"))
+                                    "arte_article_location", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
         }
@@ -3873,7 +3883,7 @@ class R2dbcMySqlIT {
                             VALUES (:tenant, :workspace, :follow, 3, :article, 1, 0, NULL, FALSE),
                                    (:tenant, :workspace, :expired, 1, :article, 1, 0, NULL, FALSE),
                                    (:tenant, :workspace, :shared, 1, :article, 1, 0,
-                                        COALESCE((SELECT generation FROM arte_article_folder_membership WHERE tenant_id = :tenant
+                                        COALESCE((SELECT membership_generation FROM arte_article_location WHERE tenant_id = :tenant
                                             AND workspace_id = :workspace AND article_id = :article), 0), FALSE)
                             """).bind("follow", follow).bind("expired", expired).bind("shared", shared).bind("article", article).then())
                     .then(db.sql("""
@@ -3953,7 +3963,7 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_article_delivery_candidate WHERE delivery_id = :id").bind("id", follow).then()
                     .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery",
                             "arte_article_review", "arte_article_writing_profile", "arte_article_delivery_policy",
-                            "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_attachment_link", "arte_article_location", "arte_article_notice",
                             "arte_article_search_work", "arte_article_search_scope",
                             "arte_article_revision", "arte_article_document", "arte_article_folder"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
@@ -4103,7 +4113,7 @@ class R2dbcMySqlIT {
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_export", "arte_article_attachment_link",
-                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision",
+                            "arte_article_location", "arte_article_notice", "arte_article_revision",
                             "arte_article_attachment", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
                                     .bind("tenant", scope.tenantId()).then()))
@@ -4239,7 +4249,7 @@ class R2dbcMySqlIT {
         } finally {
             db.sql("DELETE FROM arte_article_link_session WHERE delivery_id = :id").bind("id", linkId).then()
                     .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_delivery_policy",
-                            "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_attachment_link", "arte_article_location", "arte_article_notice",
                             "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
                                     .bind("tenant", scope.tenantId()).then()))
@@ -4393,7 +4403,7 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_article_delivery_asset WHERE delivery_id IN (SELECT id FROM arte_article_delivery WHERE tenant_id = :tenant)")
                             .bind("tenant", tenant).then())
                     .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_delivery_policy",
-                            "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_attachment_link", "arte_article_location", "arte_article_notice",
                             "arte_article_search_work", "arte_article_search_scope", "arte_article_revision", "arte_article_document", "arte_article_attachment"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(db.sql("""
@@ -4488,7 +4498,7 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_article_delivery_candidate WHERE delivery_id IN (SELECT id FROM arte_article_delivery WHERE tenant_id = :tenant)")
                     .bind("tenant", tenant).then()
                     .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_delivery_policy",
-                            "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_attachment_link", "arte_article_location", "arte_article_notice",
                             "arte_article_search_work", "arte_article_search_scope", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(db.sql("""
@@ -4562,7 +4572,7 @@ class R2dbcMySqlIT {
                                 (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                             """).bind("tenant", tenant).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment_link",
-                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
+                            "arte_article_location", "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
         }
@@ -4644,7 +4654,7 @@ class R2dbcMySqlIT {
                                 (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                             """).bind("tenant", tenant).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment_link",
-                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_location", "arte_article_notice",
                             "arte_article_revision", "arte_article_document", "arte_article_attachment"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
@@ -4724,7 +4734,7 @@ class R2dbcMySqlIT {
                                 (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                             """).bind("tenant", tenant).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment_link",
-                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision",
+                            "arte_article_location", "arte_article_notice", "arte_article_revision",
                             "arte_article_document", "arte_article_attachment"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(db.sql("DELETE FROM arte_article_folder WHERE tenant_id = :tenant AND parent_id IS NOT NULL").bind("tenant", tenant).then())
@@ -4840,7 +4850,7 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_article_delivery_asset WHERE delivery_id IN (SELECT id FROM arte_article_delivery WHERE tenant_id = :tenant)")
                     .bind("tenant", tenant).then()
                     .thenMany(Flux.fromIterable(List.of("arte_article_public_copy_source", "arte_article_delivery_item", "arte_article_delivery",
-                            "arte_article_delivery_policy", "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership",
+                            "arte_article_delivery_policy", "arte_article_attachment_link", "arte_article_location",
                             "arte_article_notice", "arte_article_revision", "arte_article_document", "arte_article_attachment"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(db.sql("""
@@ -4959,7 +4969,7 @@ class R2dbcMySqlIT {
                                 (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                             """).bind("tenant", tenant).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment_link",
-                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_draft",
+                            "arte_article_location", "arte_article_notice", "arte_article_draft",
                             "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
@@ -5146,7 +5156,7 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_adoption", "arte_article_canvas_ai_candidate",
                             "arte_article_canvas_draft", "arte_article_canvas_ai_turn",
-                            "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material", "arte_article_location", "arte_article_folder_membership",
+                            "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material", "arte_article_location",
                             "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(db.sql("DELETE FROM arte_platform_outbox WHERE event_type IN ('article:canvas-ai:adopt', 'article:canvas-ai:undo') AND id LIKE :id")
@@ -5439,7 +5449,7 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_turn",
                             "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material", "arte_article_canvas_draft",
-                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
+                            "arte_article_location", "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(db.sql("DELETE FROM arte_platform_outbox WHERE event_type = 'article:canvas-ai:submit' AND id LIKE :id")
                             .bind("id", RUN + "-canvas-%").then())
@@ -5750,7 +5760,7 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", tenant).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_ai_operation", "arte_article_ai_conversation",
                             "arte_article_writing_profile", "arte_article_collection_item", "arte_article_collection", "arte_article_draft", "arte_article_section_summary",
-                            "arte_article_location", "arte_article_folder_membership",
+                            "arte_article_location",
                             "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
@@ -10230,13 +10240,9 @@ class R2dbcMySqlIT {
                             VALUES (:folder, :tenant, :workspace, 'checkpoint source', 1, 'ACTIVE', 0, :subject, :subject, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
                             """).bind("folder", folder).bind("subject", subject).then())
                     .then(scopeSql(scope, """
-                            INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at)
-                            VALUES (:tenant, :workspace, :article, :folder, 1, 0, UTC_TIMESTAMP(6))
+                            INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at, membership_generation)
+                            VALUES (:tenant, :workspace, :article, :folder, 1, 0, UTC_TIMESTAMP(6), 1)
                             """).bind("article", article).bind("folder", folder).then())
-                    .then(scopeSql(scope, """
-                            INSERT INTO arte_article_folder_membership (tenant_id, workspace_id, article_id, generation)
-                            VALUES (:tenant, :workspace, :article, 1)
-                            """).bind("article", article).then())
                     .then(scopeSql(scope, """
                             INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
                             VALUES (:key, :tenant, :workspace, :type, :article, :payload, 0)
@@ -10628,7 +10634,7 @@ class R2dbcMySqlIT {
                     assertThrows(ArticleFailure.class, () -> queries.canvasDetail(auth, location).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE)).code());
-            db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
+            db.sql("UPDATE arte_article_location SET membership_generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND,
                     assertThrows(ArticleFailure.class, () -> queries.personal(auth, target).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
@@ -10687,7 +10693,7 @@ class R2dbcMySqlIT {
                     .thenMany(Flux.fromIterable(List.of("arte_article_share_rule_grant", "arte_article_share_rule", "arte_article_revision_checkpoint",
                             "arte_article_notice", "arte_article_search_work", "arte_article_semantic_work", "arte_article_delivery",
                             "arte_article_attachment_link", "arte_article_attachment", "arte_article_canvas_draft", "arte_article_canvas",
-                            "arte_article_folder_membership", "arte_article_location", "arte_article_draft", "arte_article_personal",
+                            "arte_article_location", "arte_article_draft", "arte_article_personal",
                             "arte_article_revision", "arte_article_document", "arte_article_folder"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);

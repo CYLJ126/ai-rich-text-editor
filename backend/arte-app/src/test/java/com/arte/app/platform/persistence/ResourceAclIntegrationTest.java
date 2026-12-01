@@ -329,6 +329,10 @@ class ResourceAclIntegrationTest {
         String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac2-ddl-mysql.sql"));
         ddl = articleDdlForTestDatabase(ddl);
         articleSchemaSession.install(new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        String tagsDdl = AppSchemaSql.TAG.read();
+        if (mysql == null) tagsDdl = tagsDdl.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
+                .replaceAll("(?i)ENGINE=InnoDB", "").replace("resource_id(192)", "resource_id");
+        articleSchemaSession.install(new ByteArrayResource(tagsDdl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         ArticlePersistenceContext context = new ArticlePersistenceContext(fixtureSql, tx);
         ArticleDocumentStore articles = new ArticleDocumentStore(context);
         ArticleOrganizationStore org = new ArticleOrganizationStore(context);
@@ -1890,66 +1894,9 @@ class ResourceAclIntegrationTest {
         }
     }
 
-    @Test
-    void articleTagHttpWritesCheckVersionAndUpdateTheAuthorizedHomeFilter() throws Exception {
-        OrganizationFixture fixture = organizationFixture();
-        resource = createArticle(fixture, "有标签的文章");
-        createArticle(fixture, "未加标签的文章");
-        String id = resource.resourceId();
-        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
-        give("tag-reader", "bob", Set.of(ARTICLE_READ));
-        var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
-        String targetJson = mapper.writeValueAsString(target);
-        String first = mapper.writeValueAsString(Map.of("target", target, "expectedVersion", 1, "names", List.of("ＡＲＴＥ")));
-        String clear = mapper.writeValueAsString(Map.of("target", target, "expectedVersion", 2, "names", List.of()));
-        String filter = mapper.writeValueAsString(Map.of("workspaceFilters", List.of(scope), "view", "ALL", "tag", "arte"));
-        try (var context = articleContext(Map.of("arte.article.writing.enabled", "true", "fixture.article.organization.enabled", "true"))) {
-            var revisions = context.getBean(ArticleRevisionCommands.class);
-            org.mockito.Mockito.when(revisions.setTags(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList()))
-                    .thenAnswer(call -> onFixtureThread(() -> fixture.organization().setTags(alice,
-                            call.getArgument(2), call.getArgument(1), call.getArgument(3), call.getArgument(4))));
-            var queries = context.getBean(ArticleWritingQueries.class);
-            org.mockito.Mockito.when(queries.tags(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                    .thenAnswer(call -> onFixtureThread(() -> fixture.organization().tags(alice, call.getArgument(1))));
-            var mvc = MockMvcBuilders.standaloneSetup(new ArticleOrganizationController(queries, revisions, false))
-                    .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper))
-                    .setControllerAdvice(new ArticleWritingErrors()).build();
-            var tagsPath = "/arte/article/tags/set";
-            mvc.perform(asyncDispatch(mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-add")
-                            .contentType(MediaType.APPLICATION_JSON).content(first)).andReturn()))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.articleVersion").value(2));
-            mvc.perform(asyncDispatch(mvc.perform(post("/arte/article/tags/get").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                            .content(targetJson)).andReturn()))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.names[0]").value("ＡＲＴＥ"));
-            assertEquals(List.of("ＡＲＴＥ"), fixture.organization().tags(bob, target).names());
-            assertThrows(PlatformException.class, () -> fixture.organization().setTags(bob, target, meta("tag-reader-edit"), 2, List.of()));
-            assertThrows(ArticleFailure.class, () -> fixture.organization().tags(carol, target));
-            mvc.perform(asyncDispatch(mvc.perform(post("/arte/article/articles/organized").contextPath("/arte")
-                    .contentType(MediaType.APPLICATION_JSON).content(filter)).andReturn()))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(1))
-                    .andExpect(jsonPath("$.data.items[0].articleId").value(id));
-            mvc.perform(asyncDispatch(mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-stale")
-                            .contentType(MediaType.APPLICATION_JSON).content(first)).andReturn()))
-                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
-            mvc.perform(asyncDispatch(mvc.perform(post(tagsPath).contextPath("/arte").header("Idempotency-Key", "tag-http-clear")
-                            .contentType(MediaType.APPLICATION_JSON).content(clear)).andReturn()))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.names").isEmpty())
-                    .andExpect(jsonPath("$.data.value.articleVersion").value(3));
-            mvc.perform(asyncDispatch(mvc.perform(post("/arte/article/articles/organized").contextPath("/arte")
-                    .contentType(MediaType.APPLICATION_JSON).content(filter)).andReturn()))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
-        }
-        assertEquals(1, fixture.writing().get(alice, target).article().revisionNo());
-    }
-
     AnnotationConfigApplicationContext publicTagContext(ArticleSearchIndex index,
                                                         java.util.function.Supplier<TrustedActor> actor) throws Exception {
         collaborationFixture(null, index);
-        String ddl = AppSchemaSql.TAG.read();
-        if (mysql == null) ddl = ddl.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
-                .replaceAll("(?i)ENGINE=InnoDB", "").replace("resource_id(192)", "resource_id");
-        articleSchemaSession.install(new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         var switches = Map.<String, Object>of("arte.article.writing.enabled", "true", "fixture.article.organization.enabled", "true",
                 "fixture.article.collaboration.enabled", "true", "fixture.article.search.enabled", "true");
         return articleContext(switches, index, actor, true);
@@ -1961,7 +1908,6 @@ class ResourceAclIntegrationTest {
         try (var context = publicTagContext(index, () -> alice)) {
             var tags = context.getBean(com.arte.core.api.tag.ResourceTagService.class);
             var writing = context.getBean(ArticleWritingService.class);
-            var organization = context.getBean(ArticleOrganizationService.class);
             var search = context.getBean(ArticleSearchService.class);
             var projection = context.getBean(ArticleProjectionFixture.class);
             assertTrue(context.getBean(ArticleCapabilitiesController.class).capabilities().block(java.time.Duration.ofSeconds(5)).getData().capabilities().get("publicTags"));
@@ -1983,7 +1929,6 @@ class ResourceAclIntegrationTest {
             assertEquals(CommandDeliveryEnum.REPLAYED, tags.setBindings(alice, target, List.of(child.id()), 1, meta("public-tag-bind")).delivery());
             assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class,
                     () -> tags.setBindings(alice, target, List.of(), 1, meta("public-tag-stale"))).getCode());
-            assertThrows(ArticleFailure.class, () -> organization.setTags(alice, article, meta("old-article-tag"), 2, List.of("旧入口")));
 
             var home = new ArticleContracts.HomeQuery(List.of(scope), null, 20);
             var selection = new ArticleSearch.TagSelection(scope, child.id());
@@ -2036,7 +1981,7 @@ class ResourceAclIntegrationTest {
     }
 
     @Test
-    void personalListsTagsAndArticleRestrictionKeepContentAuthorization() throws Exception {
+    void personalListsAndArticleRestrictionKeepContentAuthorization() throws Exception {
         OrganizationFixture fixture = organizationFixture();
         resource = createArticle(fixture, "收藏");
         ArticleWriting.Target target = new ArticleWriting.Target(scope, resource.resourceId());
@@ -2046,14 +1991,10 @@ class ResourceAclIntegrationTest {
         assertEquals(1, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.RECENT, null).items().size());
         assertEquals(1, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.FAVORITES, null).items().size());
         assertEquals(0, fixture.writing().list(alice, ArticleContracts.HomeQuery.allAccessible(), FeedView.FAVORITES, null).items().size());
-        assertEquals(List.of("ＡＲＴＥ"), fixture.organization().setTags(alice, target, meta("tags"), 1,
-                List.of("ＡＲＴＥ", "arte")).value().names());
-        assertEquals(1, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.SHARED, "arte").items().size());
         Restriction prior = fixture.organization().restriction(alice, target);
         Restriction restricted = fixture.organization().restrict(alice, target, meta("restrict"), RestrictionMode.ALLOW_LIST,
                 List.of("alice"), prior.articleVersion(), prior.aclVersion()).value();
         assertEquals(0, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.RECENT, null).items().size());
-        assertThrows(ArticleFailure.class, () -> fixture.organization().tags(bob, target));
         fixture.organization().restrict(alice, target, meta("release-restriction"), RestrictionMode.UNRESTRICTED, List.of(),
                 restricted.articleVersion(), restricted.aclVersion());
         assertEquals(1, fixture.writing().list(bob, ArticleContracts.HomeQuery.allAccessible(), FeedView.FAVORITES, null).items().size());

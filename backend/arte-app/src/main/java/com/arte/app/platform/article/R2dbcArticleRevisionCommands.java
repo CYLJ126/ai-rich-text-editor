@@ -130,7 +130,6 @@ import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
 import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
 import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
-import static com.arte.article.contract.ArticleOrganization.TAGS_RESULT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
@@ -3576,9 +3575,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         ArticleContracts.version(version);
         var next = new Position(target.articleId(), folder, rank, version);
         var sql = scoped(target, """
-                UPDATE arte_article_location SET folder_id = :folder, sort_rank = :rank, version = :next, updated_at = :now
+                UPDATE arte_article_location SET folder_id = :folder, sort_rank = :rank, version = :next, updated_at = :now,
+                    membership_generation = membership_generation + :generationIncrement
                 WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND version = :expected
-                """).bind("rank", rank).bind("next", version).bind("now", now).bind("expected", old.version());
+                """).bind("rank", rank).bind("next", version).bind("now", now).bind("expected", old.version())
+                .bind("generationIncrement", moved ? 1 : 0);
         var update = folder == null ? sql.bindNull("folder", String.class) : sql.bind("folder", folder);
         var membership = moved ? Mono.defer(() -> updateFolderMembership(target, old.folderId(), folder, articleVersion, rules, identity, meta, snapshot, operation, now))
                 : Mono.<Void>empty();
@@ -3600,104 +3601,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         UPDATE arte_article_document SET version = :next WHERE tenant_id = :tenant AND workspace_id = :space
                           AND id = :article AND version = :expected
                         """).bind("next", next).bind("expected", version), meta)
-                .then(projections.metadata(target, next, now)).then(advanceFolderGeneration(target, meta)).flatMap(generation ->
+                .then(projections.metadata(target, next, now))
+                .then(scoped(target, """
+                        SELECT membership_generation FROM arte_article_location
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                        """).mapValue(Long.class).one()).flatMap(generation ->
                         destination == null ? unlink : unlink.then(sharing.advanceFolder(scope, destination))
                                 .then(Mono.defer(() -> sharing.enqueue(target, identity.actorSubjectId(), generation, rules))));
-    }
-
-    private Mono<Long> advanceFolderGeneration(Target target, CommandMeta meta) {
-        return scoped(target, """
-                        SELECT generation FROM arte_article_folder_membership WHERE tenant_id = :tenant AND workspace_id = :space
-                          AND article_id = :article FOR UPDATE
-                        """).mapValue(Long.class).one().defaultIfEmpty(0L).flatMap(current -> {
-                    long next = Math.incrementExact(current);
-                    var sql = current == 0 ? scoped(target, """
-                            INSERT INTO arte_article_folder_membership (tenant_id, workspace_id, article_id, generation)
-                            VALUES (:tenant, :space, :article, :next)
-                            """) : scoped(target, """
-                            UPDATE arte_article_folder_membership SET generation = :next WHERE tenant_id = :tenant AND workspace_id = :space
-                              AND article_id = :article AND generation = :expected
-                            """).bind("expected", current);
-                    return written(sql.bind("next", next), meta).thenReturn(next);
-                });
-    }
-
-    Mono<Tags> tags(Target target) {
-        return head(target).flatMap(current -> scoped(target, """
-                        SELECT t.name FROM arte_article_document_tag d JOIN arte_article_tag t
-                          ON t.tenant_id = d.tenant_id AND t.workspace_id = d.workspace_id AND t.id = d.tag_id
-                        WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.article_id = :article
-                        ORDER BY t.normalized_name FOR SHARE
-                        """).mapValue(String.class).all().collectList().map(names -> new Tags(target.articleId(), names, current.version())));
-    }
-
-    @Override
-    public Mono<CommandReceipt<Tags>> setTags(Authentication auth, CommandMeta meta, Target target, long expected, List<String> names) {
-        ArticleContracts.version(expected);
-        if (names.size() > 50) return Mono.error(new ArticleFailure(LIMIT_EXCEEDED));
-        Map<String, String> requested = new TreeMap<>();
-        for (String name : names) requested.putIfAbsent(ArticleOrganizationService.normalizeTag(name), PlatformChecks.name(name));
-        List<String> fields = new ArrayList<>(List.of(target.articleId(), Long.toString(expected)));
-        requested.forEach((normalized, display) -> fields.addAll(List.of(normalized, display)));
-        String digest = DefaultCommandExecutor.digest(fields);
-        var actor = identities.requireCurrentActor(auth);
-        var scope = target.scope();
-        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
-        return transactions.required(() -> actor.flatMap(current -> {
-            var principal = current.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), range, "article:tags:set", meta.operationKey());
-            return access.requireReadAndEdit(principal, target).then(receipts.findCurrent(identity)).flatMap(stored -> {
-                if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
-                var receipt = stored.receipt();
-                if (!TAGS_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
-                        || !(receipt.value() instanceof Tags tags) || !target.articleId().equals(tags.articleId()) || receipt.resultVersion() != tags.articleVersion()) {
-                    return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
-                }
-                return replayed(stored, tags);
-            }).switchIfEmpty(Mono.defer(() -> applyTags(target, identity, meta, digest, expected, requested)));
-        }));
-    }
-
-    private Mono<CommandReceipt<Tags>> applyTags(Target target, CommandIdentity identity, CommandMeta meta, String digest,
-                                                 long expected, Map<String, String> requested) {
-        return tags(target).flatMap(current -> {
-            if (current.articleVersion() != expected) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
-            Instant now = PlatformTimes.businessNow(clock);
-            String operation = ids.nextId();
-            var existing = current.names().stream().map(ArticleOrganizationService::normalizeTag).collect(Collectors.toSet());
-            if (existing.equals(requested.keySet())) return save(identity, digest, meta, operation, now, TAGS_RESULT, current, expected);
-            long next = Math.incrementExact(expected);
-            ArticleContracts.version(next);
-            var scope = target.scope();
-            return Flux.fromIterable(requested.entrySet()).concatMap(entry -> findOrCreateTag(scope, entry.getKey(), entry.getValue(), meta), 1)
-                    .collectList().flatMap(ids -> scoped(target, """
-                                    DELETE FROM arte_article_document_tag WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
-                                    """).then().thenMany(Flux.fromIterable(ids).concatMap(id -> written(scoped(target, """
-                                    INSERT INTO arte_article_document_tag (tenant_id, workspace_id, article_id, tag_id) VALUES (:tenant, :space, :article, :tag)
-                                    """).bind("tag", id), meta), 1)).then())
-                    .then(written(scoped(target, """
-                            UPDATE arte_article_document SET version = :next WHERE tenant_id = :tenant AND workspace_id = :space
-                              AND id = :article AND version = :expected
-                            """).bind("next", next).bind("expected", expected), meta))
-                    .then(projections.metadata(target, next, now))
-                    .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:tags:changed", operation, next, now)))
-                    .then(Mono.defer(() -> tags(target))).flatMap(tags -> save(identity, digest, meta, operation, now, TAGS_RESULT, tags, next));
-        });
-    }
-
-    private Mono<String> findOrCreateTag(Scope scope, String normalized, String display, CommandMeta meta) {
-        return database.sql("""
-                        SELECT id FROM arte_article_tag WHERE tenant_id = :tenant AND workspace_id = :space AND normalized_name = :normalized FOR UPDATE
-                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("normalized", normalized)
-                .mapValue(String.class).one().switchIfEmpty(Mono.defer(() -> {
-                    String id = ids.nextId();
-                    var insert = database.sql("""
-                            INSERT INTO arte_article_tag (id, tenant_id, workspace_id, name, normalized_name)
-                            VALUES (:id, :tenant, :space, :name, :normalized)
-                            """).bind("id", id).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
-                            .bind("name", display).bind("normalized", normalized);
-                    return written(insert, meta).thenReturn(id);
-                }));
     }
 
     /**
@@ -4488,7 +4398,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             var operation = ids.nextId();
             return changeArticleState(target, false, expected, principal.subjectId(), now)
                     .then(projections.lifecycle(target, version, now))
-                    .then(restoreArticlePosition(target, folder, now, meta))
+                    .then(restoreArticlePosition(target, folder, now))
                     .then(Mono.defer(() -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
                     .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:restored", operation, version, now)))
                     .then(Mono.defer(() -> save(identity, digest, meta, operation, now, TRASH_RESULT,
@@ -4506,7 +4416,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return changedOne(trash ? statement.bind("deleted", now) : statement.bindNull("deleted", Instant.class));
     }
 
-    private Mono<Void> restoreArticlePosition(Target target, String folder, Instant now, CommandMeta meta) {
+    private Mono<Void> restoreArticlePosition(Target target, String folder, Instant now) {
         return scoped(target, """
                         SELECT folder_id, sort_rank, version FROM arte_article_location
                         WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article FOR UPDATE
@@ -4515,11 +4425,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(previous -> {
                     if (Objects.equals(folder, previous.folderId())) return Mono.empty();
                     var statement = scoped(target, """
-                            UPDATE arte_article_location SET folder_id = :folder, sort_rank = 0, version = :next, updated_at = :now
+                            UPDATE arte_article_location SET folder_id = :folder, sort_rank = 0, version = :next, updated_at = :now,
+                                membership_generation = membership_generation + 1
                             WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND version = :expected
                             """).bind("next", Math.incrementExact(previous.version())).bind("expected", previous.version()).bind("now", now);
                     return changedOne(folder == null ? statement.bindNull("folder", String.class) : statement.bind("folder", folder))
-                            .then(advanceFolderGeneration(target, meta))
                             .then(Mono.defer(() -> previous.folderId() == null ? Mono.empty() : sharing.advanceFolder(target.scope(), previous.folderId())))
                             .then(Mono.defer(() -> folder == null ? Mono.empty() : sharing.advanceFolder(target.scope(), folder)));
                 });

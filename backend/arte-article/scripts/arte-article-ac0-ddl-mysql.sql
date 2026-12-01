@@ -141,6 +141,7 @@ create table if not exists arte_article_location
     folder_id    varchar(64) character set ascii collate ascii_bin null     comment '文章所在的目录 ID，NULL 表示工作空间根目录',
     sort_rank    bigint                                            not null comment '文章在所在目录或根目录中的排序值',
     version      bigint                                            not null comment '文章位置的乐观锁版本号',
+    membership_generation bigint       not null default 0 comment '目录归属代次，目录改变时递增，供共享资格校验',
     updated_at   datetime(6)                                       not null comment '最后更新时间（UTC）',
     primary key (tenant_id, workspace_id, article_id),
     key idx_article_location_folder (tenant_id, workspace_id, folder_id, sort_rank, article_id),

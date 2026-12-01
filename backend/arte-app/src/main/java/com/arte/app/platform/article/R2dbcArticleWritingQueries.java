@@ -731,12 +731,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private String feedTagPredicate(String filter) {
-        String tables = publicTags ? "arte_platform_resource_tag dt JOIN arte_platform_tag t" : "arte_article_document_tag dt JOIN arte_article_tag t";
-        String resource = publicTags ? "dt.resource_id = d.id AND dt.resource_type = 'article'" : "dt.article_id = d.id";
-        return " AND EXISTS (SELECT 1 FROM " + tables + " " + """
+        return " " + """
+                 AND EXISTS (SELECT 1 FROM arte_platform_resource_tag dt JOIN arte_platform_tag t
                  ON t.tenant_id = dt.tenant_id AND t.workspace_id = dt.workspace_id AND t.id = dt.tag_id
-                 WHERE dt.tenant_id = d.tenant_id AND dt.workspace_id = d.workspace_id AND
-                 """ + resource + " AND " + filter + ")";
+                 WHERE dt.tenant_id = d.tenant_id AND dt.workspace_id = d.workspace_id
+                   AND dt.resource_id = d.id AND dt.resource_type = 'article' AND
+                 """ + filter + ")";
     }
 
     private Mono<Feed> feedResult(List<Summary> selected, String next) {
@@ -957,11 +957,6 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                     return articles.folderReadable(principal, new Target(target.scope(), position.folderId()), snapshot)
                             .map(readable -> readable ? position : new Position(target.articleId(), null, 0, position.version()));
                 })));
-    }
-
-    @Override
-    public Mono<Tags> tags(Authentication authentication, Target target) {
-        return inArticle(authentication, target, principal -> articles.tags(target));
     }
 
     @Override

@@ -236,7 +236,7 @@ class R2dbcArticleAiFlowIT {
                                 "arte_article_canvas_ai_turn", "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material",
                                 "arte_article_canvas_draft", "arte_article_ai_operation",
                                 "arte_article_ai_conversation", "arte_article_writing_profile", "arte_article_collection_item", "arte_article_collection",
-                                "arte_article_draft", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                                "arte_article_draft", "arte_article_location", "arte_article_notice",
                                 "arte_article_revision", "arte_article_document", "arte_platform_resource_access", "arte_platform_command",
                                 "arte_platform_audit", "arte_platform_workspace_member", "arte_platform_workspace_policy", "arte_platform_workspace",
                                 "arte_platform_tenant_member", "arte_platform_tenant_policy", "arte_platform_tenant"))

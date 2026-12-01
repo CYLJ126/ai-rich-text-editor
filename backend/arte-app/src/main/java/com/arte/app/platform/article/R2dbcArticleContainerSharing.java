@@ -82,10 +82,9 @@ final class R2dbcArticleContainerSharing {
 
     Mono<List<Relation>> relations(Container container, boolean lock, int limit) {
         String sql = ARTICLE_FOLDER.equals(container.resource().type()) ? """
-                SELECT l.article_id, COALESCE(g.generation, 0) AS generation, l.sort_rank
+                SELECT l.article_id, l.membership_generation AS generation, l.sort_rank
                 FROM arte_article_location l
                 JOIN arte_article_document d ON d.tenant_id = l.tenant_id AND d.workspace_id = l.workspace_id AND d.id = l.article_id
-                LEFT JOIN arte_article_folder_membership g ON g.tenant_id = l.tenant_id AND g.workspace_id = l.workspace_id AND g.article_id = l.article_id
                 WHERE l.tenant_id = :tenant AND l.workspace_id = :space AND l.folder_id = :id AND d.state = 'ACTIVE'
                 ORDER BY l.sort_rank, l.article_id LIMIT :limit
                 """ : """
@@ -104,9 +103,8 @@ final class R2dbcArticleContainerSharing {
 
     Mono<Long> relationGeneration(Container container, String article, boolean lock) {
         String sql = ARTICLE_FOLDER.equals(container.resource().type()) ? """
-                SELECT COALESCE(g.generation, 0) FROM arte_article_location l
+                SELECT l.membership_generation FROM arte_article_location l
                 JOIN arte_article_folder f ON f.tenant_id = l.tenant_id AND f.workspace_id = l.workspace_id AND f.id = l.folder_id
-                LEFT JOIN arte_article_folder_membership g ON g.tenant_id = l.tenant_id AND g.workspace_id = l.workspace_id AND g.article_id = l.article_id
                 WHERE l.tenant_id = :tenant AND l.workspace_id = :space AND l.folder_id = :id AND l.article_id = :article
                   AND f.state = 'ACTIVE'
                 """ : """

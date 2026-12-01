@@ -375,16 +375,14 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
     }
 
     private Mono<Facets> facets(Work work, PrivateHead head, String body) {
-        String relation = publicTags ? "arte_platform_resource_tag" : "arte_article_document_tag";
-        String dictionary = publicTags ? "arte_platform_tag" : "arte_article_tag";
-        String resource = publicTags ? "dt.resource_id = d.id AND dt.resource_type = 'article'" : "dt.article_id = d.id";
         return scopeSql(work.scope(), """
-                SELECT l.folder_id, t.id, t.name, %s AS tag_version FROM arte_article_document d
+                SELECT l.folder_id, t.id, t.name, t.version AS tag_version FROM arte_article_document d
                 LEFT JOIN arte_article_location l ON l.tenant_id = d.tenant_id AND l.workspace_id = d.workspace_id AND l.article_id = d.id
-                LEFT JOIN %s dt ON dt.tenant_id = d.tenant_id AND dt.workspace_id = d.workspace_id AND %s
-                LEFT JOIN %s t ON t.tenant_id = dt.tenant_id AND t.workspace_id = dt.workspace_id AND t.id = dt.tag_id
+                LEFT JOIN arte_platform_resource_tag dt ON dt.tenant_id = d.tenant_id AND dt.workspace_id = d.workspace_id
+                    AND dt.resource_type = 'article' AND dt.resource_id = d.id
+                LEFT JOIN arte_platform_tag t ON t.tenant_id = dt.tenant_id AND t.workspace_id = dt.workspace_id AND t.id = dt.tag_id
                 WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :id ORDER BY t.normalized_name, t.id
-                """.formatted(publicTags ? "t.version" : "0", relation, resource, dictionary)).bind("id", work.id())
+                """).bind("id", work.id())
                 .map((row, metadata) -> new TagRow(row.get("folder_id", String.class), row.get("id", String.class),
                         row.get("name", String.class), row.get("tag_version", Long.class))).all().collectList()
                 .publishOn(Schedulers.boundedElastic()).map(tags -> new Facets(head.author(), tags.getFirst().folder(),

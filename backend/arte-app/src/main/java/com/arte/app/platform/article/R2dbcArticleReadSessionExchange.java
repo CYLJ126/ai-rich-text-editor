@@ -394,12 +394,9 @@ public final class R2dbcArticleReadSessionExchange implements ArticleReadSession
                           AND (item.relation_generation IS NULL OR
                             (:kind = 'article-folder' AND EXISTS (
                                 SELECT 1 FROM arte_article_location loc
-                                LEFT JOIN arte_article_folder_membership membership
-                                    ON membership.tenant_id = loc.tenant_id AND membership.workspace_id = loc.workspace_id
-                                    AND membership.article_id = loc.article_id
                                 WHERE loc.tenant_id = item.tenant_id AND loc.workspace_id = item.workspace_id
                                   AND loc.article_id = item.article_id AND loc.folder_id = :source
-                                  AND COALESCE(membership.generation, 0) = item.relation_generation
+                                  AND loc.membership_generation = item.relation_generation
                             )) OR
                             (:kind <> 'article-folder' AND EXISTS (
                                 SELECT 1 FROM arte_article_collection_item relation

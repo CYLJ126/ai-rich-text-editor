@@ -16,6 +16,6 @@ class ArticleOrganizationConfiguration {
 
     @Bean
     ArticleOrganizationController articleOrganizationController(ArticleWritingQueries queries, ArticleRevisionCommands revisions) {
-        return new ArticleOrganizationController(queries, revisions, true);
+        return new ArticleOrganizationController(queries, revisions);
     }
 }

@@ -61,38 +61,6 @@ create table if not exists arte_article_personal
     engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
     comment '主体对文章的最近阅读和收藏状态';
 
-create table if not exists arte_article_tag
-(
-    id              varchar(64) character set ascii collate ascii_bin not null comment '全局唯一标签 ID'
-        primary key,
-    tenant_id       varchar(256)                                      not null comment '所属租户 ID',
-    workspace_id    varchar(256)                                      not null comment '所属工作空间 ID',
-    name            varchar(100)                                      not null comment '标签显示名称',
-    normalized_name varchar(100)                                      not null comment '规范化后的名称，用于空间内判重和查询',
-    constraint uk_article_tag_scope
-        unique (tenant_id, workspace_id, id),
-    constraint uk_article_tag_name
-        unique (tenant_id, workspace_id, normalized_name)
-)
-    engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
-    comment '工作空间内的文章标签';
-
-create table if not exists arte_article_document_tag
-(
-    tenant_id    varchar(256)                                      not null comment '所属租户 ID',
-    workspace_id varchar(256)                                      not null comment '所属工作空间 ID',
-    article_id   varchar(64) character set ascii collate ascii_bin not null comment '关联文章 ID',
-    tag_id       varchar(64) character set ascii collate ascii_bin not null comment '关联标签 ID',
-    primary key (tenant_id, workspace_id, article_id, tag_id),
-    key idx_article_document_tag_reverse (tenant_id, workspace_id, tag_id, article_id),
-    foreign key (tenant_id, workspace_id, article_id)
-        references arte_article_document (tenant_id, workspace_id, id),
-    foreign key (tenant_id, workspace_id, tag_id)
-        references arte_article_tag (tenant_id, workspace_id, id)
-)
-    engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
-    comment '文章与标签的关联关系';
-
 create table if not exists arte_article_access_restriction_subject
 (
     tenant_id    varchar(256)                                      not null comment '所属租户 ID',
@@ -158,19 +126,6 @@ create table if not exists arte_article_share_rule_grant
 )
     engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
     comment '共享规则及成员关系代次与平台授权记录的映射';
-
-create table if not exists arte_article_folder_membership
-(
-    tenant_id    varchar(256)                                      not null comment '所属租户 ID',
-    workspace_id varchar(256)                                      not null comment '所属工作空间 ID',
-    article_id   varchar(64) character set ascii collate ascii_bin not null comment '关联文章 ID',
-    generation   bigint                                            not null comment '文章目录归属的当前代次，移动文章时递增',
-    primary key (tenant_id, workspace_id, article_id),
-    foreign key (tenant_id, workspace_id, article_id)
-        references arte_article_document (tenant_id, workspace_id, id)
-)
-    engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
-    comment '文章目录归属的关系代次，用于校验自动共享来源';
 
 create table if not exists arte_article_share_job
 (

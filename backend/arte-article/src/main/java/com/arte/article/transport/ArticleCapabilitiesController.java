@@ -81,8 +81,7 @@ public class ArticleCapabilitiesController {
 
     private ResultContext<Capabilities> currentCapabilities() {
         boolean writing = this.writing.getIfAvailable() != null;
-        var organizationController = organization.getIfAvailable();
-        boolean organized = organizationController != null;
+        boolean organized = organization.getIfAvailable() != null;
         boolean collaborative = collaboration.getIfAvailable() != null;
         ArticleProjectionService search = projection.getIfAvailable();
         ArticleSemanticSearchService semantic = semanticSearch.getIfAvailable();
@@ -96,7 +95,7 @@ public class ArticleCapabilitiesController {
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
                 Map.entry("semanticSearch", search != null && semantic != null && semantic.semanticAvailable()), Map.entry("aiWriting", aiWriting),
                 Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
-                Map.entry("publication", collaborative), Map.entry("publicTags", organized && organizationController.publicTagsEnabled()),
+                Map.entry("publication", collaborative), Map.entry("publicTags", organized),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null),
                 Map.entry("canvasWriting", canvas != null && canvas.enabled()), Map.entry("canvasHandwriting", canvas != null && canvas.handwritingEnabled()),

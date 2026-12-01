@@ -745,12 +745,10 @@ final class R2dbcArticleWriteAccess {
     private Mono<Boolean> currentRelation(Target target, Share share, boolean lock) {
         if (ARTICLE_FOLDER.value().equals(share.kind())) {
             return scope(target, """
-                    SELECT COALESCE(membership.generation, 0) AS generation
+                    SELECT location.membership_generation AS generation
                     FROM arte_article_folder folder
                     JOIN arte_article_location location ON location.tenant_id = folder.tenant_id AND location.workspace_id = folder.workspace_id
                       AND location.folder_id = folder.id
-                    LEFT JOIN arte_article_folder_membership membership ON membership.tenant_id = location.tenant_id
-                      AND membership.workspace_id = location.workspace_id AND membership.article_id = location.article_id
                     WHERE folder.tenant_id = :tenant AND folder.workspace_id = :space AND folder.id = :container
                       AND folder.state = 'ACTIVE' AND location.article_id = :article
                     """ + locking(lock)).bind("container", share.container())

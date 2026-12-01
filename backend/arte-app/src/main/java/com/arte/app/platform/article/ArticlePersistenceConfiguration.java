@@ -29,7 +29,7 @@ public class ArticlePersistenceConfiguration {
                         "SELECT access_restriction_mode FROM arte_article_document WHERE 1 = 0",
                         "SELECT canonical_json FROM arte_article_revision WHERE 1 = 0",
                         "SELECT draft_revision FROM arte_article_draft WHERE 1 = 0",
-                        "SELECT folder_id FROM arte_article_location WHERE 1 = 0",
+                        "SELECT folder_id, membership_generation FROM arte_article_location WHERE 1 = 0",
                         "SELECT parent_id FROM arte_article_folder WHERE 1 = 0",
                         "SELECT name FROM arte_article_revision_checkpoint WHERE 1 = 0")
                 .concatMap(sql -> probe(connection, sql), 1).then());
@@ -41,8 +41,8 @@ public class ArticlePersistenceConfiguration {
     ConnectionFactoryInitializer articleOrganizationSchemaCheck(ConnectionFactory connectionFactory) {
         var initializer = new ConnectionFactoryInitializer();
         initializer.setConnectionFactory(connectionFactory);
-        initializer.setDatabasePopulator(connection -> Flux.just("collection", "collection_item", "personal", "tag", "document_tag",
-                        "access_restriction_subject", "share_rule", "share_rule_exclusion", "share_rule_grant", "folder_membership", "share_job")
+        initializer.setDatabasePopulator(connection -> Flux.just("collection", "collection_item", "personal",
+                        "access_restriction_subject", "share_rule", "share_rule_exclusion", "share_rule_grant", "share_job")
                 .concatMap(table -> probe(connection, "SELECT * FROM arte_article_" + table + " WHERE 1 = 0"), 1).then());
         return initializer;
     }

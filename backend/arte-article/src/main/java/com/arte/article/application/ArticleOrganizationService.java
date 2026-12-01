@@ -629,52 +629,6 @@ public final class ArticleOrganizationService {
                 });
     }
 
-    public Tags tags(TrustedActor actor, Target target) {
-        requireLegacyTags();
-        return transactions.readOnly(() -> {
-            requireRead(actor, target.scope(), article(target.scope(), target.articleId()), ARTICLE_READ);
-            return new Tags(target.articleId(), store.tags(target), head(target, false).view().articleVersion());
-        });
-    }
-
-    public CommandReceipt<Tags> setTags(TrustedActor actor, Target target, CommandMeta meta, long expected, List<String> names) {
-        requireLegacyTags();
-        ArticleContracts.version(expected);
-        if (names.size() > 50) {
-            throw new ArticleFailure(LIMIT_EXCEEDED);
-        }
-        Map<String, String> normalized = new TreeMap<>();
-        for (String name : names) {
-            normalized.putIfAbsent(normalizeTag(name), PlatformChecks.name(name));
-        }
-        List<String> fields = new ArrayList<>(List.of(target.articleId(), Long.toString(expected)));
-        normalized.forEach((key, value) -> fields.addAll(List.of(key, value)));
-        Scope scope = target.scope();
-        ResourceRef ref = article(scope, target.articleId());
-        return commands.execute(actor, scope, meta, "article:tags:set", TAGS_RESULT, Tags.class, fields,
-                List.of(request(scope, ref, ARTICLE_READ), request(scope, ref, ARTICLE_EDIT)), ignored -> {
-                }, operation -> {
-                    expect(head(target, true).view().articleVersion() == expected);
-                    List<String> old = store.tags(target);
-                    if (old.stream().map(ArticleOrganizationService::normalizeTag).collect(java.util.stream.Collectors.toSet())
-                            .equals(normalized.keySet())) {
-                        return new Result<>(new Tags(target.articleId(), old, expected), expected);
-                    }
-                    List<String> ids = new ArrayList<>();
-                    normalized.forEach((key, value) -> ids.add(store.tag(scope, key, value, commands.id())));
-                    ArticleContracts.version(expected + 1);
-                    store.setTags(target, ids);
-                    store.advanceArticle(target);
-                    articles.refreshSearchMetadata(target, expected + 1, commands.now());
-                    commands.changed(actor, scope, "article:tags:changed", operation, target.articleId(), expected + 1);
-                    return new Result<>(new Tags(target.articleId(), store.tags(target), expected + 1), expected + 1);
-                });
-    }
-
-    public void requireLegacyTags() {
-        if (articles.publicTags()) throw new ArticleFailure(CAPABILITY_NOT_READY);
-    }
-
     public Restriction restriction(TrustedActor actor, Target target) {
         return transactions.required(() -> {
             ResourceAccessViews.AccessView access = acl.getAccess(actor, target.scope(), article(target.scope(), target.articleId()));

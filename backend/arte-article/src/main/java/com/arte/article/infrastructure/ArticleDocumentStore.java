@@ -37,9 +37,9 @@ public final class ArticleDocumentStore {
             r.getString("state"), r.getString("created_by"), r.getString("access_restriction_mode"),
             r.instant("created_at"));
     private final ArticleSql database;
-    private static final String OLD_TAG_RELATION = "arte_article_document_tag";
-    private static final String PUBLIC_TAG_RELATION = "arte_platform_resource_tag";
-    private static final String ARTICLE_TAG_TYPE = " AND dt.resource_type='article'";
+    private static final String ARTICLE_TAG_TARGET = """
+            dt.tenant_id=d.tenant_id AND dt.workspace_id=d.workspace_id AND dt.resource_id=d.id AND dt.resource_type='article'
+            """;
     private final ArticleSearchStore search;
     private final boolean publicTags;
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -65,19 +65,6 @@ public final class ArticleDocumentStore {
     public boolean tagExists(TagSelection selection) {
         return !database.queryForList("SELECT id FROM arte_platform_tag WHERE " + TARGET + "id=?", String.class,
                 selection.scope().tenantId(), selection.scope().workspaceId(), selection.tagId()).isEmpty();
-    }
-
-    private String tagRelation() {
-        return publicTags ? PUBLIC_TAG_RELATION : OLD_TAG_RELATION;
-    }
-
-    private String tagDictionary() {
-        return publicTags ? "arte_platform_tag" : "arte_article_tag";
-    }
-
-    private String tagResourceJoin() {
-        return "dt.tenant_id=d.tenant_id AND dt.workspace_id=d.workspace_id AND dt."
-                + (publicTags ? "resource_id=d.id" + ARTICLE_TAG_TYPE : "article_id=d.id");
     }
 
     /**
@@ -113,13 +100,13 @@ public final class ArticleDocumentStore {
 
     public Facets facets(Target target, int characterCount) {
         List<FacetRow> rows = database.query("""
-                        SELECT d.author_display,l.folder_id,d.updated_at,d.created_at,t.id,t.name,%s
+                        SELECT d.author_display,l.folder_id,d.updated_at,d.created_at,t.id,t.name,t.version
                         FROM arte_article_document d
                         LEFT JOIN arte_article_location l ON l.tenant_id=d.tenant_id AND l.workspace_id=d.workspace_id AND l.article_id=d.id
-                        LEFT JOIN %s dt ON %s
-                        LEFT JOIN %s t ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id
+                        LEFT JOIN arte_platform_resource_tag dt ON %s
+                        LEFT JOIN arte_platform_tag t ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id
                         WHERE d.tenant_id=? AND d.workspace_id=? AND d.id=? ORDER BY t.normalized_name,t.id
-                        """.formatted(publicTags ? "t.version" : "0", tagRelation(), tagResourceJoin(), tagDictionary()),
+                        """.formatted(ARTICLE_TAG_TARGET),
                 (row, index) -> new FacetRow(row.getString(1), row.getString(2), row.instant(3),
                         row.instant(4), row.getString(5), row.getString(6), row.getLong(7)),
                 target.scope().tenantId(), target.scope().workspaceId(), target.articleId());
@@ -323,9 +310,9 @@ public final class ArticleDocumentStore {
     }
 
     private void appendTagFilter(StringBuilder sql, List<Object> args, String field, String value) {
-        sql.append(" AND EXISTS (SELECT 1 FROM ").append(tagRelation()).append(" dt JOIN ").append(tagDictionary())
+        sql.append(" AND EXISTS (SELECT 1 FROM arte_platform_resource_tag dt JOIN arte_platform_tag")
                 .append(" t ON t.tenant_id=dt.tenant_id AND t.workspace_id=dt.workspace_id AND t.id=dt.tag_id WHERE ")
-                .append(tagResourceJoin()).append(" AND ").append(field).append("=?)");
+                .append(ARTICLE_TAG_TARGET).append(" AND ").append(field).append("=?)");
         args.add(value);
     }
 

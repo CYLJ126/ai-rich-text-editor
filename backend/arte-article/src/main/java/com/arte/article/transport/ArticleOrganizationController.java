@@ -28,7 +28,6 @@ import java.util.Set;
 import java.util.UUID;
 
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
-import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
@@ -40,16 +39,10 @@ public class ArticleOrganizationController {
 
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
-    private final boolean publicTags;
 
-    public ArticleOrganizationController(ArticleWritingQueries queries, ArticleRevisionCommands revisions, boolean publicTags) {
+    public ArticleOrganizationController(ArticleWritingQueries queries, ArticleRevisionCommands revisions) {
         this.queries = queries;
         this.revisions = revisions;
-        this.publicTags = publicTags;
-    }
-
-    boolean publicTagsEnabled() {
-        return publicTags;
     }
 
     /**
@@ -103,26 +96,6 @@ public class ArticleOrganizationController {
             throw new IllegalArgumentException("favorite state required");
         }
         return revisions.updatePersonal(authentication, meta(key), body.target(), body.favorite()).map(ResultContext::success);
-    }
-
-    /** 读取文章标签。 */
-    @PreAuthorize("isAuthenticated()")
-    @PostMapping("/tags/get")
-    public Mono<ResultContext<?>> tags(Authentication authentication, @RequestBody Target target) {
-        requireLegacyTags();
-        return queries.tags(authentication, target).map(ResultContext::success);
-    }
-
-    /** 替换文章标签。 */
-    @PreAuthorize("isAuthenticated()")
-    @PostMapping("/tags/set")
-    public Mono<ResultContext<?>> tags(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody TagsInput body) {
-        requireLegacyTags();
-        return revisions.setTags(authentication, meta(key), body.target(), required(body.expectedVersion()), list(body.names())).map(ResultContext::success);
-    }
-
-    private void requireLegacyTags() {
-        if (publicTags) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 
     /** 读取指定目录及其可见内容。 */
@@ -488,16 +461,6 @@ public class ArticleOrganizationController {
      * @param favorite 当前是否已收藏
      */
     public record FavoriteInput(Target target, Boolean favorite) {
-    }
-
-    /**
-     * 替换文章标签的请求。
-     *
-     * @param target 本次操作的目标文章或资源
-     * @param expectedVersion 调用方预期的资源版本
-     * @param names 名称列表
-     */
-    public record TagsInput(Target target, Long expectedVersion, List<String> names) {
     }
 
     /**
