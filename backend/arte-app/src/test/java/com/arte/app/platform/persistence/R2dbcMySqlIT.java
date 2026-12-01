@@ -86,6 +86,7 @@ import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.workspace.*;
+import com.arte.app.platform.workspace.WorkspaceDirectoryBrowser.Page;
 import com.arte.app.pojo.base.SummaryDto;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.rbac.JwtUserDto;
@@ -16231,8 +16232,8 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identity = new R2dbcRbacIdentityService(db, transactions);
-        var directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock,
-                new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1)));
+        R2dbcWorkspaceDirectoryService directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock,
+                new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1)), new R2dbcWorkspaceDefaultScopeStore(db));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = directory.directoryActor(auth).block(DEADLINE).principal().subjectId();
         var tenant = RUN + "-workspace-list";
@@ -16275,7 +16276,8 @@ class R2dbcMySqlIT {
         var clock = Clock.systemUTC();
         var identity = new R2dbcRbacIdentityService(db, transactions);
         var properties = new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1));
-        var directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock, properties);
+        R2dbcWorkspaceDirectoryService directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock, properties,
+                new R2dbcWorkspaceDefaultScopeStore(db));
         var cursorPrefix = RUN + ":workspace-directory:";
         var browser = new WorkspaceDirectoryBrowser(directory, new RedisWorkspaceCursorStore(redis.reactive(), json, Duration.ofMinutes(2), cursorPrefix));
         var auth = authentication(actorCreatedAt, "user:list");
@@ -16289,7 +16291,7 @@ class R2dbcMySqlIT {
                     .thenMany(Flux.concat(Flux.fromIterable(scopes), Mono.just(other)))
                     .concatMap(scope -> seedDirectoryWorkspace(scope, subject, json,
                             LocalDateTime.of(scope.equals(other) ? 2026 : 2025, 1, 1, 0, 0))).then().block(FIXTURE_DEADLINE);
-            var withoutPreference = browser.browse(auth, null, query).block(DEADLINE);
+            Page withoutPreference = browser.browse(auth, null, query).block(DEADLINE);
             assertEquals(List.of(scopes.getFirst()), withoutPreference.records().stream().map(WorkspaceSummary::scope).toList());
             assertFalse(withoutPreference.records().getFirst().defaultWorkspace());
 
@@ -16301,6 +16303,8 @@ class R2dbcMySqlIT {
             var first = browser.browse(auth, null, query).block(DEADLINE);
             assertEquals(List.of(scopes.getFirst()), first.records().stream().map(WorkspaceSummary::scope).toList());
             assertTrue(first.records().getFirst().defaultWorkspace());
+            assertEquals(List.of(scopes.getFirst()), directory.listAccessible(auth, new PageQuery(1, 20)).block(DEADLINE)
+                    .records().stream().filter(WorkspaceSummary::defaultWorkspace).map(WorkspaceSummary::scope).toList());
             assertTrue(first.records().getFirst().identity().createdByMe());
             assertEquals("fixture tenant", first.records().getFirst().identity().tenantName());
             assertThrows(IllegalArgumentException.class, () -> browser.browse(auth, first.nextCursor(),
@@ -17747,17 +17751,17 @@ class R2dbcMySqlIT {
                             """).bind("id", invitation).bind("subject", subject).then()).block(DEADLINE);
             var invitationState = db.sql("SELECT state FROM arte_platform_membership_invitation WHERE id = :id")
                     .bind("id", invitation).mapValue(Integer.class).one();
-            var workspaceAndMember = scopeSql(scope, """
+            Mono<Map<String, Object>> workspaceAndMember = scopeSql(scope, """
                     SELECT space.version, space.auth_epoch, member.state, member.version AS member_version, member.generation
                     FROM arte_platform_workspace space JOIN arte_platform_workspace_member member
                       ON member.tenant_id = space.tenant_id AND member.workspace_id = space.id
                     WHERE space.tenant_id = :tenant AND space.id = :workspace AND member.subject_id = :subject
                     """).bind("subject", subject).fetch().one();
-            var leaveEvents = db.sql("""
+            Mono<Long> leaveEvents = db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'workspace:member:leave'
                       AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one();
-            var rollback = new IllegalStateException("rollback after leave");
+            IllegalStateException rollback = new IllegalStateException("rollback after leave");
             assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.leave(auth, command)
                     .flatMap(ignored -> Mono.error(rollback))).block(DEADLINE)));
             assertEquals(Map.of("version", 0L, "auth_epoch", 4L, "state", 0, "member_version", 0L, "generation", 0L),
@@ -18023,8 +18027,8 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var retention = new R2dbcWorkspaceRetentionChecks(db, json, new MockEnvironment(), List.of());
         var service = workspaceClosureService(identity, json, clock, retention);
-        var directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock,
-                new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1)));
+        R2dbcWorkspaceDirectoryService directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock,
+                new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1)), new R2dbcWorkspaceDefaultScopeStore(db));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-closure-read-tenant", RUN + "-closure-read-space");

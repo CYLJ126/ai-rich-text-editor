@@ -1,6 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDefaultScopeStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
 import com.arte.app.platform.workspace.WorkspaceDirectoryBrowser;
 import com.arte.app.platform.workspace.WorkspaceDirectoryProperties;
@@ -232,8 +233,9 @@ class RedisPlatformPersistenceIntegrationTest {
                 .set(fixture.json.write(cursor).replace("\"version\":3", "\"version\":2"), CURSOR_TTL);
         assertEquals(PlatformErrorCodeEnum.CURSOR_EXPIRED,
                 assertThrows(PlatformException.class, () -> b.load(oldToken).block(DEADLINE)).getCode());
-        var directory = new R2dbcWorkspaceDirectoryService(database.client(), database.transactions(), fixture.identities, fixture.json,
-                fixture.clock, new WorkspaceDirectoryProperties(null, null, null, null));
+        R2dbcWorkspaceDirectoryService directory = new R2dbcWorkspaceDirectoryService(database.client(), database.transactions(), fixture.identities, fixture.json,
+                fixture.clock, new WorkspaceDirectoryProperties(null, null, null, null),
+                new R2dbcWorkspaceDefaultScopeStore(database.client()));
         var browser = new WorkspaceDirectoryBrowser(directory, b);
         assertThrows(IllegalArgumentException.class, () -> browser.browse(actor, token,
                 new WorkspaceBrowseQuery(10, "")).block(DEADLINE));

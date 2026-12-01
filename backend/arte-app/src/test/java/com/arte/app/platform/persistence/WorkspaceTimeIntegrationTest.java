@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDefaultScopeStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
 import com.arte.app.platform.workspace.WorkspaceDirectoryProperties;
 import com.arte.app.service.platform.PlatformUtcTimes;
@@ -102,8 +103,8 @@ class WorkspaceTimeIntegrationTest {
 
     @Test
     void stableScanAcrossTimestampTiesAndEnforcesTimeConstraints() {
-        var directory = new R2dbcWorkspaceDirectoryService(db.client(), db.transactions(), identities, json, Clock.systemUTC(),
-                new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(2)));
+        R2dbcWorkspaceDirectoryService directory = new R2dbcWorkspaceDirectoryService(db.client(), db.transactions(), identities, json, Clock.systemUTC(),
+                new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(2)), new R2dbcWorkspaceDefaultScopeStore(db.client()));
         var seen = new ArrayList<String>();
         var boundaries = new ArrayList<Instant>();
         WorkspaceCandidateKey boundary = null;
