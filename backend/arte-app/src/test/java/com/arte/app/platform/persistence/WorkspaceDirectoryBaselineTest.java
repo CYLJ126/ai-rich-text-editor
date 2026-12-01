@@ -81,6 +81,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WorkspaceDirectoryBaselineTest {
     private static final String SAMPLE = WorkspaceDirectoryBaselineTest.class.getName();
     private static final Duration WAIT = Duration.ofSeconds(30);
+    private static final Duration FIXTURE_WAIT = Duration.ofSeconds(Long.getLong("platform.workspace.baseline.fixture-timeout-seconds", 120));
     private static final Pattern PREFERENCE_TABLE = Pattern.compile("\\bFROM\\s+`?arte_platform_workspace_preference`?(?=\\s|$)",
             Pattern.CASE_INSENSITIVE);
     private static final List<String> DEFAULT_SCOPE_COLUMNS = List.of("default_tenant_id", "default_workspace_id");
@@ -96,123 +97,124 @@ class WorkspaceDirectoryBaselineTest {
         String schema = "workspace_baseline_" + UUID.randomUUID().toString().replace("-", "");
         String password = System.getenv().getOrDefault("ARTE_R4_MYSQL_ADMIN_PASSWORD", "platform-test");
         AiR2dbcTestDatabase admin = AiR2dbcTestDatabase.connect(AiR2dbcTestDatabase.mysql(mysql, "root", password));
-        RedissonClient redis = null;
-        try {
-            admin.execute("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+        try (AutoCloseable dropSchema = () -> dropSchema(admin, schema)) {
+            System.out.println("WORKSPACE_BASELINE_PHASE phase=create-schema");
+            admin.sql("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin").then().block(FIXTURE_WAIT);
+            System.out.println("WORKSPACE_BASELINE_PHASE phase=connect-redis");
             Config redisConfig = new Config();
             redisConfig.useSingleServer().setAddress(redisAddress).setConnectionMinimumIdleSize(1)
                     .setConnectionPoolSize(8).setSubscriptionConnectionMinimumIdleSize(1);
-            redis = Redisson.create(redisConfig);
-            int workers = Integer.getInteger("platform.workspace.baseline.workers", 8);
-            int requests = Integer.getInteger("platform.workspace.baseline.requests", 32);
-            assertTrue(workers > 0 && workers <= 128 && requests >= 32 && requests <= 1000);
-            String databaseUrl = mysql.replaceFirst("/mysql(?=\\?|$)", "/" + schema);
-            ConnectionFactory connections = AiR2dbcTestDatabase.mysql(databaseUrl, "root", password);
-            ConnectionPool pool = new ConnectionPool(ConnectionPoolConfiguration.builder(connections).initialSize(workers)
-                    .maxSize(workers).maxAcquireTime(Duration.ofSeconds(5)).build());
-            Scheduler scheduler = Schedulers.newBoundedElastic(workers, 128, "workspace-baseline");
-            try {
-                pool.warmup().block(WAIT);
-                AiR2dbcTestDatabase setup = AiR2dbcTestDatabase.connect(pool);
-                PlatformJson json = new PlatformJson();
-                LocalDateTime created = LocalDateTime.of(2025, 1, 1, 0, 0);
-                Authentication login = ManagementHttpHarness.login(1L, "alice", created);
-                Scope base = initialize(setup, json, login, created);
-                AiR2dbcTestDatabase database = AiR2dbcTestDatabase.connect(new MeasuredConnections(pool));
-                WorkspaceDefaultScopeStore defaultScopes = new R2dbcWorkspaceDefaultScopeStore(database.client());
-                R2dbcWorkspaceDirectoryService directory = new R2dbcWorkspaceDirectoryService(database.client(), database.transactions(),
-                        new R2dbcRbacIdentityService(database.client(), database.transactions()), json,
-                        Clock.systemUTC(), new WorkspaceDirectoryProperties(null, null, null, null), defaultScopes);
-                String subject = directory.directoryActor(login).block(WAIT).principal().subjectId();
-                verifyDefaultScopeSnapshot(AiR2dbcTestDatabase.connect(connections), database, defaultScopes, subject, base);
-                WorkspaceCursorStore delegate = new RedisWorkspaceCursorStore(redis.reactive(), json, Duration.ofMinutes(10), prefix);
-                WorkspaceDirectoryBrowser browser = new WorkspaceDirectoryBrowser(directory, measuredCursors(delegate));
-                String mode = System.getProperty("platform.workspace.baseline.mode", "legacy");
-                assertTrue(Set.of("legacy", "browse").contains(mode));
-                List<Map<String, Object>> output = new ArrayList<>();
-                for (int count : Arrays.stream(System.getProperty("platform.workspace.baseline.sizes", "100,1000,10000").split(","))
-                        .mapToInt(Integer::parseInt).toArray()) {
-                    assertTrue(count >= 100 && count <= 100000 && count % 100 == 0);
-                    seed(setup, base, subject, count);
-                    for (int visiblePercent : new int[]{100, 10}) {
-                        setup.execute("UPDATE arte_platform_workspace_member SET state=CASE WHEN MOD(CAST(SUBSTRING(workspace_id,6) AS UNSIGNED),100)<? THEN 0 ELSE 1 END WHERE workspace_id LIKE 'bench%'", visiblePercent);
-                        for (int concurrency : new int[]{1, 8, 32}) {
-                            // Warm both the scheduling and connection paths before collecting samples.
-                            for (int i = 0; i < 2; i++) {
-                                read(mode, directory, browser, login, count, visiblePercent, new Sample()).subscribeOn(scheduler).block(WAIT);
-                            }
-                            List<Sample> samples = new ArrayList<>();
-                            for (int offset = 0; offset < requests; offset += concurrency) {
-                                List<CompletableFuture<Sample>> pending = new ArrayList<>();
-                                for (int i = 0; i < Math.min(concurrency, requests - offset); i++) {
-                                    Sample sample = new Sample();
-                                    pending.add(read(mode, directory, browser, login, count, visiblePercent, sample)
-                                            .subscribeOn(scheduler).contextWrite(context -> context.put(SAMPLE, sample)).toFuture());
-                                }
-                                for (CompletableFuture<Sample> future : pending) {
-                                    samples.add(future.get(5, TimeUnit.MINUTES));
-                                }
-                            }
-                            assertTrue(samples.stream().allMatch(sample -> sample.sqlCount > 0
-                                    && sample.candidateBatches > 0 && sample.candidateRowsFetched > 0));
-                            for (Sample sample : samples) {
-                                assertEquals(1, sample.defaultScopeQueries, "Default workspace queries per directory request");
-                                assertEquals(DEFAULT_SCOPE_COLUMNS, sample.defaultScopeColumns, "Default workspace query projection");
-                            }
-                            Map<String, Object> scenario = new LinkedHashMap<>();
-                            scenario.put("candidates", count + 1);
-                            scenario.put("visiblePercentOfSeeded", visiblePercent);
-                            scenario.put("concurrency", concurrency);
-                            scenario.put("samples", samples);
-                            output.add(scenario);
-                            System.out.printf("WORKSPACE_BASELINE candidates=%d visible=%d%% concurrency=%d medianMs=%.3f sql=%d redis=%d%n",
-                                    count + 1, visiblePercent, concurrency,
-                                    samples.stream().mapToDouble(s -> s.totalMs).sorted().toArray()[samples.size() / 2],
-                                    samples.getFirst().sqlCount, samples.getFirst().redisReads + samples.getFirst().redisWrites);
+            RedissonClient redis = Redisson.create(redisConfig);
+            try (AutoCloseable shutdownRedis = redis::shutdown;
+                 AutoCloseable deleteCursors = () -> redis.getKeys().deleteByPattern(prefix + "*")) {
+                String databaseUrl = mysql.replaceFirst("/mysql(?=\\?|$)", "/" + schema);
+                ConnectionFactory connections = AiR2dbcTestDatabase.mysql(databaseUrl, "root", password);
+                recordSamples(schema, prefix, redis, connections);
+            }
+        }
+    }
+
+    private static void dropSchema(AiR2dbcTestDatabase admin, String schema) {
+        System.out.println("WORKSPACE_BASELINE_PHASE phase=drop-schema");
+        admin.sql("DROP DATABASE IF EXISTS " + schema).then().block(FIXTURE_WAIT);
+        System.out.println("WORKSPACE_BASELINE_PHASE phase=cleanup-complete");
+    }
+
+    private static void recordSamples(String schema, String prefix, RedissonClient redis, ConnectionFactory connections) throws Exception {
+        int workers = Integer.getInteger("platform.workspace.baseline.workers", 8);
+        int requests = Integer.getInteger("platform.workspace.baseline.requests", 32);
+        assertTrue(workers > 0 && workers <= 128 && requests >= 32 && requests <= 1000);
+        ConnectionPool pool = new ConnectionPool(ConnectionPoolConfiguration.builder(connections).initialSize(workers)
+                .maxSize(workers).maxAcquireTime(Duration.ofSeconds(5)).build());
+        Scheduler scheduler = Schedulers.newBoundedElastic(workers, 128, "workspace-baseline");
+        try (AutoCloseable disposeScheduler = scheduler::dispose;
+             AutoCloseable disposePool = pool::dispose) {
+            System.out.println("WORKSPACE_BASELINE_PHASE phase=initialize-fixture");
+            pool.warmup().block(FIXTURE_WAIT);
+            AiR2dbcTestDatabase setup = AiR2dbcTestDatabase.connect(pool);
+            PlatformJson json = new PlatformJson();
+            LocalDateTime created = LocalDateTime.of(2025, 1, 1, 0, 0);
+            Authentication login = ManagementHttpHarness.login(1L, "alice", created);
+            Scope base = initialize(setup, json, login, created);
+            AiR2dbcTestDatabase database = AiR2dbcTestDatabase.connect(new MeasuredConnections(pool));
+            WorkspaceDefaultScopeStore defaultScopes = new R2dbcWorkspaceDefaultScopeStore(database.client());
+            R2dbcWorkspaceDirectoryService directory = new R2dbcWorkspaceDirectoryService(database.client(), database.transactions(),
+                    new R2dbcRbacIdentityService(database.client(), database.transactions()), json,
+                    Clock.systemUTC(), new WorkspaceDirectoryProperties(null, null, null, null), defaultScopes);
+            String subject = directory.directoryActor(login).block(WAIT).principal().subjectId();
+            System.out.println("WORKSPACE_BASELINE_PHASE phase=verify-snapshot");
+            verifyDefaultScopeSnapshot(AiR2dbcTestDatabase.connect(connections), database, defaultScopes, subject, base);
+            WorkspaceCursorStore delegate = new RedisWorkspaceCursorStore(redis.reactive(), json, Duration.ofMinutes(10), prefix);
+            WorkspaceDirectoryBrowser browser = new WorkspaceDirectoryBrowser(directory, measuredCursors(delegate));
+            String mode = System.getProperty("platform.workspace.baseline.mode", "legacy");
+            assertTrue(Set.of("legacy", "browse").contains(mode));
+            System.out.println("WORKSPACE_BASELINE_PHASE phase=sample-directory");
+            List<Map<String, Object>> output = new ArrayList<>();
+            for (int count : Arrays.stream(System.getProperty("platform.workspace.baseline.sizes", "100,1000,10000").split(","))
+                    .mapToInt(Integer::parseInt).toArray()) {
+                assertTrue(count >= 100 && count <= 100000 && count % 100 == 0);
+                seed(setup, base, subject, count);
+                for (int visiblePercent : new int[]{100, 10}) {
+                    setup.execute("UPDATE arte_platform_workspace_member SET state=CASE WHEN MOD(CAST(SUBSTRING(workspace_id,6) AS UNSIGNED),100)<? THEN 0 ELSE 1 END WHERE workspace_id LIKE 'bench%'", visiblePercent);
+                    for (int concurrency : new int[]{1, 8, 32}) {
+                        // Warm both the scheduling and connection paths before collecting samples.
+                        for (int i = 0; i < 2; i++) {
+                            read(mode, directory, browser, login, count, visiblePercent, new Sample()).subscribeOn(scheduler).block(WAIT);
                         }
+                        List<Sample> samples = new ArrayList<>();
+                        for (int offset = 0; offset < requests; offset += concurrency) {
+                            List<CompletableFuture<Sample>> pending = new ArrayList<>();
+                            for (int i = 0; i < Math.min(concurrency, requests - offset); i++) {
+                                Sample sample = new Sample();
+                                pending.add(read(mode, directory, browser, login, count, visiblePercent, sample)
+                                        .subscribeOn(scheduler).contextWrite(context -> context.put(SAMPLE, sample)).toFuture());
+                            }
+                            for (CompletableFuture<Sample> future : pending) {
+                                samples.add(future.get(5, TimeUnit.MINUTES));
+                            }
+                        }
+                        assertTrue(samples.stream().allMatch(sample -> sample.sqlCount > 0
+                                && sample.candidateBatches > 0 && sample.candidateRowsFetched > 0));
+                        for (Sample sample : samples) {
+                            assertEquals(1, sample.defaultScopeQueries, "Default workspace queries per directory request");
+                            assertEquals(DEFAULT_SCOPE_COLUMNS, sample.defaultScopeColumns, "Default workspace query projection");
+                        }
+                        Map<String, Object> scenario = new LinkedHashMap<>();
+                        scenario.put("candidates", count + 1);
+                        scenario.put("visiblePercentOfSeeded", visiblePercent);
+                        scenario.put("concurrency", concurrency);
+                        scenario.put("samples", samples);
+                        output.add(scenario);
+                        System.out.printf("WORKSPACE_BASELINE candidates=%d visible=%d%% concurrency=%d medianMs=%.3f sql=%d redis=%d%n",
+                                count + 1, visiblePercent, concurrency,
+                                samples.stream().mapToDouble(s -> s.totalMs).sorted().toArray()[samples.size() / 2],
+                                samples.getFirst().sqlCount, samples.getFirst().redisReads + samples.getFirst().redisWrites);
                     }
                 }
-                Map<String, Object> report = new LinkedHashMap<>();
-                report.put("kind", "workspace-directory-service-baseline");
-                report.put("mode", mode);
-                report.put("databaseAccess", "r2dbc");
-                report.put("defaultScopeReader", "database-client");
-                report.put("browseBudget", Map.of("batchSize", 100, "maxCandidates", 200, "maxBatches", 4,
-                        "maxWorkTimeMs", 1000, "initialBatch", "min(size*2,batchSize)"));
-                report.put("observedAt", Instant.now().toString());
-                report.put("javaVersion", System.getProperty("java.version"));
-                report.put("sqlDebugLogging", false);
-                report.put("mysqlVersion", setup.scalar("SELECT VERSION()", String.class));
-                report.put("workers", workers);
-                report.put("queueCapacityPerWorker", 128);
-                report.put("connectionPoolSize", workers);
-                report.put("requestsPerScenario", requests);
-                report.put("page", Map.of("current", 1, "size", 20));
-                report.put("scenarios", output);
-                report.put("candidateExplain", rows(setup, "EXPLAIN SELECT m.tenant_id,m.workspace_id,m.workspace_created_at FROM arte_platform_workspace_member m WHERE m.subject_digest=? AND m.subject_id=? ORDER BY m.workspace_created_at DESC,m.tenant_id,m.workspace_id LIMIT 101", ContentDigests.sha256(subject), subject));
-                report.put("indexSizes", rows(setup, "SELECT table_name,index_name,stat_value AS pages FROM mysql.innodb_index_stats WHERE database_name=? AND stat_name='size'", schema));
-                Path destination = Path.of(System.getProperty("platform.workspace.baseline.output", "target/workspace-directory-baseline.json"));
-                Files.createDirectories(destination.toAbsolutePath().getParent());
-                new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(destination.toFile(), report);
-            } finally {
-                try {
-                    pool.dispose();
-                } finally {
-                    scheduler.dispose();
-                }
             }
-        } finally {
-            try {
-                if (redis != null) {
-                    try {
-                        redis.getKeys().deleteByPattern(prefix + "*");
-                    } finally {
-                        redis.shutdown();
-                    }
-                }
-            } finally {
-                admin.execute("DROP DATABASE IF EXISTS " + schema);
-            }
+            Map<String, Object> report = new LinkedHashMap<>();
+            report.put("kind", "workspace-directory-service-baseline");
+            report.put("mode", mode);
+            report.put("databaseAccess", "r2dbc");
+            report.put("defaultScopeReader", "database-client");
+            report.put("browseBudget", Map.of("batchSize", 100, "maxCandidates", 200, "maxBatches", 4,
+                    "maxWorkTimeMs", 1000, "initialBatch", "min(size*2,batchSize)"));
+            report.put("observedAt", Instant.now().toString());
+            report.put("javaVersion", System.getProperty("java.version"));
+            report.put("sqlDebugLogging", false);
+            report.put("mysqlVersion", setup.scalar("SELECT VERSION()", String.class));
+            report.put("workers", workers);
+            report.put("queueCapacityPerWorker", 128);
+            report.put("connectionPoolSize", workers);
+            report.put("requestsPerScenario", requests);
+            report.put("page", Map.of("current", 1, "size", 20));
+            report.put("scenarios", output);
+            report.put("candidateExplain", rows(setup, "EXPLAIN SELECT m.tenant_id,m.workspace_id,m.workspace_created_at FROM arte_platform_workspace_member m WHERE m.subject_digest=? AND m.subject_id=? ORDER BY m.workspace_created_at DESC,m.tenant_id,m.workspace_id LIMIT 101", ContentDigests.sha256(subject), subject));
+            report.put("indexSizes", rows(setup, "SELECT table_name,index_name,stat_value AS pages FROM mysql.innodb_index_stats WHERE database_name=? AND stat_name='size'", schema));
+            Path destination = Path.of(System.getProperty("platform.workspace.baseline.output", "target/workspace-directory-baseline.json"));
+            Files.createDirectories(destination.toAbsolutePath().getParent());
+            new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(destination.toFile(), report);
+            System.out.println("WORKSPACE_BASELINE_PHASE phase=report-written");
         }
     }
 
@@ -234,11 +236,13 @@ class WorkspaceDirectoryBaselineTest {
     }
 
     private static Scope initialize(AiR2dbcTestDatabase database, PlatformJson json, Authentication login, LocalDateTime created) throws IOException {
+        System.out.println("WORKSPACE_BASELINE_PHASE phase=populate-schema");
         new ResourceDatabasePopulator(
                 AppSchemaSql.IDENTITY.resource(),
                 AppSchemaSql.WORKSPACE.resource(),
                 AppSchemaSql.PERSONAL_POLICY_TEMPLATE.resource())
-                .populate(database.client().getConnectionFactory()).block(WAIT);
+                .populate(database.client().getConnectionFactory()).block(FIXTURE_WAIT);
+        System.out.println("WORKSPACE_BASELINE_PHASE phase=seed-personal-workspace");
         database.execute("CREATE TABLE arte_rbac_user(id BIGINT PRIMARY KEY,user_name VARCHAR(64) UNIQUE,status CHAR(1),create_time DATETIME(6) NOT NULL)");
         database.execute("INSERT INTO arte_rbac_user VALUES (1, 'alice', '1', ?)", created);
         DatabaseClient client = database.client();

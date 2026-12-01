@@ -32,7 +32,7 @@
 | Spring Data R2DBC 对照 | 192 | 1 条、同样两列 | 8 或 10 条 |
 | 改造后 `DatabaseClient` | 192 | 1 条、同样两列 | 8 或 10 条 |
 
-Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失语义一致。保留 `DatabaseClient`，它可在现有依赖下直接表达这条两列查询。兼容分页已通过功能回归。表中数字来自前序阶段的浏览采样。本轮三次复跑均在 `DROP DATABASE` 清理步骤报出 10 秒等待超时，均未生成新 JSON。复核采用原始对照产物 `workspace-directory-before-store-browse.json`、`workspace-directory-default-scope-entity-template.json` 和 `workspace-directory-default-scope-final.json`。产出最后一份对照之后，目录浏览实现和采样用例均未变更。这些文件由对应阶段的测试写入 `backend/arte-app/target`。
+Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失语义一致。保留 `DatabaseClient`，它可在现有依赖下直接表达这条两列查询。兼容分页已通过功能回归。前序对照产物为 `workspace-directory-before-store-browse.json`、`workspace-directory-default-scope-entity-template.json` 和 `workspace-directory-default-scope-final.json`，由对应阶段的测试写入 `backend/arte-app/target`。第 5 步的三次复跑均在 `DROP DATABASE` 清理步骤报出 10 秒等待超时，未生成新 JSON。
 
 | 文章检索场景 | 应用 SQL 实测 | 结果 |
 | --- | ---: | --- |
@@ -41,6 +41,16 @@ Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失�
 | 401 个候选均不可见，索引故障后回源 | 828 条 | 含索引尝试时 1 次候选查询和后续 SQL 回源的 8 批。返回空结果及有效续页游标，标记达到扫描上限。 |
 
 计数来自实际执行的应用语句，包含身份校验、索引尝试前的数据库读取、授权及匹配查询。单篇结果对应这组数据的调用形状。401 个候选的样本说明八批上限仍可能带来数百条应用 SQL，故障期间需要把搜索回源和前台关键写入放到同一 MySQL 容量模型内核算。本批保留既有搜索故障响应。影响对外行为的回源策略由所属设计和发布评审决定。
+
+## 第 6 步回归证据补验
+
+目录采样按阶段记录启动、快照检查、采样、产物写入和清理。自动资源关闭会保留主流程异常，并把清理失败附在主异常下。按原时限复跑时，首先在 `ResourceDatabasePopulator` 初始化测试 Schema 时超过 30 秒，随后 `DROP DATABASE` 超过 10 秒，采样尚未开始。测试夹具的 Schema 创建、初始化和清理由 `platform.workspace.baseline.fixture-timeout-seconds` 控制，默认 120 秒，目录请求与扫描预算沿用原值。
+
+调整测试夹具时限后，采样用例通过并完成临时 Schema 清理。本轮 `workspace-directory-s6-browse.json` 共 192 个样本，每个样本均执行一次默认偏好 SQL，仅投影 `default_tenant_id` 和 `default_workspace_id`。整次浏览为 8 或 10 条应用 SQL，与原对照一致。
+
+真实索引故障用例捕获 Worker 领取后的 `RUNNING`、重试次数、令牌和租约。它验证 Worker 发往受阻索引的实际写入收到 HTTP 429，再核对工作项回到 `PENDING`、写入 `INDEX_UNAVAILABLE` 并释放租约。移除索引写入限制后，复核重试完成、错误码和租约清空。对应日志前缀为 `ARTICLE_PROJECTION_RECOVERY`。
+
+本轮定向回归通过 17 个单测和 9 个真实服务集成用例，零失败、零跳过。投影任务实测从 `PENDING` 领取为 `RUNNING`，在真实 HTTP 429 后回到无租约的 `PENDING`，重试进入 `DONE`。领取令牌依次为 1、2、3，失败回写时仍为 2。前次状态断言波动本轮未复现，历史原因仍未确认。迟到写入保护和索引代次重建均通过。401 候选回源再次测得 828 条应用 SQL。
 
 ## 放行结论与回退
 
@@ -76,7 +86,7 @@ mvn -B -ntp -f backend/pom.xml -pl arte-app -am -Pdev,workspace-baseline \
   -Dplatform.workspace.baseline=true -Dplatform.workspace.baseline.mode=browse \
   -Dplatform.workspace.baseline.sizes=100 -Dplatform.workspace.baseline.workers=4 \
   "-Dplatform.test.mysql=$PLATFORM_TEST_MYSQL" "-Dplatform.test.redis=$ARTE_R3_TEST_REDIS_URL" \
-  "-Dplatform.workspace.baseline.output=$PWD/backend/arte-app/target/workspace-directory-s5-browse.json" test
+  "-Dplatform.workspace.baseline.output=$PWD/backend/arte-app/target/workspace-directory-s6-browse.json" test
 ```
 
-单测和集成测试的 XML 生成在各模块 `target/surefire-reports` 和 `target/failsafe-reports`。真实投影和 SQL 计数的执行证据分别为 `ARTICLE_PROJECTION_LATE_WRITE` 与 `ARTICLE_SEARCH_SQL_COST`。目录采样成功时生成 `backend/arte-app/target/workspace-directory-s5-browse.json`。
+单测和集成测试的 XML 生成在各模块 `target/surefire-reports` 和 `target/failsafe-reports`。真实投影恢复、迟到写入和 SQL 计数分别查看 `ARTICLE_PROJECTION_RECOVERY`、`ARTICLE_PROJECTION_LATE_WRITE` 与 `ARTICLE_SEARCH_SQL_COST`。目录采样成功时生成 `backend/arte-app/target/workspace-directory-s6-browse.json`，`WORKSPACE_BASELINE_PHASE` 记录采样和清理阶段。

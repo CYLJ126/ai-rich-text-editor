@@ -207,6 +207,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -2225,14 +2226,16 @@ class R2dbcMySqlIT {
     }
 
     private void verifyReactiveArticleProjection(Scope scope, String article, String publication,
-            com.arte.app.platform.article.R2dbcArticleProjectionWorker worker, Instant pollTime, Clock clock) {
-        var assembly = verificationElasticsearch();
-        if (assembly == null) return;
+            R2dbcArticleProjectionWorker worker, Instant pollTime, Clock clock) {
+        ElasticsearchConfig assembly = verificationElasticsearch();
+        if (assembly == null) {
+            return;
+        }
         String namespace = "r5-" + RUN;
-        try (var rest = assembly.rest5Client()) {
-            var client = assembly.reactiveElasticsearchClient(assembly.elasticsearchTransport(rest));
-            var versions = List.of("previous", "next");
-            var index = new com.arte.article.infrastructure.search.ArticleElasticsearchIndex(client, namespace);
+        try (Rest5Client rest = assembly.rest5Client()) {
+            ReactiveElasticsearchClient client = assembly.reactiveElasticsearchClient(assembly.elasticsearchTransport(rest));
+            List<String> versions = List.of("previous", "next");
+            ArticleElasticsearchIndex index = new ArticleElasticsearchIndex(client, namespace);
             try {
                 scopeSql(scope, """
                         UPDATE arte_article_search_work SET state = 'PENDING', run_at = :time
@@ -2243,19 +2246,7 @@ class R2dbcMySqlIT {
                 client.indices().putSettings(request -> request.index(blockedIndex)
                         .settings(settings -> settings.blocks(blocks -> blocks.readOnlyAllowDelete(true)))).block(DEADLINE);
                 try {
-                    var rejected = assertThrows(IllegalStateException.class, () -> index.putBatch("previous", List.of(
-                            new ArticleSearchIndex.Projection(scope, ArticleSearch.Kind.PRIVATE, article, 1, 1,
-                                    List.of(new ArticleSearchIndex.Text("增量检索文章", ""))))).block(DEADLINE));
-                    assertTrue(rejected.getMessage().contains("HTTP 429"), rejected::getMessage);
-                    worker.poll(index, false).block(FIXTURE_DEADLINE);
-                    Map<String, Object> failedWork = scopeSql(scope, """
-                            SELECT state, error_code, lease_until, attempts, fencing FROM arte_article_search_work
-                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND kind = 'PRIVATE' AND resource_id = :id
-                            """).bind("id", article).fetch().one().block(DEADLINE);
-                    assertNotNull(failedWork, "The failed projection must retain its work item");
-                    assertEquals("PENDING", failedWork.get("state"), failedWork::toString);
-                    assertEquals("INDEX_UNAVAILABLE", failedWork.get("error_code"), failedWork::toString);
-                    assertNull(failedWork.get("lease_until"), failedWork::toString);
+                    verifyProjectionWriteRejection(scope, article, worker, index);
                 } finally {
                     client.indices().putSettings(request -> request.index(blockedIndex)
                             .settings(settings -> settings.blocks(blocks -> blocks.readOnlyAllowDelete(false)))).block(DEADLINE);
@@ -2263,6 +2254,12 @@ class R2dbcMySqlIT {
                 db.sql("UPDATE arte_article_search_work SET run_at = :time WHERE resource_id = :id")
                         .bind("time", pollTime).bind("id", article).then().block(DEADLINE);
                 worker.poll(index, false).block(FIXTURE_DEADLINE);
+                Map<String, Object> recoveredWork = privateProjectionWork(scope, article).block(DEADLINE);
+                System.out.printf("ARTICLE_PROJECTION_RECOVERY phase=retried work=%s%n", recoveredWork);
+                assertNotNull(recoveredWork);
+                assertEquals("DONE", recoveredWork.get("state"), recoveredWork::toString);
+                assertNull(recoveredWork.get("error_code"), recoveredWork::toString);
+                assertNull(recoveredWork.get("lease_until"), recoveredWork::toString);
                 assertEquals(List.of(1L, 2L), scopeSql(scope, """
                         SELECT applied_version FROM arte_article_search_work
                         WHERE tenant_id = :tenant AND workspace_id = :workspace AND state = 'DONE' ORDER BY applied_version
@@ -2275,8 +2272,8 @@ class R2dbcMySqlIT {
                             index.matchReactive(generation, ArticleSearch.Kind.PUBLIC, scope, List.of(publication), "固定检索正文").block(DEADLINE));
                 }
 
-                var beans = new StaticListableBeanFactory(Map.of("articleSearchIndex", index));
-                var exchange = new R2dbcArticleReadSessionExchange(db, transactions, clock, true, null,
+                StaticListableBeanFactory beans = new StaticListableBeanFactory(Map.of("articleSearchIndex", index));
+                R2dbcArticleReadSessionExchange exchange = new R2dbcArticleReadSessionExchange(db, transactions, clock, true, null,
                         beans.getBeanProvider(ArticleSearchIndex.class));
                 assertEquals(List.of(article), exchange.searchPublic("固定检索正文", null, 20, true).block(DEADLINE)
                         .items().stream().map(ArticleSearch.PublicMatch::articleId).toList());
@@ -2284,10 +2281,10 @@ class R2dbcMySqlIT {
                 // Rebuild into an empty generation, then query it through the production read path.
                 client.indices().delete(request -> request.index("arte-article-private-v2-" + namespace + "-next",
                         "arte-article-public-v1-" + namespace + "-next")).block(DEADLINE);
-                var rebuildIndex = new com.arte.article.infrastructure.search.ArticleElasticsearchIndex(client, namespace);
+                ArticleElasticsearchIndex rebuildIndex = new ArticleElasticsearchIndex(client, namespace);
                 worker.rebuild(rebuildIndex, false, null).block(FIXTURE_DEADLINE);
                 worker.rebuild(rebuildIndex, false, null).block(FIXTURE_DEADLINE);
-                var publish = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions,
+                R2dbcArticleProjectionWorker publish = new R2dbcArticleProjectionWorker(db, transactions,
                         Clock.fixed(pollTime.plusSeconds(6), ZoneOffset.UTC), true);
                 publish.rebuild(rebuildIndex, false, null).block(FIXTURE_DEADLINE);
                 assertEquals("next", scopeSql(scope, """
@@ -2312,6 +2309,57 @@ class R2dbcMySqlIT {
         } catch (java.io.IOException failure) {
             throw new java.io.UncheckedIOException(failure);
         }
+    }
+
+    private static void verifyProjectionWriteRejection(Scope scope, String article, R2dbcArticleProjectionWorker worker,
+                                                       ArticleSearchIndex index) {
+        Map<String, Object> pending = privateProjectionWork(scope, article).block(DEADLINE);
+        System.out.printf("ARTICLE_PROJECTION_RECOVERY phase=before-poll work=%s%n", pending);
+        assertNotNull(pending);
+        assertEquals("PENDING", pending.get("state"), pending::toString);
+
+        AtomicReference<Map<String, Object>> claimed = new AtomicReference<>();
+        AtomicReference<Throwable> rejected = new AtomicReference<>();
+        ArticleSearchIndex observed = Mockito.mock(ArticleSearchIndex.class, AdditionalAnswers.delegatesTo(index));
+        Mockito.doAnswer(call -> {
+            String generation = call.getArgument(0);
+            List<ArticleSearchIndex.Projection> documents = call.getArgument(1);
+            Mono<Void> write = Mono.defer(() -> index.putBatch(generation, documents));
+            if (!"previous".equals(generation) || documents.stream().noneMatch(document -> article.equals(document.id()))) {
+                return write;
+            }
+            return privateProjectionWork(scope, article).doOnNext(work -> {
+                claimed.set(work);
+                System.out.printf("ARTICLE_PROJECTION_RECOVERY phase=before-index-write work=%s%n", work);
+            }).then(write.doOnError(failure -> {
+                rejected.set(failure);
+                System.out.printf("ARTICLE_PROJECTION_RECOVERY phase=index-rejected reason=%s%n", failure.getMessage());
+            }));
+        }).when(observed).putBatch(ArgumentMatchers.anyString(), ArgumentMatchers.anyList());
+
+        worker.poll(observed, false).block(FIXTURE_DEADLINE);
+        Map<String, Object> failed = privateProjectionWork(scope, article).block(DEADLINE);
+        System.out.printf("ARTICLE_PROJECTION_RECOVERY phase=after-rejection work=%s%n", failed);
+        Map<String, Object> lease = claimed.get();
+        assertNotNull(lease, () -> "Worker did not reach the blocked index. Before poll: " + pending + ", after poll: " + failed);
+        assertEquals("RUNNING", lease.get("state"), lease::toString);
+        assertNotNull(lease.get("lease_until"), lease::toString);
+        assertEquals(((Number) pending.get("attempts")).longValue() + 1, ((Number) lease.get("attempts")).longValue());
+        assertEquals(((Number) pending.get("fencing")).longValue() + 1, ((Number) lease.get("fencing")).longValue());
+        IllegalStateException failure = assertInstanceOf(IllegalStateException.class, rejected.get());
+        assertTrue(failure.getMessage().contains("HTTP 429"), failure::getMessage);
+        assertNotNull(failed, "The failed projection must retain its work item");
+        assertEquals("PENDING", failed.get("state"), failed::toString);
+        assertEquals("INDEX_UNAVAILABLE", failed.get("error_code"), failed::toString);
+        assertNull(failed.get("lease_until"), failed::toString);
+        assertEquals(lease.get("fencing"), failed.get("fencing"), failed::toString);
+    }
+
+    private static Mono<Map<String, Object>> privateProjectionWork(Scope scope, String article) {
+        return scopeSql(scope, """
+                SELECT state, error_code, lease_until, attempts, fencing, applied_version FROM arte_article_search_work
+                WHERE tenant_id = :tenant AND workspace_id = :workspace AND kind = 'PRIVATE' AND resource_id = :id
+                """).bind("id", article).fetch().one();
     }
 
     private void verifyArticleProjectionRebuild(Scope scope, String article, com.arte.app.platform.article.R2dbcArticleProjectionWorker worker,
