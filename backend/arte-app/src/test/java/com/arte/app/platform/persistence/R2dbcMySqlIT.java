@@ -180,6 +180,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 
 import java.math.BigDecimal;
@@ -17729,16 +17730,18 @@ class R2dbcMySqlIT {
 
     @Test
     void workspaceLeaveRevokesPendingInvitationsAndReplaysOnlyWhileMembershipRemainsRevoked() {
-        var identity = new R2dbcRbacIdentityService(db, transactions);
-        var json = new PlatformJson();
-        var service = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
+        R2dbcRbacIdentityService identity = new R2dbcRbacIdentityService(db, transactions);
+        PlatformJson json = new PlatformJson();
+        R2dbcWorkspaceWriteService service = new R2dbcWorkspaceWriteService(db, transactions, identity,
+                new R2dbcCommandReceiptStore(db, transactions, json),
                 context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(), Clock.systemUTC(),
                 DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
-        var auth = authentication(actorCreatedAt, "user:list");
+        Authentication auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
-        var scope = new Scope(RUN + "-leave-tenant", RUN + "-leave-space");
-        var command = new LeaveWorkspace(new CommandMeta(RUN + "-leave", RUN), scope, 0, 0);
+        Scope scope = new Scope(RUN + "-leave-tenant", RUN + "-leave-space");
+        LeaveWorkspace command = new LeaveWorkspace(new CommandMeta(RUN + "-leave", RUN), scope, 0, 0);
         String invitation = RUN + "-leave-invitation";
+        String tenantInvitation = RUN + "-leave-tenant-invitation";
         try {
             seedRenameWorkspace(scope, subject, json).block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
@@ -17747,10 +17750,14 @@ class R2dbcMySqlIT {
                     .then(scopeSql(scope, "UPDATE arte_platform_workspace SET state = 1 WHERE tenant_id = :tenant AND id = :workspace").then())
                     .then(scopeSql(scope, """
                             INSERT INTO arte_platform_membership_invitation (id, tenant_id, workspace_id, target_subject_id, issued_by, role,
-                                state, expires_at, version) VALUES (:id, :tenant, :workspace, :subject, :subject, 2, 0, '2030-01-01', 0)
-                            """).bind("id", invitation).bind("subject", subject).then()).block(DEADLINE);
-            var invitationState = db.sql("SELECT state FROM arte_platform_membership_invitation WHERE id = :id")
-                    .bind("id", invitation).mapValue(Integer.class).one();
+                                state, expires_at, version)
+                            VALUES (:id, :tenant, :workspace, :subject, :subject, 2, 0, '2030-01-01', 0),
+                                   (:tenantInvite, :tenant, NULL, :subject, :subject, 2, 0, '2030-01-01', 0)
+                            """).bind("id", invitation).bind("tenantInvite", tenantInvitation).bind("subject", subject).then())
+                    .block(FIXTURE_DEADLINE);
+            String invitationQuery = "SELECT state, version FROM arte_platform_membership_invitation WHERE id = :id";
+            Mono<Map<String, Object>> invitationState = db.sql(invitationQuery).bind("id", invitation).fetch().one();
+            Mono<Map<String, Object>> tenantInvitationState = db.sql(invitationQuery).bind("id", tenantInvitation).fetch().one();
             Mono<Map<String, Object>> workspaceAndMember = scopeSql(scope, """
                     SELECT space.version, space.auth_epoch, member.state, member.version AS member_version, member.generation
                     FROM arte_platform_workspace space JOIN arte_platform_workspace_member member
@@ -17761,26 +17768,39 @@ class R2dbcMySqlIT {
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'workspace:member:leave'
                       AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one();
+
+            LeaveWorkspace staleMember = new LeaveWorkspace(new CommandMeta(RUN + "-leave-stale-member", RUN), scope, 1, 0);
+            LeaveWorkspace staleWorkspace = new LeaveWorkspace(new CommandMeta(RUN + "-leave-stale-workspace", RUN), scope, 0, 1);
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT,
+                    assertThrows(PlatformException.class, () -> service.leave(auth, staleMember).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT,
+                    assertThrows(PlatformException.class, () -> service.leave(auth, staleWorkspace).block(DEADLINE)).getCode());
             IllegalStateException rollback = new IllegalStateException("rollback after leave");
             assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> service.leave(auth, command)
                     .flatMap(ignored -> Mono.error(rollback))).block(DEADLINE)));
             assertEquals(Map.of("version", 0L, "auth_epoch", 4L, "state", 0, "member_version", 0L, "generation", 0L),
                     workspaceAndMember.block(DEADLINE));
-            assertEquals(0, invitationState.block(DEADLINE));
+            assertEquals(Map.of("state", 0, "version", 0L), invitationState.block(DEADLINE));
+            assertEquals(Map.of("state", 0, "version", 0L), tenantInvitationState.block(DEADLINE));
             assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(0L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
             assertEquals(0L, leaveEvents.block(DEADLINE));
 
-            var concurrent = Mono.zip(service.leave(auth, command), service.leave(auth, command)).block(DEADLINE);
-            var first = concurrent.getT1();
+            Tuple2<CommandReceipt<Void>, CommandReceipt<Void>> concurrent =
+                    Mono.zip(service.leave(auth, command), service.leave(auth, command)).block(DEADLINE);
+            CommandReceipt<Void> first = concurrent.getT1();
             assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(first.delivery(), concurrent.getT2().delivery()));
             assertEquals(first.operationId(), concurrent.getT2().operationId());
             assertEquals(1L, first.resultVersion());
-            assertEquals(2, invitationState.block(DEADLINE));
-            var leaveReceipt = service.receipt(auth, first.operationId()).block(DEADLINE);
+            assertEquals(Map.of("state", 2, "version", 1L), invitationState.block(DEADLINE));
+            assertEquals(Map.of("state", 0, "version", 0L), tenantInvitationState.block(DEADLINE));
+            CommandReceipt<?> leaveReceipt = service.receipt(auth, first.operationId()).block(DEADLINE);
             assertEquals(CommandDeliveryEnum.REPLAYED, leaveReceipt.delivery());
             assertEquals(first.resultVersion(), leaveReceipt.resultVersion());
             assertNull(leaveReceipt.value());
+            LeaveWorkspace conflictingReplay = new LeaveWorkspace(command.meta(), scope, 0, 1);
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
+                    assertThrows(PlatformException.class, () -> service.leave(auth, conflictingReplay).block(DEADLINE)).getCode());
             assertEquals(Map.of("version", 1L, "auth_epoch", 5L, "state", 1, "member_version", 1L, "generation", 0L),
                     workspaceAndMember.block(DEADLINE));
             assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));

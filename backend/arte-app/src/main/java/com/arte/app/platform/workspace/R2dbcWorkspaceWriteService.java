@@ -2,8 +2,10 @@ package com.arte.app.platform.workspace;
 
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService.CurrentActor;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore.LockedWorkspace;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -86,6 +88,7 @@ public final class R2dbcWorkspaceWriteService {
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcWorkspaceLeaveStore leaveStore;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceMutationEffects effects;
     private final PlatformJson json;
@@ -103,6 +106,7 @@ public final class R2dbcWorkspaceWriteService {
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.leaveStore = new R2dbcWorkspaceLeaveStore(database, transactions);
         this.receipts = receipts;
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.json = json;
@@ -292,19 +296,19 @@ public final class R2dbcWorkspaceWriteService {
     }
 
     public Mono<CommandReceipt<Void>> leave(Authentication authentication, LeaveWorkspace command) {
-        var actor = identities.requireCurrentActor(authentication);
-        var scope = command.scope();
-        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
-        var meta = command.meta();
+        Mono<CurrentActor> actor = identities.requireCurrentActor(authentication);
+        Scope scope = command.scope();
+        CommandScope range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        CommandMeta meta = command.meta();
         String digest = DefaultCommandExecutor.digest(List.of(Long.toString(command.expectedMemberVersion()),
                 Long.toString(command.expectedWorkspaceVersion())));
         return transactions.required(() -> actor.flatMap(current -> {
             Principal principal = current.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), range, LEAVE, meta.operationKey());
+            CommandIdentity identity = new CommandIdentity(principal.subjectId(), range, LEAVE, meta.operationKey());
             return access.lock(principal, scope).flatMap(locked -> receipts.findCurrent(identity)
                     .flatMap(saved -> replayLeave(saved, command, digest, principal, locked))
                     .switchIfEmpty(Mono.defer(() -> membershipSnapshot(principal, scope, locked)
-                            .flatMap(snapshot -> leave(command, identity, digest, snapshot)))));
+                            .flatMap(snapshot -> applyLeave(command, identity, digest, snapshot)))));
         }));
     }
 
@@ -576,13 +580,7 @@ public final class R2dbcWorkspaceWriteService {
     }
 
     Mono<Void> revokeInvitations(CommandScope scope, String subject) {
-        var update = database.sql("""
-                        UPDATE arte_platform_membership_invitation SET state = :revoked, version = version + 1
-                        WHERE tenant_id = :tenant AND target_subject_id = :subject AND state = :pending
-                        """ + (scope.workspaceId() == null ? "" : " AND workspace_id = :workspace"))
-                .bind("revoked", InvitationStateEnum.REVOKED.getValue()).bind("pending", InvitationStateEnum.PENDING.getValue())
-                .bind("tenant", scope.tenantId()).bind("subject", subject);
-        return (scope.workspaceId() == null ? update : update.bind("workspace", scope.workspaceId())).then();
+        return leaveStore.revokeInvitations(scope, subject);
     }
 
     Mono<Void> bump(Tenant tenant, CommandMeta meta) {
@@ -646,11 +644,11 @@ public final class R2dbcWorkspaceWriteService {
     }
 
     private Mono<CommandReceipt<Void>> replayLeave(StoredCommandReceipt saved, LeaveWorkspace command, String digest,
-                                                  Principal principal, R2dbcWorkspaceAccessStore.LockedWorkspace locked) {
+                                                  Principal principal, LockedWorkspace locked) {
         if (!saved.requestDigest().equals(digest)) {
             return Mono.error(error(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, command.meta()));
         }
-        var receipt = saved.receipt();
+        CommandReceipt<?> receipt = saved.receipt();
         long version = Math.incrementExact(command.expectedMemberVersion());
         if (!DefaultMembershipGovernanceService.VOID.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
                 || receipt.value() != null || receipt.resultVersion() != version) {
@@ -658,7 +656,8 @@ public final class R2dbcWorkspaceWriteService {
         }
         return access.tenantSnapshot(principal, command.scope().tenantId(), locked.tenant(), locked.tenantMember())
                 .then(Mono.defer(() -> {
-                    var member = locked.member().orElseThrow(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "membership"));
+                    WorkspaceMembership member = locked.member()
+                            .orElseThrow(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "membership"));
                     if (member.state() != MembershipStateEnum.REVOKED || member.version() != version) {
                         return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "membership"));
                     }
@@ -667,9 +666,9 @@ public final class R2dbcWorkspaceWriteService {
                 }));
     }
 
-    private Mono<CommandReceipt<Void>> leave(LeaveWorkspace command, CommandIdentity identity, String digest, WorkspaceSnapshot snapshot) {
-        var workspace = snapshot.workspace();
-        var member = snapshot.member();
+    private Mono<CommandReceipt<Void>> applyLeave(LeaveWorkspace command, CommandIdentity identity, String digest, WorkspaceSnapshot snapshot) {
+        Workspace workspace = snapshot.workspace();
+        WorkspaceMembership member = snapshot.member();
         if (workspace.version() != command.expectedWorkspaceVersion() || member.version() != command.expectedMemberVersion()) {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, "membership"));
         }
@@ -678,21 +677,10 @@ public final class R2dbcWorkspaceWriteService {
         }
         Instant accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
-        var scope = command.scope();
         long version = Math.incrementExact(member.version());
-        var revoke = database.sql("""
-                        UPDATE arte_platform_workspace_member SET state = :revoked, version = :version
-                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :id AND version = :expected
-                        """).bind("revoked", MembershipStateEnum.REVOKED.getValue()).bind("version", version)
-                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("id", member.id())
-                .bind("expected", member.version());
-        var bump = database.sql("""
-                        UPDATE arte_platform_workspace SET version = :version, auth_epoch = :epoch, updated_at = :time
-                        WHERE tenant_id = :tenant AND id = :workspace AND version = :expected
-                        """).bind("version", Math.incrementExact(workspace.version())).bind("epoch", Math.incrementExact(workspace.authEpoch()))
-                .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())))
-                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("expected", workspace.version());
-        return writeOne(revoke, command.meta()).then(revokeInvitations(identity.scope(), member.subjectId())).then(writeOne(bump, command.meta()))
+        return writeOne(leaveStore.revokeMember(member, version), command.meta())
+                .then(leaveStore.revokeInvitations(identity.scope(), member.subjectId()))
+                .then(writeOne(leaveStore.advanceWorkspaceAuthorization(workspace, PlatformTimes.notBefore(clock, workspace.updatedAt())), command.meta()))
                 .then(effects.append(member.subjectId(), identity.scope(), LEAVE, operation, version, Map.of("recordId", member.id())))
                 .then(Mono.defer(() -> save(identity, digest, command.meta(), operation, accepted,
                         DefaultMembershipGovernanceService.VOID, null, version)));
@@ -884,7 +872,11 @@ public final class R2dbcWorkspaceWriteService {
     }
 
     static Mono<Void> writeOne(DatabaseClient.GenericExecuteSpec write, CommandMeta meta) {
-        return write.fetch().rowsUpdated().filter(changed -> changed == 1)
+        return writeOne(write.fetch().rowsUpdated(), meta);
+    }
+
+    private static Mono<Void> writeOne(Mono<Long> rowsUpdated, CommandMeta meta) {
+        return rowsUpdated.filter(changed -> changed == 1)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT, meta)))
                 .onErrorMap(DuplicateKeyException.class, failure -> error(PlatformErrorCodeEnum.VERSION_CONFLICT, meta)).then();
     }
