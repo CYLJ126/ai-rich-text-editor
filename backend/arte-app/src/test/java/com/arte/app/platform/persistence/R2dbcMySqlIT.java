@@ -1,5 +1,8 @@
 package com.arte.app.platform.persistence;
 
+import co.elastic.clients.elasticsearch.core.GetResponse;
+import co.elastic.clients.json.JsonData;
+import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import com.arte.ai.api.control.BindingManager;
 import com.arte.ai.api.control.CapabilityCatalog;
 import com.arte.ai.api.control.ConnectionManager;
@@ -101,10 +104,12 @@ import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
+import com.arte.article.infrastructure.search.ArticleElasticsearchIndex;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.article.spi.ArticleEmbeddingPort;
+import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.core.application.access.DefaultAuthorizationService;
@@ -155,6 +160,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.redisson.Redisson;
 import org.redisson.client.codec.ByteArrayCodec;
 import org.redisson.config.Config;
+import org.mockito.AdditionalAnswers;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcTransactionManagerAutoConfiguration;
@@ -162,6 +170,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -186,10 +195,13 @@ import reactor.util.function.Tuples;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -1721,20 +1733,23 @@ class R2dbcMySqlIT {
 
     @Test
     void privateArticleIndexesRecheckCurrentAclGenerationAndSemanticFence() {
-        var clock = Clock.systemUTC();
-        var json = new PlatformJson();
-        var identities = new R2dbcRbacIdentityService(db, transactions);
-        var auth = authentication(actorCreatedAt, "user:list");
-        var subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
-        var scope = new Scope(RUN + "-private-search-tenant", RUN + "-private-search-space");
-        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
-        var service = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, () -> UUID.randomUUID().toString(),
+        Clock clock = Clock.systemUTC();
+        PlatformJson json = new PlatformJson();
+        List<String> statements = new CopyOnWriteArrayList<>();
+        DatabaseClient measured = measureArticleSearchSql(statements);
+        R2dbcRbacIdentityService identities = new R2dbcRbacIdentityService(measured, transactions);
+        Authentication auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        Scope scope = new Scope(RUN + "-private-search-tenant", RUN + "-private-search-space");
+        R2dbcCommandReceiptStore receipts = new R2dbcCommandReceiptStore(measured, transactions, json);
+        R2dbcArticleRevisionCommands service = new R2dbcArticleRevisionCommands(measured, transactions, identities, receipts, json,
+                () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
                 true, true, true, false, false, false, false,
-                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
-        var titleIndex = articleIndexFixture(ArticleSearchIndex.class);
-        var beans = new StaticListableBeanFactory(Map.of("index", titleIndex));
-        var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false, false, null,
+                new StaticListableBeanFactory().getBeanProvider(ArticlePrivateObjectStore.class));
+        ArticleSearchIndex titleIndex = articleIndexFixture(ArticleSearchIndex.class);
+        StaticListableBeanFactory beans = new StaticListableBeanFactory(Map.of("index", titleIndex));
+        R2dbcArticleWritingQueries queries = new R2dbcArticleWritingQueries(measured, transactions, identities, receipts, service, json, false, false, null,
                 beans.getBeanProvider(ArticleSearchIndex.class), null);
         String keyword = "固定检索正文";
         var indexed = new ArticleSearch.Query(List.of(scope), keyword, null, 20, ArticleSearch.Mode.INDEXED, null, null);
@@ -1757,7 +1772,9 @@ class R2dbcMySqlIT {
                                         """).then().block(DEADLINE);
                         return Set.of(new ArticleSearchIndex.Ref(article, 1));
                     });
-            var result = queries.searchIndexed(auth, indexed).block(DEADLINE);
+            statements.clear();
+            ArticleSearch.Results result = queries.searchIndexed(auth, indexed).block(DEADLINE);
+            int indexedStatements = statements.size();
             assertEquals(ArticleSearch.Mode.INDEXED, result.mode());
             assertEquals(List.of(article), result.items().stream().map(match -> match.article().articleId()).toList());
             assertTrue(queries.searchIndexed(auth, indexed).block(DEADLINE).items().isEmpty());
@@ -1765,9 +1782,13 @@ class R2dbcMySqlIT {
 
             org.mockito.Mockito.when(titleIndex.match("private-next", ArticleSearch.Kind.PRIVATE, scope, List.of(article), keyword))
                     .thenThrow(new IllegalStateException("fixture index unavailable"));
-            var fallback = queries.searchIndexed(auth, indexed).block(DEADLINE);
+            statements.clear();
+            ArticleSearch.Results fallback = queries.searchIndexed(auth, indexed).block(DEADLINE);
             assertEquals(ArticleSearch.Mode.SQL, fallback.mode());
             assertEquals(result.items(), fallback.items());
+            assertTrue(statements.stream().anyMatch(sql -> sql.contains("LOCATE(LOWER(:keyword)")));
+            System.out.printf("ARTICLE_SEARCH_SQL_COST scenario=single-match indexedStatements=%d fallbackStatements=%d%n",
+                    indexedStatements, statements.size());
 
             var embedding = org.mockito.Mockito.mock(ArticleEmbeddingPort.class);
             org.mockito.Mockito.when(embedding.dimension()).thenReturn(2);
@@ -1884,6 +1905,7 @@ class R2dbcMySqlIT {
             var revoked = queries.searchIndexed(auth, indexed).block(DEADLINE);
             assertEquals(ArticleSearch.Mode.INDEXED, revoked.mode());
             assertTrue(revoked.items().isEmpty());
+            verifyArticleFallbackScanLimit(scope, auth, queries, titleIndex, indexed, json, statements);
 
         } finally {
             db.sql("""
@@ -1895,6 +1917,45 @@ class R2dbcMySqlIT {
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then(), 1))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private static DatabaseClient measureArticleSearchSql(List<String> statements) {
+        DatabaseClient measured = Mockito.mock(DatabaseClient.class, AdditionalAnswers.delegatesTo(db));
+        Mockito.doAnswer(call -> {
+            String sql = call.getArgument(0);
+            return db.sql(sql).filter((statement, execute) -> {
+                statements.add(sql);
+                return execute.execute(statement);
+            });
+        }).when(measured).sql(ArgumentMatchers.anyString());
+        return measured;
+    }
+
+    private static void verifyArticleFallbackScanLimit(Scope scope, Authentication auth, R2dbcArticleWritingQueries queries,
+                                                       ArticleSearchIndex index, ArticleSearch.Query query, PlatformJson json,
+                                                       List<String> statements) {
+        List<String> ids = IntStream.range(0, 400).mapToObj(i -> RUN + "-fallback-%03d".formatted(i)).toList();
+        scopeSql(scope, """
+                INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision,
+                    version, created_by, updated_by, created_at, updated_at)
+                SELECT seed.id, :tenant, :workspace, 'ACTIVE', 'Fallback fixture', 'fixture', 1,
+                       0, 'fixture', 'fixture', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
+                FROM JSON_TABLE(:ids, '$[*]' COLUMNS (id VARCHAR(256) PATH '$')) seed
+                """).bind("ids", json.write(ids)).then().block(FIXTURE_DEADLINE);
+        Mockito.doThrow(new IllegalStateException("fixture index unavailable"))
+                .when(index).match(ArgumentMatchers.anyString(), ArgumentMatchers.eq(ArticleSearch.Kind.PRIVATE),
+                        ArgumentMatchers.eq(scope), ArgumentMatchers.anyList(), ArgumentMatchers.eq(query.keyword()));
+
+        statements.clear();
+        ArticleSearch.Results limited = queries.searchIndexed(auth, query).block(DEADLINE);
+        assertEquals(ArticleSearch.Mode.SQL, limited.mode());
+        assertTrue(limited.items().isEmpty(), "Fallback must not expose candidates whose article access is missing or revoked");
+        assertTrue(limited.scanLimited());
+        assertNotNull(limited.nextCursor());
+        long candidateStatements = statements.stream().filter(sql -> sql.contains(" AS feed_time FROM arte_article_document d")).count();
+        assertEquals(9L, candidateStatements, "One indexed candidate query followed by eight fallback batches");
+        System.out.printf("ARTICLE_SEARCH_SQL_COST scenario=scan-limit seededCandidates=401 candidateStatements=%d fallbackStatements=%d%n",
+                candidateStatements, statements.size());
     }
 
     private static void revokeArticleRead(ArticleWriting.Target target) {
@@ -2033,6 +2094,7 @@ class R2dbcMySqlIT {
                     WHERE tenant_id = :tenant AND workspace_id = :workspace AND kind = 'PRIVATE'
                       AND resource_id IN (:ids) AND state = 'DONE'
                     """).bind("ids", ids).mapValue(Long.class).one().block(DEADLINE));
+            verifyLatePublicationProjection(scope, publication, pollTime);
         } finally {
             db.sql("""
                             DELETE FROM arte_platform_resource_grant WHERE resource_key IN
@@ -2045,6 +2107,91 @@ class R2dbcMySqlIT {
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then(), 1))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private static void verifyLatePublicationProjection(Scope scope, String publication, Instant pollTime) {
+        ElasticsearchConfig assembly = verificationElasticsearch();
+        if (assembly == null) {
+            return;
+        }
+        String namespace = "s4-" + RUN;
+        String generation = "late";
+        String publicIndex = "arte-article-public-v1-" + namespace + "-" + generation;
+        Instant takeoverTime = pollTime.plusSeconds(46);
+        String workScope = " WHERE kind = 'PUBLIC' AND resource_id = :id AND tenant_id = :tenant AND workspace_id = :workspace";
+        String deliveryScope = " WHERE id = :id AND tenant_id = :tenant AND workspace_id = :workspace";
+        try (Rest5Client rest = assembly.rest5Client()) {
+            ReactiveElasticsearchClient client = assembly.reactiveElasticsearchClient(assembly.elasticsearchTransport(rest));
+            ArticleElasticsearchIndex index = new ArticleElasticsearchIndex(client, namespace);
+            R2dbcArticleProjectionWorker oldWorker = new R2dbcArticleProjectionWorker(db, transactions, Clock.fixed(pollTime, ZoneOffset.UTC), true);
+            R2dbcArticleProjectionWorker newWorker = new R2dbcArticleProjectionWorker(db, transactions, Clock.fixed(takeoverTime, ZoneOffset.UTC), true);
+            transactions.required(() -> scopeSql(scope, """
+                            UPDATE arte_article_search_scope SET active_generation = :generation, build_generation = NULL, state = 'READY'
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace
+                            """).bind("generation", generation).then()
+                    .then(scopeSql(scope, "UPDATE arte_article_delivery SET state = 'ACTIVE', version = 4" + deliveryScope)
+                            .bind("id", publication).then())
+                    .then(scopeSql(scope, """
+                            UPDATE arte_article_search_work SET source_version = 4, state = 'PENDING', attempts = 0,
+                                run_at = :now, lease_until = NULL, error_code = NULL
+                            """ + workScope).bind("now", pollTime).bind("id", publication).then())).block(DEADLINE);
+
+            ArticleSearchIndex stalledIndex = articleIndexFixture(ArticleSearchIndex.class);
+            Sinks.One<ArticleSearchIndex.Projection> captured = Sinks.one();
+            Sinks.One<Void> release = Sinks.one();
+            Mockito.doAnswer(call -> {
+                List<ArticleSearchIndex.Projection> documents = call.getArgument(1);
+                assertEquals(1, documents.size());
+                assertEquals(Sinks.EmitResult.OK, captured.tryEmitValue(documents.getFirst()));
+                return release.asMono().then(Mono.defer(() -> index.putBatch(generation, documents)));
+            }).when(stalledIndex).putBatch(ArgumentMatchers.eq(generation), ArgumentMatchers.anyList());
+
+            CompletableFuture<Void> pending = oldWorker.poll(stalledIndex, false).toFuture();
+            try {
+                ArticleSearchIndex.Projection old = captured.asMono().block(DEADLINE);
+                assertEquals(publication, old.id());
+                assertEquals(4L, old.sourceVersion());
+                assertFalse(old.tombstone());
+                Mono<Map<String, Object>> work = scopeSql(scope, "SELECT state, fencing, applied_version FROM arte_article_search_work" + workScope)
+                        .bind("id", publication).fetch().one();
+                Map<String, Object> claimed = work.block(DEADLINE);
+                assertEquals("RUNNING", claimed.get("state"));
+                long oldFence = (Long) claimed.get("fencing");
+
+                // 保留旧租约，让下一实例通过已过期的 RUNNING 工作项完成接管。
+                transactions.required(() -> scopeSql(scope, "UPDATE arte_article_delivery SET state = 'REVOKED', version = 5" + deliveryScope)
+                        .bind("id", publication).then()
+                        .then(scopeSql(scope, "UPDATE arte_article_search_work SET source_version = 5" + workScope)
+                                .bind("id", publication).then())).block(DEADLINE);
+                newWorker.poll(index, false).block(DEADLINE);
+                Map<String, Object> newest = Map.of("state", "DONE", "fencing", oldFence + 1, "applied_version", 5L);
+                assertEquals(newest, work.block(DEADLINE));
+
+                assertEquals(Sinks.EmitResult.OK, release.tryEmitEmpty());
+                Mono.fromFuture(pending).block(DEADLINE);
+                assertEquals(newest, work.block(DEADLINE), "The old worker must not overwrite the new acknowledgement");
+                assertPublicationTombstone(client, publicIndex, publication);
+
+                scopeSql(scope, "UPDATE arte_article_search_work SET state = 'PENDING', run_at = :now" + workScope)
+                        .bind("id", publication).bind("now", takeoverTime).then().block(DEADLINE);
+                newWorker.poll(index, false).block(DEADLINE);
+                assertEquals(Map.of("state", "DONE", "fencing", oldFence + 2, "applied_version", 5L), work.block(DEADLINE));
+                assertPublicationTombstone(client, publicIndex, publication);
+                System.out.println("ARTICLE_PROJECTION_LATE_WRITE oldSource=4 newSource=5 acknowledgement=preserved tombstone=preserved replay=passed");
+            } finally {
+                pending.cancel(true);
+                client.indices().delete(request -> request.index(publicIndex).ignoreUnavailable(true)).block(DEADLINE);
+            }
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    private static void assertPublicationTombstone(ReactiveElasticsearchClient client, String index, String publication) {
+        GetResponse<JsonData> response = client.get(request -> request.index(index).id(publication), JsonData.class).block(DEADLINE);
+        assertTrue(response.found());
+        assertEquals(5L, response.source().toJson().asJsonObject().getJsonNumber("source_version").longValueExact());
+        assertTrue(response.source().toJson().asJsonObject().getBoolean("tombstone"));
     }
 
     private void verifyIndexedPublicSearch(Scope scope, String article, String publication, Clock clock) {
