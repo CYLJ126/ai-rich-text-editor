@@ -210,6 +210,9 @@ After editing `.env`, rerun the startup script for your deployment mode to apply
 | `ARTE_ARTICLE_MCP_ENABLED` | `true` | Enables the article MCP service and tools at `/arte/mcp`. Requires article writing and AI. |
 | `ARTE_ARTICLE_SEARCH_ELASTICSEARCH_ENABLED` | `true` | Enables Elasticsearch indexing and related article search. Requires article writing and a reachable Elasticsearch instance. |
 | `ARTE_ARTICLE_SEARCH_SEMANTIC_ENABLED` | `true` | Enables semantic article search. Requires article writing, Elasticsearch indexing, AI and a working local embedding provider. |
+| `ARTE_ARTICLE_SEARCH_FALLBACK_MODE` | `LEGACY` | Controls automatic SQL fallback for private keyword search. `LEGACY` preserves existing behavior, `REJECT` returns HTTP 503, and `LIMITED` applies the per-instance settings below. |
+| `ARTE_ARTICLE_SEARCH_FALLBACK_CONCURRENCY` | Empty | Required in `LIMITED` mode. Maximum automatic SQL fallbacks in flight per application instance. |
+| `ARTE_ARTICLE_SEARCH_FALLBACK_INTERVAL` | Empty | Required in `LIMITED` mode. Minimum time between fallback starts per instance, expressed as a Spring duration such as `2s`. |
 | `ARTE_AI_AUTOMATION_ENABLED` | `true` | Enables the AI workflow runtime when AI is enabled. The workflow entry in the article workspace also requires article writing. |
 | `ARTE_AI_AUTOMATION_AGENT_ENABLED` | `true` | Enables the evidence review agent. Requires AI and AI automation. |
 

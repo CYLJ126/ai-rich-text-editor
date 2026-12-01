@@ -149,6 +149,7 @@ import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.crypto.Sm3Util;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.ConnectionFactories;
@@ -1928,6 +1929,94 @@ class R2dbcMySqlIT {
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then(), 1))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    @Test
+    void privateArticleFallbackBudgetRejectsBeforeSqlAndLetsTheIndexRecover() throws Exception {
+        Clock clock = Clock.systemUTC();
+        PlatformJson json = new PlatformJson();
+        List<String> statements = new CopyOnWriteArrayList<>();
+        DatabaseClient measured = measureArticleSearchSql(statements);
+        R2dbcRbacIdentityService identities = new R2dbcRbacIdentityService(measured, transactions);
+        Authentication auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(FIXTURE_DEADLINE).actor().principal().subjectId();
+        Scope scope = new Scope(RUN + "-fallback-budget", RUN + "-fallback-budget-space");
+        R2dbcCommandReceiptStore receipts = new R2dbcCommandReceiptStore(measured, transactions, json);
+        R2dbcArticleRevisionCommands articles = new R2dbcArticleRevisionCommands(measured, transactions, identities, receipts, json,
+                () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
+                new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock, true, true, true, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(ArticlePrivateObjectStore.class));
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        try (AutoCloseable purge = () -> purgeArticleFallbackFixture(scope, subject).block(FIXTURE_DEADLINE);
+             AutoCloseable closeRegistry = registry::close) {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            String keyword = "回源预算";
+            String article = articles.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-fallback-budget-article", RUN),
+                    scope, null, keyword, articleWithSection(keyword))).block(FIXTURE_DEADLINE).value().articleId();
+            ArticleSearchIndex index = articleIndexFixture(ArticleSearchIndex.class);
+            Mockito.when(index.match(ArgumentMatchers.anyString(), ArgumentMatchers.eq(ArticleSearch.Kind.PRIVATE),
+                    ArgumentMatchers.eq(scope), ArgumentMatchers.eq(List.of(article)), ArgumentMatchers.eq(keyword)))
+                    .thenThrow(new IllegalStateException("fixture index unavailable"), new IllegalStateException("fixture index unavailable"))
+                    .thenReturn(Set.of(new ArticleSearchIndex.Ref(article, 1)));
+            StaticListableBeanFactory providers = new StaticListableBeanFactory(Map.of("index", index));
+            ArticleSearchFallbackGate gate = new ArticleSearchFallbackGate(new ArticleSearchFallbackProperties(
+                    ArticleSearchFallbackProperties.Mode.LIMITED, 1, Duration.ofDays(1)), registry);
+            R2dbcArticleWritingQueries queries = new R2dbcArticleWritingQueries(measured, transactions, identities, receipts, articles,
+                    json, false, false, null, providers.getBeanProvider(ArticleSearchIndex.class), null, gate);
+            ArticleSearch.Query request = new ArticleSearch.Query(List.of(scope), keyword, null, 20, ArticleSearch.Mode.INDEXED, null, null);
+
+            statements.clear();
+            ArticleSearch.Results fallback = queries.searchIndexed(auth, request).block(FIXTURE_DEADLINE);
+            assertEquals(ArticleSearch.Mode.SQL, fallback.mode());
+            assertEquals(List.of(article), fallback.items().stream().map(match -> match.article().articleId()).toList());
+            assertTrue(statements.stream().anyMatch(sql -> sql.contains("LOCATE(LOWER(:keyword)")));
+            int admittedSql = statements.size();
+
+            statements.clear();
+            assertIndexNotReady(queries.searchIndexed(auth, request));
+            assertFalse(statements.stream().anyMatch(sql -> sql.contains("LOCATE(LOWER(:keyword)")));
+            int rejectedSql = statements.size();
+            assertTrue(rejectedSql < admittedSql);
+
+            ArticleSearch.Results recovered = queries.searchIndexed(auth, request).block(FIXTURE_DEADLINE);
+            assertEquals(ArticleSearch.Mode.INDEXED, recovered.mode());
+            assertEquals(fallback.items(), recovered.items());
+            assertEquals(ArticleSearch.Mode.SQL, queries.searchSql(auth, request).block(FIXTURE_DEADLINE).mode());
+
+            R2dbcArticleWritingQueries withoutIndex = new R2dbcArticleWritingQueries(measured, transactions, identities, receipts,
+                    articles, json, false, false, null, null, null, gate);
+            assertIndexNotReady(withoutIndex.searchIndexed(auth, request));
+
+            ArticleSemanticSearchService semantic = Mockito.mock(ArticleSemanticSearchService.class);
+            Mockito.when(semantic.queryIndexed(ArgumentMatchers.eq(subject), ArgumentMatchers.any(ArticleSearch.Query.class), ArgumentMatchers.any()))
+                    .thenReturn(Mono.error(new ArticleFailure(ArticleErrorCode.INDEX_NOT_READY)));
+            StaticListableBeanFactory semanticProvider = new StaticListableBeanFactory(Map.of("semantic", semantic));
+            R2dbcArticleWritingQueries semanticQueries = new R2dbcArticleWritingQueries(measured, transactions, identities, receipts, articles,
+                    json, false, false, null, providers.getBeanProvider(ArticleSearchIndex.class),
+                    semanticProvider.getBeanProvider(ArticleSemanticSearchService.class), gate);
+            assertIndexNotReady(semanticQueries.searchIndexed(auth, request));
+            ArticleSearch.Query cursor = new ArticleSearch.Query(List.of(scope), keyword, "fixture-cursor", 20, ArticleSearch.Mode.INDEXED, null, null);
+            assertIndexNotReady(semanticQueries.searchIndexed(auth, cursor));
+            assertEquals(1, registry.get("arte.article.search.fallback.admitted").counter().count());
+            assertEquals(3, registry.get("arte.article.search.fallback.rejected").tag("reason", "rate").counter().count());
+            System.out.printf("ARTICLE_SEARCH_FALLBACK_CONTROL admittedSql=%d rejectedSql=%d indexRecovered=true%n", admittedSql, rejectedSql);
+        }
+    }
+
+    private static void assertIndexNotReady(Mono<ArticleSearch.Results> result) {
+        assertEquals(ArticleErrorCode.INDEX_NOT_READY, assertThrows(ArticleFailure.class, () -> result.block(FIXTURE_DEADLINE)).code());
+    }
+
+    private static Mono<Void> purgeArticleFallbackFixture(Scope scope, String subject) {
+        return db.sql("""
+                        DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                            (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                        """).bind("tenant", scope.tenantId()).then()
+                .thenMany(Flux.fromIterable(List.of("arte_article_search_work", "arte_article_notice", "arte_platform_resource_access",
+                                "arte_article_location", "arte_article_revision", "arte_article_document"))
+                        .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
+                                .bind("tenant", scope.tenantId()).then(), 1))
+                .then(purgeWorkspaceTenant(scope.tenantId(), subject));
     }
 
     private static DatabaseClient measureArticleSearchSql(List<String> statements) {

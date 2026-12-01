@@ -87,6 +87,24 @@ Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失�
 
 **本轮功能降级已验证，容量放行未通过。** 目前无法从混合负载证据确定生产回源 QPS、并发上限或写入 P95/P99 的允许增幅。目标等价环境应先取得连续稳定的正常混合负载数据，再以相同写入到达率和热点分布比较故障档，分别记录连接获取、事务执行和锁等待。使用目标业务的写入延迟与错误率预算决定回源限流阈值。
 
+## 第 8 步自动回源控制
+
+第 7 步证明了自动回源会放大 SQL 开销，且正常混合负载仍有写入超时。本步将同一实例的站内自动回源统一放在 SQL 快照之前控制。覆盖关键词索引失败、索引未配置，以及语义组件提供的关键词首屏失败。显式 SQL、原有 SQL 标题检索、公开检索和语义续页沿用各自的入口契约。索引健康时查询仍走索引和当前权限复核，自动回源才使用此预算。
+
+| `arte.article.search.fallback.mode` | 行为 |
+| --- | --- |
+| `LEGACY`（默认） | 沿用原有自动回源行为，供兼容和实例回退。 |
+| `REJECT` | 自动回源分支直接返回 `503 INDEX_NOT_READY`。可在尚未确定回源预算的发布批次中显式选择。 |
+| `LIMITED` | 需同时填写正数 `concurrency` 和正时长 `interval`。两者分别限制在途回源数和相邻两次启动的最小间隔，任一耗尽都立即返回 `503 INDEX_NOT_READY`。 |
+
+准入发生在开启回源快照之前，拒绝也会保留此前索引尝试所需的身份和候选读取。控制器立即沿用现有 503 错误契约，客户端自行决定何时重试。许可覆盖整个回源事务。客户端取消只终止对响应的等待，已获准的有界查询继续到事务终止后释放许可，避免利用反复断开叠加在途回源。权限复核和扫描上限继续适用于获准请求。
+
+开关随实例启动生效。限额是单实例预算，按最大同时在线实例数和滚动发布额外实例计算总量。若有 `N` 个限额实例，每实例最多 `C` 个在途回源，启动间隔为 `T` 秒，则持续速率预算最高约为 `N/T` 次每秒，在途上界为 `N×C`，并计入同一主库上的其他读写。混部期间单独统计仍按 `LEGACY` 接流的实例，全量限额预算在 `LIMITED` 和 `REJECT` 覆盖所有接流实例后生效。发布仍需确认实测预算、超限响应、告警和回退。
+
+拒绝会按实例节流记录 `ARTICLE_SEARCH_FALLBACK_REJECTED` 和累计拒绝量，原因分为 `disabled`、`rate` 和 `concurrency`。在 `LIMITED` 或 `REJECT` 模式下，部署提供唯一或主用 `MeterRegistry` 时，上报 `arte.article.search.fallback.admitted`、`arte.article.search.fallback.rejected` 和 `arte.article.search.fallback.inflight`。接入目标告警时用拒绝持续增长和关键写入超预算联合判断，并分别演练索引恢复与告警送达。索引恢复后请求自动回到索引分支。
+
+本轮通过 24 个定向单测和 2 个真实 MySQL 集成用例。单篇命中夹具中，获准回源执行 18 条应用 SQL，超限只执行了 8 条索引前置 SQL，且未执行 SQL 关键词匹配。索引故障由测试注入，同一额度耗尽时切回健康索引分支仍返回授权结果。兼容模式下，401 个不可见候选的回源再次测得 828 条应用 SQL。两份 Compose 均验证了配置透传。此轮验证了控制行为、日志和指标注册，生产写入延迟、限额取值及告警送达仍需在目标环境确认。
+
 ## 放行结论与回退
 
 **首批功能试点通过，可在开发或测试环境继续验证同类低风险读取。** 优先选择查询频繁、范围和投影明确的单表读，继续以现有 SQL 为对照。工作空间 Store 的职责划分可复用。写入扩围、搜索回源和跨模块迁移各自评审。
@@ -135,4 +153,14 @@ mvn -B -ntp -f backend/pom.xml -pl arte-app -am -Pdev,arte-reactive-it \
   -Darte.article.capacity=true -Darte.article.capacity.seconds=10 -Darte.article.capacity.writes-per-second=1 \
   -Darte.reactive.it.fixture-timeout-seconds=240 -Darte.reactive.it.acquire-timeout=45s -Darte.reactive.it.operation-timeout-seconds=180 \
   "-Darte.article.capacity.output=$PWD/backend/arte-app/target/article-search-capacity-s7.json" verify
+```
+
+使用隔离 MySQL 验证第 8 步。索引故障由测试在客户端边界注入，输出 `ARTICLE_SEARCH_FALLBACK_CONTROL` 中的获准和拒绝 SQL 次数。
+
+```sh
+mvn -B -ntp -f backend/pom.xml -pl arte-app -am -Pdev,arte-reactive-it \
+  -Dtest=ArticleSearchFallbackGateTest,ArticleSearchFailureHttpTest \
+  '-Dit.test=R2dbcMySqlIT#privateArticleFallbackBudgetRejectsBeforeSqlAndLetsTheIndexRecover' \
+  -Darte.reactive.it.acquire-timeout=45s -Darte.reactive.it.fixture-timeout-seconds=150 \
+  -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false verify
 ```

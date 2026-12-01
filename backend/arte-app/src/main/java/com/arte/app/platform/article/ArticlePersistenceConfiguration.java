@@ -1,10 +1,13 @@
 package com.arte.app.platform.article;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.R2dbcException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer;
@@ -18,7 +21,14 @@ import reactor.core.publisher.Mono;
  * @since 2026/11/11 19:50 ✾
  */
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(ArticleSearchFallbackProperties.class)
 public class ArticlePersistenceConfiguration {
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
+    ArticleSearchFallbackGate articleSearchFallbackGate(ArticleSearchFallbackProperties properties, ObjectProvider<MeterRegistry> registries) {
+        return new ArticleSearchFallbackGate(properties, registries.getIfUnique());
+    }
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")

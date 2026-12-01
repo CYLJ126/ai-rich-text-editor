@@ -1,5 +1,7 @@
 package com.arte.article.transport;
 
+import com.arte.article.application.ArticleProjectionService;
+import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.pojo.platform.Scope;
@@ -10,8 +12,11 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 
+import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -35,5 +40,22 @@ class ArticleSearchFailureHttpTest {
                 .expectStatus().isEqualTo(503)
                 .expectBody().jsonPath("$.code").isEqualTo("AUTHORITY_UNAVAILABLE")
                 .jsonPath("$.success").isEqualTo(false);
+    }
+
+    @Test
+    void unavailableProjectionUsesBudgetedIndexedEntryAndPreservesThe503Contract() {
+        ArticleWritingQueries queries = mock(ArticleWritingQueries.class);
+        when(queries.searchIndexed(any(), any(ArticleSearch.Query.class))).thenReturn(Mono.error(new ArticleFailure(INDEX_NOT_READY)));
+        ArticleProjectionService projection = new ArticleProjectionService(null, null, null);
+        ArticleSearchController controller = new ArticleSearchController(projection, queries, null, false);
+        WebTestClient http = WebTestClient.bindToController(controller).controllerAdvice(new ArticleWritingErrors()).build();
+        ArticleSearch.Query query = new ArticleSearch.Query(List.of(new Scope("tenant", "space")), "标题", null, 10,
+                ArticleSearch.Mode.INDEXED, null, null);
+
+        http.post().uri("/article/search/query").bodyValue(query).exchange()
+                .expectStatus().isEqualTo(503)
+                .expectBody().jsonPath("$.code").isEqualTo("INDEX_NOT_READY")
+                .jsonPath("$.success").isEqualTo(false);
+        verify(queries, never()).searchSql(any(), any(ArticleSearch.Query.class));
     }
 }

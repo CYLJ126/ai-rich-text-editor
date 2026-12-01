@@ -121,6 +121,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final ArticleFeedCursor searchCursors;
     private final ObjectProvider<ArticleSearchIndex> searchIndexes;
     private final ObjectProvider<ArticleSemanticSearchService> semanticSearch;
+    private final ArticleSearchFallbackGate fallbackGate;
 
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json, boolean canvasEnabled) {
@@ -133,19 +134,37 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this(database, transactions, identities, receipts, articles, json, canvasEnabled, environment, null, null);
     }
 
+    public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                       R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
+                                       boolean canvasEnabled, Environment environment,
+                                       ObjectProvider<ArticleSearchIndex> searchIndexes, ObjectProvider<ArticleSemanticSearchService> semanticSearch) {
+        this(database, transactions, identities, receipts, articles, json, canvasEnabled, environment, searchIndexes, semanticSearch,
+                ArticleSearchFallbackGate.legacy());
+    }
+
     @Autowired
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
                                        @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled, Environment environment,
-                                       ObjectProvider<ArticleSearchIndex> searchIndexes, ObjectProvider<ArticleSemanticSearchService> semanticSearch) {
+                                       ObjectProvider<ArticleSearchIndex> searchIndexes, ObjectProvider<ArticleSemanticSearchService> semanticSearch,
+                                       ArticleSearchFallbackGate fallbackGate) {
         this(database, transactions, identities, receipts, articles, json, canvasEnabled, true,
-                environment.getProperty("arte.article.search.cursor-key"), searchIndexes, semanticSearch);
+                environment.getProperty("arte.article.search.cursor-key"), searchIndexes, semanticSearch, fallbackGate);
     }
 
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                         R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
                                         boolean canvasEnabled, boolean publicTags, String searchCursorKey,
                                         ObjectProvider<ArticleSearchIndex> searchIndexes, ObjectProvider<ArticleSemanticSearchService> semanticSearch) {
+        this(database, transactions, identities, receipts, articles, json, canvasEnabled, publicTags, searchCursorKey, searchIndexes, semanticSearch,
+                ArticleSearchFallbackGate.legacy());
+    }
+
+    public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
+                                        boolean canvasEnabled, boolean publicTags, String searchCursorKey,
+                                        ObjectProvider<ArticleSearchIndex> searchIndexes, ObjectProvider<ArticleSemanticSearchService> semanticSearch,
+                                        ArticleSearchFallbackGate fallbackGate) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -158,6 +177,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this.searchCursors = new ArticleFeedCursor(searchCursorKey);
         this.searchIndexes = searchIndexes;
         this.semanticSearch = semanticSearch;
+        this.fallbackGate = fallbackGate;
     }
 
     @Override
@@ -385,23 +405,34 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<Results> searchIndexed(Authentication authentication, Query query) {
         return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
-            var principal = current.actor().principal();
-            var semantic = semanticSearch == null ? null : semanticSearch.getIfAvailable();
+            Principal principal = current.actor().principal();
+            ArticleSemanticSearchService semantic = semanticSearch == null ? null : semanticSearch.getIfAvailable();
             if (semantic != null) {
                 return semantic.queryIndexed(principal.subjectId(), query, new CurrentIndexFacts(principal, query))
                         .onErrorResume(ArticleFailure.class, failure -> failure.code() == INDEX_NOT_READY
                                 && query.mode() == Mode.INDEXED && query.cursor() == null
-                                ? snapshot(principal, () -> searchSql(principal, query)) : Mono.error(failure));
+                                ? searchFallback(principal, query) : Mono.error(failure));
             }
-            if (query.mode() != Mode.INDEXED) return Mono.error(new ArticleFailure(INDEX_NOT_READY));
-            var index = searchIndexes == null ? null : searchIndexes.getIfAvailable();
-            if (index == null || query.titleOnly()) return snapshot(principal, () -> searchSql(principal, query));
-            var binding = searchBinding(principal, query);
-            var cursor = searchCursors.decode(query.cursor(), binding, query.workspaceFilters());
+            if (query.mode() != Mode.INDEXED) {
+                return Mono.error(new ArticleFailure(INDEX_NOT_READY));
+            }
+            if (query.titleOnly()) {
+                return snapshot(principal, () -> searchSql(principal, query));
+            }
+            ArticleSearchIndex index = searchIndexes == null ? null : searchIndexes.getIfAvailable();
+            if (index == null) {
+                return searchFallback(principal, query);
+            }
+            String binding = searchBinding(principal, query);
+            ArticleReadData.Cursor cursor = searchCursors.decode(query.cursor(), binding, query.workspaceFilters());
             return indexedPage(principal, query, index, binding, cursor, 0, new ArrayList<>())
                     .onErrorResume(ArticleFailure.class, failure -> failure.code() == INDEX_NOT_READY
-                            ? snapshot(principal, () -> searchSql(principal, query)) : Mono.error(failure));
+                            ? searchFallback(principal, query) : Mono.error(failure));
         });
+    }
+
+    private Mono<Results> searchFallback(Principal principal, Query query) {
+        return fallbackGate.run(() -> snapshot(principal, () -> searchSql(principal, query)));
     }
 
     private Mono<Results> indexedPage(Principal principal, Query query, ArticleSearchIndex index, String binding,

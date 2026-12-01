@@ -217,6 +217,9 @@ Linux 或 macOS 用 `./compose-up.sh --embedding-models`，Windows 用 `.\compos
 | `ARTE_ARTICLE_MCP_ENABLED` | `true` | 启用 `/arte/mcp` 上的文章 MCP 服务和工具。文章写作与 AI 均需开启。 |
 | `ARTE_ARTICLE_SEARCH_ELASTICSEARCH_ENABLED` | `true` | 启用文章 Elasticsearch 索引投影和相关检索，需要文章写作开启且 Elasticsearch 可访问。 |
 | `ARTE_ARTICLE_SEARCH_SEMANTIC_ENABLED` | `true` | 启用文章语义检索，需要文章写作、Elasticsearch 投影、AI 和可用的本地 Embedding provider。 |
+| `ARTE_ARTICLE_SEARCH_FALLBACK_MODE` | `LEGACY` | 站内关键词搜索自动回源。`LEGACY` 沿用旧行为，`REJECT` 返回 503，`LIMITED` 按下列实例预算放行。 |
+| `ARTE_ARTICLE_SEARCH_FALLBACK_CONCURRENCY` | 空 | `LIMITED` 必填，填写单个应用实例允许的最大在途自动回源数。 |
+| `ARTE_ARTICLE_SEARCH_FALLBACK_INTERVAL` | 空 | `LIMITED` 必填，填写单个实例连续两次自动回源启动的最小间隔，使用带单位的 Spring 时长，如 `2s`。 |
 | `ARTE_AI_AUTOMATION_ENABLED` | `true` | 启用 AI 工作流运行时，需要 AI 开启。文章工作台中的工作流入口还需要文章写作开启。 |
 | `ARTE_AI_AUTOMATION_AGENT_ENABLED` | `true` | 启用证据审阅 Agent，需要 AI 和 AI 自动化均开启。 |
 

@@ -4,6 +4,7 @@ import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.contract.ArticleSearch.AuthorsQuery;
 import com.arte.article.contract.ArticleSearch.Mode;
 import com.arte.article.contract.ArticleSearch.Query;
+import com.arte.article.contract.ArticleSearch.Results;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
@@ -55,8 +56,8 @@ public class ArticleSearchController {
     @PostMapping("/search/query")
     public Mono<ResponseEntity<?>> query(Authentication authentication, @RequestBody Query query) {
         boolean useSql = query.keyword().isEmpty() || query.mode() == Mode.SQL
-                || query.mode() == Mode.INDEXED && !semanticSearch && (!projection.available() || query.titleOnly());
-        var result = useSql ? queries.searchSql(authentication, query)
+                || query.mode() == Mode.INDEXED && !semanticSearch && query.titleOnly();
+        Mono<Results> result = useSql ? queries.searchSql(authentication, query)
                 : queries.searchIndexed(authentication, query);
         return result.map(value -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(value)));
     }
