@@ -2020,10 +2020,10 @@ class R2dbcMySqlIT {
     }
 
     private static DatabaseClient measureArticleSearchSql(List<String> statements) {
-        return measureArticleSearchSql(db, statements::add);
+        return recordSql(db, statements::add);
     }
 
-    private static DatabaseClient measureArticleSearchSql(DatabaseClient delegate, Consumer<String> record) {
+    private static DatabaseClient recordSql(DatabaseClient delegate, Consumer<String> record) {
         DatabaseClient measured = Mockito.mock(DatabaseClient.class, AdditionalAnswers.delegatesTo(delegate));
         Mockito.doAnswer(call -> {
             String sql = call.getArgument(0);
@@ -2094,7 +2094,7 @@ class R2dbcMySqlIT {
         ConnectionFactory connection = probe.measuredConnections();
         PublicTransactionRunner tx = new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(connection), 15);
         DatabaseClient capacityDb = DatabaseClient.create(connection);
-        DatabaseClient searchDb = measureArticleSearchSql(capacityDb, sql -> searchSql.incrementAndGet());
+        DatabaseClient searchDb = recordSql(capacityDb, sql -> searchSql.incrementAndGet());
         Clock clock = Clock.systemUTC();
         PlatformJson json = new PlatformJson();
         Authentication auth = authentication(actorCreatedAt, "user:list");
@@ -16822,10 +16822,16 @@ class R2dbcMySqlIT {
 
     @Test
     void workspaceDisplayChecksPreserveBatchOrderAndCurrentAuthority() {
-        var clock = Clock.systemUTC();
-        var json = new PlatformJson();
-        var identity = new R2dbcRbacIdentityService(db, transactions);
-        var display = new R2dbcWorkspaceDisplayAccess(db, transactions, json, identity, clock);
+        Clock clock = Clock.systemUTC();
+        PlatformJson json = new PlatformJson();
+        R2dbcRbacIdentityService identity = new R2dbcRbacIdentityService(db, transactions);
+        List<String> preferenceReads = new CopyOnWriteArrayList<>();
+        DatabaseClient measured = recordSql(db, sql -> {
+            if (sql.contains("FROM arte_platform_workspace_preference")) {
+                preferenceReads.add(sql.replaceAll("\\s+", " ").strip());
+            }
+        });
+        R2dbcWorkspaceDisplayAccess display = new R2dbcWorkspaceDisplayAccess(measured, transactions, json, identity, clock);
         var auth = authentication(actorCreatedAt, "EnvironmentTenants:update");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth))
                 .block(DEADLINE).actor().principal().subjectId();
@@ -16852,12 +16858,25 @@ class R2dbcMySqlIT {
                             VALUES (:subject, :tenant, :workspace, '{"scopes":[]}', 0)
                             """).bind("subject", subject).then()).block(FIXTURE_DEADLINE);
 
-            var batch = display.batchCheck(auth, List.of(archive, read, update, missing, invalid, wrongType, read)).block(DEADLINE);
+            List<AccessDecision> batch = display.batchCheck(auth, List.of(archive, read, update, missing, invalid, wrongType, read, archive))
+                    .block(DEADLINE);
             assertEquals(List.of(AccessReasonEnum.POLICY_DENIED, AccessReasonEnum.ALLOWED, AccessReasonEnum.ACTION_NOT_GRANTED,
-                            AccessReasonEnum.NOT_FOUND, AccessReasonEnum.UNKNOWN_ACTION, AccessReasonEnum.ACTION_NOT_GRANTED, AccessReasonEnum.ALLOWED),
+                            AccessReasonEnum.NOT_FOUND, AccessReasonEnum.UNKNOWN_ACTION, AccessReasonEnum.ACTION_NOT_GRANTED,
+                            AccessReasonEnum.ALLOWED, AccessReasonEnum.POLICY_DENIED),
                     batch.stream().map(AccessDecision::reason).toList());
             assertEquals(4L, batch.get(1).versions().workspaceEpoch());
             assertNull(batch.getFirst().versions());
+            String projection = "SELECT subject_id, default_tenant_id, default_workspace_id FROM arte_platform_workspace_preference"
+                    + " WHERE subject_id IN (:owners)";
+            assertEquals(List.of(projection), preferenceReads);
+
+            preferenceReads.clear();
+            assertEquals(AccessReasonEnum.ALLOWED, display.check(auth, read).block(DEADLINE).reason());
+            assertTrue(preferenceReads.isEmpty());
+            db.sql("DELETE FROM arte_platform_workspace_preference WHERE subject_id = :subject").bind("subject", subject)
+                    .then().block(FIXTURE_DEADLINE);
+            assertEquals(AccessReasonEnum.AUTHORITY_UNAVAILABLE, display.check(auth, archive).block(DEADLINE).reason());
+            assertEquals(List.of(projection), preferenceReads);
 
             grant(ACTOR, "user_to_operation", "EnvironmentTenants:update").block(DEADLINE);
             assertTrue(display.check(auth, update).block(DEADLINE).allowed());
