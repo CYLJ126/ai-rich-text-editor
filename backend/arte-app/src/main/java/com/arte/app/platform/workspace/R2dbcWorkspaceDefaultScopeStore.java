@@ -1,10 +1,13 @@
 package com.arte.app.platform.workspace;
 
 import com.arte.core.pojo.platform.Scope;
+import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -26,7 +29,24 @@ public final class R2dbcWorkspaceDefaultScopeStore implements WorkspaceDefaultSc
         return database.sql("""
                         SELECT default_tenant_id, default_workspace_id FROM arte_platform_workspace_preference WHERE subject_id = :subject
                         """).bind("subject", subjectId)
-                .map((row, metadata) -> new Scope(row.get("default_tenant_id", String.class), row.get("default_workspace_id", String.class)))
+                .map((row, metadata) -> mapDefaultScope(row))
                 .one().singleOptional();
+    }
+
+    @Override
+    public Mono<Map<String, Scope>> findDefaultScopes(List<String> subjectIds) {
+        if (subjectIds.isEmpty()) {
+            return Mono.just(Map.of());
+        }
+        return database.sql("""
+                        SELECT subject_id, default_tenant_id, default_workspace_id
+                        FROM arte_platform_workspace_preference WHERE subject_id IN (:owners)
+                        """).bind("owners", subjectIds)
+                .map((row, metadata) -> Map.entry(row.get("subject_id", String.class), mapDefaultScope(row)))
+                .all().collectMap(Map.Entry::getKey, Map.Entry::getValue);
+    }
+
+    private static Scope mapDefaultScope(Row row) {
+        return new Scope(row.get("default_tenant_id", String.class), row.get("default_workspace_id", String.class));
     }
 }

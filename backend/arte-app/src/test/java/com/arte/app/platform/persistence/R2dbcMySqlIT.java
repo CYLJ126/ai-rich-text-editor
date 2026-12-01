@@ -4137,7 +4137,8 @@ class R2dbcMySqlIT {
             assertEquals(smallCopy, service.copyAttachmentsForPaste(auth, meta, source, target, List.of(small))
                     .block(DEADLINE).attachments().get(small).id());
             assertEquals(4L, countOrganizationRows("arte_article_attachment", "tenant_id", tenant));
-            var display = new R2dbcWorkspaceDisplayAccess(db, transactions, json, identity, clock);
+            R2dbcWorkspaceDisplayAccess display = new R2dbcWorkspaceDisplayAccess(db, transactions, json, identity, clock,
+                    new R2dbcWorkspaceDefaultScopeStore(db));
             var aclBeans = new StaticListableBeanFactory(Map.of("articles", service, "queries", queries, "display", display));
             var aclHttp = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null,
                     aclBeans.getBeanProvider(com.arte.article.spi.ArticleRevisionCommands.class),
@@ -7730,7 +7731,8 @@ class R2dbcMySqlIT {
         String key = PlatformJson.resourceKey(ref);
         var acl = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
-        var display = new R2dbcWorkspaceDisplayAccess(db, transactions, json, identities, clock);
+        R2dbcWorkspaceDisplayAccess display = new R2dbcWorkspaceDisplayAccess(db, transactions, json, identities, clock,
+                new R2dbcWorkspaceDefaultScopeStore(db));
         var beans = new StaticListableBeanFactory(Map.of("modelAclOperations", acl, "workspaceDisplayAccess", display));
         var controller = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
                 beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), null,
@@ -16831,7 +16833,8 @@ class R2dbcMySqlIT {
                 preferenceReads.add(sql.replaceAll("\\s+", " ").strip());
             }
         });
-        R2dbcWorkspaceDisplayAccess display = new R2dbcWorkspaceDisplayAccess(measured, transactions, json, identity, clock);
+        R2dbcWorkspaceDisplayAccess display = new R2dbcWorkspaceDisplayAccess(measured, transactions, json, identity, clock,
+                new R2dbcWorkspaceDefaultScopeStore(measured));
         var auth = authentication(actorCreatedAt, "EnvironmentTenants:update");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth))
                 .block(DEADLINE).actor().principal().subjectId();

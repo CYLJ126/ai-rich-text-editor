@@ -12,6 +12,7 @@ import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDefaultScopeStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
 import com.arte.core.application.access.DefaultAuthorizationService;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -173,7 +174,8 @@ class BudgetAccountAccessIntegrationTest {
         installGovernor();
         permission("bob");
         access.grant(alice, assignment("assign-reviewer", reviewerId, 0)).block(WAIT);
-        var display = new R2dbcWorkspaceDisplayAccess(db.client(), db.transactions(), fixture.json, fixture.identities, fixture.clock);
+        R2dbcWorkspaceDisplayAccess display = new R2dbcWorkspaceDisplayAccess(db.client(), db.transactions(), fixture.json,
+                fixture.identities, fixture.clock, new R2dbcWorkspaceDefaultScopeStore(db.client()));
         var business = DefaultAuthorizationService.workspaceRequest(scope, WORKSPACE_AI_USE, "test");
         assertTrue(display.check(bob, business).block(WAIT).allowed());
         for (var state : List.of(WorkspaceStateEnum.ARCHIVED, WorkspaceStateEnum.CLOSING)) {

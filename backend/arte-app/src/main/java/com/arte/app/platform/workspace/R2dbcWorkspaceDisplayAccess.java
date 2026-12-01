@@ -45,7 +45,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 @Component
 public final class R2dbcWorkspaceDisplayAccess {
     private static final Set<Action> DEFAULT_SPACE_RESTRICTIONS = Set.of(WORKSPACE_ARCHIVE, WORKSPACE_CLOSE, WORKSPACE_OWNER_TRANSFER);
-    private final DatabaseClient database;
+    private final WorkspaceDefaultScopeStore defaultScopeStore;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore access;
@@ -54,8 +54,9 @@ public final class R2dbcWorkspaceDisplayAccess {
     private final Clock clock;
 
     public R2dbcWorkspaceDisplayAccess(DatabaseClient database, PublicTransactionRunner transactions, PlatformJson json,
-                                       R2dbcRbacIdentityService identities, @Qualifier("platformWorkspaceClock") Clock clock) {
-        this.database = database;
+                                       R2dbcRbacIdentityService identities, @Qualifier("platformWorkspaceClock") Clock clock,
+                                       WorkspaceDefaultScopeStore defaultScopeStore) {
+        this.defaultScopeStore = defaultScopeStore;
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
@@ -134,16 +135,7 @@ public final class R2dbcWorkspaceDisplayAccess {
                 .map(snapshot -> snapshot.tenant().tenant())
                 .filter(tenant -> tenant.type() == TenantTypeEnum.PERSONAL)
                 .map(tenant -> tenant.personalSubjectId()).distinct().collectList()
-                .flatMap(owners -> {
-                    if (owners.isEmpty()) return Mono.just(Map.of());
-                    return database.sql("""
-                                    SELECT subject_id, default_tenant_id, default_workspace_id
-                                    FROM arte_platform_workspace_preference WHERE subject_id IN (:owners)
-                                    """).bind("owners", owners)
-                            .map((row, metadata) -> Map.entry(row.get("subject_id", String.class),
-                                    new Scope(row.get("default_tenant_id", String.class), row.get("default_workspace_id", String.class))))
-                            .all().collectMap(Map.Entry::getKey, Map.Entry::getValue);
-                });
+                .flatMap(defaultScopeStore::findDefaultScopes);
     }
 
     private Mono<Boolean> mayUpdateTenant(String account, List<AccessRequest> inputs, Map<String, Mono<TenantSnapshot>> tenants) {
