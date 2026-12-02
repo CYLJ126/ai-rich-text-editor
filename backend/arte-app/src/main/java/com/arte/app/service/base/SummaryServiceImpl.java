@@ -17,18 +17,14 @@ import reactor.core.publisher.Mono;
 @Service
 public class SummaryServiceImpl implements SummaryService {
 
-    private static final String SAVE_MATCH = """
-            SELECT id, target_id, type, content FROM arte_base_summary WHERE target_id = :targetId AND type = :type
-            """;
-
-    private final DatabaseClient databaseClient;
     private final PublicTransactionRunner transactions;
     private final R2dbcSummaryReadStore summaryReads;
+    private final R2dbcSummaryWriteStore summaryWrites;
 
     public SummaryServiceImpl(DatabaseClient databaseClient, PublicTransactionRunner transactions) {
-        this.databaseClient = databaseClient;
         this.transactions = transactions;
         this.summaryReads = new R2dbcSummaryReadStore(databaseClient);
+        this.summaryWrites = new R2dbcSummaryWriteStore(databaseClient);
     }
 
     @Override
@@ -37,33 +33,15 @@ public class SummaryServiceImpl implements SummaryService {
         String type = summary.getType();
         Integer requestedId = summary.getId();
         String content = summary.getContent();
-        return transactions.required(() -> {
-            String sql = SAVE_MATCH + (requestedId == null ? " FOR UPDATE" : " AND id = :id FOR UPDATE");
-            DatabaseClient.GenericExecuteSpec match = databaseClient.sql(sql).bind("targetId", targetId).bind("type", type);
-            if (requestedId != null) {
-                match = match.bind("id", requestedId);
-            }
-            return match.mapValue(Integer.class).one()
-                    .flatMap(id -> databaseClient.sql("UPDATE arte_base_summary SET content = :content WHERE id = :id")
-                            .bind("content", StrUtil.nullToEmpty(content)).bind("id", id).fetch().rowsUpdated()
-                            .map(rows -> rows == 1))
-                    .switchIfEmpty(Mono.defer(() -> insert(targetId, type, requestedId, content)));
-        });
-    }
-
-    private Mono<Boolean> insert(int targetId, String type, Integer requestedId, String content) {
-        if (content == null) {
-            return Mono.error(new IllegalArgumentException("error.field.summaryContentRequired"));
-        }
-        String sql = requestedId == null
-                ? "INSERT INTO arte_base_summary (target_id, type, content) VALUES (:targetId, :type, :content)"
-                : "INSERT INTO arte_base_summary (id, target_id, type, content) VALUES (:id, :targetId, :type, :content)";
-        DatabaseClient.GenericExecuteSpec insert = databaseClient.sql(sql).bind("targetId", targetId).bind("type", type)
-                .bind("content", content);
-        if (requestedId != null) {
-            insert = insert.bind("id", requestedId);
-        }
-        return insert.fetch().rowsUpdated().map(rows -> rows == 1);
+        return transactions.required(() -> summaryWrites.findIdForUpdate(targetId, type, requestedId)
+                .flatMap(id -> summaryWrites.updateContent(id, StrUtil.nullToEmpty(content)))
+                .switchIfEmpty(Mono.defer(() -> {
+                    if (content == null) {
+                        return Mono.error(new IllegalArgumentException("error.field.summaryContentRequired"));
+                    }
+                    return summaryWrites.insert(targetId, type, requestedId, content);
+                }))
+                .map(rows -> rows == 1));
     }
 
     @Override
