@@ -198,6 +198,12 @@ Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失�
 
 暂行预算适用于本次容器资源限制和合成样本。实际生产预算还需要结合用户负载与恢复目标确认。复跑使用 [现有 Nginx 验收脚本](../../deploy/tests/reactive-baseline/nginx-release-preflight.py) 和 [容量采样器](../../deploy/tests/reactive-baseline/CapacityTelemetryFixture.java)，验收退出时清除自身配置并比较现有 Nginx 配置摘要。证据为 `backend/arte-app/target/s13-release-nginx-capacity.json`。
 
+- **附件对象 Worker 双向切换通过。** 给合成租户和空间开通附件创建后，在共享本地对象适配器上依次运行旧版、候选版和回退版。切换前核对待转交附件的重试状态已提交且无有效领取，停止旧容器后才启动对端。两端各接回一件待重试附件，并读取对端此前成功迁移的附件。原完成键均重放同一回执，最终仍为四个对象，每个成功路径各写一次，两个故障路径各在原对象键上写两次。实际七牛接入按本轮范围保留待验。
+- **Redis 恢复满足暂行预算。** Redis 短时暂停时，在线身份、空间读取及改名约 4 秒返回 503，故障期间无命令写入。恢复后原键只提交一次改名，重放返回原回执，从恢复后发出改名到观察到 Outbox 确认为 32.030 秒。Worker 与 Redis 证据为 `backend/arte-app/target/s13-release-worker-and-redis.json`。
+- **制品安全门禁待处置。** 使用 [Trivy 官方发行版](https://github.com/aquasecurity/trivy/releases/tag/v0.76.2) 和校验过的漏洞库离线匹配两份镜像的 Ubuntu 24.04 系统包及各 201 个 Java 应用包组件。每份制品均发现 2 项严重、4 项高危、10 项中危 Java 依赖发现，系统包为 55 项中危、15 项低危。Java 严重发现均涉及 `bcprov-jdk18on:1.77`，两份镜像的 `/app/bootstrap` 同时含有该版本。高危发现还涉及 Hutool 和 Jsoup。实际调用可达性、修复制品及复扫结论待安全专项处理。SBOM 与扫描明细见 `backend/arte-app/target/s13-release-security-summary.json`。[CVE-2025-14813](https://nvd.nist.gov/vuln/detail/CVE-2025-14813) · [厂商 CVE-2026-8763 公告](https://github.com/bcgit/bc-java/wiki/CVE%E2%80%902026%E2%80%908763)
+- **放行决定**为隔离预演功能门禁通过、安全门禁待处置、生产放行待验。后续需确认正式制品、安全处置、生产预算、值班告警方式和获准接流的用户组。
+- 预演后清理了两份临时镜像、专用容器、网络、数据卷和工作子目录。已有 Nginx 配置的摘要核对通过，Nginx 与 Elasticsearch 均在线。
+
 ## 第 11 步展示授权只读查询与回退复验
 
 本批选择工作空间展示授权对 `arte_platform_workspace_preference` 的批量默认范围查询。它从同一只读快照中取得个人租户的已核验主体，按主体去重后一次查询。入口为 `/workspace/access/checkWorkspaceAccess` 和 `/workspace/access/batchCheckWorkspaceAccess`，资源和预算的展示权限链复用同一服务。完整工作空间偏好读取包含当前读和父记录锁，策略查询复用多条读写授权链，本批保留这两个候选供单项评估。
