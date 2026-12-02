@@ -204,6 +204,13 @@ Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失�
 - **放行决定**为隔离预演功能门禁通过、安全门禁待处置、生产放行待验。后续需确认正式制品、安全处置、生产预算、值班告警方式和获准接流的用户组。
 - 预演后清理了两份临时镜像、专用容器、网络、数据卷和工作子目录。已有 Nginx 配置的摘要核对通过，Nginx 与 Elasticsearch 均在线。
 
+#### 高危 Java 依赖整改复验
+
+- 候选源码 `0fef01d82` 将 Bouncy Castle 统一为 `1.87`，Hutool 统一为 `5.8.48`，jsoup 更新到 `1.23.2`。jsoup `1.24.1` 移除了资讯抓取当前使用的 HTTPS 接口，`1.23.2` 覆盖本轮告警的修复版本并保留调用契约。[Bouncy Castle 1.87](https://www.bouncycastle.org/resources/new-release-bouncy-castle-java-1-87/) · [Hutool 发行记录](https://github.com/chinabugotech/hutool/releases) · [jsoup 1.23.2](https://jsoup.org/news/release-1.23.2) · [jsoup API 变更](https://jsoup.org/apidocs/deprecated-list)
+- 在专用回退基线 `9c63a9257` 上应用同一依赖及镜像构建补丁，得到本地分支 `codex/s13-secure-rollback` 的 `a4fc9ab20`。两版均从各自构建的应用包提取 Bouncy Castle 到镜像启动目录，核对镜像内外 JAR 摘要、启动与应用的 Provider 字节一致，并验证两份本机 ARM64 验收镜像可原样读写既有合成 SM2、JWT 启动凭据。
+- 两版各通过 32 项 Maven 专项测试，36 项外部资讯测试按既有开关跳过。回环 HTTPS 页面另外通过实际抓取和字段解析。两版共享一次性 MySQL 与 Redis，通过同会话固定修订互读与撤权、幂等重放、版本竞争和副作用对账。
+- 使用放行预演同一份 Trivy 漏洞库复扫两份应用包，各识别 201 个 Java 组件。原有 2 项严重、4 项高危发现均消除，两份制品均无新增严重、高危发现。各剩 1 项中危，涉及 `io.opentelemetry:opentelemetry-api`。复扫汇总和回归证明分别为 `backend/arte-app/target/s13-dependency-fix-security-summary.json`、`backend/arte-app/target/s13-dependency-fix-regression.json`。正式发布需从上述两份源码构建目标架构镜像并复扫，然后按既定流程评审小流量接入。
+
 ## 第 11 步展示授权只读查询与回退复验
 
 本批选择工作空间展示授权对 `arte_platform_workspace_preference` 的批量默认范围查询。它从同一只读快照中取得个人租户的已核验主体，按主体去重后一次查询。入口为 `/workspace/access/checkWorkspaceAccess` 和 `/workspace/access/batchCheckWorkspaceAccess`，资源和预算的展示权限链复用同一服务。完整工作空间偏好读取包含当前读和父记录锁，策略查询复用多条读写授权链，本批保留这两个候选供单项评估。
