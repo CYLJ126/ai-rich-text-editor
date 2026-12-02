@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -273,9 +274,104 @@ def cache(args, owner, _member):
             'invalidation_event_replayed': True, 'business_version_unchanged_on_replay': True}
 
 
+def fixed_revision(args, owner, member):
+    a, b = args.instance_a, args.instance_b
+    post, ok = WORKSPACE['post'], WORKSPACE['successful']
+    checked = SEARCH['checked']
+    mysql = WORKSPACE['isolated_service'](args.compose_project, 'mysql')
+    run = 'fixed-' + uuid.uuid4().hex[:12]
+    scope = ok(post(a, '/arte/workspace/createWorkspace', {'tenantId': args.tenant_id, 'name': run},
+                    owner, run + '-space'))['value']['scope']
+    invitation = ok(post(a, '/arte/workspace/inviteWorkspaceMember', {'scope': scope, 'expectedWorkspaceVersion': 0,
+                                                                    'targetSubjectId': args.member_subject_id, 'role': 2},
+                         owner, run + '-invite'))['value']['invitationId']
+    ok(post(b, '/arte/workspace/acceptWorkspaceInvitation', {'invitationId': invitation, 'expectedInvitationVersion': 0},
+            member, run + '-accept'))
+
+    def article(port, endpoint, body, token, key=None):
+        return post(port, '/arte/article/' + endpoint, body, token, key)
+
+    def write(port, endpoint, body, stage):
+        receipt = ok(article(port, endpoint, body, owner, f'{run}-{stage}'))
+        assert receipt['status'] == 1 and receipt['delivery'] == 0
+        return receipt['value']
+
+    def document(text):
+        return SEARCH['document'](text, text)
+
+    original, changed = run + '-original', run + '-changed'
+    created = write(a, 'articles/create', {'scope': scope, 'title': original, 'document': document(original)}, 'create')
+    target = {'scope': scope, 'articleId': created['articleId']}
+    acl_target = {'scope': scope, 'resource': {'tenantId': scope['tenantId'], 'type': 'article',
+                                               'resourceId': target['articleId']}}
+    original_request = {'target': target, 'revisionNo': created['revisionNo']}
+    checked(article(b, 'revisions/get', original_request, member), 404, 'NOT_FOUND')
+
+    def grant(port, stage):
+        acl = ok(article(port, 'sharing/restrictions/preview', target, owner))
+        return write(port, 'sharing/grant', {'target': acl_target, 'expectedAclVersion': acl['aclVersion'],
+                                             'recipient': {'kind': 'SUBJECT', 'value': args.member_subject_id},
+                                             'actions': ['article:read']}, stage)
+
+    def stored():
+        by_id = WORKSPACE['sql_value'](target['articleId'])
+        return [line.split('\t') for line in mysql_text(mysql, f"""
+            SELECT revision_no, LOWER(SHA2(canonical_json,256)), LOWER(SHA2(metadata_snapshot,256))
+            FROM arte_article_revision WHERE article_id={by_id} ORDER BY revision_no;
+            """).splitlines()]
+
+    granted = grant(a, 'grant')
+    first = ok(article(b, 'revisions/get', original_request, member))
+    assert first['summary']['title'] == original and first['document']['schemaVersion'] == 'article-tiptap-v1'
+    assert original in first['document']['canonicalJson']
+    title, summary = run + '-historical-title', run + '-historical-summary'
+    with_metadata = write(a, 'articles/updateMetadata', {'target': target, 'expectedVersion': created['articleVersion'],
+                                                        'title': title, 'metadata': {'summary': summary}}, 'metadata')
+    historical_request = {'target': target, 'revisionNo': with_metadata['revisionNo']}
+    historical = ok(article(b, 'revisions/get', historical_request, member))
+    assert with_metadata['revisionNo'] == created['revisionNo'] + 1
+    assert historical['summary']['title'] == title and historical['metadata']['summary'] == summary
+    assert historical['document'] == first['document'] and first['metadata'].get('summary') != summary
+
+    saved = write(b, 'articles/save', {'scope': scope, 'articleId': target['articleId'],
+                                     'expectedVersion': with_metadata['articleVersion'], 'reason': 'MANUAL_SAVE',
+                                     'title': changed, 'document': document(changed)}, 'save-on-b')
+    newest = {'target': target, 'revisionNo': saved['revisionNo']}
+    assert saved['revisionNo'] == with_metadata['revisionNo'] + 1
+    live = ok(article(a, 'revisions/get', newest, member))
+    assert live['summary']['title'] == changed and changed in live['document']['canonicalJson']
+    assert ok(article(b, 'revisions/get', original_request, member)) == first
+    assert ok(article(b, 'revisions/get', historical_request, member)) == historical
+    checked(article(b, 'revisions/get', {**newest, 'revisionNo': saved['revisionNo'] + 1}, member), 404, 'NOT_FOUND')
+    rows = stored()
+    assert [int(row[0]) for row in rows] == [created['revisionNo'], with_metadata['revisionNo'], saved['revisionNo']]
+    for row, revision in zip(rows, (first, historical, live)):
+        assert row[1] == hashlib.sha256(revision['document']['canonicalJson'].encode()).hexdigest()
+    assert rows[0][2] != rows[1][2]
+
+    permission, = granted['grants']
+    write(a, 'sharing/revoke', {'target': acl_target, 'expectedAclVersion': granted['aclVersion'],
+                               'grantId': permission['id'], 'expectedGrantVersion': permission['version']}, 'revoke')
+    for request in (historical_request, original_request, newest):
+        checked(article(b, 'revisions/get', request, member), 404, 'NOT_FOUND')
+    assert ok(post(b, WORKSPACE['GET'], {'scope': scope}, member))['scope'] == scope
+    assert ok(article(b, 'revisions/get', historical_request, owner)) == historical
+    assert stored() == rows
+
+    grant(b, 'restore')
+    for request, revision in zip((original_request, historical_request, newest), (first, historical, live)):
+        assert ok(article(a, 'revisions/get', request, member)) == revision
+    assert stored() == rows
+    return {'revision_numbers': [int(row[0]) for row in rows], 'document_sha256': [row[1] for row in rows],
+            'historical_summary_body_and_schema_preserved': True, 'writes_read_in_both_directions': True,
+            'first_historical_read_after_revocation': 404, 'all_member_revision_reads_denied': True,
+            'member_workspace_access_and_owner_history_preserved': True, 'same_session_restored': True,
+            'mysql_rows_unchanged_by_revocation_and_restoration': True}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    scenarios = {'access': access, 'commands': commands, 'cache': cache}
+    scenarios = {'access': access, 'commands': commands, 'cache': cache, 'fixed-revision': fixed_revision}
     parser.add_argument('--scenario', choices=scenarios, required=True)
     parser.add_argument('--instance-a', type=int, required=True)
     parser.add_argument('--instance-b', type=int, required=True)
