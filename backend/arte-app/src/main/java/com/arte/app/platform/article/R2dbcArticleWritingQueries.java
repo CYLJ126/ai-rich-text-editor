@@ -112,6 +112,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcArticleRevisionCommands articles;
     private final R2dbcArticleCanvasWriteStore canvases;
+    private final R2dbcArticleDraftListStore draftList;
     private final PlatformJson json;
     private final boolean canvasEnabled;
     private final boolean publicTags;
@@ -172,6 +173,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this.articles = articles;
         this.json = json;
         this.canvases = new R2dbcArticleCanvasWriteStore(database, json);
+        this.draftList = new R2dbcArticleDraftListStore(database);
         this.canvasEnabled = canvasEnabled;
         this.publicTags = publicTags;
         this.searchCursors = new ArticleFeedCursor(searchCursorKey);
@@ -1483,14 +1485,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     @Override
     public Mono<List<DraftSummary>> drafts(Authentication authentication, Target target) {
-        return inArticle(authentication, target, principal -> scoped(target, """
-                        SELECT id, draft_revision, base_article_version, base_revision, state, updated_at
-                        FROM arte_article_draft WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
-                            AND subject_id = :subject AND state = 'EDITING' ORDER BY updated_at DESC, id DESC LIMIT 50
-                        """).bind("subject", principal.subjectId()).map((row, metadata) -> new DraftSummary(new DraftReceipt(target.articleId(),
-                        row.get("id", String.class), row.get("draft_revision", Long.class), row.get("base_article_version", Long.class),
-                        row.get("base_revision", Long.class), row.get("state", String.class)), row.get("updated_at", Instant.class)))
-                .all().collectList());
+        return inArticle(authentication, target, principal -> draftList.findEditing(target, principal.subjectId()));
     }
 
     @Override
