@@ -16,7 +16,6 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleGovernance.*;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
-import com.arte.article.infrastructure.ArticleGovernanceStore.Versioned;
 import com.arte.article.spi.ArticleWritingSettingsCommands;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -93,6 +92,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private static final int TEMPLATE_SCAN_PAGES = 10;
     private static final int REVIEW_PAGE_SIZE = 50;
     private final DatabaseClient database;
+    private final R2dbcArticleWritingProfileStore profiles;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcCommandReceiptStore receipts;
@@ -120,6 +120,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                                                boolean organizationEnabled,
                                                PublicOutboxStore outbox, ArticleDocumentCodec codec, R2dbcArticleRevisionCommands revisions) {
         this.database = database;
+        this.profiles = new R2dbcArticleWritingProfileStore(database);
         this.transactions = transactions;
         this.identities = identities;
         this.receipts = receipts;
@@ -797,7 +798,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     }
 
     private Mono<Boolean> muted(Scope scope, String subject) {
-        return read(scope, subject, Profile.class, EMPTY_PROFILE, true).map(profile -> profile.value().muted());
+        return profiles.read(scope, subject, Profile.class, EMPTY_PROFILE, true).map(profile -> profile.value().muted());
     }
 
     private Mono<List<NoticeView>> inbox(Principal principal, WorkspaceSnapshot snapshot) {
@@ -1010,22 +1011,10 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private Mono<WritingSettings> settings(Principal principal, WorkspaceSnapshot snapshot) {
         var scope = snapshot.workspace().scope();
         boolean canManageTerms = DefaultRolePermissions.workspace(WORKSPACE_POLICY_WRITE, snapshot) == AccessReasonEnum.ALLOWED;
-        return read(scope, principal.subjectId(), Profile.class, EMPTY_PROFILE)
-                .flatMap(personal -> read(scope, null, WorkspaceTerms.class, EMPTY_TERMS)
+        return profiles.read(scope, principal.subjectId(), Profile.class, EMPTY_PROFILE)
+                .flatMap(personal -> profiles.read(scope, null, WorkspaceTerms.class, EMPTY_TERMS)
                         .map(terms -> new WritingSettings(personal.version(), personal.value(),
                                 terms.version(), terms.value(), canManageTerms)));
-    }
-
-    private <T> Mono<Versioned<T>> read(Scope scope, String subject, Class<T> type, T defaultValue) {
-        return read(scope, subject, type, defaultValue, false);
-    }
-
-    private <T> Mono<Versioned<T>> read(Scope scope, String subject, Class<T> type, T defaultValue, boolean lock) {
-        return database.sql("SELECT version, profile_json FROM arte_article_writing_profile WHERE id = :id" + (lock ? " FOR UPDATE" : ""))
-                .bind("id", ArticleGovernanceStore.profileId(scope, subject))
-                .map((row, metadata) -> new Versioned<>(row.get("version", Long.class),
-                        ArticleGovernanceStore.readProfile(row.get("profile_json", String.class), type)))
-                .one().defaultIfEmpty(new Versioned<>(0, defaultValue));
     }
 
     @Override
@@ -1076,16 +1065,12 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
 
     private Mono<CommandReceipt<Changed>> apply(Scope scope, String settingsId, long expected, Object value, String resultId,
                                                 CommandIdentity identity, String digest, CommandMeta meta) {
-        return database.sql("SELECT version, profile_json FROM arte_article_writing_profile WHERE id = :id FOR UPDATE")
-                .bind("id", settingsId).map((row, metadata) -> {
-                    ArticleGovernanceStore.readProfile(row.get("profile_json", String.class), value.getClass());
-                    return row.get("version", Long.class);
-                }).one().defaultIfEmpty(0L).flatMap(version -> {
+        return profiles.lockVersion(settingsId, value.getClass()).flatMap(version -> {
                     if (version != expected) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                     long nextVersion = Math.incrementExact(version);
                     var accepted = PlatformTimes.businessNow(clock);
                     String operation = ids.nextId();
-                    return write(scope, settingsId, version, json.write(value)).then(Mono.defer(() ->
+                    return profiles.write(scope, settingsId, version, json.write(value)).then(Mono.defer(() ->
                             storeReceipt(identity, digest, operation, new Changed(resultId, nextVersion), accepted, meta)));
                 });
     }
@@ -1105,18 +1090,5 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                 .thenReturn(receipt);
     }
 
-    private Mono<Void> write(Scope scope, String id, long previous, String payload) {
-        var statement = previous == 0
-                ? database.sql("""
-                        INSERT INTO arte_article_writing_profile (id, tenant_id, workspace_id, version, profile_json)
-                        VALUES (:id, :tenant, :workspace, 1, :payload)
-                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
-                : database.sql("""
-                        UPDATE arte_article_writing_profile SET version = version + 1, profile_json = :payload
-                        WHERE id = :id AND version = :previous
-                        """).bind("previous", previous);
-        return statement.bind("id", id).bind("payload", payload).fetch().rowsUpdated().filter(rows -> rows == 1)
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
-                .onErrorMap(DuplicateKeyException.class, failure -> new ArticleFailure(VERSION_CONFLICT)).then();
-    }
+
 }
