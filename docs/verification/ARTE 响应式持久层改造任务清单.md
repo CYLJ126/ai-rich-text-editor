@@ -577,7 +577,7 @@
 - [ ] **多实例-02 提交后断连、原键重放。** 同键并发及响应丢失后跨实例重试。核对同一操作 ID、版本、时间、一次业务变更与回执、审计和事件，不同请求摘要返回冲突。工作空间改名已完成本地双实例验收，其余关联写入口待验。
 - [ ] **多实例-03 锁、版本和成员代次。** 双进程竞争同一父记录、热点空间、负责人、关系代次或资源版本，验证锁顺序、死锁或超时、事务回滚和写入结果对账。工作空间改名的父行锁等待与版本竞争已验收，其余锁顺序、超时和成员代次场景待验。
 - [ ] **多实例-04 Redis 的共享、撤销与故障。** A 写会话、游标或缓存后由 B 读取，跨实例退出和撤销；模拟冷启动、超时、失效事件重投，核对权威读取、权限拒绝和回源预算。
-- [ ] **多实例-05 Outbox、调度和 Worker 接管。** 双实例竞争领取、租约到期、发布后确认前断连，旧 Worker 迟到。对账租约、令牌、单条业务效果、幂等消费和积压恢复。
+- [ ] **多实例-05 Outbox、调度和 Worker 接管。** 双实例竞争领取、租约到期、发布后确认前断连，旧 Worker 迟到。对账租约、令牌、单条业务效果、幂等消费和积压恢复。工作空间改名的发布接管与迟到确认已经验收，其他 Worker 和消费侧去重待验。
 - [ ] **多实例-06 搜索降级、代次切换和索引恢复。** 核对文章/会话各自的版本权威；在查询和批写故障下切换实例，验证拒绝或有界回源，防止旧投影覆盖、已撤销数据重现。
 - [ ] **多实例-07 新旧版本持久格式。** 互读写 Schema、回执、事件、快照、游标、索引或任务格式；变更按兼容的新增、回填、校验、切换和收缩顺序演练。
 - [ ] **多实例-08 外部副作用和对象恢复。** 模型、MCP、对象存储或资讯源超时、提交后断连、重试和清理；对账不确定结果、重复外呼及对象与数据库状态。
@@ -605,6 +605,14 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - 测试事务先持有租户父记录的主键锁。MySQL `performance_schema.data_lock_waits` 确认两笔应用事务同时等待该主键锁，再释放测试事务。一个请求返回 HTTP 200，另一个返回 HTTP 409 及 `PLATFORM_VERSION_CONFLICT`。MySQL 对账确认空间版本只增加一次，回执、审计和 Outbox 各新增一条且归属于成功操作，失败方的幂等键未产生回执。
 - 失败方以当前版本和原幂等键从另一实例重试，取得新操作 ID，并提交一次独立改名及其副作用。两轮双实例演练结果一致，既有多实例-02 重放用例也复验通过。3 个工作空间写入副作用用例和 3 个真实 MySQL 事务用例通过，覆盖回滚、归档与关闭的版本竞争，以及取消后释放行锁。
 - 本地证据 `backend/arte-app/target/workspace-rename-multi03.json`。沿用 [双实例改名脚本](../../deploy/tests/reactive-baseline/workspace-rename-replay.py)，追加 `--scenario version-conflict`，将另一名合成管理员的令牌通过 `ARTE_WORKSPACE_COMPETING_BEARER` 环境变量传入。脚本使用隔离 MySQL 容器的管理账号读取锁等待证据。
+
+### 多实例-05 工作空间改名 Outbox 接管验收
+
+- 两个独立 JVM 启动同一候选包 `312adfb47`，共用隔离 MySQL、Redis 和认证配置。实际发布器、Redis Stream、MySQL 领取与确认均参与验收。测试专用启动类控制两个实例的领取和确认时点，本地租约 8 秒、轮询间隔 250 毫秒。
+- 实例 A 写入 Redis 后，验收夹具暂挂 MySQL 确认。此时 Stream 已有一条目标事件，MySQL 仍记录首次领取及其租约。开启 B 领取后，实际发布器在租约到期后接管并确认。B 使用新令牌，MySQL 最终为已发布，累计领取两次，待处理时间和租约均已清空。
+- 放行 A 的迟到确认，实际 Store 返回 `false`，B 已确认的记录保持一致。Redis 的两条记录使用不同 Stream 消息 ID，事件 ID 和 JSON 内容一致。改名只增加一个业务版本，回执、审计和 Outbox 各一条，原键重放返回同一回执。随后再提交一条改名事件，验收其完成一次领取、投递和确认。A 释放逾期 Redis 锁时曾记录 `Redis lease release failed`。本次覆盖发布端和事件去重键，关联下游的消费验收待补。
+- 两轮双实例演练结果一致，1 个发布器单元用例和 2 个真实 MySQL／Redis 集成用例通过。本地证据 `backend/arte-app/target/workspace-outbox-multi05.json`。
+- 复跑时编译 [验收启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/OutboxHandoffFixture.java)，将该类及内部类按包结构放入 `loader.path` 的外部目录，用 `PropertiesLauncher` 和 `-Dloader.main=com.arte.app.platform.persistence.OutboxHandoffFixture` 启动。两个实例开启 `arte.platform.outbox.enabled`，分别设置 `arte.outbox-drill.role=a` 和 `b`，并将 `arte.outbox-drill.directory` 指向同一空目录。沿用 [双实例改名脚本](../../deploy/tests/reactive-baseline/workspace-rename-replay.py) 的端口、空间及令牌参数，追加 `--scenario outbox-handoff --outbox-gate "$OUTBOX_GATE"`。
 
 ## 盘点范围与入口覆盖
 
