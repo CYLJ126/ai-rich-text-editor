@@ -56,7 +56,8 @@
         <spring-boot.version>4.1.2</spring-boot.version>
         <spring-ai.version>2.0.2</spring-ai.version>
         <redisson.version>4.8.0</redisson.version>
-        <hutool.version>5.8.29</hutool.version>
+        <hutool.version>5.8.48</hutool.version>
+        <bouncycastle.version>1.87</bouncycastle.version>
         <maven-test-plugin.version>3.6.1</maven-test-plugin.version>
         <arte.skipITs>true</arte.skipITs>
     </properties>
@@ -157,7 +158,7 @@
             <dependency>
                 <groupId>org.jsoup</groupId>
                 <artifactId>jsoup</artifactId>
-                <version>1.15.3</version>
+                <version>1.23.2</version>
             </dependency>
             <!-- 转义字符等处理 -->
             <dependency>
@@ -191,12 +192,12 @@
             <dependency>
                 <groupId>org.bouncycastle</groupId>
                 <artifactId>bcprov-jdk18on</artifactId>
-                <version>1.77</version>
+                <version>${bouncycastle.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.bouncycastle</groupId>
                 <artifactId>bcpkix-jdk18on</artifactId>
-                <version>1.77</version>
+                <version>${bouncycastle.version}</version>
             </dependency>
             <dependency>
                 <groupId>com.google.protobuf</groupId>

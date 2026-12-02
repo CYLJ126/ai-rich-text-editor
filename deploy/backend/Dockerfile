@@ -14,9 +14,12 @@ RUN --mount=type=cache,target=/root/.m2 \
     && mvn -B -ntp -pl arte-app -am package -Dmaven.test.skip=true
 
 COPY deploy/backend/DeploymentSecrets.java /workspace/DeploymentSecrets.java
-RUN --mount=type=cache,target=/root/.m2 \
-    mkdir -p /workspace/bootstrap \
-    && cp /root/.m2/repository/org/bouncycastle/bcprov-jdk18on/1.77/bcprov-jdk18on-1.77.jar /workspace/bootstrap/ \
+RUN app_jar=arte-app/target/arte-app-boot.jar \
+    && provider_jar="$(jar tf "$app_jar" | sed -n '/^BOOT-INF\/lib\/bcprov-jdk18on-[0-9][^/]*\.jar$/p')" \
+    && [ -n "$provider_jar" ] \
+    && mkdir -p /workspace/bootstrap \
+    && jar xf "$app_jar" "$provider_jar" \
+    && mv "$provider_jar" /workspace/bootstrap/ \
     && javac -cp '/workspace/bootstrap/*' -d /workspace/bootstrap /workspace/DeploymentSecrets.java
 
 FROM eclipse-temurin:21-jre-noble
