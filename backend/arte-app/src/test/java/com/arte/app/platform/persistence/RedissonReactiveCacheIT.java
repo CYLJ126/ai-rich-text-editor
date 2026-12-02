@@ -185,10 +185,10 @@ class RedissonReactiveCacheIT {
         var query = new WebsiteInfoDto();
         query.setType(PREFIX);
         query.setLogoUrl("https://example.invalid/" + PREFIX + ".png");
-        var service = new WebsiteInfoServiceImpl();
+        DatabaseClient database = mock(DatabaseClient.class);
+        WebsiteInfoServiceImpl service = new WebsiteInfoServiceImpl(database);
         var redis = client.reactive();
         ReflectionTestUtils.setField(service, "redis", redis);
-        var database = mock(DatabaseClient.class);
         var querySpec = mock(DatabaseClient.GenericExecuteSpec.class);
         @SuppressWarnings("unchecked")
         RowsFetchSpec<WebsiteInfoDto> sites = mock(RowsFetchSpec.class);
@@ -196,7 +196,6 @@ class RedissonReactiveCacheIT {
         when(querySpec.bind("status", StatusEnum.DOING.getValue())).thenReturn(querySpec);
         when(querySpec.map(ArgumentMatchers.<BiFunction<Row, RowMetadata, WebsiteInfoDto>>any())).thenReturn(sites);
         when(sites.all()).thenReturn(Flux.just(second, missing, first));
-        ReflectionTestUtils.setField(service, "databaseClient", database);
         var parser = mock(NewsListParser.class);
         when(parser.parseNews(first)).thenReturn(List.of(new NewsVo().setTitle("First")));
         when(parser.parseNews(second)).thenReturn(List.of(new NewsVo().setTitle("Second")));
@@ -212,6 +211,7 @@ class RedissonReactiveCacheIT {
         byte[] image = {1, 2, 3};
         try {
             redis.getBucket(logo, ByteArrayCodec.INSTANCE).set(image, Duration.ofMinutes(1)).block(DEADLINE);
+            service.load().block(DEADLINE);
             assertTrue(service.refreshNews().block(DEADLINE));
             var rows = service.listByType(query).block(DEADLINE);
             assertEquals(List.of(first.getName(), second.getName()), rows.stream().map(WebsiteInfoDto::getName).toList());

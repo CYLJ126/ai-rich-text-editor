@@ -19042,9 +19042,8 @@ class R2dbcMySqlIT {
         String currentUrl = "https://example.invalid/" + name + ".png";
         var logo = redis.reactive().<byte[]>getBucket(
                 WebsiteNewsParamHandler.WEBSITE_LOGO_PREFIX + Sm3Util.digest(currentUrl), ByteArrayCodec.INSTANCE);
-        var service = new WebsiteInfoServiceImpl();
+        WebsiteInfoServiceImpl service = new WebsiteInfoServiceImpl(db);
         ReflectionTestUtils.setField(service, "redis", redis.reactive());
-        ReflectionTestUtils.setField(service, "databaseClient", db);
         try {
             db.sql("""
                             INSERT INTO arte_home_website_info (name, website_status, logo_url, request_type, resolve_type, proxy)
