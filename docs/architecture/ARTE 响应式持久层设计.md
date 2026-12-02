@@ -1,6 +1,8 @@
 # ARTE 响应式持久层设计
 
-> 状态：首批功能试点通过，生产灰度待评审 · 首批范围：默认工作空间查询、退出工作空间、文章检索投影验证 · 更新日期：2026-12-01
+> **持久层改造完成、技术验收通过、生产接流待放行**
+>
+> S14 收口日期 2026-12-03 · 交付范围见[任务清单](../verification/ARTE%20响应式持久层改造任务清单.md#s14-收口结论)
 
 ARTE 采用按业务能力定义的响应式持久化接口。应用服务通过接口调用查询和命令，并使用现有 `PublicTransactionRunner` 组织事务。实现层以 `DatabaseClient` 承载需要精确控制的 SQL，在简单数据访问中按需使用 Spring Data R2DBC。两种方式共享宿主的 MySQL 连接工厂和事务管理。Redis 与 Elasticsearch 按各自的数据职责参与协作，数据库提交、异步可见和故障恢复分别定义。
 
@@ -8,7 +10,7 @@ ARTE 采用按业务能力定义的响应式持久化接口。应用服务通过
 
 ## 1. 目标、范围与现状
 
-这次改造要让调用者从方法签名看懂操作，让维护者从方法找到 SQL、映射、事务前提和测试。首批提取工作空间的默认空间查询与退出命令，并验证既有文章搜索投影及其故障路径。部署基线为多个应用实例共享 MySQL、Redis 与 Elasticsearch。后续按业务模块扩围，届时再核对 AI 受理、回执、预算和执行记录的原子边界。AI 任务编排、工具调用审批、分片和跨库事务由各自设计负责。
+这次改造让调用者从方法签名理解操作，让维护者沿方法找到 SQL、映射、事务前提和测试。首批提取工作空间的默认空间查询与退出命令，并验证文章搜索投影及其故障路径。随后按任务 01–43 完成业务入口、后台工作项与公共装配的改造或保留验证，其中包括 AI 受理、回执、预算和执行记录的持久化边界。部署基线为多个应用实例共享 MySQL、Redis 与 Elasticsearch。AI 任务编排、工具调用审批、分片和跨库事务由各自设计负责。
 
 当前 R2DBC 实现可显式控制查询投影、行锁、条件更新和影响行数，也已有同源事务、只读快照、回执和 Outbox。维护成本主要来自 SQL、参数绑定、行映射与业务编排混在同一个类，部分范围条件和写入结果处理依赖调用约定。工作空间已有表达锁和版本约束的 `WorkspaceStore`，其签名为同步。新响应式接口可以沿用其业务语义，按实际调用路径提取。 [WorkspaceStore](../../backend/arte-core/src/main/java/com/arte/core/spi/workspace/WorkspaceStore.java) · [工作空间访问实现](../../backend/arte-app/src/main/java/com/arte/app/platform/workspace/R2dbcWorkspaceAccessStore.java)
 
@@ -121,6 +123,8 @@ sequenceDiagram
 | 公共 Outbox 发布 | 现有 Redisson 发布锁协调投递轮次，MySQL `SKIP LOCKED` 与每条记录的领取令牌负责工作归属和确认。 | Redis 不可用时保留已提交事件，按退避策略恢复投递。过期令牌无法确认或重排记录，消费者应处理重复事件。 [发布器](../../backend/arte-app/src/main/java/com/arte/app/platform/persistence/RedisOutboxPublisher.java) · [Outbox 领取与确认](../../backend/arte-app/src/main/java/com/arte/app/platform/persistence/R2dbcPublicOutboxStore.java) |
 | 文章全文投影 | MySQL 工作项按范围和版本领取，确认比对 fencing 值。Elasticsearch 写入端按现有源版本、删除标记及适用的标签版本规则处理冲突。 | 旧 Worker 先于或晚于新 Worker 到达都要验证。同版本重放须有明确的幂等结果，低版本和已撤销记录的迟到写入不得恢复旧结果。仅在 MySQL 拒绝旧确认，无法保护已发生的索引写入。 [全文索引写入](../../backend/arte-article/src/main/java/com/arte/article/infrastructure/search/ArticleElasticsearchIndex.java) |
 
+文章投影的普通重试耗尽后，Worker 对处于 `FAILED / INDEX_UNAVAILABLE` 的记录按批再次领取。每实例每轮最多领取 12 条私有投影和 4 条公开投影。领取以短事务校验源版本、租约和领取代次，事务外用实际目标索引写入验证恢复。写入失败时继续保留终态并按 15 秒间隔再探测，写入成功后按本次领取条件确认 `DONE`。回退接流时，修复版备用 Worker 独立运行，用户请求由旧版接收。[终态投影恢复复验](../verification/ARTE%20响应式持久层试点验收.md#s14-elasticsearch-终态投影恢复复验)
+
 重建需核对源修订、补齐重建期间的增量，再按现行代次协议切换。若后续改用 Elasticsearch 别名，可复用其原子别名操作，并单独验证增量追平、切换和回退。 [文章搜索投影](../../backend/arte-article/AC7.md) · [Elasticsearch 别名操作](https://www.elastic.co/docs/api/elasticsearch/v8/operation/operation-indices-update-aliases)
 
 对象存储任务以附件行锁短暂领取，提交后在事务外上传、回读或删除。每次确认核对附件版本、存储状态及领取权。分片按已确认进度续传，退役即时生效，迟到上传发现后重新登记清理。对象存储适配器提供可按同一键重试的写入和删除，避免因回执丢失留下多个业务引用。[附件存储契约](../../backend/arte-article/AC3.md#私有附件上传和下载)
@@ -214,3 +218,9 @@ sequenceDiagram
 5. **兼容迁移。** 首批依赖现有 Schema 和事件格式。后续涉及 Schema 变更时，先加兼容结构，再按批回填、校验和切换。新旧实例需要能共同读写兼容数据，回退窗口结束后才收缩结构。涉及 MySQL 权威数据或索引代次变更的批次另做备份恢复、重建或代次回退演练。
 
 进入试点前确认三个操作的接口、影响面、故障回源策略及容量采样口径。进入灰度前，发布评审记录必须填写目标环境、基线和实际预算，附事务与安全证据、告警路由、观察时长和回退演练结果。扩围以该批在目标负载或明确的等价环境中的实测结果为依据。配置默认值、计算示例及待采集指标不能作为放行依据。
+
+### S14 交付结论
+
+任务 01–43 已完成，单节点、多实例-01 至 11 及云端隔离入口的技术验收通过。云端完成合成账号的 30 分钟窗口、混部摘流与同键重放、Redis 恢复及 Elasticsearch 持续 503 下的索引恢复。最终复验中，两段混部写入调度 p99 分别为 2.814 ms、5.087 ms，回退接流后的索引恢复和检索验证累计 31.359 秒。[最终复验记录](../verification/ARTE%20响应式持久层试点验收.md#s14-混部调度与发布回退组合复验)
+
+生产接流待按正式发布批次放行。发布时以已复验的候选、专用回退和修复版备用 Worker 为组装依据，核对正式制品摘要、部署配置、入口、试点账号和接流时段。值班告警送达和七牛实环境继续标为待验收，随各自环境验证。
