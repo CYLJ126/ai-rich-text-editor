@@ -61,6 +61,7 @@ public final class R2dbcPersonalWorkspaceService {
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceWriteService workspaces;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcWorkspacePreferenceStore preferences;
     private final R2dbcWorkspaceMutationEffects effects;
     private final DefaultWorkspacePolicies defaults;
     private final PlatformJson json;
@@ -77,6 +78,7 @@ public final class R2dbcPersonalWorkspaceService {
         this.receipts = receipts;
         this.workspaces = workspaces;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.preferences = new R2dbcWorkspacePreferenceStore(database, json);
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.defaults = defaults;
         this.json = json;
@@ -89,7 +91,7 @@ public final class R2dbcPersonalWorkspaceService {
         return transactions.required(() -> actor.flatMap(current -> {
             var principal = current.actor().principal();
             var identity = new CommandIdentity(principal.subjectId(), GLOBAL, INITIALIZE, meta.operationKey());
-            return currentPreference(principal.subjectId()).singleOptional().flatMap(preference -> receipts.findCurrent(identity)
+            return preferences.lock(principal.subjectId()).singleOptional().flatMap(preference -> receipts.findCurrent(identity)
                     .singleOptional().flatMap(saved -> {
                         if (preference.isEmpty()) {
                             if (saved.isPresent()) return Mono.error(unavailable());
@@ -186,22 +188,14 @@ public final class R2dbcPersonalWorkspaceService {
         return requirePreferenceScopes(principal, references(value)).then(Mono.defer(() -> {
             String operation = ids.nextId();
             Instant accepted = PlatformTimes.businessNow(clock);
-            var update = database.sql("""
-                            UPDATE arte_platform_workspace_preference
-                            SET startup_tenant_id = :startTenant, startup_workspace_id = :startWorkspace,
-                                last_tenant_id = :lastTenant, last_workspace_id = :lastWorkspace, favorites = :favorites, version = :version
-                            WHERE subject_id = :subject AND version = :expected
-                            """).bind("subject", principal.subjectId()).bind("expected", current.version())
-                    .bind("favorites", json.writeWorkspaceFavorites(value.favorites())).bind("version", value.version());
-            update = bindScope(update, "startTenant", "startWorkspace", value.startupScope());
-            update = bindScope(update, "lastTenant", "lastWorkspace", value.lastScope());
-            return writeOne(update, meta).then(effects.append(principal.subjectId(), GLOBAL, "preference:updated", operation, value.version(), Map.of()))
+            return writeOne(preferences.update(principal.subjectId(), current.version(), value), meta)
+                    .then(effects.append(principal.subjectId(), GLOBAL, "preference:updated", operation, value.version(), Map.of()))
                     .then(Mono.defer(() -> workspaces.save(identity, digest, meta, operation, accepted, PREFERENCE_SCHEMA, value, value.version())));
         }));
     }
 
     private Mono<PreferenceView> ownPreference(Principal principal) {
-        return currentPreference(principal.subjectId())
+        return preferences.lock(principal.subjectId())
                 .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "preference-read")));
     }
 
@@ -218,11 +212,6 @@ public final class R2dbcPersonalWorkspaceService {
                             case POLICY_DENIED -> PlatformErrorCodeEnum.POLICY_DENIED;
                             default -> PlatformErrorCodeEnum.ACCESS_DENIED;
                         }, "preference-target")));
-    }
-
-    private static DatabaseClient.GenericExecuteSpec bindScope(DatabaseClient.GenericExecuteSpec statement, String tenant, String workspace, Scope scope) {
-        return scope == null ? statement.bindNull(tenant, String.class).bindNull(workspace, String.class)
-                : statement.bind(tenant, scope.tenantId()).bind(workspace, scope.workspaceId());
     }
 
     private Mono<CommandReceipt<PersonalWorkspaceView>> initializeMissing(TrustedActor actor, CommandIdentity identity, CommandMeta meta) {
@@ -279,17 +268,13 @@ public final class R2dbcPersonalWorkspaceService {
                         """).bind("tenant", scope.tenantId()).bind("rules", json.write(policy.rules()))
                 .bind("creation", policy.membersMayCreateWorkspace()).bind("schema", policy.policySchemaVersion())
                 .bind("preset", policy.rolePresetVersion()).bind("template", template.version());
-        var preferenceInsert = database.sql("""
-                        INSERT INTO arte_platform_workspace_preference (subject_id, default_tenant_id, default_workspace_id, favorites, version)
-                        VALUES (:subject, :tenant, :workspace, :favorites, 0)
-                        """).bind("subject", subject).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
-                .bind("favorites", json.writeWorkspaceFavorites(Set.of()));
         return writeOne(tenantInsert, meta).then(writeOne(memberInsert, meta)).then(writeOne(policyInsert, meta))
-                .then(workspaces.insertWorkspace(workspace, defaults.workspace(scope, policy), meta)).then(writeOne(preferenceInsert, meta))
+                .then(workspaces.insertWorkspace(workspace, defaults.workspace(scope, policy), meta))
+                .then(writeOne(preferences.insertDefault(subject, scope), meta))
                 .then(workspaces.provision(actor, scope, operation))
                 .then(effects.append(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), "personal:initialized", operation, 0,
                         Map.of("tenantEpoch", "0", "workspaceEpoch", "0", "personalTemplateVersion", Long.toString(template.version()))))
-                .then(currentPreference(subject).switchIfEmpty(Mono.error(R2dbcPersonalWorkspaceService::unavailable)))
+                .then(preferences.lock(subject).switchIfEmpty(Mono.error(R2dbcPersonalWorkspaceService::unavailable)))
                 .flatMap(preference -> existing(principal, preference))
                 .flatMap(view -> workspaces.save(identity, REQUEST_DIGEST, meta, operation, acceptedAt, SCHEMA, view, 0));
     }
@@ -357,28 +342,12 @@ public final class R2dbcPersonalWorkspaceService {
                 .concatMap(tenant -> access.lockTenant(tenant).onErrorResume(R2dbcPersonalWorkspaceService::notFound, ignored -> Mono.empty())).then();
     }
 
-    private Mono<PreferenceView> currentPreference(String subject) {
-        return database.sql("""
-                        SELECT default_tenant_id, default_workspace_id, startup_tenant_id, startup_workspace_id,
-                               last_tenant_id, last_workspace_id, favorites, version
-                        FROM arte_platform_workspace_preference WHERE subject_id = :subject FOR UPDATE
-                        """).bind("subject", subject).map((row, metadata) -> new PreferenceView(
-                        new Scope(row.get("default_tenant_id", String.class), row.get("default_workspace_id", String.class)),
-                        optionalScope(row.get("startup_tenant_id", String.class), row.get("startup_workspace_id", String.class)),
-                        optionalScope(row.get("last_tenant_id", String.class), row.get("last_workspace_id", String.class)),
-                        json.readWorkspaceFavorites(row.get("favorites", String.class)), row.get("version", Long.class))).one();
-    }
-
     private static Set<Scope> references(PreferenceView preference) {
         var refs = new HashSet<>(preference.favorites());
         refs.add(preference.defaultScope());
         if (preference.startupScope() != null) refs.add(preference.startupScope());
         if (preference.lastScope() != null) refs.add(preference.lastScope());
         return refs;
-    }
-
-    private static Scope optionalScope(String tenant, String workspace) {
-        return tenant == null && workspace == null ? null : new Scope(tenant, workspace);
     }
 
     private static boolean notFound(Throwable failure) {

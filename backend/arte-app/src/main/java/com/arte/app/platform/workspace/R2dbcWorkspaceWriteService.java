@@ -875,7 +875,7 @@ public final class R2dbcWorkspaceWriteService {
         return writeOne(write.fetch().rowsUpdated(), meta);
     }
 
-    private static Mono<Void> writeOne(Mono<Long> rowsUpdated, CommandMeta meta) {
+    static Mono<Void> writeOne(Mono<Long> rowsUpdated, CommandMeta meta) {
         return rowsUpdated.filter(changed -> changed == 1)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT, meta)))
                 .onErrorMap(DuplicateKeyException.class, failure -> error(PlatformErrorCodeEnum.VERSION_CONFLICT, meta)).then();
