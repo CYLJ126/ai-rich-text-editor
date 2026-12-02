@@ -33,6 +33,7 @@ import com.arte.ai.common.execution.*;
 import com.arte.ai.config.*;
 import com.arte.ai.context.ExecutionRuntimeContext;
 import com.arte.ai.infrastructure.control.ConfigurationAiResourceEntitlementService;
+import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
 import com.arte.ai.infrastructure.http.*;
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ai.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
@@ -162,6 +163,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -199,6 +201,7 @@ import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
@@ -14884,10 +14887,16 @@ class R2dbcMySqlIT {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "ARTE_R4_LIVE_MODELS", matches = "true")
+    @EnabledIfEnvironmentVariable(named = "ARTE_R4_LIVE_MODELS", matches = "true")
     @ValueSource(strings = {"deepseek-flash", "deepseek-v4-pro"})
     void nativeToolRunSettlesLiveModelUsage(String model) {
         verifyNativeToolRun(true, model);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ARTE_R4_LIVE_QWEN", matches = "true")
+    void nativeToolRunSettlesLiveQwenUsage() {
+        verifyNativeToolRun(true, QwenGenerationProviderAdapter.MODEL);
     }
 
     private void verifyNativeToolRun(boolean succeeds, String liveModel) {
@@ -15121,12 +15130,15 @@ class R2dbcMySqlIT {
     }
 
     private static ModelResult callLiveRunModel(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
-        String key = System.getenv("ARTE_DEEPSEEK_API_KEY");
-        assertTrue(key != null && !key.isBlank(), "ARTE_DEEPSEEK_API_KEY is required for live model verification");
-        var clock = Clock.systemUTC();
-        var origin = java.net.URI.create("https://api.deepseek.com");
-        var connection = new ConnectionDefinition(call.binding().connection(), "deepseek", ChatCompletionsSseProtocolAdapter.DEFINITION,
-                origin.resolve("/v1"), new DefinitionRef("secret", "r4-live-model", "1"), ConnectionDefinition.State.ENABLED,
+        boolean qwen = QwenGenerationProviderAdapter.MODEL.equals(call.binding().remoteOperation());
+        String provider = qwen ? "qwen" : "deepseek";
+        String credentialVariable = qwen ? "ARTE_QWEN_API_KEY" : "ARTE_DEEPSEEK_API_KEY";
+        String key = System.getenv(credentialVariable);
+        assertTrue(key != null && !key.isBlank(), credentialVariable + " is required for live model verification");
+        Clock clock = Clock.systemUTC();
+        URI endpoint = qwen ? QwenGenerationProviderAdapter.ENDPOINT : URI.create("https://api.deepseek.com/v1");
+        ConnectionDefinition connection = new ConnectionDefinition(call.binding().connection(), provider, ChatCompletionsSseProtocolAdapter.DEFINITION,
+                endpoint, new DefinitionRef("secret", "r4-live-model", "1"), ConnectionDefinition.State.ENABLED,
                 Duration.ofSeconds(10), Duration.ofSeconds(30), 65536);
         ConnectionManager connectionCatalog = (reference, actor) -> Mono.just(connection);
         BindingManager bindings = (reference, capability, actor) -> Mono.just(call.binding());
@@ -15140,17 +15152,22 @@ class R2dbcMySqlIT {
             requests.incrementAndGet();
             return new ConnectionCredentialResolver.BearerCredential(key);
         });
-        try (var http = new HttpConnectionRuntime(connectionCatalog, authorization, credentials,
-                new com.arte.ai.config.HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(10), 65536), clock,
-                new HttpEgressPolicy(() -> List.of(origin)))) {
-            var json = com.arte.ai.infrastructure.http.GenerationJson.mapper(65536);
-            var gateway = new DefaultModelGateway(capabilities, bindings, connectionCatalog, List.of(new GenerationRoute<>(
-                    new DeepSeekGenerationProviderAdapter(List.of(call.binding().capability()), json),
-                    new ChatCompletionsSseProtocolAdapter<>(json, new com.arte.ai.config.ChatCompletionsSseOptions(65536, 65536, null)), http)), clock);
-            var terminal = gateway.generate(call, tools).filter(signal -> !(signal instanceof GenerationSignal.Delta)).single()
+        try (HttpConnectionRuntime http = new HttpConnectionRuntime(connectionCatalog, authorization, credentials,
+                new HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(10), 65536), clock,
+                new HttpEgressPolicy(() -> List.of(endpoint.resolve("/"))))) {
+            JsonMapper json = GenerationJson.mapper(65536);
+            ChatCompletionsSseOptions options = new ChatCompletionsSseOptions(65536, 65536, null);
+            GenerationRoute<?, ?, ?> route = qwen
+                    ? new GenerationRoute<>(new QwenGenerationProviderAdapter(json), new ChatCompletionsSseProtocolAdapter<>(json, options), http)
+                    : new GenerationRoute<>(new DeepSeekGenerationProviderAdapter(List.of(call.binding().capability()), json),
+                            new ChatCompletionsSseProtocolAdapter<>(json, options), http);
+            DefaultModelGateway gateway = new DefaultModelGateway(capabilities, bindings, connectionCatalog, List.of(route), clock);
+            GenerationSignal terminal = gateway.generate(call, tools).filter(signal -> !(signal instanceof GenerationSignal.Delta)).single()
                     .block(Duration.ofSeconds(40));
-            if (terminal instanceof GenerationSignal.Failure failure) fail("DeepSeek gateway code " + failure.error().code());
-            var model = assertInstanceOf(GenerationSignal.Result.class, terminal).result();
+            if (terminal instanceof GenerationSignal.Failure failure) {
+                fail(provider + " gateway code " + failure.error().code());
+            }
+            ModelResult model = assertInstanceOf(GenerationSignal.Result.class, terminal).result();
             assertEquals(1, requests.get());
             assertTrue(model.complete());
             assertEquals(ModelResult.FinishReason.STOP, model.finishReason());
@@ -15788,8 +15805,11 @@ class R2dbcMySqlIT {
                 ToolCatalogDigests.configuration(configuration), tool.defaultPolicy(), Set.of(), Map.of());
         var schema = local.definitions().schemas().stream().filter(value -> value.definition().equals(tool.inputSchema())).findFirst().orElseThrow();
         var tools = new ToolSetSnapshot(owner, List.of(new ToolSetSnapshot.Entry("tool_0", binding, tool.defaultPolicy(), schema)));
-        var capability = new CapabilityDescriptor(new DefinitionRef("capability", "fixture-generation", "1"), CapabilityDescriptor.Kind.GENERATION,
-                new DefinitionRef("schema", "generation-request", "1"), new DefinitionRef("schema", "model-result", "1"),
+        boolean qwen = QwenGenerationProviderAdapter.MODEL.equals(liveModel);
+        DefinitionRef inputSchema = qwen ? ControlDefinitionChecks.INPUT_SCHEMA : new DefinitionRef("schema", "generation-request", "1");
+        DefinitionRef outputSchema = qwen ? ControlDefinitionChecks.OUTPUT_SCHEMA : new DefinitionRef("schema", "model-result", "1");
+        CapabilityDescriptor capability = new CapabilityDescriptor(new DefinitionRef("capability", "fixture-generation", "1"),
+                CapabilityDescriptor.Kind.GENERATION, inputSchema, outputSchema,
                 Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.TOOL_CALLS),
                 CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
         var model = new ResolvedBinding(new DefinitionRef("binding", "fixture-generation", "1"), capability,

@@ -580,7 +580,7 @@
 - [ ] **多实例-05 Outbox、调度和 Worker 接管。** 工作空间改名的发布接管与迟到确认、已外发的 AI 生成 Worker 租约接管与预算待对账均通过本地验收。文章索引 Worker 接管最新版本与重放后的单任务对账已通过。其他 Worker 和下游消费去重待验。
 - [x] **多实例-06 搜索降级、代次切换和索引恢复。** 文章和会话各自完成本地同包双实例故障演练。文章验证故障期间拒绝回源和新代次接管，会话验证故障期间拒绝查询、恢复索引，并以真实依赖专项补验独立代次、校准切换及归档过滤。
 - [x] **多实例-07 新旧版本持久格式。** 候选包与 S12 专用回退包通过本地共享 Schema、双向回执与续页、事件、历史修订和索引任务接管验收。生产制品确定后复验实际组合。
-- [ ] **多实例-08 外部副作用和对象恢复。** 文章附件写入后断连、同对象键接管、删除重试和数据库对账通过本地验收。真实七牛、模型、MCP 和资讯源依赖的外部故障场景待验。
+- [ ] **多实例-08 外部副作用和对象恢复。** 文章附件写入后断连、同对象键接管、删除重试和数据库对账通过本地验收。本地存储、模型供应商验证及真实 CSDN 读取已补验，MCP 已通过本地专项。真实七牛和远程 MCP 待外部测试环境。
 - [ ] **多实例-09 权限变更、凭据撤销和发布。** 文章授权与撤销、匿名链接轮换与撤销、固定发布与撤回、模型草稿凭据撤销，以及助手发布、固定版本和撤权已通过本地双实例验收。补验双实例账户停用及双应用上下文审批资格变更。其他关联资格及目标环境待验。
 - [x] **多实例-10 本地容量、观测与入口摘流。** 正常与索引故障混合负载、连接池、锁等待、关键写入、积压恢复、本地告警送达和入口摘流通过。目标容量与生产放行继续按试点验收第 10 步待验。
 - [x] **多实例-11 SSE、续页和事件重连。** AI 调用从 A 断开后在 B 按原序号续读，分页与 SSE 的积压序列一致，实时预览和耐久事件各自按契约交付。撤权后新请求被拒绝，现有连接关闭。本地双实例验收通过。
@@ -669,9 +669,18 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - A 和 B 使用同一候选包 `fac5e575d`，共享隔离 MySQL、Redis 和测试对象目录。实际上传、下载、停用 HTTP 入口及生产存储 Worker 参与验收。测试启动类仅替换对象存储适配器，编译产物在候选包外装载。
 - A 完成上传后，对象已写入，MySQL 仍为 `READY / PENDING`，保留待确认字节。控制器此时仅终止本轮的 A。B 启动后用同一个对象键重新写入并核验，MySQL 变为 `READY / EXTERNAL`，清除数据库字节。共享对象目录仅有一个对象，B 下载与上传字节一致，使用原上传键重放返回同一回执。
 - 通过 B 停用附件后，下载立即返回 404，MySQL 保留 `DELETE_PENDING`。首次外部删除失败时对象仍在，Worker 保存下次执行时间。B 重试后删除同一个对象，MySQL 最终为 `RETIRED / LOCAL`、业务版本为 2、待清理时间为空，下载仍返回 404。演练使用现有的首次删除等待和失败退避。
-- 6 个附件单元测试和 2 个真实 MySQL 集成用例通过。本地证据 `backend/arte-app/target/attachment-object-multi08.json`。本次使用共享文件适配器验证外部副作用，实际七牛端到端接管待目标环境验证。
+- 6 个附件单元测试和 2 个真实 MySQL 集成用例通过。本地证据 `backend/arte-app/target/attachment-object-multi08.json`。本次使用共享文件适配器验证外部副作用，本轮按本地存储模式验收，实际七牛留待有可控环境时单独复验。
 - 复跑时编译 [测试启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/article/ArticleObjectHandoffFixture.java)，将类及内部类按包结构加入 `loader.path`，以 `PropertiesLauncher` 和 `-Dloader.main=com.arte.app.platform.article.ArticleObjectHandoffFixture` 启动。将 `arte.article-object-drill.directory` 指向同一新建目录及其空 `objects` 子目录，`arte.article-object-drill.role` 分别设为 `a` 和 `b`。
 - [对象接管脚本](../../deploy/tests/reactive-baseline/attachment-object-handoff.py) 以 `ARTE_ATTACHMENT_HANDOFF_BEARER` 接收合成所有者令牌，并接收 A 的回环端口、隔离 Compose 项目、工作空间、控制目录和证据文件。控制器收到控制目录中的 `stop-a` 后，只终止本轮 A，随后启动 B 并将其就绪端口写入 `instance-b.port`。
+
+### 多实例-08 本地附件、模型与资讯补验
+
+- 两个独立 JVM 使用候选包 `49791e3cb`，共享隔离 MySQL、Redis。显式启用文章附件本地存储，A 上传后 B 下载内容与摘要一致，B 同键重放返回原回执。B 停用附件后，A 下载返回 404，数据库保留停用状态并清除附件字节。按本轮范围使用本地存储。
+- 仅在合成租户允许本轮两家模型出口。DeepSeek `deepseek-flash` 和 Qwen `qwen-plus-2025-12-01` 都先以错误凭据探测，记录 `FAILED / AUTHENTICATION_FAILED`。替换为各自测试凭据后，实际模型列表校验返回 `SUCCEEDED / MODEL_FOUND`。B 查询和重放验证得到同一状态与回执。两家凭据均在 B 撤销，MySQL 核对密文已清除。[DeepSeek 接口文档](https://api-docs.deepseek.com/quick_start/agent_integrations/) · [阿里云百炼兼容接口文档](https://www.alibabacloud.com/help/en/model-studio/error-code)
+- 真实流式生成追加通过 3 个用例，覆盖 DeepSeek Flash、DeepSeek V4 Pro 和固定版本 Qwen。各 R2DBC 夹具提交派发标记和预算预留，实际 Gateway 只解析一次远端凭据并取得供应商上报用量。结果与成功终态落库，测试账本使用该用量结算，预留归零，重复结算返回原回执。远端在接受请求后中断导致的供应商账单对账仍使用原有待对账流程。
+- 使用本轮提供的 CSDN 源配置，A 刷新成功，B 从共享状态读取 20 条资讯。将同一条合成配置临时切到回环夹具，夹具返回 503，B 仍可读取上次成功数据。夹具恢复 200 后，B 读到新的测试资讯，随后恢复原 CSDN 配置。
+- 4 个 MCP 本地宿主装配、权限和派发集成用例通过。资讯抓取、JSON 解析、模型验证与附件 MySQL 专项通过，其中 14 个预置外部资讯用例因各自环境开关保留跳过。尚无独立远程 MCP 入口。
+- 复跑使用 [外部依赖验收脚本](../../deploy/tests/reactive-baseline/external-provider-acceptance.py)。准备 `arte-s13-external-YYYYMMDDHHmmss` 隔离 Compose、两个共享依赖的回环实例和已启用 AI 的合成空间。合成所有者需要 `website:list`、`website:refresh`、`aiConfiguration:manage` 与 `aiSecurity:manageEgress`，租户允许脚本中的供应商、协议及域名。从进程环境设置 `ARTE_EXTERNAL_OWNER_BEARER` 及两个供应商测试密钥。脚本会写入该隔离库的测试附件、模型和资讯配置。脱敏证据 `backend/arte-app/target/persistence-external-multi08.json`。
 
 ### 多实例-09 文章授权、发布与模型凭据撤销验收
 
