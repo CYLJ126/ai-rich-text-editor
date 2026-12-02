@@ -2,15 +2,19 @@ package com.arte.app.service.base;
 
 import com.arte.app.api.base.SummaryService;
 import com.arte.app.common.enums.SummaryOperationTypeEnum;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
+import org.springframework.r2dbc.core.DatabaseClient;
+
+import static org.mockito.Mockito.mock;
 
 @Slf4j
 //@RunWith(SpringRunner.class)
 //@SpringBootTest
 public class SummaryServiceImplTest {
 
-    private final SummaryService summaryService = new SummaryServiceImpl();
+    private final SummaryService summaryService = new SummaryServiceImpl(mock(DatabaseClient.class), mock(PublicTransactionRunner.class));
 
     @Test
     public void formatContent() {

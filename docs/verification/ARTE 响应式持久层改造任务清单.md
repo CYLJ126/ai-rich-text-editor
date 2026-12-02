@@ -33,7 +33,7 @@
 
 ## 当前优先项
 
-**任务 03 已通过单节点验收。下一项是任务 04 的行为基线。** 从 `/base/summary/getSummaryByTargetIdAndType` 核对目标类型、操作授权、同 ID 的不同类型、缺失时的返回和历史数据。
+**任务 04 已通过单节点验收。下一项是任务 05 的行为基线。** 先固定个人便笺详情的主体范围与标签顺序，再对照列表分页、可选计数和排序。
 
 | 候选 | 排序依据 |
 | --- | --- |
@@ -98,6 +98,23 @@
 | 当前导出策略撤权后查询或下载 | 403 `ACCESS_DENIED` | 各 13 / 27 | 各 1 / 0 |
 | 未登录 | 401 `PLATFORM_UNAUTHENTICATED` | 0 / 0 | 0 / 0 |
 
+### 04 的行为基线与验收
+
+- `POST /base/summary/getSummaryByTargetIdAndType` 是站点摘要的全局读取入口。表 `arte_base_summary` 以 `(target_id, type)` 为唯一键，表内没有主体、租户、工作空间或目标外键。接口从当前会话取全局操作权限，要求 `admin` 或 `summary:list`。仓库内前端调用的是同一控制器的格式化入口，两条路径使用各自的操作授权。[摘要控制器](../../backend/arte-app/src/main/java/com/arte/app/web/controller/base/SummaryController.java) · [站点表结构](../../backend/arte-app/scripts/arte-site-init-mysql.sql) · [前端调用](../../frontend/src/services/ant-design-pro/base.ts)。
+- 将四列投影 `id`、`target_id`、`type`、`content` 的参数化 SQL 和映射移入 `R2dbcSummaryReadStore`。保留 `type` 的原有等值匹配和存量字符串读取，查询缺失时由控制器返回成功且 `data: null`。保存继续使用原事务与锁定 SQL，归任务 06 独立验收。[摘要读取 Store](../../backend/arte-app/src/main/java/com/arte/app/service/base/R2dbcSummaryReadStore.java)。
+- 2026-12-02 用 JDK 21 依次运行基线包 `76a67f9a8` 和候选包，共用隔离 Docker MySQL 与 Redis。用三个真实登录会话和七条合成历史记录对照 17 组 HTTP 请求。响应与 SQL 次数一致，覆盖相同目标的不同类型、相同类型的不同目标、空类型、含单引号类型、空正文、历史负值目标 ID 和正文的换行及 Unicode 字符。统计窗口预热连接并避开后台轮询，总语句包含会话及事务控制。
+- 另通过 2 个格式化单元测试及 1 个真实 MySQL 保存回归，覆盖自然键、显式主键不匹配、空正文更新和调用方事务回滚。脱敏证据见 `backend/arte-app/target/summary-read-04.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
+- **多实例-01 待验。** 在实例 A 撤销或恢复 `summary:list` 后，用同一会话从实例 B 验证权限变化；结合任务 06 复验在另一节点保存后读取同一自然键。
+
+| 行为对照 | HTTP 与业务结果 | 整条请求 SELECT / 总语句 | 摘要投影 |
+| --- | --- | ---: | ---: |
+| 授权命中、读取历史行、恢复权限后查询 | 200，按目标 ID 和类型返回记录 | 各 4 / 9 | 各 1 |
+| 目标或类型没有对应记录 | 200，成功且 `data: null` | 各 4 / 9 | 各 1 |
+| 缺少 `targetId` 或 `type` | 200，业务失败 `300000` | 各 3 / 8 | 0 |
+| 只有格式化权限，或同一会话撤销列表权限后读取 | 403 `PLATFORM_ACCESS_DENIED` | 各 3 / 8 | 0 |
+| 未登录 | 401 `PLATFORM_UNAUTHENTICATED` | 0 / 0 | 0 |
+| 使用格式化权限调用格式化入口 | 200，返回格式化结果 | 3 / 8 | 0 |
+
 ## 改造与单节点验收清单
 
 路由按控制器路径记录。通过部署默认入口调用时，在前面加 `/arte`。
@@ -107,7 +124,7 @@
 - [x] **01 文章草稿列表。** SQL 和映射已归入草稿列表 Store。改造前后 7 组真实 HTTP 对照通过，记录见上节。关联多实例-01，待多实例复验。
 - [x] **02 文章固定修订读取。** 固定修订查询和映射已归入专用 Store，改造前后 10 组真实 HTTP 对照通过，记录见上节。历史列表及检查点归任务 18。关联多实例-01、07，待多实例复验。
 - [x] **03 文章导出状态。** 状态投影和已就绪文件读取已归入导出 Store，状态及下载入口的 17 组真实 HTTP 对照通过。关联多实例-01、05、08，待多实例复验。
-- [ ] **04 摘要读取。** `/base/summary/getSummaryByTargetIdAndType`。核对目标类型、操作授权、同 ID 不同类型、缺失时的成功空结果和历史数据；确定归属边界后再整理读取 SQL。关联多实例-01。
+- [x] **04 摘要读取。** 全局摘要查询和映射已归入专用 Store，17 组真实 HTTP 对照通过，包含共用控制器的格式化回归。关联多实例-01，待多实例复验。
 - [ ] **05 个人便笺读取。** `/dw/sticky/listStickies`、`getStickyById`。先固定详情的主体与标签顺序，再对照列表的分页、可选计数、排序白名单和同一快照。关联多实例-01。
 - [ ] **06 摘要和便笺写入。** `saveSummary` 和便笺创建、更新、大小、排序、折叠、主题及删除分别验收。核对摘要锁定及插入分支、便笺归属、受影响行数和失败回滚。关联多实例-02、03。
 - [ ] **07 私有传统标签与关联。** `/base/tag/*`、`/tag-relation/*`。验证主体过滤、层级、排序、重复绑定、删除及其对便笺的影响。平台资源标签归任务 16。关联多实例-01、03。

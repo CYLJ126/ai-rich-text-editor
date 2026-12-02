@@ -18999,9 +18999,7 @@ class R2dbcMySqlIT {
 
     @Test
     void summarySavePreservesNaturalKeyChecksAndRollsBackWithCaller() {
-        var service = new SummaryServiceImpl();
-        ReflectionTestUtils.setField(service, "databaseClient", db);
-        ReflectionTestUtils.setField(service, "transactions", transactions);
+        SummaryServiceImpl service = new SummaryServiceImpl(db, transactions);
         String type = RUN + "-sum";
         // The current schema limits the type to 16 characters.
         int targetId = 10;

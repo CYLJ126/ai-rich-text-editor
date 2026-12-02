@@ -6,7 +6,6 @@ import com.arte.app.common.enums.SummaryOperationTypeEnum;
 import com.arte.app.pojo.base.SummaryDto;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.FormatUtil;
-import jakarta.annotation.Resource;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
@@ -18,15 +17,19 @@ import reactor.core.publisher.Mono;
 @Service
 public class SummaryServiceImpl implements SummaryService {
 
-    private static final String BY_TARGET = """
+    private static final String SAVE_MATCH = """
             SELECT id, target_id, type, content FROM arte_base_summary WHERE target_id = :targetId AND type = :type
             """;
 
-    @Resource
-    private DatabaseClient databaseClient;
+    private final DatabaseClient databaseClient;
+    private final PublicTransactionRunner transactions;
+    private final R2dbcSummaryReadStore summaryReads;
 
-    @Resource
-    private PublicTransactionRunner transactions;
+    public SummaryServiceImpl(DatabaseClient databaseClient, PublicTransactionRunner transactions) {
+        this.databaseClient = databaseClient;
+        this.transactions = transactions;
+        this.summaryReads = new R2dbcSummaryReadStore(databaseClient);
+    }
 
     @Override
     public Mono<Boolean> saveSummary(SummaryDto summary) {
@@ -35,9 +38,11 @@ public class SummaryServiceImpl implements SummaryService {
         Integer requestedId = summary.getId();
         String content = summary.getContent();
         return transactions.required(() -> {
-            String sql = BY_TARGET + (requestedId == null ? " FOR UPDATE" : " AND id = :id FOR UPDATE");
-            var match = databaseClient.sql(sql).bind("targetId", targetId).bind("type", type);
-            if (requestedId != null) match = match.bind("id", requestedId);
+            String sql = SAVE_MATCH + (requestedId == null ? " FOR UPDATE" : " AND id = :id FOR UPDATE");
+            DatabaseClient.GenericExecuteSpec match = databaseClient.sql(sql).bind("targetId", targetId).bind("type", type);
+            if (requestedId != null) {
+                match = match.bind("id", requestedId);
+            }
             return match.mapValue(Integer.class).one()
                     .flatMap(id -> databaseClient.sql("UPDATE arte_base_summary SET content = :content WHERE id = :id")
                             .bind("content", StrUtil.nullToEmpty(content)).bind("id", id).fetch().rowsUpdated()
@@ -47,26 +52,23 @@ public class SummaryServiceImpl implements SummaryService {
     }
 
     private Mono<Boolean> insert(int targetId, String type, Integer requestedId, String content) {
-        if (content == null) return Mono.error(new IllegalArgumentException("error.field.summaryContentRequired"));
+        if (content == null) {
+            return Mono.error(new IllegalArgumentException("error.field.summaryContentRequired"));
+        }
         String sql = requestedId == null
                 ? "INSERT INTO arte_base_summary (target_id, type, content) VALUES (:targetId, :type, :content)"
                 : "INSERT INTO arte_base_summary (id, target_id, type, content) VALUES (:id, :targetId, :type, :content)";
-        var insert = databaseClient.sql(sql).bind("targetId", targetId).bind("type", type).bind("content", content);
-        if (requestedId != null) insert = insert.bind("id", requestedId);
+        DatabaseClient.GenericExecuteSpec insert = databaseClient.sql(sql).bind("targetId", targetId).bind("type", type)
+                .bind("content", content);
+        if (requestedId != null) {
+            insert = insert.bind("id", requestedId);
+        }
         return insert.fetch().rowsUpdated().map(rows -> rows == 1);
     }
 
     @Override
-    public Mono<SummaryDto> getSummaryByTargetIdAndType(Integer id, String type) {
-        return databaseClient.sql(BY_TARGET).bind("targetId", id).bind("type", type)
-                .map((row, metadata) -> {
-                    var summary = new SummaryDto();
-                    summary.setId(row.get("id", Integer.class));
-                    summary.setTargetId(row.get("target_id", Integer.class));
-                    summary.setType(row.get("type", String.class));
-                    summary.setContent(row.get("content", String.class));
-                    return summary;
-                }).one();
+    public Mono<SummaryDto> getSummaryByTargetIdAndType(Integer targetId, String type) {
+        return summaryReads.findByTargetAndType(targetId, type);
     }
 
     @Override
