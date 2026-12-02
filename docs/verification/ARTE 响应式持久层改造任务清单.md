@@ -33,7 +33,7 @@
 
 ## 当前优先项
 
-**任务 01 已通过单节点验收。下一项是任务 02 的行为基线。** 从 `POST /article/revisions/get` 固定当前正文权限、缺失修订的响应和大正文投影，再评估整理范围。
+**任务 02 已通过单节点验收。下一项是任务 03 的行为基线。** 从 `/article/exports/status` 固定作业范围、当前权限、状态和错误契约，并对照共用校验的下载入口。
 
 | 候选 | 排序依据 |
 | --- | --- |
@@ -63,6 +63,23 @@
 
 源码依据 [文章 HTTP 入口](../../backend/arte-article/src/main/java/com/arte/article/transport/ArticleWritingController.java) · [宿主查询实现](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleWritingQueries.java) · [草稿表结构](../../backend/arte-article/scripts/arte-article-ac0-ddl-mysql.sql) · [真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
 
+### 02 的行为基线与验收
+
+- `POST /article/revisions/get` 继续在 `inArticle` 的响应式事务中解析当前主体、校验正文权限，再调用 Store。Store 使用同一 `DatabaseClient`，绑定租户、工作空间、文章和修订号；授权通过且修订不存在时，由查询入口返回 `NOT_FOUND`。[固定修订读取 Store](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleRevisionReadStore.java) · [宿主查询实现](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleWritingQueries.java)。
+- `arte_article_revision` 的投影仍为 `revision_no`、`metadata_snapshot`、`origin_kind`、`created_by`、`created_at`、`document_schema` 和 `canonical_json`。标题和元数据取自指定修订的快照，正文 Schema 和 JSON 取自同一行。正文详情和历史列表共用迁移后的摘要映射，各自的查询 SQL 保持原样，入口验收归任务 18。
+- 2026-12-02 用 JDK 21 依次运行基线包 `465d8c68c` 和应用本项变更后的候选包，共用隔离 Docker MySQL 和 Redis。通过真实登录、写入和授权接口构造三个正式修订，验证第 1、2 版的 1,920,874 字节 UTF-8 正文与持久化内容的 SHA-256 一致，第 2 版返回其独有的元数据，第 3 版返回 144 字节的新正文。仅在隔离数据中撤销和恢复测试成员资格。
+- 两版在连接预热后对照 10 组 HTTP 请求，状态、业务码、业务数据摘要、查询列与 SQL 次数全部一致。语句数按隔离 MySQL 执行日志中的应用账号统计，包含会话设置和事务控制。另通过 9 个文章契约和编解码单测及 1 个真实 MySQL 修订、正文详情、历史列表和 ACL 联合用例，零失败、零跳过。脱敏证据见 `backend/arte-app/target/article-fixed-revision-02.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
+- **多实例-01、07 待验。** 实例 A 提交新修订或撤销权限后，实例 B 验证旧修订正文与元数据固定、撤权立即生效；再由新旧包交替写入并互读修订快照、正文 Schema 和正文。
+
+| 行为对照 | HTTP 与业务结果 | 整条请求 SELECT / 总语句 | 固定修订投影 |
+| --- | --- | ---: | ---: |
+| 所有者读取三个修订、获授权成员读取第 1 版 | 各 200，返回指定版本 | 各 15 / 24 | 各 1 |
+| 修订号不存在 | 404 `NOT_FOUND` | 15 / 24 | 1 |
+| 跨空间、跨租户 | 各 404 `NOT_FOUND` | 各 12 / 21 | 0 |
+| 成员无文章正文权限 | 404 `NOT_FOUND` | 14 / 23 | 0 |
+| 成员资格撤销 | 404 `NOT_FOUND` | 11 / 20 | 0 |
+| 未登录 | 401 `PLATFORM_UNAUTHENTICATED` | 0 / 0 | 0 |
+
 ## 改造与单节点验收清单
 
 路由按控制器路径记录。通过部署默认入口调用时，在前面加 `/arte`。
@@ -70,7 +87,7 @@
 ### 首批候选读取与基础业务
 
 - [x] **01 文章草稿列表。** SQL 和映射已归入草稿列表 Store。改造前后 7 组真实 HTTP 对照通过，记录见上节。关联多实例-01，待多实例复验。
-- [ ] **02 文章固定修订读取。** `/article/revisions/get`。核对当前正文权限、固定修订号、元数据与正文 Schema 反序列化、缺失版本和大正文；历史列表及检查点归任务 18。关联多实例-01、07。
+- [x] **02 文章固定修订读取。** 固定修订查询和映射已归入专用 Store，改造前后 10 组真实 HTTP 对照通过，记录见上节。历史列表及检查点归任务 18。关联多实例-01、07，待多实例复验。
 - [ ] **03 文章导出状态。** `/article/exports/status`。单表状态行按租户、空间、作业 ID 和主体读取；核对后续文章授权、状态与错误契约，回归共用校验的下载入口。关联多实例-01、05、08。
 - [ ] **04 摘要读取。** `/base/summary/getSummaryByTargetIdAndType`。核对目标类型、操作授权、同 ID 不同类型、缺失时的成功空结果和历史数据；确定归属边界后再整理读取 SQL。关联多实例-01。
 - [ ] **05 个人便笺读取。** `/dw/sticky/listStickies`、`getStickyById`。先固定详情的主体与标签顺序，再对照列表的分页、可选计数、排序白名单和同一快照。关联多实例-01。

@@ -75,6 +75,7 @@ import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import static com.arte.app.platform.article.R2dbcArticleRevisionReadStore.revisionSummary;
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
@@ -113,6 +114,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final R2dbcArticleRevisionCommands articles;
     private final R2dbcArticleCanvasWriteStore canvases;
     private final R2dbcArticleDraftListStore draftList;
+    private final R2dbcArticleRevisionReadStore revisionReads;
     private final PlatformJson json;
     private final boolean canvasEnabled;
     private final boolean publicTags;
@@ -174,6 +176,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this.json = json;
         this.canvases = new R2dbcArticleCanvasWriteStore(database, json);
         this.draftList = new R2dbcArticleDraftListStore(database);
+        this.revisionReads = new R2dbcArticleRevisionReadStore(database);
         this.canvasEnabled = canvasEnabled;
         this.publicTags = publicTags;
         this.searchCursors = new ArticleFeedCursor(searchCursorKey);
@@ -1417,7 +1420,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     private static Detail detailRow(Target target, Row row, Set<Action> actions) {
         var saved = ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class));
-        var revision = new Revision(summary(row, saved.title(), List.of()), saved.metadata(),
+        Revision revision = new Revision(revisionSummary(row, saved.title(), List.of()), saved.metadata(),
                 new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class)));
         var data = new ArticleReadData.RevisionData(revision, row.get("content_digest", String.class), row.get("plain_text", String.class));
         var article = new Summary(target.scope(), target.articleId(), row.get("title", String.class), row.get("author_display", String.class),
@@ -1444,7 +1447,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no < :before
                         ORDER BY revision_no DESC LIMIT 50
                         """).bind("before", before == null ? Long.MAX_VALUE : before).map((row, metadata) ->
-                        summary(row, ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title(), List.of()))
+                        revisionSummary(row, ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title(), List.of()))
                 .all().collectList().flatMap(rows -> historyEntries(target, rows)));
     }
 
@@ -1467,15 +1470,8 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     @Override
     public Mono<Revision> revision(Authentication authentication, Target target, long number) {
-        return inArticle(authentication, target, principal -> scoped(target, """
-                        SELECT revision_no, metadata_snapshot, origin_kind, created_by, created_at, document_schema, canonical_json
-                        FROM arte_article_revision WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
-                            AND revision_no = :revision
-                        """).bind("revision", number).map((row, metadata) -> {
-                    var saved = ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class));
-                    return new Revision(summary(row, saved.title(), List.of()), saved.metadata(),
-                            new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class)));
-                }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))));
+        return inArticle(authentication, target, principal -> revisionReads.findRevision(target, number)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))));
     }
 
     @Override
@@ -1770,10 +1766,5 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     private DatabaseClient.GenericExecuteSpec scoped(Target target, String sql) {
         return database.sql(sql).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId()).bind("article", target.articleId());
-    }
-
-    private static RevisionSummary summary(Row row, String title, List<String> checkpoints) {
-        return new RevisionSummary(row.get("revision_no", Long.class), title, row.get("origin_kind", String.class),
-                row.get("created_by", String.class), row.get("created_at", Instant.class), checkpoints);
     }
 }
