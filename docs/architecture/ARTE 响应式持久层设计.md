@@ -123,6 +123,8 @@ sequenceDiagram
 
 重建需核对源修订、补齐重建期间的增量，再按现行代次协议切换。若后续改用 Elasticsearch 别名，可复用其原子别名操作，并单独验证增量追平、切换和回退。 [文章搜索投影](../../backend/arte-article/AC7.md) · [Elasticsearch 别名操作](https://www.elastic.co/docs/api/elasticsearch/v8/operation/operation-indices-update-aliases)
 
+对象存储任务以附件行锁短暂领取，提交后在事务外上传、回读或删除。每次确认核对附件版本、存储状态及领取权。分片按已确认进度续传，退役即时生效，迟到上传发现后重新登记清理。对象存储适配器提供可按同一键重试的写入和删除，避免因回执丢失留下多个业务引用。[附件存储契约](../../backend/arte-article/AC3.md#私有附件上传和下载)
+
 ### 缓存、检索与故障回源
 
 - **Redis。** 首批复用现有展示缓存，默认空间的两列读取直接查 MySQL。若后续采样表明重复展示读取构成有意义的数据库负载，再评估按需回源缓存。每类缓存先定义键的租户、空间及主体维度、可接受的陈旧窗口、提交后的失效事件和回源限额。验证热点键失效后的并发回填，以及旧请求在失效后回填旧值的竞态。Redis 故障时，已允许回源的展示查询受预算约束，授权仍读取当前权威事实。会话和游标分别遵循各自失效契约。 [现行平台 Redis 契约](../../backend/arte-app/docs/platform/platform-persistence.md#权威数据与-redis) · [Redis Cache-Aside](https://redis.io/docs/latest/develop/use-cases/cache-aside/)

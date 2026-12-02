@@ -161,6 +161,8 @@ Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失�
 
 2026-12-02 完成本地制品预检。候选包 `49791e3cb` 与专用回退包 `9c63a9257` 的 SHA-256 分别匹配多实例-07 的已知摘要，两版 Schema 来源无差异。通过[制品预检脚本](../../deploy/tests/reactive-baseline/release-artifact-preflight.py) 传入两版 JAR、源提交和来自发布记录的校验摘要，保存 JSON。制品配对用于本地复跑。当前状态为**功能验证通过，本地回退通过，生产放行待验**。
 
+包含附件对象 Worker 事务边界改造的候选包新增了 `arte_article_attachment_storage_lease`。应为实际发布制品复验 AC3 DDL 安装、兼容读写和对象 Worker 切换顺序。[附件存储部署要求](../../backend/arte-article/AC3.md)
+
 | 顺序 | 目标环境执行项 | 验收记录须填写 |
 | --- | --- | --- |
 | 1 | 确认实际候选、回退制品与上线范围，复验 Schema 兼容和依赖安全。 | 候选及回退镜像摘要、对应源码、MySQL 初始化或迁移记录、SBOM 和漏洞处置结论。 |

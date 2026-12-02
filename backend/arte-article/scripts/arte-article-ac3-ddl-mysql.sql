@@ -302,3 +302,13 @@ create table if not exists arte_article_public_copy_source
     article_id
 )
     ) engine = InnoDB default charset = utf8mb4 comment '公开快照副本的来源记录';
+
+create table if not exists arte_article_attachment_storage_lease
+(
+    attachment_id varchar(64) character set ascii collate ascii_bin not null comment '附件 ID'
+        primary key,
+    token char(36) character set ascii collate ascii_bin not null comment '本次领取的唯一令牌',
+    lease_until datetime(6) not null comment '对象任务租约到期时间（UTC）',
+    foreign key (attachment_id) references arte_article_attachment (id) on delete cascade
+)
+    engine = InnoDB comment '短事务领取并确认附件对象迁移或清理';

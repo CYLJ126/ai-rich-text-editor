@@ -65,7 +65,7 @@ public final class ArticleObjectHandoffFixture implements ApplicationContextInit
                 }
                 record("write", key);
                 if ("a".equals(role)) {
-                    // 演练控制器在此时终止 A，让连接断开并回滚尚未确认的数据库事务。
+                    // 演练控制器在对象写入后终止 A，留下已提交的领取记录。
                     new CountDownLatch(1).await(60, TimeUnit.SECONDS);
                     throw new IOException("Object handoff controller did not terminate A");
                 }
@@ -80,6 +80,12 @@ public final class ArticleObjectHandoffFixture implements ApplicationContextInit
         @Override
         public byte[] read(String key, long expectedSize) {
             try {
+                Path failureGate = directory.resolve("b.fail-read-once");
+                if ("b".equals(role) && Files.isRegularFile(failureGate)
+                        && key.equals(Files.readString(failureGate).strip()) && Files.deleteIfExists(failureGate)) {
+                    record("read-failed", key);
+                    throw new IOException("Injected failure during object readback");
+                }
                 byte[] bytes = Files.readAllBytes(object(key));
                 if (bytes.length != expectedSize) {
                     throw new IOException("Unexpected object size");

@@ -75,7 +75,9 @@ public class ArticlePersistenceConfiguration {
         initializer.setDatabasePopulator(connection -> Flux.just("comment_thread", "comment", "attachment", "attachment_link", "delivery_policy",
                         "delivery", "delivery_item", "delivery_asset", "link_session", "delivery_candidate", "export", "public_copy_source")
                 .concatMap(table -> probe(connection, "SELECT * FROM arte_article_" + table + " WHERE 1 = 0"), 1)
-                .then(Mono.defer(() -> probe(connection, "SELECT allow_copy FROM arte_article_delivery WHERE 1 = 0"))));
+                .then(Mono.defer(() -> probe(connection, "SELECT allow_copy FROM arte_article_delivery WHERE 1 = 0")))
+                .then(Mono.defer(() -> probe(connection,
+                        "SELECT attachment_id, token, lease_until FROM arte_article_attachment_storage_lease WHERE 1 = 0"))));
         return initializer;
     }
 

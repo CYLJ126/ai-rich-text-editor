@@ -107,6 +107,7 @@ import com.arte.article.contract.*;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.infrastructure.ArticleAiStore;
+import com.arte.article.infrastructure.ArticleAttachmentStore.StorageTask;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.search.ArticleElasticsearchIndex;
 import com.arte.article.pojo.ArticleContentLimits;
@@ -206,6 +207,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
@@ -216,6 +218,7 @@ import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -7193,6 +7196,113 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_article_attachment_part WHERE attachment_id = :id").bind("id", parts).then()
                     .then(db.sql("DELETE FROM arte_article_attachment WHERE id IN (:ids)").bind("ids", List.of(inline, parts)).then())
                     .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void retiredAttachmentRejectsStaleUploadAndRepeatsAnInFlightDelete() throws Exception {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+        R2dbcArticleAttachmentStorage first = new R2dbcArticleAttachmentStorage(db, transactions,
+                new StaticListableBeanFactory().getBeanProvider(ArticlePrivateObjectStore.class), clock);
+        R2dbcArticleAttachmentStorage second = new R2dbcArticleAttachmentStorage(db, transactions,
+                new StaticListableBeanFactory().getBeanProvider(ArticlePrivateObjectStore.class), clock);
+        ArticlePrivateObjectStore uploader = Mockito.mock(ArticlePrivateObjectStore.class);
+        ArticlePrivateObjectStore cleaner = Mockito.mock(ArticlePrivateObjectStore.class);
+        CountDownLatch waitingToWrite = new CountDownLatch(1);
+        CountDownLatch permitWrite = new CountDownLatch(1);
+        CountDownLatch waitingAfterDelete = new CountDownLatch(1);
+        CountDownLatch permitConfirmation = new CountDownLatch(1);
+        AtomicReference<byte[]> object = new AtomicReference<>();
+        AtomicBoolean firstDelete = new AtomicBoolean(true);
+        AtomicBoolean readOutsideTransaction = new AtomicBoolean();
+        String id = RUN + "-storage-late-upload";
+        byte[] bytes = {1, 2, 3};
+        String key = ArticleAttachmentService.objectKey(id);
+        Mockito.doAnswer(invocation -> {
+            waitingToWrite.countDown();
+            if (!permitWrite.await(15, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Upload fixture timed out");
+            }
+            object.set(invocation.getArgument(1));
+            return null;
+        }).when(uploader).write(key, bytes);
+        Mockito.when(uploader.readAsync(key, bytes.length)).thenAnswer(invocation ->
+                transactions.isTransactionActive().flatMap(active -> {
+                    assertFalse(active);
+                    readOutsideTransaction.set(true);
+                    return Mono.justOrEmpty(object.get());
+                }));
+        Mockito.doAnswer(invocation -> {
+            object.set(null);
+            if (firstDelete.getAndSet(false)) {
+                waitingAfterDelete.countDown();
+                if (!permitConfirmation.await(15, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Delete fixture timed out");
+                }
+            }
+            return null;
+        }).when(cleaner).delete(key);
+
+        StorageTask upload = new StorageTask(id, "PENDING");
+        StorageTask deletion = new StorageTask(id, "DELETE_PENDING");
+        CompletableFuture<Void> lateUpload = null;
+        CompletableFuture<Void> staleDelete = null;
+        try {
+            db.sql("""
+                            INSERT INTO arte_article_attachment (id, tenant_id, workspace_id, owner_id, file_name, media_type,
+                               byte_size, digest, state, version, expires_at, created_at, storage_state, payload)
+                            VALUES (:id, :scope, :scope, :scope, 'race.bin', 'application/octet-stream', :size,
+                               :digest, 'READY', 1, '2030-01-01', UTC_TIMESTAMP(6), 'PENDING', :payload)
+                            """).bind("id", id).bind("scope", RUN).bind("size", bytes.length)
+                    .bind("digest", ContentDigests.sha256(bytes)).bind("payload", ByteBuffer.wrap(bytes)).then().block(DEADLINE);
+            Mono<Void> firstPoll = ReflectionTestUtils.invokeMethod(first, "process", upload, uploader);
+            lateUpload = firstPoll.toFuture();
+            assertTrue(waitingToWrite.await(10, TimeUnit.SECONDS));
+            Mono<Void> duplicate = ReflectionTestUtils.invokeMethod(second, "process", upload, cleaner);
+            duplicate.block(DEADLINE);
+            Mockito.verifyNoInteractions(cleaner);
+            assertEquals(id, transactions.required(() -> db.sql("SELECT id FROM arte_article_attachment WHERE id = :id FOR UPDATE NOWAIT")
+                    .bind("id", id).mapValue(String.class).one()).block(DEADLINE));
+
+            // 与退役命令一致的状态变更。显式推进夹具租约，免去真实时间等待。
+            db.sql("""
+                            UPDATE arte_article_attachment SET state = 'RETIRED', version = 2, payload = NULL,
+                                storage_state = 'DELETE_PENDING' WHERE id = :id
+                            """).bind("id", id).then()
+                    .then(db.sql("UPDATE arte_article_attachment_storage_lease SET lease_until = :now WHERE attachment_id = :id")
+                            .bind("id", id).bind("now", now.minusSeconds(1)).then()).block(DEADLINE);
+            Mono<Void> secondPoll = ReflectionTestUtils.invokeMethod(second, "process", deletion, cleaner);
+            staleDelete = secondPoll.toFuture();
+            assertTrue(waitingAfterDelete.await(10, TimeUnit.SECONDS));
+            assertEquals(id, transactions.required(() -> db.sql("SELECT id FROM arte_article_attachment WHERE id = :id FOR UPDATE NOWAIT")
+                    .bind("id", id).mapValue(String.class).one()).block(DEADLINE));
+
+            permitWrite.countDown();
+            lateUpload.get(10, TimeUnit.SECONDS);
+            assertArrayEquals(bytes, object.get());
+            assertTrue(readOutsideTransaction.get());
+            permitConfirmation.countDown();
+            staleDelete.get(10, TimeUnit.SECONDS);
+            DatabaseClient.GenericExecuteSpec state = db.sql("SELECT storage_state FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", id);
+            assertEquals("DELETE_PENDING", state.mapValue(String.class).one().block(DEADLINE));
+            secondPoll.block(DEADLINE);
+            assertEquals("LOCAL", state.mapValue(String.class).one().block(DEADLINE));
+            assertNull(object.get());
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_article_attachment_storage_lease WHERE attachment_id = :id")
+                    .bind("id", id).mapValue(Long.class).one().block(DEADLINE));
+            Mockito.verify(cleaner, Mockito.times(2)).delete(key);
+        } finally {
+            permitWrite.countDown();
+            permitConfirmation.countDown();
+            if (lateUpload != null) {
+                lateUpload.handle((value, failure) -> null).get(15, TimeUnit.SECONDS);
+            }
+            if (staleDelete != null) {
+                staleDelete.handle((value, failure) -> null).get(15, TimeUnit.SECONDS);
+            }
+            db.sql("DELETE FROM arte_article_attachment WHERE id = :id").bind("id", id).then().block(FIXTURE_DEADLINE);
         }
     }
 

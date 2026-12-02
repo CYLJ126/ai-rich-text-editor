@@ -69,10 +69,17 @@ def isolated_mysql(project):
     return matches[0]
 
 
-def snapshot(mysql, scope, attachment_id):
-    def sql_value(text):
-        return f"CONVERT(X'{text.encode().hex()}' USING utf8mb4)"
+def sql_value(text):
+    return f"CONVERT(X'{text.encode().hex()}' USING utf8mb4)"
 
+
+def database(mysql, query):
+    command = ['docker', 'exec', '-i', mysql, 'sh', '-c',
+               'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u"$MYSQL_USER" --batch --skip-column-names --raw -D "$MYSQL_DATABASE"']
+    return subprocess.check_output(command, input=query, text=True, timeout=15).strip()
+
+
+def snapshot(mysql, scope, attachment_id):
     query = f"""
         SELECT JSON_OBJECT('state', state, 'storage', storage_state, 'version', version,
                            'sizeInMySql', OCTET_LENGTH(payload), 'digest', digest, 'retryAt', storage_retry_at)
@@ -80,9 +87,18 @@ def snapshot(mysql, scope, attachment_id):
         WHERE id={sql_value(attachment_id)} AND tenant_id={sql_value(scope['tenantId'])}
           AND workspace_id={sql_value(scope['workspaceId'])};
     """
-    command = ['docker', 'exec', '-i', mysql, 'sh', '-c',
-               'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u"$MYSQL_USER" --batch --skip-column-names --raw -D "$MYSQL_DATABASE"']
-    return json.loads(subprocess.check_output(command, input=query, text=True, timeout=15))
+    return json.loads(database(mysql, query))
+
+
+def make_due(mysql, attachment_id, state):
+    # Advance only the isolated fixture's task after checking it was durably scheduled.
+    database(mysql, f"""UPDATE arte_article_attachment SET storage_retry_at=NULL
+        WHERE id={sql_value(attachment_id)} AND storage_state={sql_value(state)};""")
+
+
+def recorded(directory, marker):
+    log = directory / marker
+    return log.read_text().splitlines() if log.is_file() else []
 
 
 def exercise(a, scope, token, directory, mysql):
@@ -103,19 +119,29 @@ def exercise(a, scope, token, directory, mysql):
     state = lambda: snapshot(mysql, scope, attachment_id)
 
     def calls(marker):
-        log = directory / marker
-        return log.read_text().splitlines() if log.is_file() else []
+        return recorded(directory, marker)
 
-    wait_until(lambda: calls('a.write') == [object_key], 40, 'A did not reach object write before SQL confirmation')
+    wait_until(lambda: calls('a.write') == [object_key], 40, 'A did not reach object write after committing its claim')
     assert stored.read_bytes() == payload
     assert state() == {'state': 'READY', 'storage': 'PENDING', 'version': 1,
                        'sizeInMySql': len(payload), 'digest': digest, 'retryAt': None}
+    attachment = sql_value(attachment_id)
+    lock = f"""START TRANSACTION;
+        SELECT id FROM arte_article_attachment WHERE id={attachment} FOR UPDATE NOWAIT;
+        COMMIT;"""
+    assert database(mysql, lock) == attachment_id, 'Object I/O retained the attachment row lock'
+    lease = f"FROM arte_article_attachment_storage_lease WHERE attachment_id={attachment}"
+    claim = database(mysql, f"SELECT token {lease};")
+    assert claim
     (directory / 'stop-a').touch(exist_ok=False)
     wait_until(lambda: stopped(a), 20, 'Expected A to be terminated before B starts')
     port_file = directory / 'instance-b.port'
     b = wait_until(lambda: int(port_file.read_text()) if port_file.is_file() else None,
                    130, 'Controller did not start instance B')
     assert 0 < b <= 65535 and b != a and stopped(a)
+    assert database(mysql, f"SELECT token {lease};") == claim and not calls('b.write')
+    database(mysql, f"""UPDATE arte_article_attachment_storage_lease SET lease_until='2000-01-01'
+        WHERE attachment_id={attachment} AND token={sql_value(claim)};""")
 
     def is_storage(name):
         current = state()
@@ -124,6 +150,7 @@ def exercise(a, scope, token, directory, mysql):
     migrated = wait_until(lambda: is_storage('EXTERNAL'), 55, 'B did not confirm the existing object key')
     assert migrated == {'state': 'READY', 'storage': 'EXTERNAL', 'version': 1,
                         'sizeInMySql': None, 'digest': digest, 'retryAt': None}
+    assert database(mysql, f"SELECT COUNT(*) {lease};") == '0'
     assert calls('b.write') == [object_key] and list(stored.parent.iterdir()) == [stored]
     assert exchange(b, 'read', token, method='GET', params=params) == (200, payload)
     replay = receipt(exchange(b, 'completeUpload', token, body=payload, key=key + '-ready', params=params), delivery=1)
@@ -136,24 +163,73 @@ def exercise(a, scope, token, directory, mysql):
     queued = state()
     assert queued['storage'] == 'DELETE_PENDING' and queued['retryAt']
     assert exchange(b, 'read', token, method='GET', params=params)[0] == 404
+    make_due(mysql, attachment_id, 'DELETE_PENDING')
 
     def rescheduled():
         if calls('b.delete-failed') != [object_key]:
             return False
         failed = state()
-        return failed['storage'] == 'DELETE_PENDING' and failed['retryAt'] and failed['retryAt'] != queued['retryAt']
+        return failed['storage'] == 'DELETE_PENDING' and failed['retryAt']
 
-    wait_until(rescheduled, 165, 'B did not persist retry after the first delete error')
+    wait_until(rescheduled, 45, 'B did not persist retry after the first delete error')
     assert stored.read_bytes() == payload and not calls('b.delete')
+    make_due(mysql, attachment_id, 'DELETE_PENDING')
     wait_until(lambda: is_storage('LOCAL'), 100, 'B did not finish deleting the retired object')
     assert state() == {'state': 'RETIRED', 'storage': 'LOCAL', 'version': 2,
                        'sizeInMySql': None, 'digest': digest, 'retryAt': None}
     assert calls('b.delete') == [object_key] and not list(stored.parent.iterdir())
     assert exchange(b, 'read', token, method='GET', params=params)[0] == 404
+    multipart = exercise_parts(b, scope, token, directory, mysql)
     return {'a_wrote_before_database_confirmation': True, 'b_confirmed_same_object_key': True,
+            'independent_row_lock_acquired_while_a_was_in_object_io': True, 'expired_claim_taken_over': True,
             'object_write_calls': {'a': 1, 'b': 1}, 'stored_object_count_after_handoff': 1,
             'digest_verified_on_b_download': True, 'original_completion_receipt_replayed': True,
-            'delete_failure_rescheduled': True, 'removed_objects': 1, 'final_attachment_version': 2}
+            'delete_failure_rescheduled': True, 'removed_objects': 1, 'final_attachment_version': 2,
+            'multipart': multipart}
+
+
+def exercise_parts(port, scope, token, directory, mysql):
+    key = uuid.uuid4().hex
+    payload = b'a' * (4 * 1024 * 1024) + b'b' * (4 * 1024 * 1024) + b'tail-07'
+    manifest = {'scope': scope, 'name': 'parts.bin', 'mediaType': 'application/octet-stream',
+                'size': len(payload), 'digest': hashlib.sha256(payload).hexdigest()}
+    ticket = receipt(exchange(port, 'createUpload', token, body=manifest, key=key + '-ticket'))['value']
+    attachment_id = ticket['id']
+    params = {**scope, 'id': attachment_id}
+    keys = ['arte-article/v1/' + hashlib.sha256(f'{attachment_id}/part/{part}'.encode()).hexdigest()
+            for part in range(3)]
+    (directory / 'b.fail-read-once').write_text(keys[1])
+    ready = receipt(exchange(port, 'completeUpload', token, body=payload, key=key + '-ready', params=params))
+    assert ready['value']['state'] == 'READY'
+
+    def state():
+        return snapshot(mysql, scope, attachment_id)
+
+    def progress():
+        current = state()
+        return current['storage'] == 'PENDING_PARTS' and current['retryAt'] and (
+            recorded(directory, 'b.read-failed') == [keys[1]])
+
+    wait_until(progress, 65, 'Failed readback did not preserve pending multipart state and retry time')
+    part_rows = f"FROM arte_article_attachment_part WHERE attachment_id={sql_value(attachment_id)}"
+    assert database(mysql, f"SELECT CONCAT(COUNT(*), ':', COUNT(payload)) {part_rows};") == '3:2'
+    make_due(mysql, attachment_id, 'PENDING_PARTS')
+    wait_until(lambda: state()['storage'] == 'EXTERNAL_PARTS', 65, 'Multipart task did not resume')
+    writes = recorded(directory, 'b.write')
+    assert [writes.count(part) for part in keys] == [1, 2, 1]
+    assert database(mysql, f"SELECT CONCAT(COUNT(*), ':', COUNT(payload)) {part_rows};") == '3:0'
+    assert exchange(port, 'read', token, method='GET', params=params) == (200, payload)
+
+    retired = receipt(exchange(port, 'retire', token, key=key + '-retire',
+                               body={'id': attachment_id, 'scope': scope, 'expectedVersion': ready['value']['version']}))
+    assert retired['value']['state'] == 'RETIRED' and state()['storage'] == 'DELETE_PARTS'
+    make_due(mysql, attachment_id, 'DELETE_PARTS')
+    wait_until(lambda: state()['storage'] == 'LOCAL', 65, 'Multipart retirement did not delete its objects')
+    assert all(recorded(directory, 'b.delete').count(part) == 1 for part in keys)
+    assert not list((directory / 'objects').iterdir())
+    assert exchange(port, 'read', token, method='GET', params=params)[0] == 404
+    return {'parts': 3, 'writes_per_part': [1, 2, 1], 'confirmed_parts_not_repeated': True,
+            'byte_exact_readback': True, 'all_objects_removed': True}
 
 
 def main():
