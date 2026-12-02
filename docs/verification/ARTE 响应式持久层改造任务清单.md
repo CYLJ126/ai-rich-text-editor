@@ -34,7 +34,7 @@
 
 ## 当前优先项
 
-**任务 33 已通过单节点验收。下一项是任务 34 的AI 会话与目录读写。** 旧会话统一撤销由认证专项交付。[认证会话与撤销整改设计](../design/security/ARTE%20认证会话与撤销整改设计.md)。
+**任务 34 已通过单节点验收。下一项是任务 35 的AI 会话检索与索引。** 旧会话统一撤销由认证专项交付。[认证会话与撤销整改设计](../design/security/ARTE%20认证会话与撤销整改设计.md)。
 
 | 候选 | 排序依据 |
 | --- | --- |
@@ -432,6 +432,13 @@
 - 11 个契约与配置用例、3 个真实 MySQL 用例通过。覆盖所有者范围、并发更新、失效票据、失败回滚、试用票据随受理原子领取及同键恢复。试用调度使用受控夹具。证据见 `backend/arte-app/target/action-config-33.json`。[配置集成用例](../../backend/arte-app/src/test/java/com/arte/app/platform/ai/ActionConfigurationIntegrationTest.java)。
 - **多实例-01、02、03 待验。** 补齐跨实例当前配置和版本切换、试用提交重放与并发领取。
 
+### 34 的行为基线与验收
+
+- 保留已接入的会话受理、状态和元数据 Store。会话创建按主体、空间和操作键隔离，目录窗口、置顶及改名沿用元数据事务和独立回执。轮次读取按会话归属和请求版本校验。[会话受理](../../backend/arte-app/src/main/java/com/arte/app/platform/ai/R2dbcConversationAdmission.java) · [会话状态](../../backend/arte-app/src/main/java/com/arte/app/platform/ai/R2dbcConversationStateStore.java) · [元数据 Store](../../backend/arte-app/src/main/java/com/arte/app/platform/ai/R2dbcConversationMetadataStore.java)。
+- 以 `9f437f7bc` 构建的应用，在隔离 MySQL、Redis 中通过 20 个真实 HTTP 用例。覆盖未准备空间拒绝创建、同日期同键及改日期冲突、固定标题、重命名与回执、主体隔离、分区分页、锚点窗口、执行状态、固定版本轮次和错版本拒绝。
+- 6 个会话策略用例和 5 个真实 MySQL 用例通过，覆盖并发创建、同键及版本原子性、置顶上限、标题保护、游标范围和归档可见性。发送入口的原子受理和外部执行分别使用任务 36、37 的夹具。证据见 `backend/arte-app/target/ai-conversation-34.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
+- **多实例-01、02、03、04、11 待验。** 补齐跨实例当前可见性、会话重放及 metadata 并发、续页和执行状态更新传播。
+
 ## 改造与单节点验收清单
 
 路由按控制器路径记录。通过部署默认入口调用时，在前面加 `/arte`。
@@ -484,7 +491,7 @@
 - [x] **31 模型发布、使用准备和共享。** 模型版本及发布指针已归入专用 Store，12 个真实 HTTP 用例和 14 个自动化用例通过。关联多实例-01、02、03、05、09，待多实例复验。
 - [x] **32 助手管理与试用。** 助手定义行及版本写入已归入专用 Store，20 个真实 HTTP 用例和 2 个真实 MySQL 用例通过。关联多实例-01、02、05、09，待多实例复验。
 - [x] **33 AI Action 配置与模板试用。** 保留已符合边界的 R2DBC 配置与票据 Store，12 个真实 HTTP 用例和 14 个自动化用例通过。关联多实例-01、02、03，待多实例复验。
-- [ ] **34 AI 会话与目录读写。** `/ai/conversation/*` 中会话创建、元数据、窗口、游标、置顶、改名、轮次及执行状态；`/ai/chat/turnsForChat`。验证范围、排序、固定轮次和操作回执，保留会话可见性。关联多实例-01、02、03、04、11。
+- [x] **34 AI 会话与目录读写。** 保留现有会话和元数据 Store，20 个真实 HTTP 用例和 11 个自动化用例通过。关联多实例-01、02、03、04、11，待多实例复验。
 - [ ] **35 AI 会话检索与索引。** `searchConversations`、`closeSearch`、`queryTurnsAround`、会话搜索源/同步 Store 和索引锁。核对按主体与范围查询、删除或撤权、重建/代次切换和失败重试。关联多实例-04、05、06、10。
 - [ ] **36 AI 请求准备和原子受理。** `/ai/chat/commands/*` 的默认项、确认、预检、发送和再生准备，以及受理、上下文快照、预算预占和待派发记录。保留操作键、预算边界、授权重查和同事务提交。关联多实例-02、03、05、07、09。
 - [ ] **37 AI 执行读、事件、回执与恢复。** `/ai/invocation/*`、聊天状态/继续/撤回/对账入口、派发和完成/恢复 Store。按查询、SSE、状态写入及 Worker 分批，核对取消、迟到完成、外部结果未知、版本、序号和恢复回执。关联多实例-02、05、07、08、11。
