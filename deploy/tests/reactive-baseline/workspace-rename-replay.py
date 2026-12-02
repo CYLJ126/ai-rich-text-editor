@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在本地双实例上验证工作空间改名的重放、版本竞争和 Outbox 接管。"""
+"""在本地双实例上验证工作空间命令及撤权后的当前读取。"""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -377,6 +377,81 @@ def exercise_outbox_handoff(instance_a, instance_b, mysql, redis, scope, bearer,
     }
 
 
+def directory_workspaces(port, tenant_id, bearer):
+    page = successful(post(port, '/arte/workspace/browseAccessibleWorkspaces',
+                           {'tenantId': tenant_id, 'size': 20}, bearer))
+    assert page['exhausted'], 'Use an isolated tenant whose workspaces fit on one page'
+    assert all(record['scope']['tenantId'] == tenant_id for record in page['records'])
+    return {record['scope']['workspaceId'] for record in page['records']}
+
+
+def membership_snapshot(container, scope, member_id):
+    query = f"""
+        SELECT JSON_OBJECT('workspaceVersion', w.version, 'workspaceEpoch', w.auth_epoch,
+            'memberVersion', m.version, 'memberState', m.state, 'memberGeneration', m.generation,
+            'tenantMemberState', tm.state, 'tenantMemberVersion', tm.version)
+        FROM arte_platform_workspace w
+        JOIN arte_platform_workspace_member m ON m.tenant_id=w.tenant_id AND m.workspace_id=w.id
+        JOIN arte_platform_tenant_member tm ON tm.tenant_id=m.tenant_id AND tm.subject_id=m.subject_id
+        WHERE w.tenant_id={sql_value(scope['tenantId'])} AND w.id={sql_value(scope['workspaceId'])}
+          AND m.id={sql_value(member_id)};
+    """
+    return json.loads(subprocess.check_output(mysql_command(container), input=query, text=True, timeout=15))
+
+
+def exercise_member_revocation(instance_a, instance_b, mysql, scope, control_scope, owner, member_bearer, member_subject):
+    query = {'scope': scope}
+    control_query = {'scope': control_scope}
+    member_workspace = successful(post(instance_b, GET, query, member_bearer))
+    control = successful(post(instance_b, GET, control_query, member_bearer))
+    assert member_workspace['scope'] == scope and control['scope'] == control_scope
+    visible_before = directory_workspaces(instance_b, scope['tenantId'], member_bearer)
+    assert {scope['workspaceId'], control_scope['workspaceId']} <= visible_before
+    profile = successful(post(instance_b, '/arte/auth/onlineInfo', {}, member_bearer))
+    assert profile['userName']
+
+    members = successful(post(instance_a, '/arte/workspace/listWorkspaceMembers',
+                              {**query, 'current': 1, 'size': 20}, owner))
+    target, = [record for record in members['records'] if record['subjectId'] == member_subject]
+    assert target['state'] == 0 and target['role'] == 2
+    before = membership_snapshot(mysql, scope, target['memberId'])
+    assert before['memberState'] == before['tenantMemberState'] == 0
+    assert before['memberVersion'] == target['version'] and before['workspaceVersion'] == member_workspace['version']
+
+    remove = {**query, 'memberId': target['memberId'], 'expectedMemberVersion': target['version'],
+              'expectedWorkspaceVersion': member_workspace['version']}
+    receipt = successful(post(instance_a, '/arte/workspace/removeWorkspaceMember', remove, owner,
+                              f'revoke-member-{uuid.uuid4().hex}'))
+    denial, payload = post(instance_b, GET, query, member_bearer)
+    assert (denial, payload['code']) == (404, 'PLATFORM_NOT_FOUND')
+    assert directory_workspaces(instance_b, scope['tenantId'], member_bearer) == visible_before - {scope['workspaceId']}
+    assert successful(post(instance_b, GET, control_query, member_bearer)) == control
+    assert successful(post(instance_b, '/arte/auth/onlineInfo', {}, member_bearer))['userName'] == profile['userName']
+
+    owner_workspace = successful(post(instance_b, GET, query, owner))
+    assert owner_workspace['scope'] == scope and owner_workspace['version'] == before['workspaceVersion'] + 1
+    assert scope['workspaceId'] in directory_workspaces(instance_b, scope['tenantId'], owner)
+    assert receipt['resultVersion'] == target['version'] + 1 and receipt.get('value') is None
+    operation = {'operationId': receipt['operationId']}
+    verify_replay(receipt, successful(post(instance_b, RECEIPT, operation, owner)))
+    receipt_status, hidden_receipt = post(instance_b, RECEIPT, operation, member_bearer)
+    assert (receipt_status, hidden_receipt['code']) == (404, 'PLATFORM_NOT_FOUND')
+    assert membership_snapshot(mysql, scope, target['memberId']) == {
+        **before, 'workspaceVersion': before['workspaceVersion'] + 1,
+        'workspaceEpoch': before['workspaceEpoch'] + 1, 'memberVersion': before['memberVersion'] + 1,
+        'memberState': 1,
+    }
+    return {
+        'member_detail_before': 200, 'member_detail_after': denial, 'member_detail_code': payload['code'],
+        'member_directory_removed_target': True, 'member_session_preserved': True,
+        'member_control_workspace_preserved': True, 'owner_detail_after': 200, 'owner_directory_preserved': True,
+        'same_receipt_read_by_owner_from_other_node': True, 'receipt_hidden_from_removed_member': receipt_status,
+        'member_state_after': 1, 'member_version_increment': 1, 'member_generation_preserved': True,
+        'workspace_version_increment': 1, 'workspace_authorization_epoch_increment': 1,
+        'tenant_membership_preserved': True,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--instance-a', type=int, required=True, help='第一个实例的本地端口')
@@ -385,9 +460,12 @@ def main():
     parser.add_argument('--tenant-id', required=True)
     parser.add_argument('--workspace-id', required=True)
     parser.add_argument('--evidence', type=Path, required=True)
-    parser.add_argument('--scenario', choices=('replay', 'version-conflict', 'outbox-handoff'), default='replay')
+    parser.add_argument('--scenario', choices=('replay', 'version-conflict', 'outbox-handoff', 'member-revocation'),
+                        default='replay')
     parser.add_argument('--outbox-gate', type=Path, help='两个验收实例共用的空信号目录')
     parser.add_argument('--redis-stream', default='arte:platform:events')
+    parser.add_argument('--member-subject-id', help='待移除的合成成员主体 ID')
+    parser.add_argument('--control-workspace-id', help='该成员在同一租户内可读的对照空间 ID')
     args = parser.parse_args()
     if args.instance_a == args.instance_b or not all(0 < port <= 65535 for port in (args.instance_a, args.instance_b)):
         parser.error('需要两个不同的本地实例端口')
@@ -409,10 +487,19 @@ def main():
         redis = isolated_service(args.compose_project, 'redis')
         evidence = exercise_outbox_handoff(args.instance_a, args.instance_b, container, redis, scope, bearer,
                                            args.outbox_gate, args.redis_stream)
+    elif args.scenario == 'member-revocation':
+        member_bearer = os.environ.get('ARTE_WORKSPACE_MEMBER_BEARER')
+        if not member_bearer or member_bearer == bearer:
+            parser.error('成员撤权需要在 ARTE_WORKSPACE_MEMBER_BEARER 中提供另一名合成成员的令牌')
+        if not args.member_subject_id or not args.control_workspace_id or args.control_workspace_id == args.workspace_id:
+            parser.error('成员撤权需要待移除的主体 ID 和同租户的另一个可读工作空间 ID')
+        control_scope = {'tenantId': args.tenant_id, 'workspaceId': args.control_workspace_id}
+        evidence = exercise_member_revocation(args.instance_a, args.instance_b, container, scope, control_scope,
+                                              bearer, member_bearer, args.member_subject_id)
     else:
         evidence = exercise(args.instance_a, args.instance_b, container, scope, bearer)
     args.evidence.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    print(f'工作空间改名双实例验收通过 ({args.scenario})')
+    print(f'工作空间双实例验收通过 ({args.scenario})')
 
 
 if __name__ == '__main__':
