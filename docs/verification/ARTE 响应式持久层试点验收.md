@@ -211,6 +211,12 @@ Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失�
 - 两版各通过 32 项 Maven 专项测试，36 项外部资讯测试按既有开关跳过。回环 HTTPS 页面另外通过实际抓取和字段解析。两版共享一次性 MySQL 与 Redis，通过同会话固定修订互读与撤权、幂等重放、版本竞争和副作用对账。
 - 使用放行预演同一份 Trivy 漏洞库复扫两份应用包，各识别 201 个 Java 组件。原有 2 项严重、4 项高危发现均消除，两份制品均无新增严重、高危发现。各剩 1 项中危，涉及 `io.opentelemetry:opentelemetry-api`。复扫汇总和回归证明分别为 `backend/arte-app/target/s13-dependency-fix-security-summary.json`、`backend/arte-app/target/s13-dependency-fix-regression.json`。正式发布需从上述两份源码构建目标架构镜像并复扫，然后按既定流程评审小流量接入。
 
+#### 正式 AMD64 镜像构建与复扫
+
+- 2026-12-02 在云主机 x86_64 上核对两份源码归档的 SHA-256，分别从 `0fef01d82` 和 `a4fc9ab20` 使用仓库正式 Dockerfile 原生构建。两份镜像的 Jar、启动目录 Provider、AMD64 平台清单摘要、镜像索引摘要及 Maven、Temurin 基础镜像摘要均有记录。镜像保留在云主机本地，标签分别为 `arte-s13-release-candidate:0fef01d82` 和 `arte-s13-release-rollback:a4fc9ab20`。
+- 从每份实际镜像提取应用包和启动目录，确认唯一外置 Provider 为 `bcprov-jdk18on-1.87.jar`，字节与应用包内相同。分别复扫各 201 个 Java 组件和实际 Ubuntu 24.04 系统包。两版均为 0 项严重、0 项高危，Java 各有 1 项中危，系统包各有 55 项中危、15 项低危。制品记录、CycloneDX SBOM 和扫描明细在 `backend/arte-app/target/s13-amd64-release/`。
+- 剩余 Java 中危 `CVE-2026-118259` 命中 Elasticsearch Java 客户端传递引入的 `opentelemetry-api:1.62.0`。应用现有源码及构建装配中未发现入站 W3C Trace Context 提取或内置 OpenTelemetry Agent。正式接流时仍需核对实际挂载和 JVM 启动参数，若部署启用入站追踪提取，应先升级到已修复版本并复扫。[OpenTelemetry 厂商公告](https://github.com/open-telemetry/opentelemetry-java/security/advisories/GHSA-ccrj-gw8r-854m)
+
 ## 第 11 步展示授权只读查询与回退复验
 
 本批选择工作空间展示授权对 `arte_platform_workspace_preference` 的批量默认范围查询。它从同一只读快照中取得个人租户的已核验主体，按主体去重后一次查询。入口为 `/workspace/access/checkWorkspaceAccess` 和 `/workspace/access/batchCheckWorkspaceAccess`，资源和预算的展示权限链复用同一服务。完整工作空间偏好读取包含当前读和父记录锁，策略查询复用多条读写授权链，本批保留这两个候选供单项评估。
