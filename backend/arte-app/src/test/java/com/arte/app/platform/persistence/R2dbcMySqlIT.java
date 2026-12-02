@@ -4251,7 +4251,7 @@ class R2dbcMySqlIT {
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
-                true, true, true, false, false, false, true,
+                true, true, true, true, false, false, true,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -4735,7 +4735,7 @@ class R2dbcMySqlIT {
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
-                true, true, true, false, false, false, false,
+                true, true, true, true, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var sessions = new R2dbcArticleReadSessionExchange(db, transactions, clock);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -4887,7 +4887,7 @@ class R2dbcMySqlIT {
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
-                true, true, true, false, false, false, false,
+                true, true, true, true, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var sessions = new R2dbcArticleReadSessionExchange(db, transactions, clock);
         var auth = authentication(actorCreatedAt, "user:list");
