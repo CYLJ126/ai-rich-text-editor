@@ -34,7 +34,7 @@
 
 ## 当前优先项
 
-**任务 26 已通过单节点验收。下一项是任务 27 的画布与画布 AI。** 旧会话统一撤销由认证专项交付。[认证会话与撤销整改设计](../design/security/ARTE%20认证会话与撤销整改设计.md)。
+**任务 27 已通过单节点验收。下一项是任务 28 的文章 AI、编辑提议及自动化桥接。** 旧会话统一撤销由认证专项交付。[认证会话与撤销整改设计](../design/security/ARTE%20认证会话与撤销整改设计.md)。
 
 | 候选 | 排序依据 |
 | --- | --- |
@@ -382,6 +382,13 @@
 - 3 个治理契约用例和 1 个真实 MySQL 用例通过。覆盖维护提醒、逐修订审阅门禁、历史配置读取、并发同键、权限复核及同事务回滚。证据见 `backend/arte-app/target/article-governance-26.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
 - **多实例-01、02、03、05 待验。** 补齐跨实例授权复核、治理写入重放、并发更新和提醒接管。
 
+### 27 的行为基线与验收
+
+- 画布的正式分支复用固定修订读取 Store 的正文投影，保留工作空间、文章及修订号的约束。草稿、版本、链接和预览继续走既有画布 Store，AI 候选、素材及采纳回执复用现行 R2DBC 适配器。[固定修订读取](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleRevisionReadStore.java) · [画布 Store](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleCanvasWriteStore.java) · [画布 AI Store](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleCanvasAiHistory.java)。
+- 以 `f146eb4c3` 为代码基点构建的候选包，在隔离 MySQL、Redis 中通过 19 个真实 HTTP 用例。覆盖锚点、源校验、草稿重放、他人草稿隐藏、AI 任务列表、提交与固定版本下载、错误版本拒绝、PNG 预览登记和画布复制。
+- 6 个契约用例和 12 个真实 MySQL 用例通过。覆盖白板素材绑定与回收、准备和租约检查、私有分支及正式分支、带引用与无引用、后台恢复和候选采纳。AI 输出和外部对象故障使用受控夹具。七牛实际连通性留待目标环境验证。证据见 `backend/arte-app/target/article-canvas-27.json`。[画布 AI 流程用例](../../backend/arte-app/src/test/java/com/arte/app/platform/article/R2dbcArticleAiFlowIT.java)。
+- **多实例-02、03、05、08 待验。** 补齐跨实例草稿与采纳重放、竞争提交、任务接管、预览和外部对象清理。
+
 ## 改造与单节点验收清单
 
 路由按控制器路径记录。通过部署默认入口调用时，在前面加 `/arte`。
@@ -424,7 +431,7 @@
 - [x] **24 附件、导入导出及对象清理。** 附件写入及导出作业已归入专用 Store，20 个真实 HTTP 用例和 13 个自动化用例通过。关联多实例-02、05、08，待多实例复验。
 - [x] **25 文章检索、MCP 与索引工作项。** 工作项领取、围栏与代次推进已归入专用 Store，26 个真实 HTTP 用例和 21 个自动化用例通过。关联多实例-01、04、05、06、08、10，待多实例复验。
 - [x] **26 文章治理与维护。** 写作偏好和空间术语已归入专用 Store，33 个真实 HTTP 用例和 4 个自动化用例通过。关联多实例-01、02、03、05，待多实例复验。
-- [ ] **27 画布与画布 AI。** `/article/canvases/*`、`/article/canvases/ai/*`。按读取、草稿/提交与复制、预览、AI 上下文及候选采纳验收，覆盖版本绑定、租约、失败清理和外部对象。关联多实例-02、03、05、07、08。
+- [x] **27 画布与画布 AI。** 画布分支复用固定修订的正文投影，19 个真实 HTTP 用例和 18 个自动化用例通过。关联多实例-02、03、05、08，待多实例复验。
 - [ ] **28 文章 AI、编辑提议及自动化桥接。** `/article/ai/*`、`/article/automation/*`、MCP 编辑准备入口。固定会话归属、上下文摘要、任务回执、建议采纳和撤回；测试同键、已提交/未完成恢复和正式版本边界。关联多实例-02、05、07、08、11。实际 AI 调度状态归任务 40。
 
 ### AI、模型、助手与工具

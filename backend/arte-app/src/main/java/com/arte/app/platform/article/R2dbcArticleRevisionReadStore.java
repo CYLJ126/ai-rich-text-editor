@@ -68,6 +68,15 @@ final class R2dbcArticleRevisionReadStore {
                 }).one();
     }
 
+    Mono<DocumentInput> findDocument(Target target, long revisionNo) {
+        return scoped(target, """
+                        SELECT document_schema, canonical_json FROM arte_article_revision
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                        """).bind("revision", revisionNo).map((row, metadata) ->
+                        new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class)))
+                    .one();
+    }
+
     Mono<Detail> findCurrent(Target target, Set<Action> actions) {
         return scoped(target, """
                         SELECT d.title, d.author_display, d.updated_by, d.version, d.current_revision,

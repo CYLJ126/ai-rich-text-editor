@@ -1295,12 +1295,8 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     private Mono<DocumentInput> canvasDocument(Target target, ArticleCanvas.Branch branch, String subject) {
         if (branch.draftId() == null) {
-            return scoped(target, """
-                            SELECT document_schema, canonical_json FROM arte_article_revision
-                            WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
-                            """).bind("revision", branch.revisionNo()).map((row, metadata) ->
-                            new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class)))
-                    .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+            return revisionReads.findDocument(target, branch.revisionNo())
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
         }
         return articles.ownDraft(target, branch.draftId(), subject).filter(draft -> "EDITING".equals(draft.draft().state()))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
