@@ -93,6 +93,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
             """;
 
     private final DatabaseClient database;
+    private final R2dbcArticleAiPreparationStore preparations;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore workspaces;
@@ -121,6 +122,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                                     boolean organizationEnabled,
                                     ObjectProvider<R2dbcArticleWritingSettingsCommands> writingSettings) {
         this.database = database;
+        this.preparations = new R2dbcArticleAiPreparationStore(database);
         this.transactions = transactions;
         this.identities = identities;
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
@@ -158,9 +160,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     public Mono<Row> registerPrepared(TrustedActor actor, Submit request, String key, String digest) {
         Target target = request.target();
         String subject = actor.principal().subjectId();
-        return register(actor, target, key, digest, request.task().insertsAtCursor(), () -> database.sql("""
-                SELECT plan_json FROM arte_article_ai_preparation WHERE id = :id
-                """).bind("id", ArticleAiStore.preparationKey(subject, target, request.prepareId())).mapValue(String.class).one()
+        return register(actor, target, key, digest, request.task().insertsAtCursor(), () -> preparations.prepared(ArticleAiStore.preparationKey(subject, target, request.prepareId()))
                 .publishOn(Schedulers.boundedElastic()).map(ArticleAiStore::decodePlan)
                 .filter(plan -> plan.prepared() != null && plan.prepared().expiresAt().isAfter(clock.instant()))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(AI_OPERATION_EXPIRED)))
@@ -247,10 +247,8 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
 
     @Override
     public Mono<TemplateSource> templateSource(TrustedActor actor, String sourceId) {
-        return transactions.readOnly(() -> snapshotPrincipal(actor).then(Mono.defer(() -> database.sql("""
-                        SELECT plan_json FROM arte_article_ai_preparation WHERE id = :id AND expires_ms > :now
-                        """).bind("id", ArticleAiStore.templateSourceKey(actor.principal().subjectId(), sourceId))
-                        .bind("now", clock.instant().toEpochMilli()).mapValue(String.class).one()))
+        return transactions.readOnly(() -> snapshotPrincipal(actor).then(Mono.defer(() -> preparations.current(ArticleAiStore.templateSourceKey(actor.principal().subjectId(), sourceId),
+                        clock.instant().toEpochMilli())))
                 .publishOn(Schedulers.boundedElastic()).map(ArticleAiStore::decodeTemplateSource));
     }
 
@@ -564,13 +562,8 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                 .flatMap(payload -> write(actor, principal -> access.requireActions(principal, target, List.of(ARTICLE_READ))
                         .then(Mono.defer(() -> requireLinked(principal.subjectId(), locate, true)))
                         .then(Mono.defer(this::chatProposalTime)).flatMap(now ->
-                                database.sql("""
-                                        DELETE FROM arte_article_chat_proposal WHERE expires_ms <= :now ORDER BY expires_ms, id LIMIT 16
-                                        """).bind("now", now).then().then(database.sql("""
-                                        INSERT INTO arte_article_chat_proposal (id, expires_ms, payload)
-                                        VALUES (:id, :expires, :payload)
-                                        """).bind("id", ArticleAiStore.proposalKey(principal.subjectId(), target, proposalId))
-                                        .bind("expires", fixed.expiresAt().toEpochMilli()).bind("payload", payload).then()))));
+                                preparations.saveProposal(ArticleAiStore.proposalKey(principal.subjectId(), target, proposalId),
+                                        fixed.expiresAt().toEpochMilli(), payload, now))));
     }
 
     @Override
@@ -581,9 +574,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
 
     private Mono<ArticleChatProposal.Fixed> loadChatProposal(Target target, String subject, String proposalId, boolean lock) {
         String id = ArticleAiStore.proposalKey(subject, target, proposalId);
-        return chatProposalTime().flatMap(now -> database.sql("""
-                        SELECT payload FROM arte_article_chat_proposal WHERE id = :id AND expires_ms > :now
-                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id).bind("now", now).mapValue(String.class).one()
+        return chatProposalTime().flatMap(now -> preparations.proposal(id, now, lock)
                 .publishOn(Schedulers.boundedElastic()).map(ArticleAiStore::decodeChatProposal)
                 .filter(value -> target.equals(value.selection().locate().target()))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(AI_OPERATION_EXPIRED))));
@@ -927,17 +918,8 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
 
     private Mono<Void> insertPreparation(String key, Instant expiry, Supplier<String> payload) {
         long now = clock.instant().toEpochMilli();
-        return Mono.fromCallable(payload::get).subscribeOn(Schedulers.boundedElastic()).flatMap(encoded -> database.sql("""
-                        SELECT id FROM arte_article_ai_preparation WHERE expires_ms <= :now ORDER BY expires_ms, id LIMIT 32
-                        """).bind("now", now).mapValue(String.class).all().collectList()
-                .filter(ids -> !ids.isEmpty()).flatMap(ids -> database.sql("""
-                        DELETE FROM arte_article_ai_preparation WHERE id IN (:ids) AND expires_ms <= :now
-                        """).bind("ids", ids).bind("now", now).then())
-                .then(database.sql("""
-                        INSERT INTO arte_article_ai_preparation (id, expires_ms, plan_json) VALUES (:id, :expires, :plan)
-                        """).bind("id", key).bind("expires", expiry.toEpochMilli()).bind("plan", encoded).fetch().rowsUpdated())
-                .filter(updated -> updated == 1)
-                .switchIfEmpty(Mono.error(() -> new IllegalStateException("Article AI preparation registration failed"))).then());
+        return Mono.fromCallable(payload::get).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(encoded -> preparations.savePreparation(key, expiry.toEpochMilli(), encoded, now));
     }
 
     private <T> Mono<T> read(TrustedActor actor, Target target, Supplier<Mono<T>> work) {
