@@ -26,6 +26,19 @@ def query(mysql, statement, admin=False):
                                    text=True, timeout=18).strip()
 
 
+def export_job(mysql, scope, article_id):
+    statement = f"""
+        SELECT JSON_OBJECT('id', id, 'state', state, 'revision', revision_no, 'format', format,
+                           'subject', subject_id, 'created', created_at, 'bytes', OCTET_LENGTH(payload),
+                           'sha256', LOWER(SHA2(payload, 256)))
+        FROM arte_article_export WHERE tenant_id={WORKSPACE['sql_value'](scope['tenantId'])}
+          AND workspace_id={WORKSPACE['sql_value'](scope['workspaceId'])}
+          AND article_id={WORKSPACE['sql_value'](article_id)};
+    """
+    row, = query(mysql, statement).splitlines()
+    return json.loads(row)
+
+
 @contextmanager
 def refuse_ready_commit(mysql, article_id):
     # Only the isolated drill database gets these objects. No business row is edited by the fault injector.
@@ -110,18 +123,6 @@ def exercise(first, project, scope, directory, bearer):
     export_request = {'target': target, 'revisionNo': fixed_revision, 'format': 'MARKDOWN'}
     export_key = f'{run}-export'
 
-    def persisted():
-        statement = f"""
-            SELECT JSON_OBJECT('id', id, 'state', state, 'revision', revision_no, 'format', format,
-                               'subject', subject_id, 'created', created_at, 'bytes', OCTET_LENGTH(payload),
-                               'sha256', LOWER(SHA2(payload, 256)))
-            FROM arte_article_export WHERE tenant_id={WORKSPACE['sql_value'](scope['tenantId'])}
-              AND workspace_id={WORKSPACE['sql_value'](scope['workspaceId'])}
-              AND article_id={WORKSPACE['sql_value'](initial['articleId'])};
-        """
-        row, = query(mysql, statement).splitlines()
-        return json.loads(row)
-
     with refuse_ready_commit(mysql, target['articleId']) as blocker:
         receipt = api(first, 'article/exports/create', export_request, export_key)
         assert receipt['status'] == 1 and receipt['delivery'] == 0 and receipt['value']['state'] == 'PENDING'
@@ -129,13 +130,13 @@ def exercise(first, project, scope, directory, bearer):
         job = pending['id']
         lookup = {'scope': scope, 'id': job}
         wait(lambda: waiting_for_ready(mysql, blocker), 'A did not enter the actual READY update', seconds=20)
-        before = persisted()
+        before = export_job(mysql, scope, target['articleId'])
         assert (before['id'], before['state'], before['revision'], before['bytes']) == (job, 'PENDING', fixed_revision, None)
         assert before['sha256'] is None
         (directory / 'stop-a').touch(exist_ok=False)
         wait(lambda: SEARCH['unavailable_port'](first), 'A did not stop while the READY update was gated', seconds=20)
 
-    assert persisted() == before
+    assert export_job(mysql, scope, target['articleId']) == before
     (directory / 'start-b').touch(exist_ok=False)
 
     def port_for(name):
@@ -161,7 +162,7 @@ def exercise(first, project, scope, directory, bearer):
     assert {'private', 'no-store'} <= {value.strip() for value in headers['Cache-Control'].split(',')}
     file_sha = hashlib.sha256(binary).hexdigest()
     after = {**before, 'state': 'READY', 'bytes': len(binary), 'sha256': file_sha}
-    assert persisted() == after
+    assert export_job(mysql, scope, target['articleId']) == after
     current = api(second, 'article/articles/get', target)
     assert current['article']['revisionNo'] == latest['revisionNo'] and newest in json.dumps(current['document'])
 
@@ -171,7 +172,7 @@ def exercise(first, project, scope, directory, bearer):
     assert successful(post(restarted, STATUS, lookup, bearer)) == finished
     assert EXPORT['download'](restarted, scope, job, bearer) == (status, headers, binary)
     WORKSPACE['verify_replay'](receipt, api(restarted, 'article/exports/create', export_request, export_key))
-    assert persisted() == after
+    assert export_job(mysql, scope, target['articleId']) == after
     return {'old_worker_blocked_before_ready_commit': True, 'pending_after_a_stopped': True,
             'original_job_completed_by_b': True, 'fixed_revision': fixed_revision,
             'current_article_revision': latest['revisionNo'], 'download_sha256': file_sha,
