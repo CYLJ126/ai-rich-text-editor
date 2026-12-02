@@ -748,6 +748,11 @@ printf '%s\n' 'org.springframework.context.ApplicationContextInitializer=com.art
 - 复跑时编译 [测试启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/ai/InvocationSseHandoffFixture.java)，将类按包结构加入 `loader.path`。A 使用 `PropertiesLauncher` 和 `-Dloader.main=com.arte.app.platform.ai.InvocationSseHandoffFixture`，并将 `arte.invocation-sse-drill.directory` 指向新的空目录。B 使用正常入口，两个实例均开启 AI 及 `arte.ai-events.transport=REDIS`。
 - [SSE 接管脚本](../../deploy/tests/reactive-baseline/invocation-sse-handoff.py) 使用 `ARTE_SSE_HANDOFF_OWNER_BEARER` 和 `ARTE_SSE_HANDOFF_MEMBER_BEARER`。传入两个回环端口、可销毁的工作空间、合成普通成员的账号和主体 ID、共享控制目录及证据文件。脚本会移除该成员在目标工作空间的资格。
 
+## 生产放行准备
+
+- 本地制品预检复对候选包 `49791e3cb` 与专用回退包 `9c63a9257` 的既有 SHA-256、Spring Boot 启动入口及两版受版本管理的建库、迁移和初始化脚本。摘要一致、两版脚本无差异。人为传入错误摘要时预检拒绝。证据 `backend/arte-app/target/persistence-release-preflight.json`。
+- 目标环境暂缺。实际候选与回退镜像、连接预算、目标入口、值班告警和镜像安全待验。目标环境就绪后填写[放行复验记录](ARTE%20响应式持久层试点验收.md#目标环境放行复验记录)。
+
 ## 盘点范围与入口覆盖
 
 对盘点基线静态扫描四个后端模块的 `src/main/java`。以文件中出现 `DatabaseClient`、`R2dbcEntityTemplate`、`ReactiveCrudRepository`、`R2dbcRepository`、`ConnectionFactory` 或 `R2dbcTransactionManager` 为口径，共命中 123 个文件，其中 `arte-app` 122 个、`arte-ai` 1 个。该口径包含装配和启动检查。结合 59 个类级 HTTP 控制器和源码中的 MCP、Worker 入口，按以下范围分配任务。
