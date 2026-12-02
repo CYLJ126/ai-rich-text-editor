@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""在本地双实例上验证工作空间改名的断连重放与事务结果。"""
+"""在本地双实例上验证工作空间改名的重放和版本竞争。"""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from http.client import HTTPConnection, RemoteDisconnected
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
 import re
+import selectors
 import subprocess
 from threading import Barrier
+import time
 import uuid
 
 
@@ -85,6 +88,14 @@ def isolated_mysql(project):
     return listing[0]
 
 
+def mysql_command(container, admin=False):
+    credentials = 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' if admin else (
+        'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u"$MYSQL_USER"'
+    )
+    return ['docker', 'exec', '-i', container, 'sh', '-c', credentials
+            + ' --batch --skip-column-names --raw --unbuffered -D "$MYSQL_DATABASE"']
+
+
 def snapshot(container, scope, operation_key, operation_id):
     tenant = sql_value(scope['tenantId'])
     workspace = sql_value(scope['workspaceId'])
@@ -118,10 +129,7 @@ def snapshot(container, scope, operation_key, operation_id):
         FROM arte_platform_workspace w WHERE w.tenant_id={tenant} AND w.id={workspace}
     """
     # SQL 通过标准输入传入，口令由隔离容器自己的运行环境提供。
-    output = subprocess.check_output([
-        'docker', 'exec', '-i', container, 'sh', '-c',
-        'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --batch --skip-column-names --raw -u"$MYSQL_USER" -D "$MYSQL_DATABASE"',
-    ], input=query + ';\n', text=True, timeout=20)
+    output = subprocess.check_output(mysql_command(container), input=query + ';\n', text=True, timeout=20)
     return json.loads(output)
 
 
@@ -179,6 +187,93 @@ def exercise(instance_a, instance_b, container, scope, bearer):
     }
 
 
+@contextmanager
+def lock_tenant(container, tenant_id):
+    with subprocess.Popen(mysql_command(container), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as session:
+        try:
+            session.stdin.write('SET SESSION wait_timeout=20; SET SESSION innodb_lock_wait_timeout=5;\n'
+                                'START TRANSACTION;\n'
+                                f'SELECT CONNECTION_ID() FROM arte_platform_tenant WHERE id={sql_value(tenant_id)} FOR UPDATE;\n')
+            session.stdin.flush()
+            with selectors.DefaultSelector() as ready:
+                ready.register(session.stdout, selectors.EVENT_READ)
+                assert ready.select(timeout=8), 'The fixture could not lock the tenant row'
+                connection_id = int(session.stdout.readline().strip())
+            yield connection_id
+        finally:
+            try:
+                session.communicate('ROLLBACK;\n', timeout=5)
+            except subprocess.TimeoutExpired:
+                session.kill()
+                session.communicate()
+    assert session.returncode == 0
+
+
+def observe_tenant_waits(container, blocker_id):
+    query = f"""
+        SELECT COUNT(DISTINCT w.REQUESTING_THREAD_ID)
+        FROM performance_schema.data_lock_waits w
+        JOIN performance_schema.threads b ON b.THREAD_ID=w.BLOCKING_THREAD_ID
+        JOIN performance_schema.data_locks l
+          ON l.ENGINE=w.ENGINE AND l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+        WHERE b.PROCESSLIST_ID={blocker_id} AND l.OBJECT_SCHEMA=DATABASE()
+          AND l.OBJECT_NAME='arte_platform_tenant' AND l.INDEX_NAME='PRIMARY' AND l.LOCK_STATUS='WAITING';
+    """
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        output = subprocess.check_output(mysql_command(container, admin=True), input=query, text=True, timeout=5)
+        if int(output) == 2:
+            return 2
+        time.sleep(0.1)
+    raise AssertionError('Two transactions did not wait on the fixture tenant row')
+
+
+def exercise_version_conflict(instance_a, instance_b, container, scope, bearer, other_bearer):
+    workspace = successful(post(instance_a, GET, {'scope': scope}, bearer))
+    assert successful(post(instance_b, GET, {'scope': scope}, other_bearer))['version'] == workspace['version']
+    prefix = f'rename-version-{uuid.uuid4().hex}'
+    bodies = [{'scope': scope, 'name': f'{prefix}-{label}', 'expectedVersion': workspace['version'],
+                'description': workspace.get('description')} for label in ('a', 'b')]
+    keys = [f'{prefix}-{label}' for label in ('a', 'b')]
+    before = snapshot(container, scope, keys[0], keys[0])
+    assert before['receipts'] == 0
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        with lock_tenant(container, scope['tenantId']) as blocker:
+            pending = [pool.submit(post, port, RENAME, body, token, key)
+                       for port, body, token, key in zip((instance_a, instance_b), bodies, (bearer, other_bearer), keys)]
+            waiting = observe_tenant_waits(container, blocker)
+        responses = [call.result() for call in pending]
+    assert sorted(status for status, _ in responses) == [200, 409]
+    winner = 0 if responses[0][0] == 200 else 1
+    loser = 1 - winner
+    receipt = successful(responses[winner])
+    assert receipt['delivery'] == 0 and receipt['status'] == 1
+    assert receipt['resultVersion'] == workspace['version'] + 1
+    assert responses[loser][1]['code'] == 'PLATFORM_VERSION_CONFLICT'
+    after = snapshot(container, scope, keys[winner], receipt['operationId'])
+    verify_snapshot(before, after, bodies[winner])
+    rejected = snapshot(container, scope, keys[loser], keys[loser])
+    assert rejected['receipts'] == 0
+    assert all(rejected[field] == after[field] for field in ('workspaceVersion', 'workspaceName', 'audits', 'outbox'))
+
+    retry = {**bodies[loser], 'expectedVersion': receipt['resultVersion']}
+    retry_port = (instance_a, instance_b)[winner]
+    retry_bearer = (bearer, other_bearer)[loser]
+    retried = successful(post(retry_port, RENAME, retry, retry_bearer, keys[loser]))
+    assert retried['status'] == 1 and retried['delivery'] == 0
+    assert retried['resultVersion'] == receipt['resultVersion'] + 1
+    assert retried['operationId'] != receipt['operationId']
+    verify_snapshot(after, snapshot(container, scope, keys[loser], retried['operationId']), retry)
+    return {
+        'observed_tenant_row_waiters': waiting, 'applied_status': 200, 'rejected_status': 409,
+        'rejected_code': responses[loser][1]['code'], 'rejected_receipts': rejected['receipts'],
+        'committed_version_increment': after['workspaceVersion'] - before['workspaceVersion'],
+        'committed_audits': after['audits'] - before['audits'], 'committed_outbox_rows': after['outbox'] - before['outbox'],
+        'loser_retried_with_current_version_and_original_key': True,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--instance-a', type=int, required=True, help='第一个实例的本地端口')
@@ -187,6 +282,7 @@ def main():
     parser.add_argument('--tenant-id', required=True)
     parser.add_argument('--workspace-id', required=True)
     parser.add_argument('--evidence', type=Path, required=True)
+    parser.add_argument('--scenario', choices=('replay', 'version-conflict'), default='replay')
     args = parser.parse_args()
     if args.instance_a == args.instance_b or not all(0 < port <= 65535 for port in (args.instance_a, args.instance_b)):
         parser.error('需要两个不同的本地实例端口')
@@ -196,9 +292,16 @@ def main():
     if not bearer:
         parser.error('需要在 ARTE_WORKSPACE_REPLAY_BEARER 中提供合成工作空间所有者的登录令牌')
     scope = {'tenantId': args.tenant_id, 'workspaceId': args.workspace_id}
-    evidence = exercise(args.instance_a, args.instance_b, isolated_mysql(args.compose_project), scope, bearer)
+    container = isolated_mysql(args.compose_project)
+    if args.scenario == 'version-conflict':
+        other_bearer = os.environ.get('ARTE_WORKSPACE_COMPETING_BEARER')
+        if not other_bearer or other_bearer == bearer:
+            parser.error('版本竞争需要在 ARTE_WORKSPACE_COMPETING_BEARER 中提供另一名合成管理员的令牌')
+        evidence = exercise_version_conflict(args.instance_a, args.instance_b, container, scope, bearer, other_bearer)
+    else:
+        evidence = exercise(args.instance_a, args.instance_b, container, scope, bearer)
     args.evidence.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    print('工作空间改名双实例重放验证通过')
+    print(f'工作空间改名双实例验收通过 ({args.scenario})')
 
 
 if __name__ == '__main__':
