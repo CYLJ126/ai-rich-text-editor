@@ -95,6 +95,8 @@ import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.param.*;
 import com.arte.app.service.base.SummaryServiceImpl;
+import com.arte.app.service.base.TagRelationServiceImpl;
+import com.arte.app.service.base.TagServiceImpl;
 import com.arte.app.service.dw.StickyServiceImpl;
 import com.arte.app.service.home.WebsiteInfoServiceImpl;
 import com.arte.app.service.rbac.*;
@@ -319,9 +321,7 @@ class R2dbcMySqlIT {
 
     @Test
     void reactivePrivateTagRelationsLimitAccessToTheOwnerAndReplayExistingLinks() {
-        var service = new com.arte.app.service.base.TagRelationServiceImpl();
-        ReflectionTestUtils.setField(service, "databaseClient", db);
-        ReflectionTestUtils.setField(service, "transactions", transactions);
+        TagRelationServiceImpl service = new TagRelationServiceImpl(db, transactions);
         int sourceId = (int) (Long.parseLong(RUN.substring(3), 16) & 0x3fffffff) + 1;
         var sticky = com.arte.app.common.enums.TagTypeEnum.STICKY;
         var news = com.arte.app.common.enums.TagTypeEnum.NEWS;
@@ -371,12 +371,8 @@ class R2dbcMySqlIT {
 
     @Test
     void reactivePrivateTagTreeAndWritesStayWithinOwnerAndCommitTogether() {
-        var tags = new com.arte.app.service.base.TagServiceImpl();
-        ReflectionTestUtils.setField(tags, "databaseClient", db);
-        ReflectionTestUtils.setField(tags, "transactions", transactions);
-        var relations = new com.arte.app.service.base.TagRelationServiceImpl();
-        ReflectionTestUtils.setField(relations, "databaseClient", db);
-        ReflectionTestUtils.setField(relations, "transactions", transactions);
+        TagServiceImpl tags = new TagServiceImpl(db, transactions);
+        TagRelationServiceImpl relations = new TagRelationServiceImpl(db, transactions);
         var root = new com.arte.app.pojo.base.TagDto();
         root.setName(RUN).setStatus(com.arte.core.enums.StatusEnum.DOING);
         root.setCreateBy(TARGET);
@@ -446,9 +442,7 @@ class R2dbcMySqlIT {
     @Test
     void reactiveStickyFiltersAndWritesScopeRowsAndTagTypes() {
         StickyServiceImpl stickies = new StickyServiceImpl(db, transactions);
-        var relations = new com.arte.app.service.base.TagRelationServiceImpl();
-        ReflectionTestUtils.setField(relations, "databaseClient", db);
-        ReflectionTestUtils.setField(relations, "transactions", transactions);
+        TagRelationServiceImpl relations = new TagRelationServiceImpl(db, transactions);
         var command = new com.arte.app.pojo.dw.StickyDto();
         command.setTitle(RUN).setOrderId(1).setContent("verify sticky").setWidth(200).setHeight(100);
         command.setCreateBy(TARGET);
