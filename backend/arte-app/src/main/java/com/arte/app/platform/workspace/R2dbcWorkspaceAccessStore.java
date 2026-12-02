@@ -17,16 +17,13 @@ import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.Tenant;
-import com.arte.core.pojo.workspace.TenantCandidatePage;
 import com.arte.core.pojo.workspace.TenantMembership;
 import com.arte.core.pojo.workspace.TenantPolicy;
 import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
-import com.arte.core.pojo.workspace.WorkspaceCandidatePage;
 import com.arte.core.pojo.workspace.WorkspaceMembership;
 import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import com.arte.core.utils.ContentDigests;
 import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
@@ -145,16 +142,6 @@ public final class R2dbcWorkspaceAccessStore {
                 .switchIfEmpty(Mono.error(R2dbcWorkspaceAccessStore::missing));
     }
 
-    Mono<TenantCandidatePage> tenantCandidates(Principal principal, String after, int limit) {
-        String where = after == null ? "" : " AND tenant_id > :after";
-        var query = database.sql("SELECT tenant_id FROM arte_platform_tenant_member WHERE subject_id = :subject"
-                        + where + " ORDER BY tenant_id LIMIT :limit")
-                .bind("subject", principal.subjectId()).bind("limit", limit + 1);
-        if (after != null) query = query.bind("after", after);
-        return query.mapValue(String.class).all().collectList()
-                .map(rows -> new TenantCandidatePage(rows.subList(0, Math.min(limit, rows.size())), rows.size() <= limit));
-    }
-
     Flux<TenantSnapshot> directoryTenants(Principal principal, List<String> candidates) {
         return tenantRows(principal, candidates, row -> directoryTenant(principal, row, true))
                 .handle((tenant, sink) -> tenant.ifPresent(sink::next));
@@ -210,26 +197,6 @@ public final class R2dbcWorkspaceAccessStore {
                 row.get("created_by", String.class), row.get("version", Long.class), row.get("auth_epoch", Long.class),
                 PlatformUtcTimes.decode(row.get("created_at", LocalDateTime.class)),
                 PlatformUtcTimes.decode(row.get("updated_at", LocalDateTime.class)));
-    }
-
-    Mono<WorkspaceCandidatePage> workspaceCandidates(Principal principal, String tenant, WorkspaceCandidateKey after, int limit) {
-        String tenantFilter = tenant == null ? "" : " AND tenant_id = :tenant";
-        String keyFilter = after == null ? "" : """
-                 AND (workspace_created_at < :date OR (workspace_created_at = :date AND
-                     (tenant_id > :afterTenant OR (tenant_id = :afterTenant AND workspace_id > :afterWorkspace))))
-                """;
-        var query = database.sql("""
-                        SELECT tenant_id, workspace_id, workspace_created_at FROM arte_platform_workspace_member
-                        WHERE subject_digest = :digest AND subject_id = :subject
-                        """ + tenantFilter + keyFilter + " ORDER BY workspace_created_at DESC, tenant_id, workspace_id LIMIT :limit")
-                .bind("subject", principal.subjectId()).bind("digest", ContentDigests.sha256(principal.subjectId())).bind("limit", limit + 1);
-        if (tenant != null) query = query.bind("tenant", tenant);
-        if (after != null) query = query.bind("date", PlatformUtcTimes.encode(after.createdAt()))
-                .bind("afterTenant", after.scope().tenantId()).bind("afterWorkspace", after.scope().workspaceId());
-        return query.map((row, metadata) -> new WorkspaceCandidateKey(
-                        PlatformUtcTimes.decode(row.get("workspace_created_at", LocalDateTime.class)), scope(row)))
-                .all().collectList()
-                .map(rows -> new WorkspaceCandidatePage(rows.subList(0, Math.min(limit, rows.size())), rows.size() <= limit));
     }
 
     Mono<Map<Scope, WorkspaceSnapshot>> directoryWorkspaces(Principal principal, List<WorkspaceCandidateKey> candidates) {

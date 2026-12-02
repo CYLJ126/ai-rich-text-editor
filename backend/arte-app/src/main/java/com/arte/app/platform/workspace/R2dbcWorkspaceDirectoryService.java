@@ -43,6 +43,7 @@ public final class R2dbcWorkspaceDirectoryService {
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcWorkspaceDirectoryCandidateStore candidates;
     private final WorkspaceBrowseBudget budget;
     private final WorkspaceDefaultScopeStore defaultScopes;
 
@@ -53,6 +54,7 @@ public final class R2dbcWorkspaceDirectoryService {
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.candidates = new R2dbcWorkspaceDirectoryCandidateStore(database);
         this.budget = properties.budget();
         this.defaultScopes = defaultScopes;
     }
@@ -96,7 +98,7 @@ public final class R2dbcWorkspaceDirectoryService {
 
     private Mono<Long> scanAll(Principal principal, WorkspaceCandidateKey after, long total, long offset,
                                long size, Optional<Scope> defaultScope, List<WorkspaceSummary> records) {
-        return readDirectory(principal, () -> access.workspaceCandidates(principal, null, after, 100).flatMap(page -> {
+        return readDirectory(principal, () -> candidates.workspaceCandidates(principal, null, after, 100).flatMap(page -> {
             if (page.records().isEmpty()) {
                 return Mono.just(new ScanProgress(total, null, true));
             }
@@ -128,7 +130,7 @@ public final class R2dbcWorkspaceDirectoryService {
         }
         int desired = batches == 0 ? Math.min(query.size() * 2, budget.batchSize()) : budget.batchSize();
         int limit = Math.min(desired, budget.maxCandidates() - processed);
-        return access.workspaceCandidates(principal, query.tenantId(), after, limit).flatMap(page -> {
+        return candidates.workspaceCandidates(principal, query.tenantId(), after, limit).flatMap(page -> {
             if (page.records().isEmpty()) {
                 return Mono.just(new WorkspaceBrowseResult(records, null, true));
             }

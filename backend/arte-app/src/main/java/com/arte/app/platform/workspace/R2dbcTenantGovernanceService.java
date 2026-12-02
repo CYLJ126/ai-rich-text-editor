@@ -63,6 +63,7 @@ public final class R2dbcTenantGovernanceService {
     private final R2dbcRbacIdentityService identities;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcWorkspaceDirectoryCandidateStore candidates;
     private final R2dbcCurrentOperations operations;
     private final R2dbcWorkspaceMutationEffects effects;
     private final PlatformJson json;
@@ -89,6 +90,7 @@ public final class R2dbcTenantGovernanceService {
         this.identities = identities;
         this.receipts = receipts;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.candidates = new R2dbcWorkspaceDirectoryCandidateStore(database);
         this.operations = new R2dbcCurrentOperations(database);
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.json = json;
@@ -128,7 +130,7 @@ public final class R2dbcTenantGovernanceService {
         }
         int desired = batches == 0 ? Math.min(query.size() * 2, budget.batchSize()) : budget.batchSize();
         int limit = Math.min(desired, budget.maxCandidates() - processed);
-        return access.tenantCandidates(principal, after, limit).flatMap(page -> {
+        return candidates.tenantCandidates(principal, after, limit).flatMap(page -> {
             if (page.records().isEmpty()) return Mono.just(new BrowseResult(records, null, true));
             byte[] previous = after == null ? null : after.getBytes(StandardCharsets.UTF_8);
             for (String candidate : page.records()) {
