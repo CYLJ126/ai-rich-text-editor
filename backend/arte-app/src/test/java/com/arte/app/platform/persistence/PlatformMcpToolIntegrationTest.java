@@ -2,14 +2,22 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ai.application.execution.InvocationDispatchWorker;
 import com.arte.ai.application.tool.discovery.StaticToolRegistry;
+import com.arte.ai.config.HttpRuntimeOptions;
+import com.arte.ai.infrastructure.http.HttpConnectionRuntime;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.ai.infrastructure.http.McpHealthToolAdapter;
+import com.arte.ai.infrastructure.http.ModelScopeBingToolAdapter;
 import com.arte.app.platform.ai.PlatformMcpToolConfiguration;
 import com.arte.app.platform.ai.tool.McpHealthToolProperties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import reactor.core.publisher.Mono;
 import reactor.netty.http.server.HttpServer;
+import tools.jackson.databind.JsonNode;
 
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +83,54 @@ class PlatformMcpToolIntegrationTest {
         assertThrows(IllegalArgumentException.class, () -> new McpHealthToolProperties(true, "v1", URI.create("https://name:token@service.example/health"), List.of(URI.create("https://service.example"))));
         assertThrows(IllegalArgumentException.class, () -> new McpHealthToolProperties(true, "v1", URI.create("http://10.0.0.1/health"), List.of(URI.create("http://10.0.0.1"))));
         assertEquals("v2", new McpHealthToolProperties(true, "v2", URI.create("https://service.example/health"), List.of(URI.create("https://service.example"))).version());
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ARTE_S13_TEST_MODELSCOPE_MCP", matches = "true")
+    void liveModelScopeSearchPersistsOneResultAcrossTwoSpringContexts() throws Exception {
+        try (ToolAcceptanceRig rig = new ToolAcceptanceRig();
+             HttpConnectionRuntime registryRuntime = new HttpConnectionRuntime(null, null, null,
+                     HttpRuntimeOptions.toolDefaults(), Clock.systemUTC(), new HttpEgressPolicy(List::of))) {
+            ModelScopeBingToolAdapter metadata = new ModelScopeBingToolAdapter(registryRuntime);
+            ApplicationContextRunner nodes = rig.context().withUserConfiguration(PlatformMcpToolConfiguration.class)
+                    .withPropertyValues("arte.ai-execution.scheduling.tool-manifest=" + rig.manifest(metadata.registration()));
+            nodes.run(first -> nodes.run(second -> {
+                assertNull(first.getStartupFailure());
+                assertNull(second.getStartupFailure());
+                ManagementHttpHarness a = rig.client(first);
+                ManagementHttpHarness b = rig.client(second);
+                String query = "MySQL documentation InnoDB transactions";
+                Map<String, Object> arguments = Map.of("query", query, "count", 1);
+                Map<String, Object> review = Map.of("minimumApproval", "NONE",
+                        "riskEvidence", "Read-only search for public documentation using a synthetic query",
+                        "examples", List.of(Map.of("input", arguments,
+                                "output", Map.of("query", query, "results", List.of(), "totalResults", 0))));
+                rig.post(a, "tool/publishTool", Map.of("scope", rig.scope, "tool", metadata.revision().tool().definition(),
+                        "expectedVersion", "0", "reason", "S13 remote MCP acceptance", "review", review), "publish-bing", 200);
+                String bindingId = rig.post(a, "tool/prepareDefaultBinding", Map.of("scope", rig.scope,
+                        "tool", metadata.revision().tool().definition(), "configuration", Map.of()), "prepare-bing", 200)
+                        .get("bindingId").asString();
+                Map<String, Object> input = Map.of("bindingId", bindingId, "arguments", arguments, "timeoutSeconds", 55);
+                JsonNode preview = rig.post(a, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
+                Map<String, Object> command = Map.of("scope", rig.scope, "input", input,
+                        "expectedPlanDigest", preview.get("planDigest").asString());
+                String executionId = rig.post(a, "tool/invokeTool", command, "call-bing", 202).get("executionId").asString();
+                second.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(55));
+                Map<String, Object> lookup = Map.of("scope", rig.scope, "invocationId", executionId);
+                assertEquals("SUCCEEDED", rig.post(b, "invocation/getInvocationStatus", lookup, null, 200).get("state").asString());
+                JsonNode result = rig.post(b, "invocation/getInvocationResult", lookup, null, 200);
+                assertTrue(result.toString().contains(query));
+                assertEquals(result, rig.post(a, "invocation/getInvocationResult", lookup, null, 200));
+                assertEquals(executionId, rig.post(b, "tool/invokeTool", command, "call-bing", 202).get("executionId").asString());
+                first.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(15));
+                assertEquals(result, rig.post(b, "invocation/getInvocationResult", lookup, null, 200));
+                assertEquals(1, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class));
+                assertEquals(1, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_result", Integer.class));
+                assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
+                rig.base.f.fixtureSql.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
+                rig.post(b, "tool/invokeTool", command, "call-bing", 403);
+            }));
+        }
     }
 
     @Test
