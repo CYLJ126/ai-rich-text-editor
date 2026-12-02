@@ -20,6 +20,7 @@ import uuid
 RENAME = '/arte/workspace/renameWorkspace'
 GET = '/arte/workspace/getWorkspace'
 RECEIPT = '/arte/workspace/getWorkspaceCommandReceipt'
+DIRECTORY = '/arte/workspace/browseAccessibleWorkspaces'
 
 
 def post(port, path, body, bearer, key=None):
@@ -378,8 +379,7 @@ def exercise_outbox_handoff(instance_a, instance_b, mysql, redis, scope, bearer,
 
 
 def directory_workspaces(port, tenant_id, bearer):
-    page = successful(post(port, '/arte/workspace/browseAccessibleWorkspaces',
-                           {'tenantId': tenant_id, 'size': 20}, bearer))
+    page = successful(post(port, DIRECTORY, {'tenantId': tenant_id, 'size': 20}, bearer))
     assert page['exhausted'], 'Use an isolated tenant whose workspaces fit on one page'
     assert all(record['scope']['tenantId'] == tenant_id for record in page['records'])
     return {record['scope']['workspaceId'] for record in page['records']}
@@ -399,6 +399,21 @@ def membership_snapshot(container, scope, member_id):
     return json.loads(subprocess.check_output(mysql_command(container), input=query, text=True, timeout=15))
 
 
+def workspace_member(port, scope, owner, subject):
+    members = successful(post(port, '/arte/workspace/listWorkspaceMembers',
+                              {'scope': scope, 'current': 1, 'size': 20}, owner))
+    target, = [record for record in members['records'] if record['subjectId'] == subject]
+    assert target['state'] == 0 and target['role'] == 2
+    return target
+
+
+def remove_member(port, scope, owner, target, workspace_version):
+    remove = {'scope': scope, 'memberId': target['memberId'], 'expectedMemberVersion': target['version'],
+              'expectedWorkspaceVersion': workspace_version}
+    return successful(post(port, '/arte/workspace/removeWorkspaceMember', remove, owner,
+                           f'revoke-member-{uuid.uuid4().hex}'))
+
+
 def exercise_member_revocation(instance_a, instance_b, mysql, scope, control_scope, owner, member_bearer, member_subject):
     query = {'scope': scope}
     control_query = {'scope': control_scope}
@@ -410,18 +425,12 @@ def exercise_member_revocation(instance_a, instance_b, mysql, scope, control_sco
     profile = successful(post(instance_b, '/arte/auth/onlineInfo', {}, member_bearer))
     assert profile['userName']
 
-    members = successful(post(instance_a, '/arte/workspace/listWorkspaceMembers',
-                              {**query, 'current': 1, 'size': 20}, owner))
-    target, = [record for record in members['records'] if record['subjectId'] == member_subject]
-    assert target['state'] == 0 and target['role'] == 2
+    target = workspace_member(instance_a, scope, owner, member_subject)
     before = membership_snapshot(mysql, scope, target['memberId'])
     assert before['memberState'] == before['tenantMemberState'] == 0
     assert before['memberVersion'] == target['version'] and before['workspaceVersion'] == member_workspace['version']
 
-    remove = {**query, 'memberId': target['memberId'], 'expectedMemberVersion': target['version'],
-              'expectedWorkspaceVersion': member_workspace['version']}
-    receipt = successful(post(instance_a, '/arte/workspace/removeWorkspaceMember', remove, owner,
-                              f'revoke-member-{uuid.uuid4().hex}'))
+    receipt = remove_member(instance_a, scope, owner, target, member_workspace['version'])
     denial, payload = post(instance_b, GET, query, member_bearer)
     assert (denial, payload['code']) == (404, 'PLATFORM_NOT_FOUND')
     assert directory_workspaces(instance_b, scope['tenantId'], member_bearer) == visible_before - {scope['workspaceId']}
@@ -452,6 +461,74 @@ def exercise_member_revocation(instance_a, instance_b, mysql, scope, control_sco
     }
 
 
+def read_cursor_tail(port, query, bearer, cursor, tenant_id):
+    listed = []
+    seen = set()
+    while cursor is not None:
+        assert cursor not in seen and len(seen) < 20
+        seen.add(cursor)
+        page = successful(post(port, DIRECTORY, {**query, 'cursor': cursor}, bearer))
+        assert all(record['scope']['tenantId'] == tenant_id for record in page['records'])
+        listed.extend(record['scope']['workspaceId'] for record in page['records'])
+        cursor = page.get('nextCursor')
+        assert bool(page['exhausted']) == (cursor is None)
+    return listed
+
+
+def redis_scalar(container, *arguments):
+    return int(subprocess.check_output(['docker', 'exec', container, 'redis-cli', '--raw', *arguments],
+                                       text=True, timeout=15))
+
+
+def exercise_directory_cursor(instance_a, instance_b, redis, scope, owner, member_bearer, member_subject, prefix):
+    tenant_id = scope['tenantId']
+    target_id = scope['workspaceId']
+    query = {'tenantId': tenant_id, 'size': 1}
+    baseline = successful(post(instance_a, DIRECTORY, {**query, 'size': 20}, member_bearer))
+    assert baseline['exhausted'] and all(row['scope']['tenantId'] == tenant_id for row in baseline['records'])
+    ordered = [row['scope']['workspaceId'] for row in baseline['records']]
+    assert len(ordered) == len(set(ordered)) == 3 and ordered[1] == target_id
+
+    first = successful(post(instance_a, DIRECTORY, query, member_bearer))
+    assert [row['scope']['workspaceId'] for row in first['records']] == ordered[:1]
+    assert not first['exhausted']
+    cursor = first['nextCursor']
+    assert str(uuid.UUID(cursor)) == cursor
+    cursor_key = prefix + cursor
+    assert redis_scalar(redis, 'PTTL', cursor_key) > 0
+    assert read_cursor_tail(instance_b, query, member_bearer, cursor, tenant_id) == ordered[1:]
+
+    resume = {**query, 'cursor': cursor}
+    wrong_actor, actor_payload = post(instance_b, DIRECTORY, resume, owner)
+    changed_query, query_payload = post(instance_b, DIRECTORY, {**resume, 'search': 'Other condition'}, member_bearer)
+    assert (wrong_actor, actor_payload['code']) == (400, 'PLATFORM_INVALID_ARGUMENT')
+    assert (changed_query, query_payload['code']) == (400, 'PLATFORM_INVALID_ARGUMENT')
+
+    target = workspace_member(instance_a, scope, owner, member_subject)
+    version = successful(post(instance_a, GET, {'scope': scope}, owner))['version']
+    removed = remove_member(instance_a, scope, owner, target, version)
+    assert removed['status'] == 1 and removed['delivery'] == 0
+    assert read_cursor_tail(instance_b, query, member_bearer, cursor, tenant_id) == ordered[2:]
+    assert scope['workspaceId'] in directory_workspaces(instance_b, tenant_id, owner)
+
+    assert redis_scalar(redis, 'PEXPIRE', cursor_key, '1') == 1
+    deadline = time.monotonic() + 3
+    while redis_scalar(redis, 'EXISTS', cursor_key):
+        assert time.monotonic() < deadline, 'The isolated cursor key did not expire'
+        time.sleep(0.05)
+    expired, expired_payload = post(instance_b, DIRECTORY, resume, member_bearer)
+    assert (expired, expired_payload['code']) == (410, 'PLATFORM_CURSOR_EXPIRED')
+    assert directory_workspaces(instance_b, tenant_id, member_bearer) == {ordered[0], ordered[2]}
+    return {
+        'redis_ttl_present': True, 'first_page_on_a': 1, 'normal_tail_on_b': 2,
+        'same_order_without_duplicates_or_omissions': True,
+        'wrong_subject_status': wrong_actor, 'changed_query_status': changed_query,
+        'tail_after_revocation_on_b': 1, 'revoked_workspace_omitted': True,
+        'other_workspaces_preserved': True, 'owner_visibility_preserved': True,
+        'redis_key_expired': True, 'expired_cursor_status': expired, 'fresh_directory_usable': True,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--instance-a', type=int, required=True, help='第一个实例的本地端口')
@@ -460,12 +537,14 @@ def main():
     parser.add_argument('--tenant-id', required=True)
     parser.add_argument('--workspace-id', required=True)
     parser.add_argument('--evidence', type=Path, required=True)
-    parser.add_argument('--scenario', choices=('replay', 'version-conflict', 'outbox-handoff', 'member-revocation'),
+    parser.add_argument('--scenario', choices=('replay', 'version-conflict', 'outbox-handoff', 'member-revocation',
+                                               'directory-cursor'),
                         default='replay')
     parser.add_argument('--outbox-gate', type=Path, help='两个验收实例共用的空信号目录')
     parser.add_argument('--redis-stream', default='arte:platform:events')
     parser.add_argument('--member-subject-id', help='待移除的合成成员主体 ID')
     parser.add_argument('--control-workspace-id', help='该成员在同一租户内可读的对照空间 ID')
+    parser.add_argument('--redis-cursor-prefix', default='arte:platform:cursor:v3:')
     args = parser.parse_args()
     if args.instance_a == args.instance_b or not all(0 < port <= 65535 for port in (args.instance_a, args.instance_b)):
         parser.error('需要两个不同的本地实例端口')
@@ -496,6 +575,13 @@ def main():
         control_scope = {'tenantId': args.tenant_id, 'workspaceId': args.control_workspace_id}
         evidence = exercise_member_revocation(args.instance_a, args.instance_b, container, scope, control_scope,
                                               bearer, member_bearer, args.member_subject_id)
+    elif args.scenario == 'directory-cursor':
+        member_bearer = os.environ.get('ARTE_WORKSPACE_MEMBER_BEARER')
+        if not member_bearer or member_bearer == bearer or not args.member_subject_id:
+            parser.error('目录续页需要提供合成成员主体 ID 和其 ARTE_WORKSPACE_MEMBER_BEARER 令牌')
+        redis = isolated_service(args.compose_project, 'redis')
+        evidence = exercise_directory_cursor(args.instance_a, args.instance_b, redis, scope, bearer,
+                                             member_bearer, args.member_subject_id, args.redis_cursor_prefix)
     else:
         evidence = exercise(args.instance_a, args.instance_b, container, scope, bearer)
     args.evidence.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
