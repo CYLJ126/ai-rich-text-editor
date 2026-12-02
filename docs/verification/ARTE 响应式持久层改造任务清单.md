@@ -580,7 +580,7 @@
 - [ ] **多实例-05 Outbox、调度和 Worker 接管。** 双实例竞争领取、租约到期、发布后确认前断连，旧 Worker 迟到。对账租约、令牌、单条业务效果、幂等消费和积压恢复。工作空间改名的发布接管与迟到确认已经验收，其他 Worker 和消费侧去重待验。
 - [x] **多实例-06 搜索降级、代次切换和索引恢复。** 文章和会话各自完成本地同包双实例故障演练。文章验证故障期间拒绝回源和新代次接管，会话验证故障期间拒绝查询、恢复索引，并以真实依赖专项补验独立代次、校准切换及归档过滤。
 - [ ] **多实例-07 新旧版本持久格式。** 互读写 Schema、回执、事件、快照、游标、索引或任务格式；变更按兼容的新增、回填、校验、切换和收缩顺序演练。
-- [ ] **多实例-08 外部副作用和对象恢复。** 模型、MCP、对象存储或资讯源超时、提交后断连、重试和清理；对账不确定结果、重复外呼及对象与数据库状态。
+- [ ] **多实例-08 外部副作用和对象恢复。** 文章附件写入后断连、同对象键接管、删除重试和数据库对账通过本地验收。真实七牛、模型、MCP 和资讯源依赖的外部故障场景待验。
 - [ ] **多实例-09 权限变更、凭据撤销和发布。** A 停用账户、撤销模型凭据、分享范围、助手版本或审批资格后，B 重查权限；核对生效时间、固定版本和敏感信息处理。
 - [ ] **多实例-10 容量、观测与目标入口。** 在目标或等价环境测正常和故障混合负载，记录总连接池、获取等待、锁等待、关键写入延迟、回源、积压、恢复和告警送达；用实际入口摘流。
 - [ ] **多实例-11 SSE、续页和事件重连。** 在 A 拉取事件或打开流，切换到 B 从原序号/游标恢复；覆盖断开、积压和授权变化，区分耐久事件与瞬时流片段。
@@ -637,6 +637,15 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - 8 个文章单元测试、3 个真实 MySQL 集成用例及 4 个会话真实依赖专项通过。本地证据 `backend/arte-app/target/search-multi06.json`。本节给出本地功能结果，目标负载、告警和入口摘流见多实例-10。
 - 使用 [双实例搜索验收脚本](../../deploy/tests/reactive-baseline/search-handoff.py) 的 `relay --upstream-port "$ES_PORT" --control "$CONTROL_DIR"` 启动代理，将两个实例的 Elasticsearch 地址指向控制目录 `es-relay.port` 记录的回环端口。每种场景使用新建的控制目录及可销毁的工作空间。注入故障后，脚本写入该目录的 `stop-a`，由本地演练进程仅停止本轮启动的实例 A。
 - 将合成用户令牌通过 `ARTE_SEARCH_HANDOFF_BEARER` 传入。文章使用 `verify`，会话使用 `verify-conversation`。两种命令均提供 `--instance-a`、`--instance-b`、`--tenant-id`、`--workspace-id`、`--control` 和 `--evidence` 参数。会话需要两个实例共享索引代次、读写别名和 Redis 会话配置，并启用该代次的初始化与扫描。
+
+### 多实例-08 文章附件对象接管与清理验收
+
+- A 和 B 使用同一候选包 `fac5e575d`，共享隔离 MySQL、Redis 和测试对象目录。实际上传、下载、停用 HTTP 入口及生产存储 Worker 参与验收。测试启动类仅替换对象存储适配器，编译产物在候选包外装载。
+- A 完成上传后，对象已写入，MySQL 仍为 `READY / PENDING`，保留待确认字节。控制器此时仅终止本轮的 A。B 启动后用同一个对象键重新写入并核验，MySQL 变为 `READY / EXTERNAL`，清除数据库字节。共享对象目录仅有一个对象，B 下载与上传字节一致，使用原上传键重放返回同一回执。
+- 通过 B 停用附件后，下载立即返回 404，MySQL 保留 `DELETE_PENDING`。首次外部删除失败时对象仍在，Worker 保存下次执行时间。B 重试后删除同一个对象，MySQL 最终为 `RETIRED / LOCAL`、业务版本为 2、待清理时间为空，下载仍返回 404。演练使用现有的首次删除等待和失败退避。
+- 6 个附件单元测试和 2 个真实 MySQL 集成用例通过。本地证据 `backend/arte-app/target/attachment-object-multi08.json`。本次使用共享文件适配器验证外部副作用，实际七牛端到端接管待目标环境验证。
+- 复跑时编译 [测试启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/article/ArticleObjectHandoffFixture.java)，将类及内部类按包结构加入 `loader.path`，以 `PropertiesLauncher` 和 `-Dloader.main=com.arte.app.platform.article.ArticleObjectHandoffFixture` 启动。将 `arte.article-object-drill.directory` 指向同一新建目录及其空 `objects` 子目录，`arte.article-object-drill.role` 分别设为 `a` 和 `b`。
+- [对象接管脚本](../../deploy/tests/reactive-baseline/attachment-object-handoff.py) 以 `ARTE_ATTACHMENT_HANDOFF_BEARER` 接收合成所有者令牌，并接收 A 的回环端口、隔离 Compose 项目、工作空间、控制目录和证据文件。控制器收到控制目录中的 `stop-a` 后，只终止本轮 A，随后启动 B 并将其就绪端口写入 `instance-b.port`。
 
 ## 盘点范围与入口覆盖
 
