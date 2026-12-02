@@ -34,7 +34,7 @@
 
 ## 当前优先项
 
-**任务 17 已通过单节点验收。下一项是任务 18 的文章目录、正文和历史读取。** 旧会话统一撤销由认证专项交付。[认证会话与撤销整改设计](../design/security/ARTE%20认证会话与撤销整改设计.md)。
+**任务 18 已通过单节点验收。下一项是任务 19 的正文、草稿和正式修订写入。** 旧会话统一撤销由认证专项交付。[认证会话与撤销整改设计](../design/security/ARTE%20认证会话与撤销整改设计.md)。
 
 | 候选 | 排序依据 |
 | --- | --- |
@@ -318,6 +318,13 @@
 - 28 个认证和身份用例、13 个真实 MySQL 用例通过。覆盖原账号身份核验、同名重建、登录快照、当前权限、条件改密、管理权限复核、操作者字段、回滚、授权关系写入和缓存失效事件。证据见 `backend/arte-app/target/auth-rbac-17.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
 - **多实例-01、03、04、05、09 待验。** 补齐跨实例撤权、关系竞争、共享会话和缓存失效接管。
 
+### 18 的行为基线与验收
+
+- 文章目录、最近阅读、收藏、组织视图和定位的候选查询归入目录 Store。当前正文、正式修订历史、命名检查点和列表元数据共用修订读取 Store。私有草稿详情查询归入草稿 Store，沿用原草稿列表与回执 Store。当前授权、续页边界、快照和回执可见性继续由原服务编排。[目录 Store](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleCatalogReadStore.java) · [修订读取 Store](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleRevisionReadStore.java) · [草稿 Store](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleDraftStore.java)。
+- 以 `e551e1c2b` 为代码基点构建的候选包，在隔离 MySQL、Redis 中通过 27 个真实 HTTP 用例。覆盖定位和详情、游标续页、收藏与阅读记录、历史版本和命名检查点、文章可读与私有草稿可读的独立边界、写作回执及撤权后目录隐藏。
+- 5 个文章与 ACL 用例、3 个真实 MySQL 用例通过，覆盖组织目录权限、标签目录和当前修订检索共用查询、草稿及回执。证据见 `backend/arte-app/target/article-catalog-read-18.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
+- **多实例-01、02 待验。** 补齐跨实例撤权、续页和提交后回执查询。
+
 ## 改造与单节点验收清单
 
 路由按控制器路径记录。通过部署默认入口调用时，在前面加 `/arte`。
@@ -351,7 +358,7 @@
 
 ### 文章与知识
 
-- [ ] **18 文章目录、正文和历史读取。** `/article/articles/{list,get,locate}`、最近/收藏/组织视图、`/revisions/list`、`/drafts/get`、`/operations/receipt`。逐个核对当前授权、历史修订、分页和提交后回执，复用任务 01、02 的查询映射。关联多实例-01、02、07。
+- [x] **18 文章目录、正文和历史读取。** 候选查询、正式修订和私有草稿详情已归入专用 Store，27 个真实 HTTP 用例和 8 个自动化用例通过。关联多实例-01、02，待多实例复验。
 - [ ] **19 正文、草稿和正式修订写入。** 创建、保存、元数据、检查点、恢复、草稿创建/保存/丢弃/提交和文章回收。核对固定版本、正文摘要、附件绑定、访问状态和回执/投影同事务；保留私有草稿与正式发布边界。关联多实例-02、03、05、06、07。
 - [ ] **20 文件夹、位置和知识集合。** `/article/folders/*`、位置读取、移动/复制/批量移动、`/collections/*` 和成员关系。验证租户和空间、关系代次、排序、级联与批次回滚。关联多实例-01、02、03、05、07。
 - [ ] **21 个人阅读状态、收藏与评论。** `/article/reading/*`、`/favorites/set`、`/comments/*` 与文章事件查询。保留主体、修订锚点、回复与生命周期状态；对照消息序号及同键重试。关联多实例-01、02、03、05、11。

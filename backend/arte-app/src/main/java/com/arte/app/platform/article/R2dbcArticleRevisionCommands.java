@@ -180,6 +180,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final R2dbcArticleDeliveryPolicies deliveryPolicies;
     private final boolean governanceEnabled;
     private final R2dbcArticleCanvasWriteStore canvasStore;
+    private final R2dbcArticleDraftStore drafts;
     private final R2dbcWhiteboardAssets whiteboardAssets;
 
     @Autowired
@@ -205,6 +206,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                         boolean governanceEnabled,
                                        ObjectProvider<ArticlePrivateObjectStore> objects) {
         this.database = database;
+        this.drafts = new R2dbcArticleDraftStore(database);
         this.transactions = transactions;
         this.identities = identities;
         this.receipts = receipts;
@@ -4676,16 +4678,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private Mono<Draft> ownDraft(Target target, String draftId, String subject, boolean lock) {
-        ArticleContracts.resourceId(draftId);
-        return scoped(target, """
-                        SELECT draft_revision, base_article_version, base_revision, state, editor_instance, document_schema, canonical_json
-                        FROM arte_article_draft
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id AND subject_id = :subject
-                        """ + (lock ? " FOR UPDATE" : "")).bind("id", draftId).bind("subject", subject)
-                .map((row, metadata) -> new Draft(new DraftReceipt(target.articleId(), draftId, row.get("draft_revision", Long.class),
-                        row.get("base_article_version", Long.class), row.get("base_revision", Long.class), row.get("state", String.class)),
-                        row.get("editor_instance", String.class), new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class))))
-                .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+        return drafts.findOwn(target, draftId, subject, lock);
     }
 
     private Mono<Void> saveDraft(Target target, String subject, String draft, String editor, long expected, Document content) {
