@@ -95,6 +95,7 @@ import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.param.*;
 import com.arte.app.service.base.SummaryServiceImpl;
+import com.arte.app.service.dw.StickyServiceImpl;
 import com.arte.app.service.home.WebsiteInfoServiceImpl;
 import com.arte.app.service.rbac.*;
 import com.arte.app.web.controller.platform.ModelPublicationController;
@@ -444,9 +445,7 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveStickyFiltersAndWritesScopeRowsAndTagTypes() {
-        var stickies = new com.arte.app.service.dw.StickyServiceImpl();
-        ReflectionTestUtils.setField(stickies, "databaseClient", db);
-        ReflectionTestUtils.setField(stickies, "transactions", transactions);
+        StickyServiceImpl stickies = new StickyServiceImpl(db, transactions);
         var relations = new com.arte.app.service.base.TagRelationServiceImpl();
         ReflectionTestUtils.setField(relations, "databaseClient", db);
         ReflectionTestUtils.setField(relations, "transactions", transactions);
