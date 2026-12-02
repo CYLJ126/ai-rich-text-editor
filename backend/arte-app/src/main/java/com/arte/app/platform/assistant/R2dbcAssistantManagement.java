@@ -27,7 +27,6 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -41,8 +40,6 @@ import reactor.util.function.Tuples;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -64,6 +61,7 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 public final class R2dbcAssistantManagement {
     private static final int SCAN_SIZE = 100;
     private final DatabaseClient database;
+    private final R2dbcAssistantDefinitionStore rows;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore workspaces;
@@ -80,6 +78,7 @@ public final class R2dbcAssistantManagement {
                                     PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
                                     ObjectProvider<R2dbcAssistantTrialStore> trials) {
         this.database = database;
+        this.rows = new R2dbcAssistantDefinitionStore(database, json);
         this.transactions = transactions;
         this.identities = identities;
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
@@ -107,10 +106,10 @@ public final class R2dbcAssistantManagement {
         return write(auth, scope, meta, "copy", ASSISTANT_READ,
                 List.of(sourceId, sourceVersion == null ? "draft" : "release", Long.toString(version)), (snapshot, operation) ->
                         requireResource(snapshot, sourceId, ASSISTANT_READ, true).flatMap(source -> {
-                            Mono<Content> content = sourceVersion == null ? draft(source.id(), true).map(draft -> {
+                            Mono<Content> content = sourceVersion == null ? rows.draft(source.id(), true).map(draft -> {
                                 check(draft.revision() == version, VERSION_CONFLICT);
                                 return draft.content();
-                            }) : release(source.id(), version, true).map(Release::content);
+                            }) : rows.release(source.id(), version, true).map(Release::content);
                             return content.flatMap(value -> create(snapshot, value, operation));
                         }));
     }
@@ -123,7 +122,7 @@ public final class R2dbcAssistantManagement {
         var resource = new Resource(UUID.randomUUID().toString(), scope, UUID.randomUUID().toString(),
                 State.DRAFT, null, 0, subject, now, subject, now);
         var draft = new Draft(resource.id(), 1, content, subject, now);
-        return insert(resource, draft).then(Mono.defer(() -> register(snapshot, resource, operation, now)))
+        return rows.insert(resource, draft).then(Mono.defer(() -> register(snapshot, resource, operation, now)))
                 .thenReturn(receipt(resource, draft));
     }
 
@@ -163,12 +162,12 @@ public final class R2dbcAssistantManagement {
         return write(auth, scope, meta, "save-draft", ASSISTANT_EDIT, fields, (snapshot, operation) ->
                 requireResource(snapshot, id, ASSISTANT_EDIT, true).flatMap(resource -> {
                     check(resource.state() != State.DISABLED, ACCESS_DENIED);
-                    return draft(id, true).flatMap(old -> {
+                    return rows.draft(id, true).flatMap(old -> {
                         check(old.revision() == expectedRevision, VERSION_CONFLICT);
                         if (old.content().equals(content)) return Mono.just(receipt(resource, old));
                         var next = advance(snapshot, resource, resource.state(), resource.releaseVersion());
                         var draft = new Draft(id, Math.incrementExact(old.revision()), content, next.updatedBy(), next.updatedAt());
-                        return replaceDraft(draft, expectedRevision).then(replaceResource(next, resource.version()))
+                        return rows.replaceDraft(draft, expectedRevision).then(rows.replaceResource(next, resource.version()))
                                 .then(Mono.defer(() -> emit(next, draft.revision(), operation, "draft-saved"))).thenReturn(receipt(next, draft));
                     });
                 }));
@@ -183,12 +182,12 @@ public final class R2dbcAssistantManagement {
                 List.of(id, Long.toString(expectedVersion), Long.toString(expectedRevision), trialId), (snapshot, operation) ->
                         requireResource(snapshot, id, ASSISTANT_PUBLISH, true).flatMap(resource -> {
                             check(resource.state() != State.DISABLED, ACCESS_DENIED);
-                            return draft(id, true).flatMap(draft -> {
+                            return rows.draft(id, true).flatMap(draft -> {
                                 check(resource.version() == expectedVersion && draft.revision() == expectedRevision, VERSION_CONFLICT);
                                 requireComplete(draft.content());
                                 var verifier = trials.getIfAvailable();
                                 if (verifier == null) return Mono.error(error(CAPABILITY_NOT_ENABLED));
-                                var previous = resource.releaseVersion() == null ? Mono.<Release>empty() : release(id, resource.releaseVersion(), true);
+                                var previous = resource.releaseVersion() == null ? Mono.<Release>empty() : rows.release(id, resource.releaseVersion(), true);
                                 String digest = contentDigest(draft.content());
                                 return previous.doOnNext(value -> check(value.draftRevision() < expectedRevision, VERSION_CONFLICT))
                                         .then(trial(id, trialId)).flatMap(trial -> {
@@ -203,7 +202,7 @@ public final class R2dbcAssistantManagement {
         long version = resource.releaseVersion() == null ? 1 : Math.incrementExact(resource.releaseVersion());
         var next = advance(snapshot, resource, State.ACTIVE, version);
         var release = new Release(resource.id(), version, draft.revision(), trialId, digest, draft.content(), next.updatedBy(), next.updatedAt());
-        return insert(release).then(replaceResource(next, resource.version()))
+        return rows.insert(release).then(rows.replaceResource(next, resource.version()))
                 .then(Mono.defer(() -> emit(next, draft.revision(), operation, "published"))).thenReturn(receipt(next, draft));
     }
 
@@ -213,10 +212,10 @@ public final class R2dbcAssistantManagement {
         return write(auth, scope, meta, "disable", ASSISTANT_DISABLE, List.of(id, Long.toString(expectedVersion)), (snapshot, operation) ->
                 requireResource(snapshot, id, ASSISTANT_DISABLE, true).flatMap(resource -> {
                     check(resource.version() == expectedVersion, VERSION_CONFLICT);
-                    return draft(id, true).flatMap(draft -> {
+                    return rows.draft(id, true).flatMap(draft -> {
                         if (resource.state() == State.DISABLED) return Mono.just(receipt(resource, draft));
                         var next = advance(snapshot, resource, State.DISABLED, resource.releaseVersion());
-                        return replaceResource(next, expectedVersion)
+                        return rows.replaceResource(next, expectedVersion)
                                 .then(Mono.defer(() -> emit(next, draft.revision(), operation, "disabled"))).thenReturn(receipt(next, draft));
                     });
                 }));
@@ -229,8 +228,8 @@ public final class R2dbcAssistantManagement {
     private Mono<Detail> detail(WorkspaceSnapshot snapshot, String id, boolean lock) {
         return requireResource(snapshot, id, ASSISTANT_READ, lock).flatMap(resource -> {
             var published = resource.releaseVersion() == null ? Mono.<Long>empty() :
-                    release(id, resource.releaseVersion(), lock).map(Release::draftRevision);
-            return published.singleOptional().flatMap(revision -> draft(id, lock)
+                    rows.release(id, resource.releaseVersion(), lock).map(Release::draftRevision);
+            return published.singleOptional().flatMap(revision -> rows.draft(id, lock)
                     .map(draft -> new Detail(resource, draft, revision.orElse(null))));
         });
     }
@@ -252,12 +251,12 @@ public final class R2dbcAssistantManagement {
 
     public Mono<Page<Managed>> managed(Authentication auth, Scope scope, String after, String name, int limit) {
         return directory(auth, scope, after, name, limit, ASSISTANT_READ, resource ->
-                draft(resource.id(), false).map(value -> new Managed(resource, value.content().displayName(), value.revision())), Managed::displayName);
+                rows.draft(resource.id(), false).map(value -> new Managed(resource, value.content().displayName(), value.revision())), Managed::displayName);
     }
 
     public Mono<Page<Summary>> usable(Authentication auth, Scope scope, String after, String name, int limit) {
         return directory(auth, scope, after, name, limit, ASSISTANT_USE, resource ->
-                release(resource.id(), resource.releaseVersion(), false).map(release -> {
+                rows.release(resource.id(), resource.releaseVersion(), false).map(release -> {
                     var content = release.content();
                     return new Summary(resource.id(), content.displayName(), content.description(), content.examplePrompts(), resource.profile(release.version()));
                 }), Summary::displayName);
@@ -277,8 +276,8 @@ public final class R2dbcAssistantManagement {
         String active = ASSISTANT_USE.equals(action) ? " AND state = 1" : "";
         return scoped(snapshot.workspace().scope(), "SELECT * FROM arte_ai_assistant_resource WHERE tenant_id = :tenant AND workspace_id = :workspace"
                         + " AND assistant_id > :after" + active + " ORDER BY assistant_id LIMIT :limit")
-                .bind("after", after).bind("limit", SCAN_SIZE).map((row, metadata) -> resource(row)).all().collectList().flatMap(rows ->
-                        Flux.fromIterable(rows)
+                .bind("after", after).bind("limit", SCAN_SIZE).map((row, metadata) -> rows.resource(row)).all().collectList().flatMap(resources ->
+                        Flux.fromIterable(resources)
                                 .concatMap(resource -> allowed(resource, snapshot, action, false).filter(Boolean::booleanValue)
                                         .flatMap(ignored -> project.apply(resource))
                                         .filter(value -> displayName.apply(value).toLowerCase(Locale.ROOT).contains(query))
@@ -287,20 +286,16 @@ public final class R2dbcAssistantManagement {
                                     matched.addAll(qualified);
                                     if (matched.size() > limit)
                                         return Mono.just(new Page<>(matched.subList(0, limit).stream().map(Tuple2::getT2).toList(), matched.get(limit - 1).getT1()));
-                                    if (rows.size() < SCAN_SIZE)
+                                    if (resources.size() < SCAN_SIZE)
                                         return Mono.just(new Page<>(matched.stream().map(Tuple2::getT2).toList(), null));
-                                    return scan(snapshot, rows.getLast().id(), query, limit, action, project, displayName, matched);
+                                    return scan(snapshot, resources.getLast().id(), query, limit, action, project, displayName, matched);
                                 }));
     }
 
     public Mono<Page<Release>> versions(Authentication auth, Scope scope, String id, long after, int limit) {
         check(after >= 0 && limit > 0 && limit <= SCAN_SIZE, INVALID_ARGUMENT);
         return withCurrent(auth, scope, snapshot -> requireResource(snapshot, id, ASSISTANT_READ, true)
-                .thenMany(database.sql("""
-                                SELECT * FROM arte_ai_assistant_release WHERE assistant_id = :id AND release_version > :after
-                                ORDER BY release_version LIMIT :limit FOR UPDATE
-                                """).bind("id", id).bind("after", after).bind("limit", limit + 1)
-                        .map((row, metadata) -> release(row)).all()).collectList()
+                .thenMany(rows.versions(id, after, limit + 1)).collectList()
                 .map(values -> values.size() <= limit ? new Page<>(values, null)
                         : new Page<>(values.subList(0, limit), Long.toString(values.get(limit - 1).version()))));
     }
@@ -349,9 +344,7 @@ public final class R2dbcAssistantManagement {
 
     private Mono<Resource> requireResource(WorkspaceSnapshot snapshot, String id, Action action, boolean lock) {
         requireId(id);
-        return scoped(snapshot.workspace().scope(), """
-                        SELECT * FROM arte_ai_assistant_resource WHERE tenant_id = :tenant AND workspace_id = :workspace AND assistant_id = :id
-                        """ + locking(lock)).bind("id", id).map((row, metadata) -> resource(row)).one().switchIfEmpty(Mono.error(() -> error(NOT_FOUND)))
+        return rows.findResource(snapshot.workspace().scope(), id, lock)
                 .flatMap(resource -> acl.check(resource.descriptor(), snapshot, action, AssistantAccessAdapter.domainDecision(action, resource.state().name()), lock)
                         .map(decision -> {
                             requireAllowed(decision.reason());
@@ -365,19 +358,6 @@ public final class R2dbcAssistantManagement {
                         failure.getCode() == NOT_FOUND ? Mono.just(false) : Mono.error(failure));
     }
 
-    private Mono<Draft> draft(String id, boolean lock) {
-        return database.sql("SELECT * FROM arte_ai_assistant_draft WHERE assistant_id = :id" + locking(lock)).bind("id", id)
-                .map((row, metadata) -> new Draft(id, row.get("draft_revision", Long.class), content(row),
-                        row.get("updated_by", String.class), time(row, "updated_at"))).one()
-                .switchIfEmpty(Mono.error(() -> error(AUTHORITY_UNAVAILABLE)));
-    }
-
-    private Mono<Release> release(String id, long version, boolean lock) {
-        return database.sql("SELECT * FROM arte_ai_assistant_release WHERE assistant_id = :id AND release_version = :version" + locking(lock))
-                .bind("id", id).bind("version", version).map((row, metadata) -> release(row)).one()
-                .switchIfEmpty(Mono.error(() -> error(NOT_FOUND)));
-    }
-
     private Mono<Trial> trial(String id, String trialId) {
         return database.sql("""
                         SELECT draft_revision, actor_id, content_digest, context_snapshot_id, invocation_id FROM arte_ai_assistant_trial
@@ -387,75 +367,8 @@ public final class R2dbcAssistantManagement {
                         row.get("invocation_id", String.class))).one().switchIfEmpty(Mono.error(() -> error(NOT_FOUND)));
     }
 
-    private Mono<Void> insert(Resource resource, Draft draft) {
-        var content = contentBindings(database.sql("""
-                        INSERT INTO arte_ai_assistant_draft (assistant_id, draft_revision, display_name, description, system_instruction,
-                            expected_output, example_prompts, updated_by, updated_at)
-                        VALUES (:id, 1, :name, :description, :instruction, :output, :prompts, :subject, :at)
-                        """), draft.content()).bind("id", resource.id()).bind("subject", draft.updatedBy()).bind("at", utc(draft.updatedAt()));
-        return written(scoped(resource.scope(), """
-                        INSERT INTO arte_ai_assistant_resource (assistant_id, tenant_id, workspace_id, chat_profile_id, state,
-                            current_release_version, version, created_by, created_at, updated_by, updated_at)
-                        VALUES (:id, :tenant, :workspace, :profile, 0, NULL, 0, :subject, :at, :subject, :at)
-                        """).bind("id", resource.id()).bind("profile", resource.profileId()).bind("subject", resource.createdBy())
-                .bind("at", utc(resource.createdAt()))).then(written(content));
-    }
-
-    private Mono<Void> insert(Release release) {
-        return written(contentBindings(database.sql("""
-                        INSERT INTO arte_ai_assistant_release (assistant_id, release_version, source_draft_revision, trial_id,
-                            schema_version, content_digest, published_by, published_at, display_name, description,
-                            system_instruction, expected_output, example_prompts)
-                        VALUES (:id, :version, :revision, :trial, 1, :digest, :subject, :at, :name, :description, :instruction, :output, :prompts)
-                        """), release.content()).bind("id", release.assistantId()).bind("version", release.version()).bind("revision", release.draftRevision())
-                .bind("trial", release.trialId()).bind("digest", release.contentDigest()).bind("subject", release.publishedBy()).bind("at", utc(release.publishedAt())));
-    }
-
-    private Mono<Void> replaceDraft(Draft draft, long expected) {
-        return written(contentBindings(database.sql("""
-                        UPDATE arte_ai_assistant_draft SET draft_revision = :revision, display_name = :name, description = :description,
-                            system_instruction = :instruction, expected_output = :output, example_prompts = :prompts,
-                            updated_by = :subject, updated_at = :at WHERE assistant_id = :id AND draft_revision = :expected
-                        """), draft.content()).bind("id", draft.assistantId()).bind("revision", draft.revision()).bind("expected", expected)
-                .bind("subject", draft.updatedBy()).bind("at", utc(draft.updatedAt())));
-    }
-
-    private Mono<Void> replaceResource(Resource resource, long expected) {
-        var update = scoped(resource.scope(), """
-                        UPDATE arte_ai_assistant_resource SET state = :state, current_release_version = :release,
-                            version = :version, updated_by = :subject, updated_at = :at
-                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND assistant_id = :id AND version = :expected
-                        """).bind("id", resource.id()).bind("state", resource.state().code()).bind("version", resource.version())
-                .bind("expected", expected).bind("subject", resource.updatedBy()).bind("at", utc(resource.updatedAt()));
-        return written(resource.releaseVersion() == null ? update.bindNull("release", Long.class) : update.bind("release", resource.releaseVersion()));
-    }
-
-    private DatabaseClient.GenericExecuteSpec contentBindings(DatabaseClient.GenericExecuteSpec spec, Content content) {
-        return spec.bind("name", content.displayName()).bind("description", content.description()).bind("instruction", content.systemInstruction())
-                .bind("output", content.expectedOutput()).bind("prompts", json.write(content.examplePrompts()));
-    }
-
     private DatabaseClient.GenericExecuteSpec scoped(Scope scope, String sql) {
         return database.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
-    }
-
-    private Content content(Row row) {
-        return new Content(row.get("display_name", String.class), row.get("description", String.class), row.get("system_instruction", String.class),
-                row.get("expected_output", String.class), List.of(json.read(row.get("example_prompts", String.class), String[].class)));
-    }
-
-    private Resource resource(Row row) {
-        return new Resource(row.get("assistant_id", String.class), new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
-                row.get("chat_profile_id", String.class), State.fromCode(row.get("state", Integer.class)), row.get("current_release_version", Long.class),
-                row.get("version", Long.class), row.get("created_by", String.class), time(row, "created_at"), row.get("updated_by", String.class), time(row, "updated_at"));
-    }
-
-    private Release release(Row row) {
-        var content = content(row);
-        var digest = row.get("content_digest", String.class);
-        check(row.get("schema_version", Integer.class) == 1 && contentDigest(content).equals(digest), AUTHORITY_UNAVAILABLE);
-        return new Release(row.get("assistant_id", String.class), row.get("release_version", Long.class), row.get("source_draft_revision", Long.class),
-                row.get("trial_id", String.class), digest, content, row.get("published_by", String.class), time(row, "published_at"));
     }
 
     private Resource advance(WorkspaceSnapshot snapshot, Resource old, State state, Long releaseVersion) {
@@ -475,7 +388,7 @@ public final class R2dbcAssistantManagement {
                 resource.releaseVersion() == null ? null : resource.profile(resource.releaseVersion()));
     }
 
-    private static Mono<Void> written(DatabaseClient.GenericExecuteSpec spec) {
+    static Mono<Void> written(DatabaseClient.GenericExecuteSpec spec) {
         return spec.fetch().rowsUpdated().filter(count -> count == 1)
                 .switchIfEmpty(Mono.error(() -> error(VERSION_CONFLICT))).then();
     }
@@ -495,23 +408,11 @@ public final class R2dbcAssistantManagement {
         });
     }
 
-    private static LocalDateTime utc(Instant value) {
-        return LocalDateTime.ofInstant(value, ZoneOffset.UTC);
-    }
-
-    private static Instant time(Row row, String name) {
-        return row.get(name, LocalDateTime.class).toInstant(ZoneOffset.UTC);
-    }
-
-    private static String locking(boolean lock) {
-        return lock ? " FOR UPDATE" : "";
-    }
-
-    private static void check(boolean valid, PlatformErrorCodeEnum code) {
+    static void check(boolean valid, PlatformErrorCodeEnum code) {
         if (!valid) throw error(code);
     }
 
-    private static PlatformException error(PlatformErrorCodeEnum code) {
+    static PlatformException error(PlatformErrorCodeEnum code) {
         return new PlatformException(code, "assistant-management");
     }
 }
