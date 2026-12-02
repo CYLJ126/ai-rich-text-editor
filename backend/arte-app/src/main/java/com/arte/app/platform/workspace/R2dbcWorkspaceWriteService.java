@@ -36,7 +36,6 @@ import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceProvisioningParticipant;
-import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DuplicateKeyException;
@@ -88,6 +87,8 @@ public final class R2dbcWorkspaceWriteService {
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcTenantCoreWriteStore tenantWrites;
+    private final R2dbcWorkspaceCoreWriteStore workspaceWrites;
     private final R2dbcWorkspaceLeaveStore leaveStore;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceMutationEffects effects;
@@ -106,6 +107,8 @@ public final class R2dbcWorkspaceWriteService {
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.tenantWrites = new R2dbcTenantCoreWriteStore(database, json);
+        this.workspaceWrites = new R2dbcWorkspaceCoreWriteStore(database, json);
         this.leaveStore = new R2dbcWorkspaceLeaveStore(database, transactions);
         this.receipts = receipts;
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
@@ -249,12 +252,8 @@ public final class R2dbcWorkspaceWriteService {
         var policy = defaults.workspace(scope, snapshot.policy());
         long tenantVersion = Math.incrementExact(tenant.version());
         long tenantEpoch = Math.incrementExact(tenant.authEpoch());
-        var tenantUpdate = database.sql("""
-                        UPDATE arte_platform_tenant SET version = :version, auth_epoch = :epoch, updated_at = :time
-                        WHERE id = :tenant AND version = :expected
-                        """).bind("tenant", tenant.id()).bind("version", tenantVersion).bind("epoch", tenantEpoch)
-                .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(createdAt, tenant.updatedAt())))
-                .bind("expected", tenant.version());
+        Mono<Long> tenantUpdate = tenantWrites.advanceForWorkspaceCreation(tenant, tenantVersion, tenantEpoch,
+                PlatformTimes.notBefore(createdAt, tenant.updatedAt()));
         var meta = command.meta();
         return insertWorkspace(workspace, policy, meta).then(writeOne(tenantUpdate, meta))
                 .then(provision(actor, scope, operation))
@@ -265,30 +264,9 @@ public final class R2dbcWorkspaceWriteService {
     }
 
     Mono<Void> insertWorkspace(Workspace workspace, WorkspacePolicy policy, CommandMeta meta) {
-        var scope = workspace.scope();
-        String subject = workspace.createdBy();
-        var now = PlatformUtcTimes.encode(workspace.createdAt());
-
-        var workspaceInsert = database.sql("""
-                        INSERT INTO arte_platform_workspace
-                            (tenant_id, id, name, description, state, created_by, version, auth_epoch, created_at, updated_at)
-                        VALUES (:tenant, :workspace, :name, :description, :state, :subject, 0, 0, :now, :now)
-                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("name", workspace.name())
-                .bind("description", workspace.description()).bind("state", workspace.state().getValue())
-                .bind("subject", subject).bind("now", now);
-        var memberInsert = database.sql("""
-                        INSERT INTO arte_platform_workspace_member
-                            (id, tenant_id, workspace_id, subject_id, subject_digest, workspace_created_at, role, state, generation, version)
-                        VALUES (:member, :tenant, :workspace, :subject, :digest, :now, :role, :state, 0, 0)
-                        """).bind("member", ids.nextId()).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
-                .bind("subject", subject).bind("digest", ContentDigests.sha256(subject)).bind("now", now)
-                .bind("role", WorkspaceRoleEnum.OWNER.getValue()).bind("state", MembershipStateEnum.ACTIVE.getValue());
-        var policyInsert = database.sql("""
-                        INSERT INTO arte_platform_workspace_policy (tenant_id, workspace_id, rules, policy_schema_version, role_preset_version, version)
-                        VALUES (:tenant, :workspace, :rules, :schema, :preset, 0)
-                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("rules", json.write(policy.rules()))
-                .bind("schema", policy.policySchemaVersion()).bind("preset", policy.rolePresetVersion());
-        return writeOne(workspaceInsert, meta).then(writeOne(memberInsert, meta)).then(writeOne(policyInsert, meta));
+        return writeOne(workspaceWrites.insertWorkspace(workspace), meta)
+                .then(writeOne(workspaceWrites.insertOwner(workspace, ids.nextId()), meta))
+                .then(writeOne(workspaceWrites.insertPolicy(workspace.scope(), policy), meta));
     }
 
     Mono<Void> provision(TrustedActor actor, Scope scope, String operation) {
@@ -843,12 +821,7 @@ public final class R2dbcWorkspaceWriteService {
         var updated = new Workspace(previous.scope(), command.name(), command.description(), previous.state(), previous.createdBy(),
                 Math.incrementExact(previous.version()), previous.authEpoch(), previous.createdAt(),
                 PlatformTimes.notBefore(clock, previous.updatedAt()));
-        return database.sql("""
-                        UPDATE arte_platform_workspace SET name = :name, description = :description, version = :version, updated_at = :time
-                        WHERE tenant_id = :tenant AND id = :workspace AND version = :expected
-                        """).bind("name", updated.name()).bind("description", updated.description()).bind("version", updated.version())
-                .bind("time", PlatformUtcTimes.encode(updated.updatedAt())).bind("tenant", updated.scope().tenantId())
-                .bind("workspace", updated.scope().workspaceId()).bind("expected", previous.version()).fetch().rowsUpdated()
+        return workspaceWrites.rename(updated, previous.version())
                 .filter(changed -> changed == 1)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT, command.meta())))
                 .then(effects.append(identity.actorSubjectId(), identity.scope(), "workspace:renamed", operation, updated.version(),

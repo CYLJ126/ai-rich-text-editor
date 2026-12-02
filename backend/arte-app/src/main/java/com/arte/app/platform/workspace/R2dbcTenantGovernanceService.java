@@ -4,7 +4,6 @@ import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
-import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
@@ -63,6 +62,7 @@ public final class R2dbcTenantGovernanceService {
     private final R2dbcRbacIdentityService identities;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcTenantCoreWriteStore tenantWrites;
     private final R2dbcWorkspaceDirectoryCandidateStore candidates;
     private final R2dbcCurrentOperations operations;
     private final R2dbcWorkspaceMutationEffects effects;
@@ -90,6 +90,7 @@ public final class R2dbcTenantGovernanceService {
         this.identities = identities;
         this.receipts = receipts;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.tenantWrites = new R2dbcTenantCoreWriteStore(database, json);
         this.candidates = new R2dbcWorkspaceDirectoryCandidateStore(database);
         this.operations = new R2dbcCurrentOperations(database);
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
@@ -276,12 +277,8 @@ public final class R2dbcTenantGovernanceService {
         Instant accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
         long version = Math.incrementExact(tenant.version());
-        return database.sql("""
-                        UPDATE arte_platform_tenant SET name = :name, version = :version, updated_at = :time
-                        WHERE id = :id AND version = :expected
-                        """).bind("id", tenant.id()).bind("name", command.name()).bind("version", version)
-                .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, tenant.updatedAt())))
-                .bind("expected", tenant.version()).fetch().rowsUpdated().filter(changed -> changed == 1)
+        return tenantWrites.updateName(tenant, command.name(), version, PlatformTimes.notBefore(clock, tenant.updatedAt()))
+                .filter(changed -> changed == 1)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
                 .then(effects.append(identity.actorSubjectId(), identity.scope(), "tenant:updated", operation, version,
                         Map.of("previousTenantVersion", Long.toString(tenant.version()))))
@@ -367,30 +364,10 @@ public final class R2dbcTenantGovernanceService {
         String operation = ids.nextId();
         String tenant = ids.nextId();
         String subject = identity.actorSubjectId();
-        var policy = template.initialPolicy(tenant);
-        var tenantInsert = database.sql("""
-                        INSERT INTO arte_platform_tenant
-                            (id, name, type, personal_subject_id, state, created_by, version, auth_epoch, created_at, updated_at)
-                        VALUES (:tenant, :name, :type, NULL, :state, :subject, 0, 0, :now, :now)
-                        """)
-                .bind("tenant", tenant).bind("name", command.name()).bind("subject", subject)
-                .bind("type", TenantTypeEnum.ORGANIZATION.getValue()).bind("state", TenantStateEnum.ACTIVE.getValue())
-                .bind("now", PlatformUtcTimes.encode(accepted));
-        var memberInsert = database.sql("""
-                        INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
-                        VALUES (:id, :tenant, :subject, :role, :state, 0, 0)
-                        """)
-                .bind("id", ids.nextId()).bind("tenant", tenant).bind("subject", subject)
-                .bind("role", TenantRoleEnum.OWNER.getValue()).bind("state", MembershipStateEnum.ACTIVE.getValue());
-        var policyInsert = database.sql("""
-                        INSERT INTO arte_platform_tenant_policy
-                            (tenant_id, rules, members_may_create_workspace, policy_schema_version, role_preset_version, version)
-                        VALUES (:tenant, :rules, :creation, :schema, :preset, 0)
-                        """)
-                .bind("tenant", tenant).bind("rules", json.write(policy.rules()))
-                .bind("creation", policy.membersMayCreateWorkspace()).bind("schema", policy.policySchemaVersion())
-                .bind("preset", policy.rolePresetVersion());
-        return insertOne(tenantInsert).then(insertOne(memberInsert)).then(insertOne(policyInsert))
+        TenantPolicy policy = template.initialPolicy(tenant);
+        return insertOne(tenantWrites.insertOrganization(tenant, subject, command.name(), accepted))
+                .then(insertOne(tenantWrites.insertOwner(tenant, subject, ids.nextId())))
+                .then(insertOne(tenantWrites.insertOrganizationPolicy(tenant, policy)))
                 .then(effects.append(subject, new CommandScope(tenant, null), CREATED, operation, 0,
                         Map.of("organizationTemplateVersion", Long.toString(template.version()))))
                 .then(Mono.defer(() -> saveReceipt(identity, digest, operation, accepted,
@@ -417,8 +394,8 @@ public final class R2dbcTenantGovernanceService {
         return enabled ? operations.permitted(accountName, CREATE_PERMISSION) : Mono.just(false);
     }
 
-    private static Mono<Void> insertOne(DatabaseClient.GenericExecuteSpec insert) {
-        return insert.fetch().rowsUpdated().filter(changed -> changed == 1)
+    private static Mono<Void> insertOne(Mono<Long> updatedRows) {
+        return updatedRows.filter(changed -> changed == 1)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
                 .onErrorMap(DuplicateKeyException.class, conflict -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)).then();
     }

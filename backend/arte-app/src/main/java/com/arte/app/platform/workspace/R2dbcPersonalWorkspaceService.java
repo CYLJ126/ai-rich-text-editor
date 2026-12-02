@@ -3,7 +3,6 @@ package com.arte.app.platform.workspace;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
-import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
@@ -16,6 +15,7 @@ import com.arte.core.enums.workspace.*;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.PersonalTenantPolicyTemplate;
+import com.arte.core.pojo.workspace.TenantPolicy;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands.UpdatePreference;
@@ -61,6 +61,7 @@ public final class R2dbcPersonalWorkspaceService {
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceWriteService workspaces;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcTenantCoreWriteStore tenantWrites;
     private final R2dbcWorkspacePreferenceStore preferences;
     private final R2dbcWorkspaceMutationEffects effects;
     private final DefaultWorkspacePolicies defaults;
@@ -78,6 +79,7 @@ public final class R2dbcPersonalWorkspaceService {
         this.receipts = receipts;
         this.workspaces = workspaces;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.tenantWrites = new R2dbcTenantCoreWriteStore(database, json);
         this.preferences = new R2dbcWorkspacePreferenceStore(database, json);
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.defaults = defaults;
@@ -250,25 +252,10 @@ public final class R2dbcPersonalWorkspaceService {
         String subject = principal.subjectId();
         Instant createdAt = PlatformTimes.businessNow(clock);
         var workspace = new Workspace(scope, "个人空间", "", WorkspaceStateEnum.ACTIVE, subject, 0, 0, createdAt, createdAt);
-        var policy = template.instantiate(scope.tenantId());
-        var tenantInsert = database.sql("""
-                        INSERT INTO arte_platform_tenant (id, name, type, personal_subject_id, state, created_by, version, auth_epoch, created_at, updated_at)
-                        VALUES (:tenant, '个人', :type, :subject, :state, :subject, 0, 0, :now, :now)
-                        """).bind("tenant", scope.tenantId()).bind("type", TenantTypeEnum.PERSONAL.getValue()).bind("subject", subject)
-                .bind("state", TenantStateEnum.ACTIVE.getValue()).bind("now", PlatformUtcTimes.encode(createdAt));
-        var memberInsert = database.sql("""
-                        INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
-                        VALUES (:id, :tenant, :subject, :owner, :state, 0, 0)
-                        """).bind("id", ids.nextId()).bind("tenant", scope.tenantId()).bind("subject", subject)
-                .bind("owner", TenantRoleEnum.OWNER.getValue()).bind("state", MembershipStateEnum.ACTIVE.getValue());
-        var policyInsert = database.sql("""
-                        INSERT INTO arte_platform_tenant_policy (tenant_id, rules, members_may_create_workspace, policy_schema_version,
-                            role_preset_version, version, personal_template_version)
-                        VALUES (:tenant, :rules, :creation, :schema, :preset, 0, :template)
-                        """).bind("tenant", scope.tenantId()).bind("rules", json.write(policy.rules()))
-                .bind("creation", policy.membersMayCreateWorkspace()).bind("schema", policy.policySchemaVersion())
-                .bind("preset", policy.rolePresetVersion()).bind("template", template.version());
-        return writeOne(tenantInsert, meta).then(writeOne(memberInsert, meta)).then(writeOne(policyInsert, meta))
+        TenantPolicy policy = template.instantiate(scope.tenantId());
+        return writeOne(tenantWrites.insertPersonal(scope.tenantId(), subject, createdAt), meta)
+                .then(writeOne(tenantWrites.insertOwner(scope.tenantId(), subject, ids.nextId()), meta))
+                .then(writeOne(tenantWrites.insertPersonalPolicy(scope.tenantId(), policy, template.version()), meta))
                 .then(workspaces.insertWorkspace(workspace, defaults.workspace(scope, policy), meta))
                 .then(writeOne(preferences.insertDefault(subject, scope), meta))
                 .then(workspaces.provision(actor, scope, operation))
