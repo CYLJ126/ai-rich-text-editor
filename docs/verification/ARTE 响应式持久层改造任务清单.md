@@ -577,7 +577,7 @@
 - [ ] **多实例-02 提交后断连、原键重放。** 同键并发及响应丢失后跨实例重试。核对同一操作 ID、版本、时间、一次业务变更与回执、审计和事件，不同请求摘要返回冲突。工作空间改名已完成本地双实例验收，其余关联写入口待验。
 - [ ] **多实例-03 锁、版本和成员代次。** 双进程竞争同一父记录、热点空间、负责人、关系代次或资源版本，验证锁顺序、死锁或超时、事务回滚和写入结果对账。工作空间改名的父行锁等待与版本竞争已验收，其余锁顺序、超时和成员代次场景待验。
 - [ ] **多实例-04 Redis 的共享、撤销与故障。** A 写会话、游标或缓存后由 B 读取，跨实例退出和撤销，模拟冷启动、超时或失效事件重投。工作空间目录跨实例续读、撤权重查和游标过期已通过，其他会话、缓存共享和故障路径待验。
-- [ ] **多实例-05 Outbox、调度和 Worker 接管。** 双实例竞争领取、租约到期、发布后确认前断连，旧 Worker 迟到。对账租约、令牌、单条业务效果、幂等消费和积压恢复。工作空间改名的发布接管与迟到确认已经验收，其他 Worker 和消费侧去重待验。
+- [ ] **多实例-05 Outbox、调度和 Worker 接管。** 工作空间改名的发布接管与迟到确认、已外发的 AI 生成 Worker 租约接管与预算待对账均通过本地验收。其他 Worker 和下游消费去重待验。
 - [x] **多实例-06 搜索降级、代次切换和索引恢复。** 文章和会话各自完成本地同包双实例故障演练。文章验证故障期间拒绝回源和新代次接管，会话验证故障期间拒绝查询、恢复索引，并以真实依赖专项补验独立代次、校准切换及归档过滤。
 - [ ] **多实例-07 新旧版本持久格式。** 互读写 Schema、回执、事件、快照、游标、索引或任务格式；变更按兼容的新增、回填、校验、切换和收缩顺序演练。
 - [ ] **多实例-08 外部副作用和对象恢复。** 文章附件写入后断连、同对象键接管、删除重试和数据库对账通过本地验收。真实七牛、模型、MCP 和资讯源依赖的外部故障场景待验。
@@ -627,6 +627,16 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - 放行 A 的迟到确认，实际 Store 返回 `false`，B 已确认的记录保持一致。Redis 的两条记录使用不同 Stream 消息 ID，事件 ID 和 JSON 内容一致。改名只增加一个业务版本，回执、审计和 Outbox 各一条，原键重放返回同一回执。随后再提交一条改名事件，验收其完成一次领取、投递和确认。A 释放逾期 Redis 锁时曾记录 `Redis lease release failed`。本次覆盖发布端和事件去重键，关联下游的消费验收待补。
 - 两轮双实例演练结果一致，1 个发布器单元用例和 2 个真实 MySQL／Redis 集成用例通过。本地证据 `backend/arte-app/target/workspace-outbox-multi05.json`。
 - 复跑时编译 [验收启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/OutboxHandoffFixture.java)，将该类及内部类按包结构放入 `loader.path` 的外部目录，用 `PropertiesLauncher` 和 `-Dloader.main=com.arte.app.platform.persistence.OutboxHandoffFixture` 启动。两个实例开启 `arte.platform.outbox.enabled`，分别设置 `arte.outbox-drill.role=a` 和 `b`，并将 `arte.outbox-drill.directory` 指向同一空目录。沿用 [双实例改名脚本](../../deploy/tests/reactive-baseline/workspace-rename-replay.py) 的端口、空间及令牌参数，追加 `--scenario outbox-handoff --outbox-gate "$OUTBOX_GATE"`。
+
+### 多实例-05 AI 执行 Worker 租约接管验收
+
+- 两个 JVM 运行候选包 `d39016747`，共享隔离 MySQL、Redis 及审核目录。只在 A 外挂测试启动类，初始化合成 Invocation、Attempt 和 1 元预算预留。A 调用正式分类 Outbox 领取和带当前授权检查的派发标记事务，再用回环 HTTP 发送合成请求。B 通过正式分类 Worker、协调器、恢复 Store 和预算服务接管。初始派发和 Attempt 租约均为 12 秒。
+- 模拟端点收到请求后暂挂响应，并暂停 A。此时数据库记录 `RUNNING / MAY_HAVE_EXECUTED`，两个初始令牌均为 1。租约到期后 B 以新令牌接管，原 Attempt 的令牌更新为 2。调用进入 `UNKNOWN`，原因 `WORKER_LEASE_EXPIRED`。数据库只有原 Attempt，模拟端点只收到一次请求。
+- 预算预留进入 `PENDING_RECONCILIATION`，只新增一条证据为 `UNKNOWN_COST` 的待对账记录。1 元继续预留，已扣金额为 0，等待可信结果确定实际费用。派发 Outbox 由 B 确认、调度许可清空，`TERMINAL` 和 `BUDGET_CHANGED` 两条耐久事件均已确认，可在 B 按序重放。
+- 恢复 A 后释放模拟端点响应。使用原 Guard 追加迟到输出返回 `VERSION_CONFLICT`。更新逻辑版本后继续使用原 Attempt 令牌返回 `LEASE_LOST`，原派发 Outbox 确认也返回 `LEASE_LOST`。MySQL 快照比对一致，结果、账本和事件均无额外写入。
+- 两轮双实例演练结果一致。7 个执行装配用例及 14 个真实 MySQL 专项通过，含真实 Redis 订阅、租约回收、旧令牌拒绝、预算和终态事务。证据 `backend/arte-app/target/invocation-lease-multi05.json`。
+- 复跑编译 [测试启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/ai/InvocationLeaseHandoffFixture.java)，将类及内部类按包结构加入 `loader.path`。A 使用 `PropertiesLauncher`、`-Dloader.main=com.arte.app.platform.ai.InvocationLeaseHandoffFixture` 和 `arte.invocation-lease-drill.directory` 指向的空目录。B 使用正常入口。两实例启用 AI、分类型派发和 Redis 事件传输。
+- [Worker 接管脚本](../../deploy/tests/reactive-baseline/invocation-lease-handoff.py) 使用 `ARTE_INVOCATION_LEASE_BEARER` 接收合成所有者令牌，参数包含 B 的回环端口、隔离 Compose 项目、启用 AI 的合成空间、所有者账号、审核费率和控制目录。控制进程收到 `pause-a` 或 `resume-a` 后，只暂停或恢复本轮的 A 进程，并依次写入 `paused-a`、`resumed-a`。
 
 ### 多实例-06 文章与会话搜索故障恢复验收
 
