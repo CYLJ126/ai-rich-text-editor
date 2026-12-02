@@ -272,6 +272,21 @@ final class R2dbcArticleContainerSharing {
         return value.isEmpty() ? null : value;
     }
 
+    Mono<Long> retireAutomaticRules(Scope scope, ResourceRef ref) {
+        return scoped(scope, """
+                        UPDATE arte_article_share_rule SET mode = 'REVOKED', version = version + 1
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :container
+                          AND mode = 'AUTOMATIC'
+                        """).bind("kind", ref.type().value()).bind("container", ref.resourceId()).fetch().rowsUpdated().filter(count -> count > 0);
+    }
+
+    Mono<String> lockAutomaticRule(Scope scope, ResourceRef ref) {
+        return scoped(scope, """
+                        SELECT id FROM arte_article_share_rule WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND container_kind = :kind AND container_id = :container AND mode = 'AUTOMATIC' LIMIT 1 FOR UPDATE
+                        """).bind("kind", ref.type().value()).bind("container", ref.resourceId()).mapValue(String.class).one();
+    }
+
     private DatabaseClient.GenericExecuteSpec scoped(Scope scope, String sql) {
         return database.sql(sql).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId());
     }

@@ -163,6 +163,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private final DatabaseClient database;
     private final R2dbcArticleInteractionStore interactions;
+    private final R2dbcArticleRestrictionStore restrictions;
     private final R2dbcArticleOrganizationStore organization;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -214,6 +215,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                        ObjectProvider<ArticlePrivateObjectStore> objects) {
         this.database = database;
         this.interactions = new R2dbcArticleInteractionStore(database, json);
+        this.restrictions = new R2dbcArticleRestrictionStore(database, json);
         this.organization = new R2dbcArticleOrganizationStore(database);
         this.drafts = new R2dbcArticleDraftStore(database);
         this.documentWrites = new R2dbcArticleDocumentWriteStore(database, json);
@@ -1077,23 +1079,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     Mono<Restriction> restriction(Principal principal, Target target) {
-        return access.requireActions(principal, target, List.of(RESOURCE_ACCESS_MANAGE)).then(lockedRestriction(target));
-    }
-
-    private Mono<Restriction> lockedRestriction(Target target) {
-        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
-        return scoped(target, """
-                        SELECT d.access_restriction_mode, d.version, a.acl_version
-                        FROM arte_article_document d JOIN arte_platform_resource_access a ON a.resource_key = :key
-                        WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article FOR UPDATE
-                        """).bind("key", PlatformJson.resourceKey(ref)).map((row, metadata) -> new Restriction(target.articleId(),
-                        RestrictionMode.valueOf(row.get("access_restriction_mode", String.class)), List.of(), row.get("version", Long.class),
-                        row.get("acl_version", Long.class))).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                .flatMap(current -> scoped(target, """
-                                SELECT subject_id FROM arte_article_access_restriction_subject
-                                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article ORDER BY subject_id FOR UPDATE
-                                """).mapValue(String.class).all().collectList().map(subjects -> new Restriction(current.articleId(),
-                                current.mode(), List.copyOf(subjects), current.articleVersion(), current.aclVersion())));
+        return access.requireActions(principal, target, List.of(RESOURCE_ACCESS_MANAGE)).then(restrictions.lockedRestriction(target));
     }
 
     @Override
@@ -1117,7 +1103,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     "article:restriction:update", meta.operationKey());
             return access.requireActions(principal, target, List.of(RESOURCE_ACCESS_MANAGE, ARTICLE_READ)).flatMap(snapshot ->
                     receipts.findCurrent(identity).flatMap(stored -> replayRestriction(stored, target, digest, meta))
-                            .switchIfEmpty(Mono.defer(() -> lockedRestriction(target)
+                            .switchIfEmpty(Mono.defer(() -> restrictions.lockedRestriction(target)
                                     .filter(current -> current.articleVersion() == expected && current.aclVersion() == expectedAcl)
                                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
                                     .flatMap(current -> verifyRestrictionChange(target, mode, selected, principal, actors.principals())
@@ -1140,18 +1126,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<Void> verifyRestrictionChange(Target target, RestrictionMode mode, List<String> subjects, Principal principal,
                                                 Map<String, Principal> principals) {
-        Mono<Void> delivery = attachmentsEnabled && mode != RestrictionMode.UNRESTRICTED ? scoped(target, """
-                        SELECT d.id FROM arte_article_delivery d JOIN arte_article_delivery_item i
-                          ON i.delivery_id = d.id AND i.content_generation = d.content_generation
-                        WHERE i.tenant_id = :tenant AND i.workspace_id = :space AND i.article_id = :article AND i.revoked = FALSE
-                          AND d.state = 'ACTIVE' AND (d.expires_at IS NULL OR d.expires_at > :now) LIMIT 1 FOR UPDATE
-                        """).bind("now", PlatformTimes.businessNow(clock)).mapValue(String.class).one().hasElement()
+        Mono<Void> delivery = attachmentsEnabled && mode != RestrictionMode.UNRESTRICTED ? restrictions.hasActiveDelivery(target, PlatformTimes.businessNow(clock))
                 .flatMap(active -> active ? Mono.error(new ArticleFailure(VERSION_CONFLICT)) : Mono.empty()) : Mono.empty();
         return delivery.then(Mono.defer(() -> {
             if (mode == RestrictionMode.DENY_LIST && subjects.contains(principal.subjectId())) {
                 return Mono.error(new ArticleFailure(ACCESS_DENIED));
             }
-            return verifyRestrictionMembers(target.scope(), subjects).then(Mono.defer(() -> {
+            return restrictions.verifyRestrictionMembers(target.scope(), subjects).then(Mono.defer(() -> {
                 if (mode != RestrictionMode.ALLOW_LIST) return Mono.empty();
                 return Flux.fromIterable(subjects).<Principal>handle((subject, sink) -> {
                             var candidate = principals.get(subject);
@@ -1161,17 +1142,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         .any(Boolean::booleanValue).flatMap(allowed -> allowed ? Mono.empty() : Mono.error(new ArticleFailure(ACCESS_DENIED)));
             }));
         }));
-    }
-
-    private Mono<Void> verifyRestrictionMembers(Scope scope, List<String> subjects) {
-        if (subjects.isEmpty()) return Mono.empty();
-        return database.sql("""
-                        SELECT subject_id FROM arte_platform_workspace_member
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND state = :active AND subject_id IN (:subjects)
-                        ORDER BY subject_id FOR UPDATE
-                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("active", MembershipStateEnum.ACTIVE.getValue())
-                .bind("subjects", subjects).mapValue(String.class).all().count()
-                .filter(count -> count == subjects.size()).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
     }
 
     private Mono<CommandReceipt<Restriction>> saveRestriction(Target target, RestrictionMode mode, List<String> selected, Restriction current,
@@ -1187,17 +1157,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         ArticleContracts.version(aclVersion);
         String event = "article:restriction:changed";
         var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
-        return scoped(target, """
-                        DELETE FROM arte_article_access_restriction_subject
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
-                        """).then().thenMany(Flux.fromIterable(selected).concatMap(subject -> written(scoped(target, """
-                                INSERT INTO arte_article_access_restriction_subject (tenant_id, workspace_id, article_id, subject_id)
-                                VALUES (:tenant, :space, :article, :subject)
-                                """).bind("subject", subject), meta), 1))
-                .then(written(scoped(target, """
-                        UPDATE arte_article_document SET access_restriction_mode = :mode, version = :next
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND version = :expected
-                        """).bind("mode", mode.name()).bind("next", version).bind("expected", current.articleVersion()), meta))
+        return restrictions.replace(target, mode, selected, current.articleVersion(), version, meta)
                 .then(Mono.defer(() -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, accepted)))
                 .then(Mono.defer(() -> audit(target, identity.actorSubjectId(), event, operation, target.articleId(), accepted, meta)))
                 .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, version, accepted,
@@ -2905,7 +2865,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         var now = PlatformTimes.businessNow(clock);
                         var grant = new ResourceGrant(ids.nextId(), ref, resolved, ARTICLE_READ, GrantStateEnum.ACTIVE, rule.expiresAt(),
                                 GrantSourceEnum.COLLECTION, rule.id(), principal.subjectId(), now, 0);
-                        return insertGrant(grant, meta).then(Mono.defer(() ->
+                        return restrictions.insertGrant(grant, meta).then(Mono.defer(() ->
                                 changeResourceAcl(target, ref, identity, meta, snapshot, rule.id(), now, "resource:granted")))
                                 .then(sharing.insertSource(rule, grant.id(), item.articleId(), item.generation()));
                     })))).thenReturn(shareOutcome(item, null))
@@ -3034,20 +2994,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return Flux.fromIterable(actions).concatMap(action -> {
             var grant = new ResourceGrant(ids.nextId(), ref, recipient, action, GrantStateEnum.ACTIVE, command.expiresAt(), source,
                     operation, identity.actorSubjectId(), PlatformTimes.businessNow(clock), 0);
-            return insertGrant(grant, command.meta()).thenReturn(DefaultResourceAccessService.view(grant));
+            return restrictions.insertGrant(grant, command.meta()).thenReturn(DefaultResourceAccessService.view(grant));
         }, 1).collectList().flatMap(grants ->
                 changeResourceAcl(target, ref, identity, command.meta(), snapshot, operation, accepted, "resource:granted")
                         .flatMap(version -> save(identity, digest, command.meta(), operation, accepted, "resource:grant:v1",
                                 new GrantResult(grants, version), version)));
-    }
-
-    private Mono<Void> insertGrant(ResourceGrant grant, CommandMeta meta) {
-        return written(database.sql("""
-                        INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
-                        VALUES (:id, :key, :source, :payload, 0)
-                        """).bind("id", grant.id()).bind("key", PlatformJson.resourceKey(grant.resource()))
-                .bind("source", PlatformJson.resourceGrantSourceKey(grant)).bind("payload", json.write(grant)), meta)
-                .onErrorMap(DuplicateKeyException.class, ignored -> resourceError(PlatformErrorCodeEnum.VERSION_CONFLICT));
     }
 
     private Mono<CommandReceipt<GrantResult>> replayGrant(StoredCommandReceipt stored, ResourceRef ref, String digest, CommandMeta meta) {
@@ -3091,7 +3042,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                     .flatMap(grant -> {
                                         var accepted = PlatformTimes.businessNow(clock);
                                         String operation = ids.nextId();
-                                        return revokeRecord(grant, meta)
+                                        return restrictions.revokeRecord(grant, meta)
                                                 .then(Mono.defer(() -> changeResourceAcl(target, ref, identity, meta, snapshot, operation,
                                                         accepted, "resource:revoked")))
                                                 .flatMap(version -> this.<Void>save(identity, digest, meta, operation, accepted,
@@ -3116,16 +3067,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         .filter(grant -> grant.source() == GrantSourceEnum.SHARE && grant.issuedBy().equals(principal.subjectId())
                                 && !grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE))
                         .switchIfEmpty(Mono.error(() -> resourceError(PlatformErrorCodeEnum.ACCESS_DENIED))).then());
-    }
-
-    private Mono<Void> revokeRecord(ResourceGrant grant, CommandMeta meta) {
-        var next = new ResourceGrant(grant.id(), grant.resource(), grant.target(), grant.action(), GrantStateEnum.REVOKED,
-                grant.expiresAt(), grant.source(), grant.sourceOperationId(), grant.issuedBy(), grant.createdAt(), Math.incrementExact(grant.version()));
-        return written(database.sql("""
-                        UPDATE arte_platform_resource_grant SET payload = :payload, version = :next
-                        WHERE resource_key = :key AND id = :id AND version = :previous
-                        """).bind("payload", json.write(next)).bind("next", next.version()).bind("key", PlatformJson.resourceKey(grant.resource()))
-                .bind("id", grant.id()).bind("previous", grant.version()), meta);
     }
 
     private static Mono<CommandReceipt<Void>> replayRevocation(StoredCommandReceipt stored, String digest, CommandMeta meta) {
@@ -3183,8 +3124,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         }, 1)), 1).collectList().flatMap(pending -> access.grants(ref).flatMapMany(Flux::fromIterable)
                         .filter(grant -> grant.state() == GrantStateEnum.ACTIVE && grant.source() == GrantSourceEnum.SHARE
                                 && grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE))
-                        .concatMap(grant -> revokeRecord(grant, meta), 1)
-                        .thenMany(Flux.fromIterable(pending).concatMap(grant -> insertGrant(grant, meta), 1)).then())
+                        .concatMap(grant -> restrictions.revokeRecord(grant, meta), 1)
+                        .thenMany(Flux.fromIterable(pending).concatMap(grant -> restrictions.insertGrant(grant, meta), 1)).then())
                 .then(Mono.defer(() -> access.advanceResourceAcl(command.scope(), ref, command.visibility())))
                 .flatMap(version -> publishResourceAclChange(target, ref, identity, meta, snapshot, operation, accepted, "resource:visibility:changed", version)
                         .then(access.currentResourceAccess(command.scope(), ref))
@@ -3734,11 +3675,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<Void> retireContainerRules(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
                                             WorkspaceSnapshot snapshot, String operation, Instant now) {
-        return scoped(target, """
-                        UPDATE arte_article_share_rule SET mode = 'REVOKED', version = version + 1
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :article
-                          AND mode = 'AUTOMATIC'
-                        """).bind("kind", ref.type().value()).fetch().rowsUpdated().filter(count -> count > 0)
+        return sharing.retireAutomaticRules(target.scope(), ref)
                 .flatMap(ignored -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, now));
     }
 
@@ -3842,10 +3779,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<Void> invalidateAutomaticSource(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
                                                 WorkspaceSnapshot snapshot, String operation, Instant now) {
-        return scoped(target, """
-                        SELECT id FROM arte_article_share_rule WHERE tenant_id = :tenant AND workspace_id = :space
-                          AND container_kind = :kind AND container_id = :article AND mode = 'AUTOMATIC' LIMIT 1 FOR UPDATE
-                        """).bind("kind", ref.type().value()).mapValue(String.class).one()
+        return sharing.lockAutomaticRule(target.scope(), ref)
                 .flatMap(ignored -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, now)).then();
     }
 
