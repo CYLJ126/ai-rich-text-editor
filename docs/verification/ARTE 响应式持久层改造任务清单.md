@@ -87,7 +87,7 @@
 - 状态投影仅含 `article_id`、`revision_no`、`format`、`state`。下载在授权通过且状态为 `READY` 时用同一组范围和主体条件读取 `payload`，SQL 再检查 `READY` 和 `payload IS NOT NULL`。两段读取及映射归入同一个 Store，权限、错误响应和文件响应仍由原调用链处理。[导出读取 Store](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleExportReadStore.java)。
 - 2026-12-02 用 JDK 21 依次运行基线包 `ff0ffd769` 与候选包，共用隔离 Docker MySQL 和 Redis。通过真实接口创建固定修订的导出作业，使用 Worker 实际生成的 24 字节 Markdown 对照下载内容的 SHA-256、文件名、媒体类型和缓存响应头。在隔离数据库中构造其余状态和缺失文件，并切换工作空间导出策略验证权限撤销与恢复。
 - 两版在连接预热后对照 17 组真实 HTTP 请求，状态码、业务数据、下载文件和响应头、SQL 投影及执行次数一致。表中总语句包含会话和事务控制，统计窗口避开后台作业轮询。另通过 10 个单元测试和 1 个真实 MySQL 导出用例，覆盖创建、回放、文件生成和授权撤销。脱敏证据见 `backend/arte-app/target/article-export-status-03.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
-- **多实例-01 已验。** 跨实例撤权后的状态、下载及恢复已通过。Worker 接管后状态与文件一致性、下载断连后重新读取分别留在多实例-05、08。
+- **多实例-01、05 已验。** 跨实例撤权后的状态、下载、恢复，以及 Worker 接管后的状态、固定修订和文件一致性已通过。下载断连后重新读取留在多实例-08。
 
 | 行为对照 | HTTP 与业务结果 | 整条请求 SELECT / 总语句 | 状态 / 文件投影 |
 | --- | --- | ---: | ---: |
@@ -511,7 +511,7 @@
 
 - [x] **01 文章草稿列表。** SQL 和映射已归入草稿列表 Store。改造前后 7 组真实 HTTP 对照通过，记录见上节。关联多实例-01，待多实例复验。
 - [x] **02 文章固定修订读取。** 固定修订查询和映射已归入专用 Store，改造前后 10 组真实 HTTP 对照通过，记录见上节。历史列表及检查点归任务 18。关联多实例-01、07，待多实例复验。
-- [x] **03 文章导出状态。** 状态投影和已就绪文件读取已归入导出 Store，状态及下载入口的 17 组真实 HTTP 对照通过。多实例-01 已验证撤权和恢复，关联多实例-05、08 待验。
+- [x] **03 文章导出状态。** 状态投影和已就绪文件读取已归入导出 Store，状态及下载入口的 17 组真实 HTTP 对照通过。多实例-01 已验证撤权和恢复，多实例-05 已验证作业接管，关联多实例-08 待验。
 - [x] **04 摘要读取。** 全局摘要查询和映射已归入专用 Store，17 组真实 HTTP 对照通过，包含共用控制器的格式化回归。关联多实例-01，待多实例复验。
 - [x] **05 个人便笺读取。** 详情、标签、计数和分页投影已归入专用 Store，29 组真实 HTTP 对照通过，并核对两条读取链各自使用同一事务快照。关联多实例-01，待多实例复验。
 - [x] **06 摘要和便笺写入。** 摘要保存和七个便笺写入口已归入专用 Store，41 组真实 HTTP 对照与 2 项真实 MySQL 回滚回归通过。关联多实例-02、03，待多实例复验。
@@ -577,7 +577,7 @@
 - [ ] **多实例-02 提交后断连、原键重放。** 同键并发及响应丢失后跨实例重试。核对同一操作 ID、版本、时间、一次业务变更与回执、审计和事件，不同请求摘要返回冲突。工作空间改名和文章正式修订的提交后断连及原键重放已通过，其他关联写入口待验。
 - [ ] **多实例-03 锁、版本和成员代次。** 双进程竞争同一父记录、热点空间、负责人、关系代次或资源版本，验证锁顺序、死锁或超时、事务回滚和写入结果对账。工作空间改名的父行锁等待与版本竞争，以及文章正式修订同版本并发已验收，其他锁顺序、超时和成员代次场景待验。
 - [ ] **多实例-04 Redis 的共享、撤销与故障。** A 写会话、游标或缓存后由 B 读取，跨实例退出和撤销，模拟冷启动、超时或失效事件重投。工作空间目录跨实例续读、撤权重查和游标过期，及本地 Redis 冷读、身份查询超时、单会话退出与恢复已通过。其他缓存入口及目标环境待验。
-- [ ] **多实例-05 Outbox、调度和 Worker 接管。** 工作空间改名的发布接管与迟到确认、已外发的 AI 生成 Worker 租约接管与预算待对账均通过本地验收。文章索引 Worker 接管最新版本与重放后的单任务对账已通过。其他 Worker 和下游消费去重待验。
+- [ ] **多实例-05 Outbox、调度和 Worker 接管。** 工作空间改名的发布接管与迟到确认、已外发的 AI 生成 Worker 租约接管与预算待对账均通过本地验收。文章索引 Worker 接管最新版本、导出 Worker 接管后作业与文件一致，以及重放后的单任务对账已通过。其他 Worker 和下游消费去重待验。
 - [x] **多实例-06 搜索降级、代次切换和索引恢复。** 文章和会话各自完成本地同包双实例故障演练。文章验证故障期间拒绝回源和新代次接管，会话验证故障期间拒绝查询、恢复索引，并以真实依赖专项补验独立代次、校准切换及归档过滤。
 - [x] **多实例-07 新旧版本持久格式。** 候选包与 S12 专用回退包通过本地共享 Schema、双向回执与续页、事件、历史修订和索引任务接管验收。生产制品确定后复验实际组合。
 - [ ] **多实例-08 外部副作用和对象恢复。** 文章附件写入后断连、同对象键接管、删除重试和数据库对账通过本地验收。本地存储、模型供应商验证及真实 CSDN 读取已补验，MCP 已通过本地专项。附件对象 Worker 已补事务边界和接管复验。本轮以本地适配器验证七牛共用的处理链，远程 MCP 待外部测试环境。
@@ -651,6 +651,13 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - 两轮双实例演练结果一致。7 个执行装配用例及 14 个真实 MySQL 专项通过，含真实 Redis 订阅、租约回收、旧令牌拒绝、预算和终态事务。证据 `backend/arte-app/target/invocation-lease-multi05.json`。
 - 复跑编译 [测试启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/ai/InvocationLeaseHandoffFixture.java)，将类及内部类按包结构加入 `loader.path`。A 使用 `PropertiesLauncher`、`-Dloader.main=com.arte.app.platform.ai.InvocationLeaseHandoffFixture` 和 `arte.invocation-lease-drill.directory` 指向的空目录。B 使用正常入口。两实例启用 AI、分类型派发和 Redis 事件传输。
 - [Worker 接管脚本](../../deploy/tests/reactive-baseline/invocation-lease-handoff.py) 使用 `ARTE_INVOCATION_LEASE_BEARER` 接收合成所有者令牌，参数包含 B 的回环端口、隔离 Compose 项目、启用 AI 的合成空间、所有者账号、审核费率和控制目录。控制进程收到 `pause-a` 或 `resume-a` 后，只暂停或恢复本轮的 A 进程，并依次写入 `paused-a`、`resumed-a`。
+
+### 多实例-05 文章导出 Worker 接管验收
+
+- A、B 使用同一候选包 `796a9ced3`，共享隔离 Docker MySQL 和 Redis。A 创建文章并保存修订 2，再通过真实入口提交修订 1 的 Markdown 导出。用隔离 MySQL 的临时触发器和测试行锁阻断该文章作业的 `PENDING → READY` 更新。观测到 A 在目标更新中等待后，控制器终止 A，释放测试锁并移除临时触发器。A 退出后的独立查询确认原作业仍为 `PENDING`，文件字段为空。
+- B 启动后经现行 `PENDING` 轮询重新处理原作业，经条件更新提交 `READY` 和文件。B 查询到固定修订 1，同时能读到正文修订 2。下载的 `article-r1.md` 包含修订 1 内容，文件 SHA-256 与 MySQL 保存的字节一致。
+- A 重启后，用同一会话查询原作业 ID，得到与 B 相同的 `READY` 状态、修订号、文件字节和响应头。原键重放导出请求取得原回执。MySQL 对账确认整个过程只有一条作业，其请求主体、固定修订和创建时间一致。
+- 1 个文件响应单测与 2 个真实 MySQL 导出集成用例通过。证据 `backend/arte-app/target/article-export-handoff-multi05.json`。复跑使用 [导出 Worker 接管脚本](../../deploy/tests/reactive-baseline/article-export-handoff.py)。准备启用文章导出的合成工作空间、`arte-s13-export-handoff-YYYYMMDDHHmmss` 一次性 Compose 项目、空信号目录和实例 A 的回环端口。通过 `ARTE_EXPORT_TEST_BEARER` 注入合成所有者会话。控制器见 `stop-a` 后终止本轮 A，见 `start-b` 后启动 B 并在业务就绪后写入 `instance-b.port`，见 `restart-a` 后重启 A 并写入 `restarted-a.port`。脚本只在隔离数据库创建临时故障夹具。
 
 ### 多实例-06 文章与会话搜索故障恢复验收
 
