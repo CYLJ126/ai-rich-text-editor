@@ -90,6 +90,7 @@ public final class R2dbcModelAclOperations {
     private static final String DRAFT_RESULT = "model:draft:v2";
     private static final String CREATE_DRAFT_RESULT = "model:create-draft:v1";
     private final DatabaseClient database;
+    private final R2dbcModelDraftStateStore draftState;
     private final PlatformJson json;
     private final Clock clock;
     private final PublicTransactionRunner transactions;
@@ -107,6 +108,7 @@ public final class R2dbcModelAclOperations {
                                    PublicOutboxStore outbox, PlatformIdGenerator ids,
                                    @Value("${arte.ai.enabled:false}") boolean sharingEnabled) {
         this.database = database;
+        this.draftState = new R2dbcModelDraftStateStore(database, json);
         this.json = json;
         this.clock = clock;
         this.transactions = transactions;
@@ -280,14 +282,7 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<ModelDrafts.Draft> currentDraft(Scope scope, ResourceRef ref) {
-        return database.sql("SELECT payload, version FROM arte_ai_model_draft WHERE resource_key = :key FOR UPDATE")
-                .bind("key", resourceKey(ref)).map((row, metadata) -> {
-                    var draft = json.read(row.get("payload", String.class), ModelDrafts.Draft.class);
-                    if (!ref.equals(draft.resource()) || !scope.equals(draft.scope()) || draft.version() != row.get("version", Long.class)) {
-                        throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-                    }
-                    return draft;
-                }).one();
+        return draftState.lockDraft(scope, ref);
     }
 
     public Mono<CommandReceipt<ModelDrafts.Draft>> saveDraft(Authentication auth, CommandMeta meta, Scope scope, ResourceRef ref,
@@ -343,12 +338,7 @@ public final class R2dbcModelAclOperations {
     private Mono<Void> persistDraft(ModelDrafts.Draft draft, long expected, CommandIdentity identity, String operation) {
         var ref = draft.resource();
         long version = draft.version();
-        var write = expected == 0
-                ? database.sql("INSERT INTO arte_ai_model_draft (resource_key, version, payload) VALUES (:key, :version, :payload)")
-                : database.sql("""
-                        UPDATE arte_ai_model_draft SET version = :version, payload = :payload WHERE resource_key = :key AND version = :expected
-                        """).bind("expected", expected);
-        return inserted(write.bind("key", resourceKey(ref)).bind("version", version).bind("payload", json.write(draft)))
+        return draftState.writeDraft(draft, expected)
                 .then(Mono.defer(() -> acl.appendChange(identity, "model:draft:saved", operation, PlatformTimes.businessNow(clock),
                         version, ids, outbox, Map.of("resourceId", ref.resourceId(), "operationId", operation))));
     }
@@ -642,14 +632,7 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<ModelDrafts.Credential> currentCredential(Scope scope, ResourceRef ref) {
-        return database.sql("SELECT payload, version FROM arte_ai_model_credential WHERE resource_key = :key FOR UPDATE")
-                .bind("key", resourceKey(ref)).map((row, metadata) -> {
-                    var credential = json.read(row.get("payload", String.class), ModelDrafts.Credential.class);
-                    if (!ref.equals(credential.resource()) || !scope.equals(credential.scope()) || credential.version() != row.get("version", Long.class)) {
-                        throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-                    }
-                    return credential;
-                }).one();
+        return draftState.lockCredential(scope, ref);
     }
 
     public Mono<CommandReceipt<ModelDrafts.CredentialView>> replaceCredential(Authentication auth, CommandMeta meta, Scope scope, ResourceRef ref,
@@ -703,9 +686,7 @@ public final class R2dbcModelAclOperations {
         var secret = old == null ? new DefinitionRef("secret", "model-resource-" + ids.nextId(), "v1") : old.secret();
         var credential = new ModelDrafts.Credential(ref, scope, secret, subject, cipher.activeKeyId(), ciphertext,
                 false, version, PlatformTimes.businessNow(clock), kind);
-        var write = old == null ? inserted(database.sql("""
-                        INSERT INTO arte_ai_model_credential (resource_key, version, payload) VALUES (:key, :version, :payload)
-                        """).bind("key", resourceKey(ref)).bind("version", version).bind("payload", json.write(credential)))
+        var write = old == null ? draftState.insertCredential(credential)
                 : updateCredential(credential, expected);
         return write.then(Mono.defer(() -> acl.appendChange(identity, "model:credential:replaced", operation,
                         PlatformTimes.businessNow(clock), version, ids, outbox, Map.of("resourceId", ref.resourceId(), "operationId", operation))))
@@ -769,13 +750,7 @@ public final class R2dbcModelAclOperations {
     }
 
     private Mono<Void> updateCredential(ModelDrafts.Credential credential, long expected) {
-        return database.sql("""
-                        UPDATE arte_ai_model_credential SET version = :version, payload = :payload
-                        WHERE resource_key = :key AND version = :expected
-                        """).bind("version", credential.version()).bind("payload", json.write(credential))
-                .bind("key", resourceKey(credential.resource())).bind("expected", expected)
-                .fetch().rowsUpdated().filter(rows -> rows == 1)
-                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT))).then();
+        return draftState.updateCredential(credential, expected);
     }
 
     public Mono<PageResult<TenantMembership>> sharingMembers(Authentication authentication, Scope scope, PageQuery page) {
@@ -1006,7 +981,7 @@ public final class R2dbcModelAclOperations {
         }).then();
     }
 
-    private static Mono<Void> inserted(DatabaseClient.GenericExecuteSpec statement) {
+    static Mono<Void> inserted(DatabaseClient.GenericExecuteSpec statement) {
         return statement.fetch().rowsUpdated().filter(changed -> changed == 1)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
                 .onErrorMap(DuplicateKeyException.class, failure -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)).then();
@@ -1687,7 +1662,7 @@ public final class R2dbcModelAclOperations {
         return model;
     }
 
-    private static PlatformException error(PlatformErrorCodeEnum code) {
+    static PlatformException error(PlatformErrorCodeEnum code) {
         return new PlatformException(code, "resource-acl");
     }
 }
