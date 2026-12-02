@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.r2dbc.spi.ConnectionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockMakers;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 /**
  * 验证文章回源拒绝、启动间隔、异步许可和部署配置绑定。
@@ -68,7 +70,7 @@ class ArticleSearchFallbackGateTest {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.setEnvironment(new MockEnvironment().withProperty("arte.article.writing.enabled", "true")
                     .withProperty("arte.article.search.fallback.mode", "REJECT"));
-            ConnectionFactory connectionFactory = mock(ConnectionFactory.class);
+            ConnectionFactory connectionFactory = mock(ConnectionFactory.class, withSettings().mockMaker(MockMakers.PROXY));
             when(connectionFactory.create()).thenReturn(Mono.empty());
             context.registerBean(ConnectionFactory.class, () -> connectionFactory);
             context.register(ArticlePersistenceConfiguration.class);

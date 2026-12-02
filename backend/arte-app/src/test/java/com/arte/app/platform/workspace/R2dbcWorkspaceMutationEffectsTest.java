@@ -7,6 +7,7 @@ import com.arte.core.pojo.platform.CommandScope;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockMakers;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.r2dbc.core.FetchSpec;
@@ -28,6 +29,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 class R2dbcWorkspaceMutationEffectsTest {
 
@@ -100,9 +102,10 @@ class R2dbcWorkspaceMutationEffectsTest {
     @Test
     @SuppressWarnings("unchecked")
     void zeroAuditRowsRollBackBusinessAndOutboxEvenWhenTheCallerHandlesTheError() {
-        var auditDatabase = mock(DatabaseClient.class);
-        var auditInsert = mock(DatabaseClient.GenericExecuteSpec.class);
-        var result = mock(FetchSpec.class);
+        DatabaseClient auditDatabase = mock(DatabaseClient.class, withSettings().mockMaker(MockMakers.PROXY));
+        DatabaseClient.GenericExecuteSpec auditInsert = mock(DatabaseClient.GenericExecuteSpec.class,
+                withSettings().mockMaker(MockMakers.PROXY));
+        FetchSpec<Map<String, Object>> result = mock(FetchSpec.class, withSettings().mockMaker(MockMakers.PROXY));
         when(auditDatabase.sql(anyString())).thenReturn(auditInsert);
         when(auditInsert.bind(anyString(), any())).thenReturn(auditInsert);
         when(auditInsert.fetch()).thenReturn(result);

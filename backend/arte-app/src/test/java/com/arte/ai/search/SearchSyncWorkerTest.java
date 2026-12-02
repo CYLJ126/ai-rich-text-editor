@@ -1,14 +1,24 @@
 package com.arte.ai.search;
 
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
 import com.arte.ai.application.search.ConversationSearchSyncWorker;
 import com.arte.ai.pojo.search.ConversationSearch;
 import com.arte.ai.pojo.search.SearchIndexRecord;
 import com.arte.ai.pojo.search.SearchSync.*;
 import com.arte.ai.spi.search.ConversationSearchSource;
 import com.arte.ai.spi.search.ConversationSearchWriter;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.R2dbcConversationContentVisibility;
+import com.arte.app.platform.ai.R2dbcConversationSearchSource;
+import com.arte.app.platform.ai.R2dbcExecutionResultStore;
+import io.r2dbc.spi.ConnectionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockMakers;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.r2dbc.core.binding.BindMarkersFactory;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
@@ -22,6 +32,10 @@ import static com.arte.ai.search.SearchSyncFixture.OWNER;
 import static com.arte.ai.search.SearchSyncFixture.properties;
 import static com.arte.ai.serialization.CanonicalJson.key;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.withSettings;
 
 public class SearchSyncWorkerTest {
     private static final Duration WAIT = Duration.ofSeconds(10);
@@ -373,17 +387,17 @@ public class SearchSyncWorkerTest {
 
     @Test
     public void searchAdaptersConstructWithoutDatabaseAccessOrDdl() {
-        var factory = org.mockito.Mockito.mock(io.r2dbc.spi.ConnectionFactory.class);
-        var database = org.springframework.r2dbc.core.DatabaseClient.builder().connectionFactory(factory)
-                .bindMarkers(org.springframework.r2dbc.core.binding.BindMarkersFactory.named(":", "value", 32)).build();
+        ConnectionFactory factory = mock(ConnectionFactory.class, withSettings().mockMaker(MockMakers.PROXY));
+        DatabaseClient database = DatabaseClient.builder().connectionFactory(factory)
+                .bindMarkers(BindMarkersFactory.named(":", "value", 32)).build();
         assertNotNull(f.syncStore(database));
-        var visibility = new com.arte.app.platform.ai.R2dbcConversationContentVisibility(database,
-                f.database.transactions(), f.codec, (owner, ids) -> reactor.core.publisher.Mono.just(Set.of()));
-        var budgets = new com.arte.app.platform.ai.R2dbcBudgetSettlementService(database,
-                f.database.transactions(), f.codec, new com.arte.ai.application.execution.LocalExecutionEventNotifier());
-        var results = new com.arte.app.platform.ai.R2dbcExecutionResultStore(database, f.database.transactions(), f.codec, budgets);
-        assertNotNull(new com.arte.app.platform.ai.R2dbcConversationSearchSource(database, f.database.transactions(), f.codec, visibility, results));
-        org.mockito.Mockito.verify(factory, org.mockito.Mockito.never()).create();
+        R2dbcConversationContentVisibility visibility = new R2dbcConversationContentVisibility(database,
+                f.database.transactions(), f.codec, (owner, ids) -> Mono.just(Set.of()));
+        R2dbcBudgetSettlementService budgets = new R2dbcBudgetSettlementService(database,
+                f.database.transactions(), f.codec, new LocalExecutionEventNotifier());
+        R2dbcExecutionResultStore results = new R2dbcExecutionResultStore(database, f.database.transactions(), f.codec, budgets);
+        assertNotNull(new R2dbcConversationSearchSource(database, f.database.transactions(), f.codec, visibility, results));
+        verify(factory, never()).create();
     }
 
     @Test
