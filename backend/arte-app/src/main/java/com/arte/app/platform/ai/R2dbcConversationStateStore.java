@@ -74,6 +74,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
             SELECT operation_key, state, accepted_ms, reason, payload FROM arte_ai_chat_command WHERE conversation_key = :conversation
             """;
     private final DatabaseClient database;
+    private final R2dbcChatConfirmationStore confirmations;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
     private final R2dbcExecutionOutboxStore locks;
@@ -83,6 +84,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     public R2dbcConversationStateStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                       R2dbcExecutionOutboxStore locks, R2dbcBudgetSettlementService execution) {
         this.database = database;
+        this.confirmations = new R2dbcChatConfirmationStore(database, codec);
         this.transactions = transactions;
         this.codec = codec;
         this.locks = locks;
@@ -222,11 +224,9 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
             Instant maximum = now.plusSeconds(120);
             Instant expires = limit.isBefore(maximum) ? limit : maximum;
             if (!expires.isAfter(now)) return Mono.error(new AdmissionException(AI_DEADLINE_EXCEEDED));
-            return confirmationScope(conversation.conversationId(), false).flatMap(scope -> {
+            return confirmations.scope(conversation.conversationId(), false).flatMap(scope -> {
                 var ticket = new Ticket(ownerKey(conversation.owner()), plan, expires, scope.version());
-                return writeOne(database.sql("""
-                        INSERT INTO arte_ai_chat_confirmation (ticket_key, expires_ms, payload) VALUES (:id, :expires, :payload)
-                        """).bind("id", key(ticketId)).bind("expires", expires.toEpochMilli()).bind("payload", codec.encode(ticket)))
+                return confirmations.save(ticketId, ticket)
                         .thenReturn(ticket);
             });
         }));
@@ -236,17 +236,14 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     public Mono<Ticket> ticket(Conversation conversation, String ticketId) {
         ContractChecks.id(ticketId, "confirmation");
         String owner = ownerKey(conversation.owner());
-        return read(() -> execution.databaseTime().flatMap(now -> database.sql("""
-                        SELECT payload FROM arte_ai_chat_confirmation WHERE ticket_key = :id AND expires_ms > :now
-                        """).bind("id", key(ticketId)).bind("now", now.toEpochMilli()).mapValue(String.class).one())
-                .map(payload -> codec.decode(payload, Ticket.class))
+        return read(() -> execution.databaseTime().flatMap(now -> confirmations.ticket(ticketId, now))
                 .filter(ticket -> owner.equals(ticket.ownerKey()) && conversation.conversationId().equals(ticket.plan().intent().conversationId()))
                 .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_VERSION_CONFLICT))));
     }
 
     @Override
     public Mono<ConfirmedScope> confirmedScope(Conversation conversation) {
-        return read(() -> confirmationScope(conversation.conversationId(), false).flatMap(scope -> Mono.justOrEmpty(scope.confirmed())));
+        return read(() -> confirmations.scope(conversation.conversationId(), false).flatMap(scope -> Mono.justOrEmpty(scope.confirmed())));
     }
 
     @Override
@@ -254,28 +251,11 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         String id = conversation.conversationId();
         return transactions.required(() -> Mono.defer(requireCurrent).then(findConversation(conversation.owner(), id, true))
                 .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONVERSATION_NOT_FOUND)))
-                .then(confirmationScope(id, true)).flatMap(scope -> {
+                .then(confirmations.scope(id, true)).flatMap(scope -> {
                     if (scope.confirmed() == null) return Mono.just(true);
                     if (scope.version() != expectedVersion) return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
-                    return writeScope(id, scope.version(), null).thenReturn(true);
+                    return confirmations.writeScope(id, scope.version(), null).thenReturn(true);
                 }));
-    }
-
-    private Mono<ConfirmationScope> confirmationScope(String conversation, boolean lock) {
-        return database.sql("SELECT version_no, payload FROM arte_ai_chat_confirmation_scope WHERE conversation_key = :id" + (lock ? " FOR UPDATE" : ""))
-                .bind("id", key(conversation)).map((row, metadata) -> {
-                    String payload = row.get("payload", String.class);
-                    return new ConfirmationScope(row.get("version_no", Long.class), payload == null ? null : codec.decode(payload, ConfirmedScope.class));
-                }).one().defaultIfEmpty(new ConfirmationScope(0, null));
-    }
-
-    /**
-     * 发送确认范围及撤销后仍保留的版本。
-     *
-     * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/21 04:43 ✾
-     */
-    private record ConfirmationScope(long version, ConfirmedScope confirmed) {
     }
 
     @Override
@@ -311,7 +291,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                             if (pending) return Mono.error(new AdmissionException(AI_CONVERSATION_BUSY));
                             Instant deadline = registrationDeadline(plan, now, context.deadline());
                             if (!deadline.isAfter(now)) return Mono.error(new AdmissionException(AI_DEADLINE_EXCEEDED));
-                            return claimConfirmation(id, confirmation, now)
+                            return confirmations.claim(id, confirmation, now)
                                     .then(Mono.defer(() -> applyConfirmation(conversation, ticket, mode, now)))
                                     .then(Mono.defer(() -> insertCommand(conversation, id, operation, digest, plan, context, ids, now, deadline)));
                         });
@@ -319,18 +299,9 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         });
     }
 
-    private Mono<Void> claimConfirmation(String command, String confirmation, Instant now) {
-        return database.sql("""
-                UPDATE arte_ai_chat_confirmation SET claimed_by = :command
-                WHERE ticket_key = :ticket AND claimed_by IS NULL AND expires_ms > :now
-                """).bind("command", command).bind("ticket", key(confirmation)).bind("now", now.toEpochMilli())
-                .fetch().rowsUpdated().filter(updated -> updated == 1)
-                .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_VERSION_CONFLICT))).then();
-    }
-
     private Mono<Void> applyConfirmation(Conversation conversation, Ticket ticket, Confirmation mode, Instant now) {
         if (mode == Confirmation.ONCE) return Mono.empty();
-        return confirmationScope(conversation.conversationId(), true).flatMap(scope -> {
+        return confirmations.scope(conversation.conversationId(), true).flatMap(scope -> {
             var plan = ticket.plan();
             if (scope.version() != ticket.scopeVersion()) return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
             if (plan.reusableScopeDigest() == null) return Mono.error(new AdmissionException(AI_CHAT_SELECTION_NOT_SUPPORTED));
@@ -339,20 +310,8 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
             }
             var confirmed = new ConfirmedScope(Math.incrementExact(scope.version()), plan.reusableScopeDigest(), plan.settings(),
                     plan.intent().binding(), plan.fees(), plan.accountRefs(), now);
-            return writeScope(conversation.conversationId(), scope.version(), confirmed);
+            return confirmations.writeScope(conversation.conversationId(), scope.version(), confirmed);
         });
-    }
-
-    private Mono<Void> writeScope(String conversation, long previous, ConfirmedScope confirmed) {
-        String sql = previous == 0 ? """
-                INSERT INTO arte_ai_chat_confirmation_scope (conversation_key, version_no, payload) VALUES (:id, :next, :payload)
-                """ : """
-                UPDATE arte_ai_chat_confirmation_scope SET version_no = :next, payload = :payload
-                WHERE conversation_key = :id AND version_no = :previous
-                """;
-        var query = database.sql(sql).bind("id", key(conversation)).bind("next", Math.incrementExact(previous));
-        if (previous != 0) query = query.bind("previous", previous);
-        return writeOne(confirmed == null ? query.bindNull("payload", String.class) : query.bind("payload", codec.encode(confirmed)));
     }
 
     private Mono<CommandRecord> insertCommand(Conversation conversation, String id, String operation, String digest, Plan plan,
@@ -444,16 +403,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                                         SELECT id_key FROM arte_ai_conversation WHERE id_key = :id FOR UPDATE
                                         """).bind("id", item.conversation()).mapValue(String.class).one()
                                 .then(Mono.defer(() -> closeCommand(item.conversation(), item.command(), AI_DEADLINE_EXCEEDED.name(), true)))))
-                        .then(Mono.defer(() -> expireTickets(now, batch))).thenReturn(overdue.size())));
-    }
-
-    private Mono<Void> expireTickets(Instant now, int batch) {
-        return database.sql("""
-                        SELECT ticket_key FROM arte_ai_chat_confirmation WHERE expires_ms <= :now ORDER BY expires_ms, ticket_key LIMIT :batch
-                        """).bind("now", now.toEpochMilli()).bind("batch", batch).mapValue(String.class).all().collectList()
-                .filter(ids -> !ids.isEmpty()).flatMap(ids -> database.sql("""
-                        DELETE FROM arte_ai_chat_confirmation WHERE ticket_key IN (:ids) AND expires_ms <= :now
-                        """).bind("ids", ids).bind("now", now.toEpochMilli()).then()).then();
+                        .then(Mono.defer(() -> confirmations.expireTickets(now, batch))).thenReturn(overdue.size())));
     }
 
     /**
