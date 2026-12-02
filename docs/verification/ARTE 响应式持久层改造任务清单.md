@@ -582,7 +582,7 @@
 - [x] **多实例-07 新旧版本持久格式。** 候选包与 S12 专用回退包通过本地共享 Schema、双向回执与续页、事件、历史修订和索引任务接管验收。生产制品确定后复验实际组合。
 - [ ] **多实例-08 外部副作用和对象恢复。** 文章附件写入后断连、同对象键接管、删除重试和数据库对账通过本地验收。真实七牛、模型、MCP 和资讯源依赖的外部故障场景待验。
 - [ ] **多实例-09 权限变更、凭据撤销和发布。** 文章授权与撤销、匿名链接轮换与撤销、固定发布与撤回、模型草稿凭据撤销，以及助手发布、固定版本和撤权已通过本地双实例验收。账户停用和审批资格变化待验。
-- [ ] **多实例-10 容量、观测与目标入口。** 本轮暂缓。目标或等价环境就绪后验收正常与故障混合负载、连接池、锁等待、关键写入延迟、回源、积压恢复、告警送达与实际入口摘流。
+- [x] **多实例-10 本地容量、观测与入口摘流。** 正常与索引故障混合负载、连接池、锁等待、关键写入、积压恢复、本地告警送达和入口摘流通过。目标容量与生产放行继续按试点验收第 10 步待验。
 - [x] **多实例-11 SSE、续页和事件重连。** AI 调用从 A 断开后在 B 按原序号续读，分页与 SSE 的积压序列一致，实时预览和耐久事件各自按契约交付。撤权后新请求被拒绝，现有连接关闭。本地双实例验收通过。
 
 ### 多实例-01 工作空间成员撤权验收
@@ -684,6 +684,35 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - A 撤销 `assistant:use` 后，B 隐藏目录项并拒绝新建和新发送，旧会话和原助手摘要仍可读。A 停用后，B 的历史摘要标记为已停用，新发送继续被拒绝。回环模型端点每轮共收到四次生成请求，撤权和停用后的拒绝均发生在外发前。
 - 修复后两轮双实例结果一致，16 个定向单元及 HTTP 契约用例、4 个真实 MySQL 集成用例通过。本地证据 `backend/arte-app/target/assistant-publication-multi09.json`。
 - 复跑使用 [助手双实例验收脚本](../../deploy/tests/reactive-baseline/assistant-publication-handoff.py)。两个实例开启 AI，使用可销毁的 Compose 项目和允许 DeepSeek 流式协议及 `127.0.0.1` 目的地址的合成空间。令牌从 `ARTE_ASSISTANT_HANDOFF_BEARER` 读取。合成所有者需要管理本次审核目录、出口和空间预算。脚本会更新该隔离环境的出口允许列表，并撤销测试助手的使用授权及停用该助手。
+
+### 多实例-10 本地容量、观测与入口摘流验收
+
+2026-12-02 沿用多实例-07 的两个应用包与隔离 Compose 依赖。Docker Desktop 分配 8 CPU、约 7.75 GiB 内存，两套宿主 JDK 21 进程各限制 768 MiB 堆、3 个活动处理器和 8 个 R2DBC 连接。以回环 HTTP 入口轮转新旧版，测试驱动固定每秒调度 4 次独立幂等文章创建、8 次索引搜索。每个窗口 20 秒，搜索故障窗口持续对 Elasticsearch 搜索和批写返回 503。
+
+| 窗口 | 文章写入与搜索 | 写入 p95 / p99（ms） | 搜索 p95 / p99（ms） | 连接池峰值占用（候选 / 回退） | MySQL 行锁等待次数 / 毫秒 |
+| --- | --- | --- | --- | --- | --- |
+| 正常混部 | 80 次写入 200，160 次搜索 200 | 50.3 / 105.3 | 63.4 / 104.2 | 2 / 3 | 83 / 267 |
+| 故障混部 | 80 次写入 200，160 次搜索 503 | 44.6 / 59.6 | 33.1 / 40.1 | 2 / 2 | 82 / 202 |
+| 故障摘流后 | 80 次写入 200，160 次搜索 503 | 52.3 / 121.6 | 47.2 / 59.3 | · / 3 | 77 / 466 |
+| 解除故障后 | 80 次写入 200，160 次搜索 200 | 43.5 / 105.3 | 59.6 / 94.9 | · / 4 | 79 / 612 |
+
+- 连接池按约 100 毫秒采样，各进程观察到已分配连接峰值为 7，待获取峰值为 0。MySQL 行锁等待为隔离库全局计数差，包含应用和后台任务。在持续故障下单独持有合成租户父行锁，观察到改名等待 1 次、20 毫秒，释放锁后改名提交。
+- 两版均记录 `ARTICLE_SEARCH_FALLBACK_REJECTED`。指标累计拒绝分别为候选包 80 次、回退包 240 次，合计等于故障窗口的 320 次 `503 INDEX_NOT_READY`。获准回源指标为 0。故障代理另从 Elasticsearch 批写路径注入 285 次 503。
+- 本地入口切为仅回退包并停止候选进程。故障保持期间，候选包已提交的一笔写入由回退包原键重放，回执及文章 ID 一致。摘流后的两个负载窗口全部请求落在回退包。320 次负载写入在 MySQL 对账各有一份文章和回执。
+- 解除故障前，本轮负载的文章有 168 条未完成投影。从解除故障到全部 320 篇文章的投影对账完成并验证抽样文章可检索，经过 34.225 秒，期间继续运行恢复负载。投影均达到 `DONE`，源版本与应用版本相同，租约与错误清空。
+- 本地规则读取每版应用实际注册的拒绝计数。当故障窗口两版各累计至少 5 次拒绝且已收到至少 16 个失败响应时，经 HTTP 向回环接收器送达告警。恢复窗口搜索均成功且拒绝计数无新增后，同一接收器收到恢复消息。告警规则和接收器均为验收夹具。
+- 数字来自单次本地固定负载，p99 样本量为写入 80、搜索 160。目标环境待测 Elasticsearch 与 Redis 故障容量、连接池总预算、实际入口摘流、值班告警和发布安全。证据 `backend/arte-app/target/persistence-capacity-multi10.json`。隔离进程、容器、网络和一次性数据卷已清理。
+
+复跑使用 [本地容量验收脚本](../../deploy/tests/reactive-baseline/ingress-capacity.py) 和 [连接池与回源指标采样器](../../deploy/tests/reactive-baseline/CapacityTelemetryFixture.java)。沿用多实例-07 的两版、故障代理与进程摘流约定，在新信号目录下运行。准备有文章权限的合成空间，通过 `ARTE_CAPACITY_BEARER` 传递所有者会话。采样器仅加载到验收进程的外部类路径，其余启动时分别将池初始大小设为 2、上限设为 8。
+
+```bash
+unzip -q "$CANDIDATE_JAR" 'BOOT-INF/lib/*.jar' -d "$PROBE_LIB_DIR"
+javac -proc:none -cp "$PROBE_LIB_DIR/BOOT-INF/lib/*" -d "$PROBE_CLASS_DIR" deploy/tests/reactive-baseline/CapacityTelemetryFixture.java
+mkdir -p "$PROBE_CLASS_DIR/META-INF"
+printf '%s\n' 'org.springframework.context.ApplicationContextInitializer=com.arte.test.persistence.CapacityTelemetryFixture' > "$PROBE_CLASS_DIR/META-INF/spring.factories"
+```
+
+通过 `PropertiesLauncher` 启动两个应用，`loader.path` 加入 `$PROBE_CLASS_DIR`。设置 JVM 属性 `arte.fixture.capacity.file`，使候选与回退进程分别写入信号目录的 `new.telemetry.jsonl` 和 `old.telemetry.jsonl`。在均通过业务就绪检查后，用脚本的 `--current`、`--rollback`、`--compose-project`、`--tenant-id`、`--workspace-id`、`--control` 和 `--evidence` 参数运行。
 
 ### 多实例-11 调用 SSE、续页与撤权验收
 
