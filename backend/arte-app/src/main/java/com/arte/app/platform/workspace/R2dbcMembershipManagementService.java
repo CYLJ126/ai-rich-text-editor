@@ -4,7 +4,7 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService.PairedActor;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
-import com.arte.app.service.platform.PlatformUtcTimes;
+import com.arte.app.platform.workspace.R2dbcMembershipDirectoryStore.InvitationProjection;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
@@ -36,9 +36,8 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -72,6 +71,8 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceWriteService writes;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcMembershipDirectoryStore directory;
+    private final WorkspaceDefaultScopeStore defaultScopes;
     private final R2dbcWorkspaceMutationEffects effects;
     private final PlatformIdGenerator ids;
     private final Clock clock;
@@ -85,6 +86,8 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
         this.receipts = receipts;
         this.writes = writes;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.directory = new R2dbcMembershipDirectoryStore(database);
+        this.defaultScopes = new R2dbcWorkspaceDefaultScopeStore(database);
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.ids = ids;
         this.clock = clock;
@@ -92,12 +95,8 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
 
     @Override
     public void afterSingletonsInstantiated() {
-        database.sql("""
-                SELECT id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, accepted_member_id, version
-                FROM arte_platform_membership_invitation WHERE 1=0
-                """).then().block(java.time.Duration.ofSeconds(30));
+        directory.checkInvitationColumns().block(Duration.ofSeconds(30));
     }
-
 
     public Mono<PageResult<MemberRow>> listTenantMembers(Authentication authentication, String tenant, PageQuery page) {
         var actor = identities.requireCurrentActor(authentication);
@@ -136,15 +135,9 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
     }
 
     public Mono<InvitationCounts> pendingInvitationCounts(Authentication authentication) {
-        var actor = identities.requireCurrentActor(authentication);
-        return transactions.required(() -> actor.flatMap(current -> database.sql("""
-                        SELECT COUNT(CASE WHEN workspace_id IS NULL THEN 1 END) AS tenant_count,
-                               COUNT(CASE WHEN workspace_id IS NOT NULL THEN 1 END) AS workspace_count
-                        FROM arte_platform_membership_invitation
-                        WHERE target_subject_id = :subject AND state = :pending AND expires_at > :now
-                        """).bind("subject", current.actor().principal().subjectId()).bind("pending", InvitationStateEnum.PENDING.getValue())
-                .bind("now", PlatformUtcTimes.encode(PlatformTimes.businessNow(clock))).map((row, metadata) ->
-                        new InvitationCounts(row.get("tenant_count", Long.class), row.get("workspace_count", Long.class))).one()));
+        Mono<R2dbcRbacIdentityService.CurrentActor> actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current ->
+                directory.pendingCounts(current.actor().principal().subjectId(), PlatformTimes.businessNow(clock))));
     }
 
     public Mono<InvitationTarget> invitationTarget(Authentication authentication, String tenant, Scope scope, String accountName) {
@@ -184,59 +177,9 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
                                                            InvitationStateEnum state) {
         Instant now = PlatformTimes.businessNow(clock);
         boolean inbox = subject != null;
-        var bindings = new HashMap<String, Object>();
-        var where = new StringBuilder(workspace ? " WHERE i.workspace_id IS NOT NULL" : " WHERE i.workspace_id IS NULL");
-        if (inbox) {
-            where.append(" AND i.target_subject_id = :subject");
-            bindings.put("subject", subject);
-        } else {
-            where.append(" AND i.tenant_id = :tenant");
-            bindings.put("tenant", range.tenantId());
-            if (workspace) {
-                where.append(" AND i.workspace_id = :workspace");
-                bindings.put("workspace", range.workspaceId());
-            }
-        }
-        if (state != null) {
-            switch (state) {
-                case PENDING -> where.append(" AND i.state = :state AND i.expires_at > :now");
-                case EXPIRED -> where.append(" AND (i.state = :state OR (i.state = :pending AND i.expires_at <= :now))");
-                default -> where.append(" AND i.state = :state");
-            }
-            bindings.put("state", state.getValue());
-            if (state == InvitationStateEnum.PENDING || state == InvitationStateEnum.EXPIRED) bindings.put("now", PlatformUtcTimes.encode(now));
-            if (state == InvitationStateEnum.EXPIRED) bindings.put("pending", InvitationStateEnum.PENDING.getValue());
-        }
-        long offset = Math.multiplyExact(page.current() - 1, page.size());
-        return database.sql("SELECT COUNT(*) FROM arte_platform_membership_invitation i" + where).bindValues(bindings).mapValue(Long.class).one()
-                .flatMap(total -> database.sql("""
-                                SELECT i.id, i.tenant_id, i.workspace_id, i.target_subject_id, i.issued_by, i.role, i.state, i.expires_at,
-                                       i.version, t.name AS tenant_name, t.type AS tenant_type, t.personal_subject_id, w.name AS workspace_name
-                                FROM arte_platform_membership_invitation i
-                                LEFT JOIN arte_platform_tenant t ON t.id = i.tenant_id
-                                LEFT JOIN arte_platform_workspace w ON w.tenant_id = i.tenant_id AND w.id = i.workspace_id
-                                """ + where + " ORDER BY i.state, i.expires_at DESC, i.id LIMIT :size OFFSET :offset")
-                        .bindValues(bindings).bind("size", page.size()).bind("offset", offset)
-                        .map((row, metadata) -> invitationProjection(row, now)).all().collectList()
-                        .flatMap(rows -> Flux.fromIterable(rows).concatMap(value -> invitationNames(value, inbox), 1).collectList())
-                        .map(visible -> new PageResult<>(page.current(), page.size(), total, visible)));
-    }
-
-    private static InvitationProjection invitationProjection(io.r2dbc.spi.Row row, Instant now) {
-        String tenant = row.get("tenant_id", String.class);
-        String workspace = row.get("workspace_id", String.class);
-        String tenantName = row.get("tenant_name", String.class);
-        var expiry = PlatformUtcTimes.decode(row.get("expires_at", LocalDateTime.class));
-        int state = row.get("state", Integer.class);
-        if (state == InvitationStateEnum.PENDING.getValue() && !expiry.isAfter(now)) state = InvitationStateEnum.EXPIRED.getValue();
-        String boundary = workspace == null ? "仅加入此组织，不自动加入任何工作空间或获得资源读取权限。"
-                : "仅加入此工作空间，不开放其他空间；私有文章、会话和凭据仍按各自权限保护。负责人交接不改变空间归属。";
-        var view = new InvitationRow(row.get("id", String.class), workspace == null ? tenant : null,
-                workspace == null ? null : new Scope(tenant, workspace), row.get("target_subject_id", String.class), null,
-                workspace == null ? tenantName : row.get("workspace_name", String.class),
-                workspace == null ? null : row.get("role", Integer.class), state, expiry, row.get("version", Long.class),
-                tenantName, row.get("tenant_type", Integer.class), null, null, boundary);
-        return new InvitationProjection(view, row.get("personal_subject_id", String.class), row.get("issued_by", String.class));
+        return directory.invitations(range, subject, workspace, page, state, now)
+                .flatMap(result -> Flux.fromIterable(result.records()).concatMap(row -> invitationNames(row, inbox), 1)
+                        .collectList().map(rows -> new PageResult<>(result.current(), result.size(), result.total(), rows)));
     }
 
     private Mono<InvitationRow> invitationNames(InvitationProjection projection, boolean inbox) {
@@ -264,15 +207,6 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
     }
 
     /**
-     * 已读取的邀请展示字段和待解析的主体名称。
-     *
-     * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/20 09:25 ✾
-     */
-    private record InvitationProjection(InvitationRow view, String host, String issuer) {
-    }
-
-    /**
      * 已有启用账户的邀请目标显示信息。
      *
      * @author CYLJ126 ≧◔◡◔≦
@@ -282,22 +216,10 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
     }
 
     private Mono<PageResult<MemberRow>> members(CommandScope scope, PageQuery page) {
-        long offset = Math.multiplyExact(page.current() - 1, page.size());
-        String range = scope.workspaceId() == null ? " FROM arte_platform_tenant_member WHERE tenant_id = :tenant"
-                : " FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace";
-        return memberQuery("SELECT COUNT(*)" + range, scope).mapValue(Long.class).one().flatMap(total ->
-                memberQuery("SELECT id, subject_id, role, state, version" + range + " ORDER BY id LIMIT :size OFFSET :offset", scope)
-                        .bind("size", page.size()).bind("offset", offset).map((row, metadata) -> new MemberRow(row.get("id", String.class),
-                                row.get("subject_id", String.class), null, row.get("role", Integer.class),
-                                row.get("state", Integer.class), row.get("version", Long.class))).all().collectList()
-                        .flatMap(rows -> Flux.fromIterable(rows).concatMap(row -> identities.displayName(row.subjectId()).singleOptional()
-                                .map(name -> new MemberRow(row.memberId(), row.subjectId(), name.orElse(null), row.role(), row.state(), row.version())), 1)
-                                .collectList().map(visible -> new PageResult<>(page.current(), page.size(), total, visible))));
-    }
-
-    private DatabaseClient.GenericExecuteSpec memberQuery(String sql, CommandScope scope) {
-        var query = database.sql(sql).bind("tenant", scope.tenantId());
-        return scope.workspaceId() == null ? query : query.bind("workspace", scope.workspaceId());
+        return directory.members(scope, page).flatMap(result -> Flux.fromIterable(result.records())
+                .concatMap(row -> identities.displayName(row.subjectId()).singleOptional()
+                        .map(name -> new MemberRow(row.memberId(), row.subjectId(), name.orElse(null), row.role(), row.state(), row.version())), 1)
+                .collectList().map(rows -> new PageResult<>(result.current(), result.size(), result.total(), rows)));
     }
 
     /**
@@ -577,13 +499,13 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
     }
 
     private Mono<Boolean> defaultWorkspace(WorkspaceSnapshot snapshot) {
-        var tenant = snapshot.tenant().tenant();
-        if (tenant.type() != TenantTypeEnum.PERSONAL) return Mono.just(false);
+        Tenant tenant = snapshot.tenant().tenant();
+        if (tenant.type() != TenantTypeEnum.PERSONAL) {
+            return Mono.just(false);
+        }
         // 初始化后不会改变默认空间，读取时无需反向锁定持有者的偏好行。
-        return database.sql("""
-                        SELECT default_tenant_id, default_workspace_id FROM arte_platform_workspace_preference WHERE subject_id = :subject
-                        """).bind("subject", tenant.personalSubjectId())
-                .map((row, metadata) -> new Scope(row.get("default_tenant_id", String.class), row.get("default_workspace_id", String.class))).one()
+        return defaultScopes.findDefaultScope(tenant.personalSubjectId())
+                .flatMap(Mono::justOrEmpty)
                 .filter(scope -> tenant.id().equals(scope.tenantId())).switchIfEmpty(Mono.error(R2dbcMembershipManagementService::unavailable))
                 .map(snapshot.workspace().scope()::equals);
     }
