@@ -187,6 +187,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final R2dbcArticleAttachmentDownload attachmentDownload;
     private final R2dbcArticleDeliveryPolicies deliveryPolicies;
     private final R2dbcArticleDeliveryWriteStore deliveries;
+    private final R2dbcArticleAttachmentWriteStore attachmentRows;
+    private final R2dbcArticleExportJobStore exportJobs;
     private final boolean governanceEnabled;
     private final R2dbcArticleCanvasWriteStore canvasStore;
     private final R2dbcArticleDraftStore drafts;
@@ -244,6 +246,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         this.attachmentDownload = new R2dbcArticleAttachmentDownload(database, transactions, objects);
         this.deliveryPolicies = new R2dbcArticleDeliveryPolicies(database);
         this.deliveries = new R2dbcArticleDeliveryWriteStore(database);
+        this.attachmentRows = new R2dbcArticleAttachmentWriteStore(database);
+        this.exportJobs = new R2dbcArticleExportJobStore(database);
         this.governanceEnabled = governanceEnabled;
         this.canvasStore = new R2dbcArticleCanvasWriteStore(database, json);
         this.whiteboardAssets = new R2dbcWhiteboardAssets(database, access, objects);
@@ -655,12 +659,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var target = new Target(scope, ids.nextId());
         var expiresAt = accepted.plus(size > ArticleAttachmentService.INLINE_BYTES ? 60 : 15, ChronoUnit.MINUTES);
         var ticket = new Attachment(scope, target.articleId(), label, media, size, digest, "UPLOADING", 0, expiresAt);
-        return written(scoped(target, """
-                        INSERT INTO arte_article_attachment (id, tenant_id, workspace_id, owner_id, file_name, media_type, byte_size,
-                            digest, state, version, expires_at, created_at)
-                        VALUES (:article, :tenant, :space, :owner, :name, :media, :size, :digest, 'UPLOADING', 0, :expires, :accepted)
-                        """).bind("owner", principal.subjectId()).bind("name", label).bind("media", media).bind("size", size)
-                        .bind("digest", digest).bind("expires", expiresAt).bind("accepted", accepted), meta)
+        return attachmentRows.insertTicket(target, ticket, principal.subjectId(), accepted, meta)
                 .then(Mono.defer(() -> registerCreated(target, ARTICLE_ATTACHMENT, 0, ticket.state(), principal, snapshot,
                         new CommandMeta(operation, meta.traceId()))))
                 .then(Mono.defer(() -> saveAttachmentCommand(target, identity, request, meta, operation, accepted, ticket, identity.commandType())));
@@ -710,20 +709,20 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private Mono<Void> writeAttachmentParts(Target target, Attachment attachment, ArticleUploadFile staged, CommandMeta meta) {
-        var open = Mono.fromCallable(() -> Files.newInputStream(staged.path())).subscribeOn(Schedulers.boundedElastic())
+        Mono<InputStream> open = Mono.fromCallable(() -> Files.newInputStream(staged.path())).subscribeOn(Schedulers.boundedElastic())
                 .doOnDiscard(InputStream.class, R2dbcArticleRevisionCommands::closeInput);
         return Mono.usingWhen(open, input -> Flux.range(0, ArticleAttachmentService.partCount(attachment.size())).concatMap(part ->
                         Mono.fromCallable(() -> {
                             int size = ArticleAttachmentService.partSize(attachment.size(), part);
                             byte[] bytes = input.readNBytes(size);
-                            if (bytes.length != size) throw new ArticleFailure(com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE);
+                            if (bytes.length != size) {
+                                throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+                            }
                             return bytes;
-                        }).subscribeOn(Schedulers.boundedElastic()).flatMap(bytes -> written(database.sql("""
-                                        INSERT INTO arte_article_attachment_part (attachment_id, part_no, digest, payload)
-                                        VALUES (:id, :part, :digest, :payload)
-                                        """).bind("id", target.articleId()).bind("part", part).bind("digest", ContentDigests.sha256(bytes))
-                                .bind("payload", ByteBuffer.wrap(bytes)), meta)), 1).then(), R2dbcArticleRevisionCommands::closeUploadStream)
-                .onErrorMap(IOException.class, failure -> new ArticleFailure(com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE));
+                        }).subscribeOn(Schedulers.boundedElastic())
+                                .flatMap(bytes -> attachmentRows.insertPart(target, part, bytes, meta)), 1).then(),
+                R2dbcArticleRevisionCommands::closeUploadStream)
+                .onErrorMap(IOException.class, failure -> new ArticleFailure(AUTHORITY_UNAVAILABLE));
     }
 
     private static Mono<Void> closeUploadStream(InputStream input) {
@@ -755,24 +754,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                         }
                         String operation = ids.nextId();
-                        return parts.then(Mono.defer(() -> markAttachmentReady(target, payload, accepted)))
+                        return parts.then(Mono.defer(() -> attachmentRows.markReady(target, payload, accepted, attachmentObjects.getIfAvailable() != null)))
                                 .then(ownedAttachment(principal, target)).flatMap(ready ->
                                         saveAttachmentCommand(target, identity, request, meta, operation, accepted, ready, "article:attachment:ready"));
                     })));
         }));
-    }
-
-    private Mono<Void> markAttachmentReady(Target target, byte[] payload, Instant now) {
-        boolean external = attachmentObjects.getIfAvailable() != null;
-        String storage = external ? "PENDING" : "LOCAL";
-        var update = scoped(target, """
-                        UPDATE arte_article_attachment SET state = 'READY', version = version + 1, payload = :payload,
-                            expires_at = :expires, storage_state = :storage
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'UPLOADING' AND version = 0
-                        """).bind("expires", now.plus(1, ChronoUnit.DAYS)).bind("storage", payload == null ? storage + "_PARTS" : storage);
-        update = payload == null ? update.bindNull("payload", ByteBuffer.class) : update.bind("payload", ByteBuffer.wrap(payload));
-        return update.fetch().rowsUpdated().filter(updated -> updated == 1)
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
     }
 
     Mono<AttachmentDownload> readAttachment(Principal principal, Scope scope, String id, String articleId,
@@ -842,64 +828,25 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                                                        CommandIdentity identity, String request, CommandMeta meta) {
         var accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
-        return attachmentReferenced(target).flatMap(referenced -> {
+        return attachmentRows.referenced(target).flatMap(referenced -> {
             if (referenced) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
-            return retireAttachmentStorage(target, principal.subjectId(), attachment.version(), accepted);
+            return attachmentRows.retire(target, principal.subjectId(), attachment.version(), accepted);
         }).then(ownedAttachment(principal, target)).flatMap(retired ->
                 saveAttachmentCommand(target, identity, request, meta, operation, accepted, retired, "article:attachment:retired"));
     }
 
     @Scheduled(fixedDelay = 60000)
     public Mono<Void> cleanTemporaryAttachments() {
-        if (!attachmentsEnabled) return Mono.empty();
-        return Mono.defer(() -> database.sql("""
-                        SELECT a.tenant_id, a.workspace_id, a.id FROM arte_article_attachment a
-                        WHERE a.state IN ('UPLOADING', 'READY') AND a.expires_at <= :now
-                          AND NOT EXISTS (SELECT 1 FROM arte_article_attachment_link l WHERE l.attachment_id = a.id)
-                        ORDER BY a.expires_at, a.id LIMIT 30
-                        """).bind("now", PlatformTimes.businessNow(clock)).map((row, metadata) ->
-                        new Target(new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)), row.get("id", String.class)))
-                .all().collectList().flatMapMany(Flux::fromIterable).concatMap(target -> transactions.required(() -> {
-                    var now = PlatformTimes.businessNow(clock);
-                    return scoped(target, """
-                                    SELECT version FROM arte_article_attachment
-                                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
-                                      AND state IN ('UPLOADING', 'READY') AND expires_at <= :now FOR UPDATE
-                                    """).bind("now", now).mapValue(Long.class).one().flatMap(version ->
-                            attachmentReferenced(target).flatMap(referenced -> referenced ? Mono.empty()
-                                    : retireAttachmentStorage(target, "article-attachment-cleanup", version, now)));
+        if (!attachmentsEnabled) {
+            return Mono.empty();
+        }
+        return Mono.defer(() -> attachmentRows.expiredTargets(PlatformTimes.businessNow(clock))
+                .collectList().flatMapMany(Flux::fromIterable).concatMap(target -> transactions.required(() -> {
+                    Instant now = PlatformTimes.businessNow(clock);
+                    return attachmentRows.lockExpired(target, now).flatMap(version ->
+                            attachmentRows.referenced(target).flatMap(referenced -> referenced ? Mono.empty()
+                                    : attachmentRows.retire(target, "article-attachment-cleanup", version, now)));
                 }), 1).then());
-    }
-
-    private Mono<Boolean> attachmentReferenced(Target target) {
-        return database.sql("SELECT attachment_id FROM arte_article_attachment_link WHERE attachment_id = :id LIMIT 1 FOR UPDATE")
-                .bind("id", target.articleId()).mapValue(String.class).one().hasElement();
-    }
-
-    private Mono<Void> retireAttachmentStorage(Target target, String subject, long expectedVersion, Instant now) {
-        return scoped(target, """
-                        SELECT storage_state FROM arte_article_attachment
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'READY' FOR UPDATE
-                        """).mapValue(String.class).one().map(state -> state.endsWith("_PARTS")).defaultIfEmpty(false)
-                .flatMap(parts -> retireAttachmentRow(target, subject, expectedVersion, now)
-                        .then(Mono.defer(() -> parts ? database.sql("""
-                                        DELETE FROM arte_article_attachment_part WHERE attachment_id = :id
-                                        """).bind("id", target.articleId()).then() : Mono.empty())));
-    }
-
-    private Mono<Void> retireAttachmentRow(Target target, String subject, long expectedVersion, Instant now) {
-        return scoped(target, """
-                        UPDATE arte_article_attachment SET state = 'RETIRED', version = version + 1, payload = NULL,
-                            retired_at = :now, retired_by = :actor,
-                            storage_retry_at = CASE WHEN storage_state IN ('PENDING', 'EXTERNAL', 'PENDING_PARTS', 'EXTERNAL_PARTS')
-                                THEN :retryAt ELSE NULL END,
-                            storage_state = CASE WHEN storage_state IN ('PENDING', 'EXTERNAL') THEN 'DELETE_PENDING'
-                                WHEN storage_state IN ('PENDING_PARTS', 'EXTERNAL_PARTS') THEN 'DELETE_PARTS' ELSE 'LOCAL' END
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND version = :version
-                          AND state IN ('READY', 'UPLOADING')
-                        """).bind("now", now).bind("actor", subject).bind("retryAt", now.plusSeconds(120))
-                .bind("version", expectedVersion).fetch().rowsUpdated().filter(updated -> updated == 1)
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
     }
 
     private Mono<CommandReceipt<Attachment>> saveAttachmentCommand(Target target, CommandIdentity identity, String request, CommandMeta meta,
@@ -1490,12 +1437,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         String operation = ids.nextId();
         var job = new Export(ids.nextId(), target, revision, format, "PENDING");
         String event = "article:export:queued";
-        return written(scoped(target, """
-                        INSERT INTO arte_article_export (id, tenant_id, workspace_id, article_id, revision_no, subject_id,
-                            format, state, created_at)
-                        VALUES (:id, :tenant, :space, :article, :revision, :subject, :format, 'PENDING', :now)
-                        """).bind("id", job.id()).bind("revision", revision).bind("subject", identity.actorSubjectId())
-                .bind("format", format.name()).bind("now", accepted), meta)
+        return exportJobs.enqueue(job, identity.actorSubjectId(), accepted, meta)
                 .then(audit(target, identity.actorSubjectId(), event, operation, target.articleId(), accepted, meta))
                 .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, revision, accepted,
                         Map.of("resourceId", target.articleId())))))
@@ -1505,15 +1447,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     @Scheduled(fixedDelay = 3000)
     public Mono<Void> generateExports() {
         if (!attachmentsEnabled) return Mono.empty();
-        return Mono.defer(() -> database.sql("""
-                        SELECT id, tenant_id, workspace_id, article_id, revision_no, format, state, subject_id
-                        FROM arte_article_export WHERE state = 'PENDING' ORDER BY created_at, id LIMIT 4
-                        """).map((row, metadata) -> new PendingExport(
-                        new Export(row.get("id", String.class),
-                                new Target(new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
-                                        row.get("article_id", String.class)), row.get("revision_no", Long.class),
-                                ExportFormat.valueOf(row.get("format", String.class)), row.get("state", String.class)),
-                        row.get("subject_id", String.class))).all().collectList().flatMapMany(Flux::fromIterable)
+        return Mono.defer(() -> exportJobs.pending().collectList().flatMapMany(Flux::fromIterable)
                 .concatMap(pending -> processExport(pending.job(), pending.subject()), 1).then());
     }
 
@@ -1535,12 +1469,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         .subscribeOn(Schedulers.boundedElastic()))
                 .flatMap(payload -> transactions.required(() -> identities.requireCurrentExecutionActor(subject)
                         .flatMap(current -> access.requireActions(current.actor().principal(), target, List.of(ARTICLE_READ, ARTICLE_EXPORT)))
-                        .then(finishExport(job, subject, "READY", payload))))
+                        .then(exportJobs.finish(job, subject, "READY", payload))))
                 .onErrorResume(RuntimeException.class, failure -> {
                     if (failure instanceof DataAccessException) return Mono.empty();
                     String state = failure instanceof ArticleFailure || failure instanceof PlatformException
                             || failure instanceof AccessDeniedException ? "DENIED" : "FAILED";
-                    return transactions.required(() -> finishExport(job, subject, state, null));
+                    return transactions.required(() -> exportJobs.finish(job, subject, state, null));
                 });
     }
 
@@ -1585,25 +1519,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         """).bind("id", id).bind("revision", revision).mapValue(String.class).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
                 .flatMap(attachment -> attachmentDownload.contents(new Target(target.scope(), attachment)));
-    }
-
-    private Mono<Void> finishExport(Export job, String subject, String state, byte[] payload) {
-        var query = scoped(job.target(), """
-                        UPDATE arte_article_export SET state = :state, payload = :payload
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id
-                          AND revision_no = :revision AND format = :format AND subject_id = :subject AND state = 'PENDING'
-                        """).bind("id", job.id()).bind("revision", job.revisionNo()).bind("format", job.format().name())
-                .bind("subject", subject).bind("state", state);
-        return (payload == null ? query.bindNull("payload", ByteBuffer.class) : query.bind("payload", ByteBuffer.wrap(payload))).then();
-    }
-
-    /**
-     * 待生成的导出及其请求主体。
-     *
-     * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/20 18:29 ✾
-     */
-    private record PendingExport(Export job, String subject) {
     }
 
     /**
