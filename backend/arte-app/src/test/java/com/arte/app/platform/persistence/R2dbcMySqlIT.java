@@ -544,8 +544,7 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveMenuWritesPersistAuditAndInvalidateCachesOnlyOnCommit() {
-        var menus = new MenuServiceImpl();
-        ReflectionTestUtils.setField(menus, "databaseClient", db);
+        var menus = new MenuServiceImpl(db);
         ReflectionTestUtils.setField(menus, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(menus, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(menus, "caches", new RbacCaches(null, false));
@@ -580,8 +579,7 @@ class R2dbcMySqlIT {
             assertEquals(6L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
                     .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
 
-            var operations = new MenuOperationServiceImpl();
-            ReflectionTestUtils.setField(operations, "databaseClient", db);
+            var operations = new MenuOperationServiceImpl(db);
             ReflectionTestUtils.setField(operations, "publicTransactionRunner", transactions);
             ReflectionTestUtils.setField(operations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
             ReflectionTestUtils.setField(operations, "caches", new RbacCaches(null, false));
@@ -623,8 +621,7 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveMenuOperationWritesPersistAuditAndInvalidateCachesOnlyOnCommit() {
-        var operations = new MenuOperationServiceImpl();
-        ReflectionTestUtils.setField(operations, "databaseClient", db);
+        var operations = new MenuOperationServiceImpl(db);
         ReflectionTestUtils.setField(operations, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(operations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(operations, "caches", new RbacCaches(null, false));
@@ -665,8 +662,7 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveAccountProfileWriteKeepsCredentialsAndCommitsCacheInvalidation() {
-        var users = new UserServiceImpl();
-        ReflectionTestUtils.setField(users, "databaseClient", db);
+        var users = new UserServiceImpl(db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, false));
@@ -701,13 +697,12 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveAccountCreationInitializesDefaultsOnlyAfterCommit() {
-        var users = new UserServiceImpl();
-        var relations = new com.arte.app.service.rbac.RbacRelationServiceImpl();
+        var users = new UserServiceImpl(db);
+        var relations = new RbacRelationServiceImpl(db);
         var caches = new RbacCaches(null, false);
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
         var security = new com.arte.app.config.bean.WebSecurityProperties();
         for (var service : List.of(users, relations)) {
-            ReflectionTestUtils.setField(service, "databaseClient", db);
             ReflectionTestUtils.setField(service, "publicTransactionRunner", transactions);
             ReflectionTestUtils.setField(service, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
             ReflectionTestUtils.setField(service, "caches", caches);
@@ -770,8 +765,7 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveLoginReadsCommittedCredentialsAndActivePermissionsFromOneSnapshot() {
-        var users = new UserServiceImpl();
-        ReflectionTestUtils.setField(users, "databaseClient", db);
+        var users = new UserServiceImpl(db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         try {
             db.sql("""
@@ -811,11 +805,10 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveLoginRejectsMissingInactiveAndIncompleteCredentials() {
-        var users = new UserServiceImpl();
-        ReflectionTestUtils.setField(users, "databaseClient", db);
+        var users = new UserServiceImpl(db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         var rejected = org.springframework.security.core.userdetails.UsernameNotFoundException.class;
-        assertThrows(rejected, () -> new UserServiceImpl().findByUsername(" ").block(DEADLINE));
+        assertThrows(rejected, () -> new UserServiceImpl(db).findByUsername(" ").block(DEADLINE));
         assertThrows(rejected, () -> users.readLoginDetails(RUN + "-missing").block(DEADLINE));
         assertThrows(rejected, () -> users.readLoginDetails(ACTOR + "' OR '1'='1").block(DEADLINE));
         try {
@@ -835,8 +828,7 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveSessionPermissionsRequireTheOriginalActiveAccount() {
-        var users = new UserServiceImpl();
-        ReflectionTestUtils.setField(users, "databaseClient", db);
+        var users = new UserServiceImpl(db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         var session = new UserOnlineInfo().setId(actorId).setUserName(ACTOR).setAccountCreatedAt(actorCreatedAt)
                 .setStatus(StatusEnum.CLOSED).setMenuOperations(List.of("obsolete-grant"));
@@ -1045,9 +1037,8 @@ class R2dbcMySqlIT {
 
     @Test
     void reactivePasswordWriteRequiresTheCurrentVerifiedAccountAndCommitsInvalidation() {
-        var users = new UserServiceImpl();
+        var users = new UserServiceImpl(db);
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
-        ReflectionTestUtils.setField(users, "databaseClient", db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, false));
@@ -1093,8 +1084,7 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveRoleWritesUseTrustedAuditAndTransactionalCacheInvalidation() {
-        var roles = new RoleServiceImpl();
-        ReflectionTestUtils.setField(roles, "databaseClient", db);
+        var roles = new RoleServiceImpl(db);
         ReflectionTestUtils.setField(roles, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(roles, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(roles, "caches", new RbacCaches(null, false));
@@ -1137,8 +1127,7 @@ class R2dbcMySqlIT {
 
     @Test
     void rbacGrantAdministrationRechecksCurrentPermissionInsideTransaction() {
-        var relations = new com.arte.app.service.rbac.RbacRelationServiceImpl();
-        ReflectionTestUtils.setField(relations, "databaseClient", db);
+        var relations = new RbacRelationServiceImpl(db);
         ReflectionTestUtils.setField(relations, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(relations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(relations, "caches", new RbacCaches(null, false));
@@ -1163,8 +1152,7 @@ class R2dbcMySqlIT {
 
     @Test
     void reactiveRbacBindingReplacementCommitsRelationsAndCacheEventsAtomically() {
-        var relations = new com.arte.app.service.rbac.RbacRelationServiceImpl();
-        ReflectionTestUtils.setField(relations, "databaseClient", db);
+        var relations = new RbacRelationServiceImpl(db);
         ReflectionTestUtils.setField(relations, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(relations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(relations, "caches", new RbacCaches(null, false));
@@ -1246,20 +1234,16 @@ class R2dbcMySqlIT {
         String menuCode = RUN + "-menu";
         String otherMenuCode = menuCode + "-2";
         var caches = new RbacCaches(null, false);
-        var roles = new RoleServiceImpl();
-        ReflectionTestUtils.setField(roles, "databaseClient", db);
+        var roles = new RoleServiceImpl(db);
         ReflectionTestUtils.setField(roles, "caches", caches);
         ReflectionTestUtils.setField(roles, "publicTransactionRunner", transactions);
-        var operations = new MenuOperationServiceImpl();
-        ReflectionTestUtils.setField(operations, "databaseClient", db);
+        var operations = new MenuOperationServiceImpl(db);
         ReflectionTestUtils.setField(operations, "caches", caches);
         ReflectionTestUtils.setField(operations, "publicTransactionRunner", transactions);
-        var menus = new MenuServiceImpl();
-        ReflectionTestUtils.setField(menus, "databaseClient", db);
+        var menus = new MenuServiceImpl(db);
         ReflectionTestUtils.setField(menus, "caches", caches);
         ReflectionTestUtils.setField(menus, "publicTransactionRunner", transactions);
-        var users = new UserServiceImpl();
-        ReflectionTestUtils.setField(users, "databaseClient", db);
+        var users = new UserServiceImpl(db);
         ReflectionTestUtils.setField(users, "caches", caches);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         try {

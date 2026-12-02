@@ -26,12 +26,14 @@ import java.util.function.Supplier;
 @Service
 public class RbacGrantAdministration {
     
-    private final DatabaseClient database;
+    private final R2dbcRbacUserStore users;
+    private final R2dbcCurrentOperations operations;
     private final PublicTransactionRunner transactions;
     private final RbacRelationService relations;
 
     public RbacGrantAdministration(DatabaseClient database, PublicTransactionRunner transactions, RbacRelationService relations) {
-        this.database = database;
+        this.users = new R2dbcRbacUserStore(database);
+        this.operations = new R2dbcCurrentOperations(database);
         this.transactions = transactions;
         this.relations = relations;
     }
@@ -59,12 +61,9 @@ public class RbacGrantAdministration {
             return Mono.error(denied());
         }
         UserOnlineInfo info = user.userOnlineInfo();
-        return transactions.required(() -> database.sql("""
-                SELECT id FROM arte_rbac_user WHERE id = :id AND BINARY user_name = BINARY :name
-                  AND create_time = :created AND status = '1' FOR UPDATE
-                """).bind("id", info.getId()).bind("name", actor.getName()).bind("created", info.getAccountCreatedAt())
-                .mapValue(Long.class).one().switchIfEmpty(Mono.error(RbacGrantAdministration::denied))
-                .then(new R2dbcCurrentOperations(database).permitted(actor.getName(), List.of("admin", "rbac:grant")))
+        return transactions.required(() -> users.lockActiveAccount(info.getId(), actor.getName(), info.getAccountCreatedAt())
+                .switchIfEmpty(Mono.error(RbacGrantAdministration::denied))
+                .then(operations.permitted(actor.getName(), List.of("admin", "rbac:grant")))
                 .flatMap(allowed -> allowed ? Mono.defer(write) : Mono.error(denied())));
     }
 
