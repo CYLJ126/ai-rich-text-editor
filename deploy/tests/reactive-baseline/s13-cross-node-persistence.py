@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """复跑响应式持久层剩余专项的本地双实例验收。"""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import runpy
+import selectors
+import subprocess
 import uuid
 
 
@@ -77,9 +81,118 @@ def access(args, owner, member):
             'same_session_restored': True}
 
 
+
+def mysql_text(mysql, statement, admin=False):
+    return subprocess.check_output(WORKSPACE['mysql_command'](mysql, admin=admin), input=statement,
+                                   text=True, timeout=12).strip()
+
+
+@contextmanager
+def lock_preference(mysql, subject):
+    with subprocess.Popen(WORKSPACE['mysql_command'](mysql), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True) as barrier:
+        try:
+            barrier.stdin.write('SET SESSION wait_timeout=20; START TRANSACTION;\n'
+                               'SELECT CONNECTION_ID() FROM arte_platform_workspace_preference '
+                               f"WHERE subject_id={WORKSPACE['sql_value'](subject)} FOR UPDATE;\n")
+            barrier.stdin.flush()
+            with selectors.DefaultSelector() as ready:
+                ready.register(barrier.stdout, selectors.EVENT_READ)
+                assert ready.select(5), 'The fixture did not lock the preference'
+                yield int(barrier.stdout.readline())
+        finally:
+            try:
+                barrier.communicate('ROLLBACK;\n', timeout=5)
+            except subprocess.TimeoutExpired:
+                barrier.kill()
+                barrier.communicate()
+        assert barrier.returncode == 0
+
+
+def commands(args, owner, member):
+    a, b = args.instance_a, args.instance_b
+    post, ok = WORKSPACE['post'], WORKSPACE['successful']
+    checked, wait = SEARCH['checked'], SEARCH['await_result']
+    mysql = WORKSPACE['isolated_service'](args.compose_project, 'mysql')
+    scope = {'tenantId': args.tenant_id, 'workspaceId': args.workspace_id}
+    run = 'pref-' + uuid.uuid4().hex[:12]
+    read = '/arte/workspace/getWorkspacePreference'
+    write = '/arte/workspace/updateWorkspacePreference'
+    receipt_route = '/arte/workspace/getWorkspaceCommandReceipt'
+    subject = WORKSPACE['sql_value'](args.member_subject_id)
+
+    def effects(operation):
+        identity = WORKSPACE['sql_value'](operation)
+        return mysql_text(mysql, f"""SELECT CONCAT_WS(':',
+            (SELECT COUNT(*) FROM arte_platform_command WHERE operation_id={identity}),
+            (SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id={identity}),
+            (SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type='preference:updated'
+             AND JSON_UNQUOTE(JSON_EXTRACT(event,'$.attributes.operationId'))={identity}));""")
+
+    ok(post(a, '/arte/workspace/initializePersonalWorkspace', {}, member, run + '-initialize'))
+    initial = ok(post(b, read, {}, member))
+    body = {'expectedPreferenceVersion': initial['version'], 'startupScope': scope, 'lastScope': None, 'favorites': []}
+    accepted = WORKSPACE['drop_committed_response'](a, write, body, member, run)
+    assert effects(accepted['operationId']) == '1:1:1'
+    assert ok(post(b, read, {}, member))['startupScope'] == scope
+    WORKSPACE['verify_replay'](accepted, ok(post(b, write, body, member, run)))
+    WORKSPACE['verify_replay'](accepted, ok(post(b, receipt_route, {'operationId': accepted['operationId']}, member)))
+    checked(post(b, write, {**body, 'favorites': [scope]}, member, run), 409, 'PLATFORM_IDEMPOTENCY_CONFLICT')
+
+    names = [run + '-left', run + '-right']
+    requests = [{**body, 'expectedPreferenceVersion': accepted['resultVersion'], 'lastScope': scope},
+                {**body, 'expectedPreferenceVersion': accepted['resultVersion'], 'favorites': [scope]}]
+
+    def waiters(blocker):
+        statement = f"""
+            SELECT COUNT(DISTINCT w.REQUESTING_THREAD_ID)
+            FROM performance_schema.data_lock_waits w
+            JOIN performance_schema.threads b ON b.THREAD_ID=w.BLOCKING_THREAD_ID
+            JOIN performance_schema.data_locks l
+              ON l.ENGINE=w.ENGINE AND l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+            WHERE b.PROCESSLIST_ID={blocker} AND l.OBJECT_SCHEMA=DATABASE()
+              AND l.OBJECT_NAME='arte_platform_workspace_preference' AND l.LOCK_STATUS='WAITING';"""
+        return int(mysql_text(mysql, statement, admin=True))
+
+    with ThreadPoolExecutor(max_workers=2) as clients:
+        with lock_preference(mysql, args.member_subject_id) as blocker:
+            pending = [clients.submit(post, port, write, choices, member, key)
+                       for port, choices, key in zip((a,b), requests, names)]
+            observed = wait(lambda: waiters(blocker), 'The preference row lock wait was not observed', seconds=8)
+            assert all(not future.done() for future in pending)
+        results = [future.result(timeout=25) for future in pending]
+    assert sorted(response[0] for response in results) == [200,409]
+    winner_pos = next(index for index, pair in enumerate(results) if pair[0] == 200)
+    winner = ok(results[winner_pos])
+    checked(results[1-winner_pos], 409, 'PLATFORM_VERSION_CONFLICT')
+    winner_key, loser_key = map(WORKSPACE['sql_value'], (names[winner_pos], names[1-winner_pos]))
+    assert winner['resultVersion'] == accepted['resultVersion'] + 1
+    assert effects(winner['operationId']) == '1:1:1'
+    command_filter = f"FROM arte_platform_command WHERE actor_id={subject} AND command_type='preference:update'"
+    assert mysql_text(mysql, f'SELECT COUNT(*) {command_filter} AND operation_key={winner_key};') == '1'
+    assert mysql_text(mysql, f'SELECT COUNT(*) {command_filter} AND operation_key={loser_key};') == '0'
+    prefs = ok(post(b, read, {}, member))
+    assert prefs == winner['value']
+
+    workspace = ok(post(a, WORKSPACE['GET'], {'scope': scope}, owner))
+    membership = WORKSPACE['workspace_member'](a, scope, owner, args.member_subject_id)
+    WORKSPACE['remove_member'](a, scope, owner, membership, workspace['version'])
+    masked = ok(post(b, read, {}, member))
+    assert masked['version'] == prefs['version'] and masked['startupScope'] != scope
+    assert masked['lastScope'] is None and scope not in masked['favorites']
+    checked(post(b, receipt_route, {'operationId': accepted['operationId']}, member), 404, 'PLATFORM_NOT_FOUND')
+    checked(post(b, write, body, member, run), 404, 'PLATFORM_NOT_FOUND')
+    assert mysql_text(mysql, f"""
+        SELECT version FROM arte_platform_workspace_preference WHERE subject_id={subject};
+        """) == str(prefs['version'])
+    return {'lost_response_then_same_receipt': True, 'committed_receipt_audit_event': '1:1:1',
+            'preference_row_waiters_observed': observed, 'concurrent_http_status': [pair[0] for pair in results],
+            'losing_command_absent': True, 'revoked_preferences_filtered_and_replay_hidden': True}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--scenario', choices=('access',), required=True)
+    scenarios = {'access': access, 'commands': commands}
+    parser.add_argument('--scenario', choices=scenarios, required=True)
     parser.add_argument('--instance-a', type=int, required=True)
     parser.add_argument('--instance-b', type=int, required=True)
     parser.add_argument('--compose-project', required=True)
@@ -97,7 +210,7 @@ def main():
     member = os.environ.get('ARTE_S13_TEST_MEMBER_BEARER')
     if not owner or not member or owner == member:
         parser.error('需要不同的合成所有者会话和成员会话')
-    report = {'access': access}[args.scenario](args, owner, member)
+    report = scenarios[args.scenario](args, owner, member)
     args.evidence.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(f'{args.scenario} live cross-node acceptance passed', flush=True)
 
