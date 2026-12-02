@@ -15,7 +15,16 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.access.ResourceType;
-import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.platform.CommandIdentity;
+import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.PageQuery;
+import com.arte.core.pojo.platform.PageResult;
+import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.PublicEvent;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.tag.ResourceTags;
 import com.arte.core.pojo.tag.ResourceTags.Bindings;
 import com.arte.core.pojo.tag.ResourceTags.Node;
@@ -23,7 +32,6 @@ import com.arte.core.pojo.tag.ResourceTags.State;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.env.Environment;
@@ -35,7 +43,11 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
@@ -53,7 +65,7 @@ import static com.arte.core.pojo.tag.ResourceTags.BINDINGS_RECEIPT;
 public final class R2dbcArticleTagBindings {
     private static final String SET_BINDINGS = "tag:bindings:set";
     private static final int BATCH = 100;
-    private final DatabaseClient database;
+    private final R2dbcArticleTagBindingStore store;
     private final R2dbcResourceTagQueries tags;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcArticleWriteAccess access;
@@ -66,7 +78,7 @@ public final class R2dbcArticleTagBindings {
     public R2dbcArticleTagBindings(DatabaseClient database, PublicTransactionRunner transactions, R2dbcResourceTagQueries tags,
                                    R2dbcCommandReceiptStore receipts, PlatformJson json, PlatformIdGenerator ids, PublicOutboxStore outbox,
                                    @Qualifier("platformWorkspaceClock") Clock clock, Environment environment) {
-        this.database = database;
+        this.store = new R2dbcArticleTagBindingStore(database);
         this.tags = tags;
         this.receipts = receipts;
         this.ids = ids;
@@ -82,7 +94,7 @@ public final class R2dbcArticleTagBindings {
         requireArticle(resource.resource().type());
         var target = article(resource);
         return tags.authorized(auth, target.scope(), false, (principal, workspace) -> access.requireRead(principal, target, workspace)
-                .then(version(target)).flatMap(current -> tags.bindingsInCurrentTransaction(resource).map(nodes -> new Bindings(resource, current, nodes))));
+                .then(store.version(target)).flatMap(current -> tags.bindingsInCurrentTransaction(resource).map(nodes -> new Bindings(resource, current, nodes))));
     }
 
     public Mono<CommandReceipt<Bindings>> set(Authentication auth, ResourceTags.Target resource, List<String> tagIds, long expected, CommandMeta meta) {
@@ -104,7 +116,7 @@ public final class R2dbcArticleTagBindings {
             var identity = new CommandIdentity(principal.subjectId(), range, SET_BINDINGS, meta.operationKey());
             var edit = new AccessRequest(scope, resource.resource(), ARTICLE_EDIT, "resource-tags");
             return access.requireRead(principal, target, workspace).then(receipts.findCurrent(identity)).map(stored -> replay(stored, resource, digest))
-                    .switchIfEmpty(Mono.defer(() -> access.require(principal, workspace, edit).then(version(target)).flatMap(current -> {
+                    .switchIfEmpty(Mono.defer(() -> access.require(principal, workspace, edit).then(store.version(target)).flatMap(current -> {
                         if (current != expected) return Mono.error(failure(VERSION_CONFLICT));
                         return tags.bindingsInCurrentTransaction(resource)
                                 .flatMap(old -> update(resource, target, identity, digest, current, old, requested));
@@ -115,7 +127,7 @@ public final class R2dbcArticleTagBindings {
     private Mono<CommandReceipt<Bindings>> update(ResourceTags.Target resource, Target target, CommandIdentity identity, String digest,
                                                   long version, List<Node> old, Set<String> requested) {
         Set<String> existing = old.stream().map(Node::id).collect(Collectors.toCollection(TreeSet::new));
-        var added = new TreeSet<>(requested);
+        Set<String> added = new TreeSet<>(requested);
         added.removeAll(existing);
         existing.removeAll(requested);
         Instant now = PlatformTimes.businessNow(clock);
@@ -124,39 +136,21 @@ public final class R2dbcArticleTagBindings {
             return save(identity, digest, operation, now, new Bindings(resource, version, old));
         }
         long next = Math.incrementExact(version);
-        var verify = Flux.fromIterable(added).concatMap(id -> tags.getInCurrentTransaction(target.scope(), id).flatMap(node ->
+        Mono<Void> verify = Flux.fromIterable(added).concatMap(id -> tags.getInCurrentTransaction(target.scope(), id).flatMap(node ->
                 node.state() == State.ACTIVE ? Mono.empty() : Mono.error(failure(TAG_ARCHIVED))), 1).then();
-        return verify.thenMany(Flux.fromIterable(existing).concatMap(id -> scoped(target, """
-                        DELETE FROM arte_platform_resource_tag WHERE tenant_id = :tenant AND workspace_id = :space
-                          AND resource_type = 'article' AND resource_id = :article AND tag_id = :tag
-                        """).bind("tag", id).then(), 1)).thenMany(Flux.fromIterable(added).concatMap(id -> insertBinding(target, identity, id, now), 1))
-                .then(written(scoped(target, """
-                        UPDATE arte_article_document SET version = :next WHERE tenant_id = :tenant AND workspace_id = :space
-                          AND id = :article AND state = 'ACTIVE' AND version = :expected
-                        """).bind("next", next).bind("expected", version)))
+        return verify.thenMany(Flux.fromIterable(existing).concatMap(id -> store.remove(target, id), 1))
+                .thenMany(Flux.fromIterable(added).concatMap(id -> store.insert(target, identity.actorSubjectId(), id, now), 1))
+                .then(store.advanceVersion(target, version, next))
                 .then(projections.metadata(target, next, now))
                 .then(Mono.defer(() -> changed(target, identity, operation, next, now)))
                 .then(Mono.defer(() -> tags.bindingsInCurrentTransaction(resource)))
                 .flatMap(nodes -> save(identity, digest, operation, now, new Bindings(resource, next, nodes)));
     }
 
-    private Mono<Void> insertBinding(Target target, CommandIdentity identity, String tag, Instant now) {
-        var scope = target.scope();
-        String key = ContentDigests.key(scope.tenantId(), scope.workspaceId(), ARTICLE.value(), target.articleId(), tag);
-        return written(scoped(target, """
-                INSERT INTO arte_platform_resource_tag (binding_key, tenant_id, workspace_id, resource_type, resource_id, tag_id, bound_by, bound_at)
-                VALUES (:key, :tenant, :space, 'article', :article, :tag, :actor, :now)
-                """).bind("key", key).bind("tag", tag).bind("actor", identity.actorSubjectId()).bind("now", now));
-    }
-
     private Mono<Void> changed(Target target, CommandIdentity identity, String operation, long version, Instant now) {
-        var audit = scoped(target, """
-                INSERT INTO arte_platform_audit (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
-                VALUES (:id, :actor, :tenant, :space, :type, :operation, :article, :sec, :nano)
-                """).bind("id", ids.nextId()).bind("actor", identity.actorSubjectId()).bind("type", SET_BINDINGS).bind("operation", operation)
-                .bind("sec", now.getEpochSecond()).bind("nano", now.getNano());
-        return written(audit).then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), SET_BINDINGS, 1, version, now,
-                Map.of("resourceType", ARTICLE.value(), "resourceId", target.articleId())))));
+        return store.audit(target, identity, operation, now, ids.nextId(), SET_BINDINGS)
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), SET_BINDINGS, 1, version, now,
+                        Map.of("resourceType", ARTICLE.value(), "resourceId", target.articleId())))));
     }
 
     private Mono<CommandReceipt<Bindings>> save(CommandIdentity identity, String digest, String operation, Instant now, Bindings value) {
@@ -189,26 +183,18 @@ public final class R2dbcArticleTagBindings {
     private Mono<PageResult<ResourceRef>> resources(Principal principal, WorkspaceSnapshot workspace, Scope scope, String tag, PageQuery page,
                                                     String after, long total, List<ResourceRef> visible) {
         long skip = (page.current() - 1) * page.size();
-        return database.sql("""
-                        SELECT resource_id FROM arte_platform_resource_tag WHERE tenant_id = :tenant AND workspace_id = :space
-                          AND tag_id = :tag AND resource_type = 'article' AND resource_id > :after ORDER BY resource_id LIMIT :limit FOR SHARE
-                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("tag", tag).bind("after", after).bind("limit", BATCH)
-                .mapValue(String.class).all().collectList().flatMap(candidates -> Flux.fromIterable(candidates).concatMap(id ->
+        return store.resources(scope, tag, after, BATCH).flatMap(candidates -> Flux.fromIterable(candidates).concatMap(id ->
                         access.requireRead(principal, new Target(scope, id), workspace).thenReturn(id).onErrorResume(PlatformException.class,
                                 error -> error.getCode() == AUTHORITY_UNAVAILABLE ? Mono.error(error) : Mono.empty()), 1).collectList().flatMap(allowed -> {
                     long count = total;
                     for (String id : allowed) {
-                        if (count++ >= skip && visible.size() < page.size()) visible.add(new ResourceRef(scope.tenantId(), ARTICLE, id));
+                        if (count++ >= skip && visible.size() < page.size()) {
+                            visible.add(new ResourceRef(scope.tenantId(), ARTICLE, id));
+                        }
                     }
                     return candidates.size() < BATCH ? Mono.just(new PageResult<>(page.current(), page.size(), count, visible))
                             : resources(principal, workspace, scope, tag, page, candidates.getLast(), count, visible);
                 }));
-    }
-
-    private Mono<Long> version(Target target) {
-        return scoped(target, """
-                        SELECT version FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
-                        """).mapValue(Long.class).one().switchIfEmpty(Mono.error(() -> failure(NOT_FOUND)));
     }
 
     private void requireArticle(ResourceType type) {
@@ -217,14 +203,6 @@ public final class R2dbcArticleTagBindings {
 
     private static Target article(ResourceTags.Target resource) {
         return new Target(resource.scope(), resource.resource().resourceId());
-    }
-
-    private DatabaseClient.GenericExecuteSpec scoped(Target target, String sql) {
-        return database.sql(sql).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId()).bind("article", target.articleId());
-    }
-
-    private static Mono<Void> written(DatabaseClient.GenericExecuteSpec sql) {
-        return sql.fetch().rowsUpdated().filter(updated -> updated == 1).switchIfEmpty(Mono.error(() -> failure(VERSION_CONFLICT))).then();
     }
 
     private static PlatformException failure(PlatformErrorCodeEnum code) {

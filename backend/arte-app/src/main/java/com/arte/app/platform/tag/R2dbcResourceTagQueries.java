@@ -18,16 +18,15 @@ import com.arte.core.pojo.tag.ResourceTags.PathItem;
 import com.arte.core.pojo.tag.ResourceTags.State;
 import com.arte.core.pojo.tag.ResourceTags.Target;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuple2;
 
 import java.time.Clock;
-import java.time.Instant;
 import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
@@ -44,22 +43,14 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
  */
 @Component
 public final class R2dbcResourceTagQueries {
-    private static final String SCOPE = " t.tenant_id = :tenant AND t.workspace_id = :workspace";
-    private static final String SELECT = """
-            SELECT t.id, t.parent_id, t.sort_rank, t.name, t.state, t.version, t.archived_at,
-                EXISTS (SELECT 1 FROM arte_platform_tag child WHERE child.tenant_id = t.tenant_id AND child.workspace_id = t.workspace_id
-                    AND child.parent_id = t.id AND child.state = 'ACTIVE') AS has_children
-            FROM arte_platform_tag t WHERE
-            """;
-
-    private final DatabaseClient database;
+    private final R2dbcResourceTagTreeStore store;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore access;
 
     public R2dbcResourceTagQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                    PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock) {
-        this.database = database;
+        this.store = new R2dbcResourceTagTreeStore(database);
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
@@ -68,9 +59,11 @@ public final class R2dbcResourceTagQueries {
     public Mono<PageResult<Node>> list(Authentication auth, Scope scope, String parentId, PageQuery page) {
         ResourceTags.optionalTagId(parentId, "parentId");
         return read(auth, scope, false, () -> {
-            if (parentId == null) return page(scope, " AND t.state = 'ACTIVE' AND t.parent_id IS NULL", Map.of(), "t.sort_rank, t.id", page);
+            if (parentId == null) {
+                return withPaths(scope, page, store.listActive(scope, null, page));
+            }
             return find(scope, parentId).filter(parent -> parent.state() == State.ACTIVE).switchIfEmpty(Mono.error(() -> failure(NOT_FOUND)))
-                    .then(page(scope, " AND t.state = 'ACTIVE' AND t.parent_id = :parent", Map.of("parent", parentId), "t.sort_rank, t.id", page));
+                    .then(withPaths(scope, page, store.listActive(scope, parentId, page)));
         });
     }
 
@@ -84,18 +77,7 @@ public final class R2dbcResourceTagQueries {
 
     private Mono<PageResult<Node>> search(Authentication auth, Scope scope, String term, State state, boolean manage, PageQuery page) {
         String normalized = term == null || term.isBlank() ? "" : DefaultResourceTagService.normalize(term);
-        var conditions = new StringBuilder();
-        Map<String, String> bindings = new HashMap<>();
-        if (state != null) {
-            conditions.append(" AND t.state = :state");
-            bindings.put("state", state.name());
-        }
-        if (!normalized.isEmpty()) {
-            conditions.append(" AND t.normalized_name LIKE :term ESCAPE '!'");
-            bindings.put("term", "%" + normalized.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
-        }
-        String order = state == State.ARCHIVED ? "t.archived_at DESC, t.id" : "t.normalized_name, t.id";
-        return read(auth, scope, manage, () -> page(scope, conditions.toString(), bindings, order, page));
+        return read(auth, scope, manage, () -> withPaths(scope, page, store.search(scope, normalized, state, page)));
     }
 
     public Mono<Node> get(Authentication auth, Scope scope, String tagId) {
@@ -119,17 +101,13 @@ public final class R2dbcResourceTagQueries {
         })));
     }
 
-    private Mono<PageResult<Node>> page(Scope scope, String condition, Map<String, String> bindings, String order, PageQuery page) {
-        var count = scope(scope, "SELECT COUNT(*) FROM arte_platform_tag t WHERE" + SCOPE + condition + " FOR SHARE").bindValues(bindings);
-        var rows = scope(scope, SELECT + SCOPE + condition + " ORDER BY " + order + " LIMIT :limit OFFSET :offset FOR SHARE")
-                .bindValues(bindings).bind("limit", page.size()).bind("offset", (page.current() - 1) * page.size());
-        return count.mapValue(Long.class).one().flatMap(total -> rows.map((row, metadata) -> node(row)).all().collectList()
-                .flatMap(found -> withPaths(scope, found)).map(records -> new PageResult<>(page.current(), page.size(), total, records)));
+    private Mono<PageResult<Node>> withPaths(Scope scope, PageQuery page, Mono<Tuple2<Long, List<Node>>> rows) {
+        return rows.flatMap(found -> withPaths(scope, found.getT2())
+                .map(records -> new PageResult<>(page.current(), page.size(), found.getT1(), records)));
     }
 
     Mono<Node> find(Scope scope, String id) {
-        return scope(scope, SELECT + SCOPE + " AND t.id = :id FOR SHARE").bind("id", id).map((row, metadata) -> node(row))
-                .one().switchIfEmpty(Mono.error(() -> failure(NOT_FOUND)));
+        return store.find(scope, id);
     }
 
     public Mono<Node> getInCurrentTransaction(Scope scope, String id) {
@@ -137,14 +115,8 @@ public final class R2dbcResourceTagQueries {
     }
 
     public Mono<List<Node>> bindingsInCurrentTransaction(Target target) {
-        var scope = target.scope();
-        var rows = scope(scope, SELECT + SCOPE + """
-                     AND EXISTS (SELECT 1 FROM arte_platform_resource_tag b WHERE b.tenant_id = t.tenant_id AND b.workspace_id = t.workspace_id
-                                 AND b.tag_id = t.id AND b.resource_type = :type AND b.resource_id = :resource)
-                    ORDER BY t.sort_rank, t.id FOR SHARE
-                    """).bind("type", target.resource().type().value()).bind("resource", target.resource().resourceId())
-                .map((row, metadata) -> node(row)).all().collectList();
-        return transactions.requireWritable().then(rows).flatMap(found -> withPaths(scope, found));
+        Scope scope = target.scope();
+        return transactions.requireWritable().then(store.bindings(target)).flatMap(found -> withPaths(scope, found));
     }
 
     private Mono<List<Node>> withPaths(Scope scope, List<Node> found) {
@@ -154,9 +126,7 @@ public final class R2dbcResourceTagQueries {
     }
 
     Mono<List<Node>> currentChildren(Scope scope, String parent) {
-        var children = scope(scope, SELECT + SCOPE + " AND t.state = 'ACTIVE' AND t.parent_id <=> :parent ORDER BY t.sort_rank, t.id FOR UPDATE");
-        return (parent == null ? children.bindNull("parent", String.class) : children.bind("parent", parent))
-                .map((row, metadata) -> node(row)).all().collectList();
+        return store.currentChildren(scope, parent);
     }
 
     private Mono<Node> withPath(Scope scope, Node row, Map<String, Node> ancestors) {
@@ -173,16 +143,6 @@ public final class R2dbcResourceTagQueries {
             path.add(new PathItem(row.id(), row.name(), row.state()));
             return path(scope, row.parentId(), ancestors, visited, path);
         });
-    }
-
-    private DatabaseClient.GenericExecuteSpec scope(Scope scope, String sql) {
-        return database.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
-    }
-
-    private static Node node(Row row) {
-        return new Node(row.get("id", String.class), row.get("parent_id", String.class), row.get("sort_rank", Long.class),
-                row.get("name", String.class), State.valueOf(row.get("state", String.class)), row.get("version", Long.class),
-                row.get("archived_at", Instant.class), row.get("has_children", Integer.class) != 0, List.of());
     }
 
     private static PlatformException failure(PlatformErrorCodeEnum code) {

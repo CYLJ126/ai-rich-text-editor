@@ -38,6 +38,7 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 @Component
 public final class R2dbcResourceTagCommands {
     private final DatabaseClient database;
+    private final R2dbcResourceTagTreeStore store;
     private final R2dbcResourceTagQueries queries;
     private final R2dbcCommandReceiptStore receipts;
     private final PublicOutboxStore outbox;
@@ -49,6 +50,7 @@ public final class R2dbcResourceTagCommands {
                                      PublicOutboxStore outbox, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
                                      Environment environment) {
         this.database = database;
+        this.store = new R2dbcResourceTagTreeStore(database);
         this.queries = queries;
         this.receipts = receipts;
         this.outbox = outbox;
@@ -63,17 +65,12 @@ public final class R2dbcResourceTagCommands {
         String display = PlatformChecks.name(name);
         String normalized = DefaultResourceTagService.normalize(display);
         return treeCommand(auth, scope, meta, "tag:tree:create", Arrays.asList(parent, display), (identity, operation) ->
-                checkParents(scope, parent, new HashSet<>()).then(uniqueName(scope, normalized, null))
-                        .then(appendRank(scope, parent)).flatMap(rank -> {
+                checkParents(scope, parent, new HashSet<>()).then(store.uniqueName(scope, normalized, null))
+                        .then(store.appendRank(scope, parent)).flatMap(rank -> {
                             String id = ids.nextId();
                             ResourceTags.tagId(id, "tagId");
-                            var insert = scoped(scope, """
-                                    INSERT INTO arte_platform_tag (tenant_id, workspace_id, id, parent_id, sort_rank, name, normalized_name, state,
-                                        version, created_by, created_at, archived_at)
-                                    VALUES (:tenant, :workspace, :id, :parent, :rank, :name, :normalized, 'ACTIVE', 0, :actor, :now, NULL)
-                                    """).bind("id", id).bind("rank", rank).bind("name", display).bind("normalized", normalized)
-                                    .bind("actor", identity.actorSubjectId()).bind("now", PlatformTimes.businessNow(clock));
-                            return written(bindParent(insert, parent)).then(Mono.defer(() -> changed(scope, identity, operation, id, 0)))
+                            return store.insert(scope, id, parent, rank, display, normalized, identity.actorSubjectId(), PlatformTimes.businessNow(clock))
+                                    .then(Mono.defer(() -> changed(scope, identity, operation, id, 0)))
                                     .then(Mono.defer(() -> view(scope, id, parent)));
                         }));
     }
@@ -93,14 +90,12 @@ public final class R2dbcResourceTagCommands {
         String normalized = DefaultResourceTagService.normalize(display);
         return treeCommand(auth, scope, meta, "tag:tree:rename", List.of(id, Long.toString(expected), display), (identity, operation) ->
                 requireVersion(scope, id, expected, State.ACTIVE).flatMap(old -> {
-                    if (old.name().equals(display)) return queries.getInCurrentTransaction(scope, id);
+                    if (old.name().equals(display)) {
+                        return queries.getInCurrentTransaction(scope, id);
+                    }
                     long version = Math.incrementExact(expected);
                     Instant now = PlatformTimes.businessNow(clock);
-                    var update = scoped(scope, """
-                            UPDATE arte_platform_tag SET name = :name, normalized_name = :normalized, version = :version
-                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :id AND version = :expected AND state = 'ACTIVE'
-                            """).bind("id", id).bind("name", display).bind("normalized", normalized).bind("version", version).bind("expected", expected);
-                    return uniqueName(scope, normalized, id).then(written(update))
+                    return store.uniqueName(scope, normalized, id).then(store.rename(scope, id, display, normalized, version, expected))
                             .then(Mono.defer(() -> changed(scope, identity, operation, id, version, now)))
                             .then(Mono.defer(() -> refreshArticleSearch(scope, id, now)))
                             .then(Mono.defer(() -> queries.getInCurrentTransaction(scope, id)));
@@ -129,7 +124,7 @@ public final class R2dbcResourceTagCommands {
             var node = ordered.get(rank);
             if (rank != index && node.rank() == rank) return Mono.empty();
             if (rank != index) affected.add(node.id());
-            return writeState(scope, node, request.targetParentId(), rank, State.ACTIVE, null)
+            return store.writeState(scope, node, request.targetParentId(), rank, State.ACTIVE, null)
                     .flatMap(version -> changed(scope, identity, operation, node.id(), version));
         }, 1).then(Mono.defer(() -> {
             if (old.parentId() != null) affected.add(old.parentId());
@@ -157,7 +152,7 @@ public final class R2dbcResourceTagCommands {
         ResourceTags.optionalTagId(parent, "targetParentId");
         return treeCommand(auth, scope, meta, "tag:tree:restore", Arrays.asList(id, Long.toString(expected), parent), (identity, operation) ->
                 requireVersion(scope, id, expected, State.ARCHIVED).flatMap(old ->
-                        checkParents(scope, parent, new HashSet<>(Set.of(id))).then(appendRank(scope, parent))
+                        checkParents(scope, parent, new HashSet<>(Set.of(id))).then(store.appendRank(scope, parent))
                                 .flatMap(rank -> updateState(scope, identity, operation, old, parent, rank, State.ACTIVE, null))));
     }
 
@@ -190,19 +185,8 @@ public final class R2dbcResourceTagCommands {
     }
 
     private Mono<Node> updateState(Scope scope, CommandIdentity identity, String operation, Node old, String parent, long rank, State state, Instant archived) {
-        return writeState(scope, old, parent, rank, state, archived).flatMap(version -> changed(scope, identity, operation, old.id(), version))
+        return store.writeState(scope, old, parent, rank, state, archived).flatMap(version -> changed(scope, identity, operation, old.id(), version))
                 .then(Mono.defer(() -> view(scope, old.id(), parent)));
-    }
-
-    private Mono<Long> writeState(Scope scope, Node old, String parent, long rank, State state, Instant archived) {
-        long version = Math.incrementExact(old.version());
-        var update = scoped(scope, """
-                UPDATE arte_platform_tag SET parent_id = :parent, state = :state, sort_rank = :rank, version = :version, archived_at = :archived
-                WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :id AND version = :expected AND state = :previous
-                """).bind("id", old.id()).bind("state", state.name()).bind("rank", rank).bind("version", version)
-                .bind("expected", old.version()).bind("previous", old.state().name());
-        update = archived == null ? update.bindNull("archived", Instant.class) : update.bind("archived", archived);
-        return written(bindParent(update, parent)).thenReturn(version);
     }
 
     private Mono<Node> view(Scope scope, String id, String changedParent) {
@@ -270,26 +254,8 @@ public final class R2dbcResourceTagCommands {
                 .switchIfEmpty(Mono.error(() -> failure(VERSION_CONFLICT)));
     }
 
-    private Mono<Void> uniqueName(Scope scope, String normalized, String ownId) {
-        return scoped(scope, """
-                        SELECT id FROM arte_platform_tag WHERE tenant_id = :tenant AND workspace_id = :workspace AND normalized_name = :name FOR UPDATE
-                        """).bind("name", normalized).mapValue(String.class).one().filter(id -> !id.equals(ownId)).hasElement()
-                .flatMap(exists -> exists ? Mono.error(failure(TAG_NAME_CONFLICT)) : Mono.empty());
-    }
-
-    private Mono<Long> appendRank(Scope scope, String parent) {
-        return bindParent(scoped(scope, """
-                        SELECT sort_rank FROM arte_platform_tag WHERE tenant_id = :tenant AND workspace_id = :workspace
-                          AND parent_id <=> :parent AND state = 'ACTIVE' ORDER BY sort_rank DESC, id DESC LIMIT 1 FOR UPDATE
-                        """), parent).mapValue(Long.class).one().map(Math::incrementExact).defaultIfEmpty(0L);
-    }
-
     private DatabaseClient.GenericExecuteSpec scoped(Scope scope, String sql) {
         return database.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
-    }
-
-    private static DatabaseClient.GenericExecuteSpec bindParent(DatabaseClient.GenericExecuteSpec sql, String parent) {
-        return parent == null ? sql.bindNull("parent", String.class) : sql.bind("parent", parent);
     }
 
     private static void validateVersion(String id, long version) {
