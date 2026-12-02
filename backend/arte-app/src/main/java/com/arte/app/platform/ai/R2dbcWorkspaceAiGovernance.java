@@ -8,6 +8,7 @@ import com.arte.ai.pojo.control.ControlConfiguration.Budget;
 import com.arte.ai.pojo.model.ModelSelection;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.AiControlData.*;
+import com.arte.app.platform.ai.R2dbcWorkspaceAiConfigurationStore.ConfigurationState;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -74,6 +75,7 @@ public final class R2dbcWorkspaceAiGovernance {
     private static final String VIEW_SCHEMA = "workspace:ai:view:v2";
 
     private final DatabaseClient database;
+    private final R2dbcWorkspaceAiConfigurationStore settings;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore workspaces;
@@ -97,6 +99,7 @@ public final class R2dbcWorkspaceAiGovernance {
                                       ObjectProvider<R2dbcModelAclOperations> models,
                                       @Value("${arte.ai.enabled:false}") boolean publicationEnabled) {
         this.database = database;
+        this.settings = new R2dbcWorkspaceAiConfigurationStore(database, json);
         this.transactions = transactions;
         this.identities = identities;
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
@@ -163,13 +166,7 @@ public final class R2dbcWorkspaceAiGovernance {
                     var catalog = current.getT2();
                     var configuration = new WorkspaceConfiguration(scope, catalog.defaults().enabled(), List.of(), revision, 0);
                     var rules = new BudgetRules(scope, catalog.defaults().budgets(), 0);
-                    var persist = writeOne(scopeSql(scope, """
-                            INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
-                            VALUES (:tenant, :workspace, :payload, 0)
-                            """).bind("payload", json.write(configuration))).then(writeOne(scopeSql(scope, """
-                            INSERT INTO arte_ai_workspace_budget_rule (tenant_id, workspace_id, payload, version)
-                            VALUES (:tenant, :workspace, :payload, 0)
-                            """).bind("payload", json.write(rules))));
+                    Mono<Void> persist = settings.insert(scope, configuration, rules);
                     return modelCandidates(snapshot, configuration).flatMap(candidates ->
                             saveConfiguration(identity, digest, snapshot, configuration, revision, catalog, candidates, persist,
                                     "workspace:ai:prepared", Map.of("templateVersion", Long.toString(revision))));
@@ -195,10 +192,7 @@ public final class R2dbcWorkspaceAiGovernance {
                                         .filter(model -> !model.versionDisabled() || old.models().contains(new ModelSelection(model.resourceId(), model.binding())))
                                         .map(model -> new ModelSelection(model.resourceId(), model.binding())).collect(Collectors.toSet());
                                 if (!available.containsAll(configuration.models())) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
-                                var persist = writeOne(scopeSql(scope, """
-                                        UPDATE arte_ai_workspace_configuration SET payload = :payload, version = :version
-                                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND version = :expected
-                                        """).bind("payload", json.write(configuration)).bind("version", configuration.version()).bind("expected", expectedVersion));
+                                Mono<Void> persist = settings.update(scope, configuration, expectedVersion);
                                 return saveConfiguration(identity, digest, snapshot, configuration, current.getT1(), current.getT2(),
                                         candidates, persist, "workspace:ai:updated", Map.of());
                             }));
@@ -349,10 +343,7 @@ public final class R2dbcWorkspaceAiGovernance {
         long epoch = Math.incrementExact(old.authEpoch());
         String operation = ids.nextId();
         var accepted = PlatformTimes.businessNow(clock);
-        return writeOne(scopeSql(scope, """
-                        UPDATE arte_ai_workspace_budget_rule SET payload = :payload, version = :version
-                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND version = :expected
-                        """).bind("payload", json.write(proposed)).bind("version", proposed.version()).bind("expected", expectedRuleVersion))
+        return settings.updateRules(scope, proposed, expectedRuleVersion)
                 .then(adjustExistingAccounts(scope, proposed.rules()))
                 .then(advanceWorkspace(old))
                 .then(Mono.defer(() -> acl.appendChange(identity, "workspace:ai:rules:updated", operation, PlatformTimes.businessNow(clock),
@@ -435,7 +426,7 @@ public final class R2dbcWorkspaceAiGovernance {
         return database.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
     }
 
-    private static Mono<Void> writeOne(DatabaseClient.GenericExecuteSpec statement) {
+    static Mono<Void> writeOne(DatabaseClient.GenericExecuteSpec statement) {
         return statement.fetch().rowsUpdated().filter(rows -> rows == 1)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT))).then();
     }
@@ -470,29 +461,7 @@ public final class R2dbcWorkspaceAiGovernance {
     }
 
     Mono<ConfigurationState> configurationState(Scope scope, boolean lock) {
-        String suffix = lock ? " FOR UPDATE" : "";
-        var settings = database.sql("""
-                        SELECT payload, version FROM arte_ai_workspace_configuration WHERE tenant_id = :tenant AND workspace_id = :space
-                        """ + suffix).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
-            var value = json.read(row.get("payload", String.class), WorkspaceConfiguration.class);
-            if (!scope.equals(value.scope()) || value.version() != row.get("version", Long.class)) {
-                throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-            }
-            return value;
-        }).one();
-        var rules = database.sql("""
-                        SELECT payload, version FROM arte_ai_workspace_budget_rule WHERE tenant_id = :tenant AND workspace_id = :space
-                        """ + suffix).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
-            var value = json.read(row.get("payload", String.class), BudgetRules.class);
-            if (!scope.equals(value.scope()) || value.version() != row.get("version", Long.class)) {
-                throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-            }
-            return value;
-        }).one();
-        return settings.singleOptional().flatMap(configuration -> rules.singleOptional().map(budget -> {
-            if (configuration.isPresent() != budget.isPresent()) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-            return new ConfigurationState(configuration.orElse(null), budget.orElse(null));
-        }));
+        return settings.read(scope, lock);
     }
 
     private Mono<PolicyRules> currentCeiling(Principal principal, String tenantId, Scope scope) {
@@ -520,16 +489,9 @@ public final class R2dbcWorkspaceAiGovernance {
         }
     }
 
-    private static PlatformException error(PlatformErrorCodeEnum code) {
+    static PlatformException error(PlatformErrorCodeEnum code) {
         return new PlatformException(code, "workspace-ai");
     }
 
-    /**
-     * 同一工作区已配对的 AI 配置与预算规则快照。
-     *
-     * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/21 01:02 ✾
-     */
-    record ConfigurationState(WorkspaceConfiguration configuration, BudgetRules rules) {
-    }
+
 }

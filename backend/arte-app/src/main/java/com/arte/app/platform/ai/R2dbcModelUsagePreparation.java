@@ -9,6 +9,7 @@ import com.arte.ai.pojo.control.ControlConfiguration.Budget;
 import com.arte.ai.pojo.model.*;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.app.platform.ai.R2dbcWorkspaceAiConfigurationStore.ConfigurationState;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
@@ -140,7 +141,7 @@ public final class R2dbcModelUsagePreparation {
     }
 
     private Mono<ModelUsageChecks> currentConditions(WorkspaceSnapshot snapshot, ModelPublication publication, PublicationFacts facts,
-            R2dbcWorkspaceAiGovernance.ConfigurationState state, AiControlData.Catalog catalog, boolean canConfigure,
+            ConfigurationState state, AiControlData.Catalog catalog, boolean canConfigure,
             boolean spaceUse, boolean modelUse, String selection, String rule) {
         var ref = facts.credential().resource();
         var binding = publication.binding().definition();

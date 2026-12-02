@@ -12,6 +12,7 @@ import com.arte.ai.pojo.model.ModelSelection;
 import com.arte.ai.spi.auth.AiControlConfigurationSource;
 import com.arte.ai.spi.auth.ExecutionPreparationAuthorizationResolver;
 import com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver;
+import com.arte.app.platform.ai.R2dbcWorkspaceAiConfigurationStore.ConfigurationState;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.application.access.DefaultRolePermissions;
@@ -248,7 +249,7 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
     }
 
     private ControlConfiguration configuration(ExecutionAuthorization authorization, Set<String> grantScopes, AiControlData.Catalog catalog,
-            R2dbcWorkspaceAiGovernance.ConfigurationState state, List<ControlConfiguration.Budget> budgets, List<ModelPublication> published) {
+            ConfigurationState state, List<ControlConfiguration.Budget> budgets, List<ModelPublication> published) {
         var base = AiCatalogRules.nonGenerationDefinitions(catalog, infrastructure);
         var merged = ModelPublicationRules.mergeDefinitions(base, published);
         Set<DefinitionRef> allowedRates = state.rules().rules().stream().filter(rule -> rule.limit().amount().signum() > 0)
