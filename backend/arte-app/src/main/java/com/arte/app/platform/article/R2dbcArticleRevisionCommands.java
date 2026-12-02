@@ -2,6 +2,9 @@ package com.arte.app.platform.article;
 
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.serialization.CanonicalJson;
+import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.Head;
+import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.Revision;
+import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.RevisionChange;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
@@ -17,7 +20,6 @@ import com.arte.article.application.ArticleDeliveryService.Issued;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleDeliveryService.Preview;
 import com.arte.article.application.ArticleDocumentCodec.Document;
-import com.arte.article.application.ArticleDocumentCodec.MetadataSnapshot;
 import com.arte.article.application.ArticleFileExchangeService.BatchImportPreview;
 import com.arte.article.application.ArticleFileExchangeService.ImportPreview;
 import com.arte.article.application.ArticleOrganizationService.CopyArticle;
@@ -181,6 +183,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final boolean governanceEnabled;
     private final R2dbcArticleCanvasWriteStore canvasStore;
     private final R2dbcArticleDraftStore drafts;
+    private final R2dbcArticleDocumentWriteStore documentWrites;
     private final R2dbcWhiteboardAssets whiteboardAssets;
 
     @Autowired
@@ -207,6 +210,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                        ObjectProvider<ArticlePrivateObjectStore> objects) {
         this.database = database;
         this.drafts = new R2dbcArticleDraftStore(database);
+        this.documentWrites = new R2dbcArticleDocumentWriteStore(database, json);
         this.transactions = transactions;
         this.identities = identities;
         this.receipts = receipts;
@@ -267,8 +271,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         Instant now = PlatformTimes.businessNow(clock);
         var metadata = new Metadata("", null);
         var first = new RevisionChange(input.title(), metadata, content, "CREATE", null);
-        return insertArticle(target, input.title(), input.folderId(), subject, now, meta)
-                .then(insertRevision(target, first, 1, subject, now, meta))
+        return documentWrites.insertArticle(target, input.title(), input.folderId(), subject, now, meta)
+                .then(documentWrites.insertRevision(target, first, 1, subject, now, meta))
                 .then(projections.search(target, 1, now))
                 .then(Mono.defer(() -> registerCreated(target, ARTICLE, 1, principal, snapshot, new CommandMeta(operation, meta.traceId()))))
                 .then(sharing.addedToFolder(target, input.folderId(), subject, rules))
@@ -278,19 +282,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         new SaveReceipt(target.articleId(), 1, 1, content.digest(), false), 1)));
     }
 
-    private Mono<Void> insertArticle(Target target, String title, String folderId, String subject, Instant now, CommandMeta meta) {
-        var insert = scoped(target, """
-                INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision, version,
-                    created_by, updated_by, created_at, updated_at)
-                VALUES (:article, :tenant, :space, 'ACTIVE', :title, :subject, 1, 1, :subject, :subject, :now, :now)
-                """).bind("title", title).bind("subject", subject).bind("now", now);
-        var createLocation = scoped(target, """
-                INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at)
-                VALUES (:tenant, :space, :article, :folder, 0, 0, :now)
-                """).bind("now", now);
-        createLocation = folderId == null ? createLocation.bindNull("folder", String.class) : createLocation.bind("folder", folderId);
-        return written(insert, meta).then(written(createLocation, meta));
-    }
 
     @Override
     public Mono<CommandReceipt<SaveReceipt>> copyArticle(Authentication authentication, CommandMeta meta, Target source, long sourceRevision,
@@ -309,7 +300,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         var receipt = savedSave(saved, digest, meta);
                         return access.requireRead(principal, new Target(scope, receipt.articleId()), snapshot).then(replayed(saved, receipt));
                     }).switchIfEmpty(Mono.defer(() -> sharing.confirm(scope, ARTICLE_FOLDER, folderId, principal.subjectId(), confirmation)
-                            .flatMap(rules -> revision(source, sourceRevision).flatMap(original -> requirePropagation(source)
+                            .flatMap(rules -> documentWrites.revision(source, sourceRevision).flatMap(original -> requirePropagation(source)
                                     .then(Mono.defer(() -> copyArticle(source, sourceRevision, folderId, title, original, principal,
                                             snapshot, rules, identity, digest, meta))))))));
         }));
@@ -339,8 +330,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         boolean attachmentExport = !governanceEnabled && attachmentsEnabled
                 && (metadata.coverAttachmentId() != null || !ArticleAttachmentService.locatedReferences(content.json()).isEmpty());
         var export = attachmentExport ? access.requireActions(principal, source, List.of(ARTICLE_EXPORT)).then() : Mono.<Void>empty();
-        return export.then(insertArticle(target, chosenTitle, folderId, subject, accepted, meta))
-                .then(insertRevision(target, first, 1, subject, accepted, meta))
+        return export.then(documentWrites.insertArticle(target, chosenTitle, folderId, subject, accepted, meta))
+                .then(documentWrites.insertRevision(target, first, 1, subject, accepted, meta))
                 .then(projections.search(target, 1, accepted))
                 .then(Mono.defer(() -> registerCreated(target, ARTICLE, 1, principal, snapshot, new CommandMeta(operation, meta.traceId()))))
                 .then(bindings.bindCopy(principal, snapshot, target, content, metadata, source, sourceRevision))
@@ -1292,11 +1283,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private Mono<String> editPlanBase(Principal principal, ArticleEditPlan plan, boolean lock) {
         var target = plan.target();
         var base = plan.base();
-        return head(target, lock).flatMap(current -> {
+        return documentWrites.head(target, lock).flatMap(current -> {
             if ((lock || base.draftId() == null) && (current.version() != base.articleVersion() || current.revision() != base.revisionNo())) {
                 return Mono.error(new ArticleFailure(VERSION_CONFLICT));
             }
-            if (base.draftId() == null) return revision(target, base.revisionNo(), lock).map(fixed -> fixed.content().json());
+            if (base.draftId() == null) {
+                return documentWrites.revision(target, base.revisionNo(), lock).map(fixed -> fixed.content().json());
+            }
             return ownDraft(target, base.draftId(), principal.subjectId(), lock)
                     .onErrorMap(ArticleFailure.class, failure -> failure.code() == NOT_FOUND ? new ArticleFailure(DRAFT_CONFLICT) : failure)
                     .filter(owned -> "EDITING".equals(owned.draft().state()) && owned.draft().draftRevision() == base.draftRevision()
@@ -1316,7 +1309,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .map(CommandReceipt::value).map(value -> new ArticleEditPlan.Applied(target, value.baseArticleVersion(),
                             value.baseRevision(), value.draftId(), value.draftRevision(), preview.candidateDigest()));
         }
-        return head(target).flatMap(current -> save(authentication, new Save(meta, target.scope(), target.articleId(),
+        return documentWrites.head(target).flatMap(current -> save(authentication, new Save(meta, target.scope(), target.articleId(),
                         base.articleVersion(), ArticleContracts.SaveReason.MANUAL_SAVE, current.title(), preview.candidate())))
                 .map(CommandReceipt::value).map(value -> new ArticleEditPlan.Applied(target, value.articleVersion(),
                         value.revisionNo(), null, null, value.contentDigest()));
@@ -1496,7 +1489,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             return access.requireActions(principal, target, List.of(ARTICLE_READ, ARTICLE_EXPORT))
                     .then(receipts.findCurrent(identity))
                     .flatMap(stored -> replayExport(stored, target, revision, format, principal.subjectId(), digest, meta))
-                    .switchIfEmpty(Mono.defer(() -> revision(target, revision).flatMap(fixed -> {
+                    .switchIfEmpty(Mono.defer(() -> documentWrites.revision(target, revision).flatMap(fixed -> {
                         ArticleFileExchangeService.requireExportFormat(new DocumentInput(fixed.content().schemaVersion(), fixed.content().json()),
                                 format);
                         return insertExport(identity, meta, digest, target, revision, format);
@@ -1564,7 +1557,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                 .flatMap(snapshots -> snapshots.getOrDefault(target.scope(), Mono.empty()))
                                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
                                 .flatMap(snapshot -> requireExportInSnapshot(principal, target, snapshot)))
-                        .then(revision(target, job.revisionNo(), false))
+                        .then(documentWrites.revision(target, job.revisionNo(), false))
                         .flatMap(fixed -> exportAttachments(job, fixed.content().json())
                                 .map(files -> new PreparedExport(fixed, files))))
                 .flatMap(prepared -> Mono.fromCallable(() -> ArticleFileExchangeService.renderExport(job,
@@ -1705,7 +1698,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                       AND content_generation = :generation AND article_id = :article AND revoked = FALSE LIMIT 1 FOR UPDATE
                                     """).bind("id", delivery.id()).bind("generation", generation).mapValue(Long.class).one())
                             .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                            .flatMap(number -> revision(target, number).map(fixed -> new PublicCopySnapshot(delivery, number, fixed)));
+                            .flatMap(number -> documentWrites.revision(target, number).map(fixed -> new PublicCopySnapshot(delivery, number, fixed)));
                 });
     }
 
@@ -2390,7 +2383,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     var relation = ARTICLE.equals(source.resource().type()) ? Mono.<Void>empty()
                             : sharing.relationGeneration(source, item.articleId(), lock).filter(generation -> generation.equals(item.relationGeneration()))
                                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
-                    return relation.then(revision(target, item.revisionNo(), lock))
+                    return relation.then(documentWrites.revision(target, item.revisionNo(), lock))
                             .flatMap(fixed -> requireDeliveryReview(target, kind, item.revisionNo(), lock).thenReturn(fixed))
                             .publishOn(Schedulers.boundedElastic()).map(fixed -> {
                                 String canonical = fixed.content().json();
@@ -3544,7 +3537,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private Mono<CommandReceipt<Position>> applyPosition(Target target, Principal principal, WorkspaceSnapshot snapshot, CommandIdentity identity,
                                                          CommandMeta meta, String digest, PositionChange request) {
         var scope = target.scope();
-        return head(target).filter(current -> current.version() == request.articleVersion())
+        return documentWrites.head(target).filter(current -> current.version() == request.articleVersion())
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then(scoped(target, """
                         SELECT folder_id, sort_rank, version FROM arte_article_location
                         WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article FOR UPDATE
@@ -4059,7 +4052,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         ArticleContracts.version(expected);
         ArticleContracts.version(sourceRevision);
         return revise(authentication, meta, target, "article:revision:restore", expected, List.of(Long.toString(expected), Long.toString(sourceRevision)),
-                (head, previous) -> (head.revision() == sourceRevision ? Mono.just(previous) : revision(target, sourceRevision))
+                (head, previous) -> (head.revision() == sourceRevision ? Mono.just(previous) : documentWrites.revision(target, sourceRevision))
                         .map(source -> new RevisionChange(source.snapshot().title(), source.snapshot().metadata(), source.content(), "RESTORE", sourceRevision)));
     }
 
@@ -4072,20 +4065,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var content = codec.validate(document);
         return writeDraft(authentication, meta, target, "article:draft:create",
                 List.of(editorInstance, Long.toString(baseVersion), Long.toString(baseRevision), content.digest()),
-                (principal, snapshot) -> head(target).flatMap(head -> {
+                (principal, snapshot) -> documentWrites.head(target).flatMap(head -> {
                     if (head.version() != baseVersion || head.revision() != baseRevision) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                     String id = ids.nextId();
                     Instant now = PlatformTimes.businessNow(clock);
-                    return written(scoped(target, """
-                                    INSERT INTO arte_article_draft
-                                    (id, tenant_id, workspace_id, article_id, subject_id, editor_instance, base_revision, base_article_version,
-                                     draft_revision, document_schema, digest_version, canonical_json, digest, state, created_at, updated_at)
-                                    VALUES (:id, :tenant, :space, :article, :subject, :editor, :revision, :version,
-                                             0, :schema, :digestVersion, :json, :digest, 'EDITING', :now, :now)
-                                    """).bind("id", id).bind("subject", principal.subjectId()).bind("editor", editorInstance)
-                            .bind("revision", baseRevision).bind("version", baseVersion).bind("schema", content.schemaVersion())
-                            .bind("digestVersion", ArticleDocumentCodec.DIGEST_VERSION).bind("json", content.json())
-                            .bind("digest", content.digest()).bind("now", now), meta)
+                    return drafts.insert(target, id, principal.subjectId(), editorInstance, baseVersion, baseRevision, content, now, meta)
                             .then(bindings.bindDraft(principal, snapshot, target, content, id, 0, baseRevision, null))
                             .thenReturn(new DraftReceipt(target.articleId(), id, 0, baseVersion, baseRevision, "EDITING"));
                 }));
@@ -4104,7 +4088,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     if (previous.baseArticleVersion() != command.baseArticleVersion() || previous.baseRevision() != command.baseRevision())
                         return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
                     long next = nextDraftRevision(expected);
-                    return saveDraft(target, principal.subjectId(), previous.draftId(), command.editorInstance(), expected, content)
+                    return drafts.save(target, principal.subjectId(), previous.draftId(), command.editorInstance(), expected, content, PlatformTimes.businessNow(clock))
                             .then(bindings.bindDraft(principal, snapshot, target, content, previous.draftId(), next, previous.baseRevision(), expected))
                             .thenReturn(new DraftReceipt(target.articleId(), previous.draftId(), next, previous.baseArticleVersion(), previous.baseRevision(), "EDITING"));
                 }));
@@ -4118,7 +4102,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 (principal, snapshot) -> ownDraft(target, draftId, principal.subjectId()).flatMap(draft -> {
                     var previous = draft.draft();
                     long next = nextDraftRevision(expected);
-                    return finishDraft(target, principal.subjectId(), draftId, expected, "DISCARDED")
+                    return drafts.finish(target, principal.subjectId(), draftId, expected, "DISCARDED", PlatformTimes.businessNow(clock))
                             .thenReturn(new DraftReceipt(target.articleId(), draftId, next, previous.baseArticleVersion(), previous.baseRevision(), "DISCARDED"));
                 }));
     }
@@ -4149,16 +4133,16 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return ownDraft(target, draftId, principal.subjectId()).flatMap(draft -> {
             var source = draft.draft();
             if (source.baseArticleVersion() != expectedArticleVersion) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
-            return head(target).flatMap(head -> {
+            return documentWrites.head(target).flatMap(head -> {
                 if (head.version() != expectedArticleVersion) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                 if (source.draftRevision() != expectedDraftRevision || !"EDITING".equals(source.state()))
                     return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
                 nextDraftRevision(expectedDraftRevision);
-                return revision(target, head.revision()).flatMap(previous -> {
+                return documentWrites.revision(target, head.revision()).flatMap(previous -> {
                     var candidate = new RevisionChange(head.title(), previous.snapshot().metadata(), codec.validate(draft.document()),
                             "DRAFT_COMMIT", source.baseRevision());
                     return applyRevision(identity, digest, meta, principal, snapshot, target, head, previous, candidate, source)
-                            .flatMap(receipt -> finishDraft(target, principal.subjectId(), draftId, expectedDraftRevision, "COMMITTED").thenReturn(receipt));
+                            .flatMap(receipt -> drafts.finish(target, principal.subjectId(), draftId, expectedDraftRevision, "COMMITTED", PlatformTimes.businessNow(clock)).thenReturn(receipt));
                 });
             });
         });
@@ -4224,7 +4208,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         var next = previous.change(favorite, accepted);
                         var write = next.equals(previous) ? Mono.<Void>empty() : savePersonal(target, principal.subjectId(), next);
                         String operation = ids.nextId();
-                        return write.then(head(target)).flatMap(head ->
+                        return write.then(documentWrites.head(target)).flatMap(head ->
                                 save(identity, digest, meta, operation, accepted, PERSONAL_RESULT, next, head.version()));
                     })));
         }));
@@ -4350,7 +4334,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             long version = Math.incrementExact(expected);
             ArticleContracts.version(version);
             var now = PlatformTimes.businessNow(clock);
-            return changeArticleState(target, true, expected, principal.subjectId(), now)
+            return documentWrites.changeArticleState(target, true, expected, principal.subjectId(), now)
                     .then(projections.lifecycle(target, version, now))
                     .then(projections.revokeArticleDelivery(target, now))
                     .then(Mono.defer(() -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
@@ -4398,7 +4382,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             ArticleContracts.version(version);
             var now = PlatformTimes.businessNow(clock);
             var operation = ids.nextId();
-            return changeArticleState(target, false, expected, principal.subjectId(), now)
+            return documentWrites.changeArticleState(target, false, expected, principal.subjectId(), now)
                     .then(projections.lifecycle(target, version, now))
                     .then(restoreArticlePosition(target, folder, now))
                     .then(Mono.defer(() -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
@@ -4406,16 +4390,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .then(Mono.defer(() -> save(identity, digest, meta, operation, now, TRASH_RESULT,
                             new Lifecycle(target, "ACTIVE", version), version)));
         }));
-    }
-
-    private Mono<Void> changeArticleState(Target target, boolean trash, long expected, String subject, Instant now) {
-        var statement = scoped(target, """
-                UPDATE arte_article_document SET state = :state, deleted_at = :deleted, version = :next,
-                    updated_by = :subject, updated_at = :now
-                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = :previousState AND version = :expected
-                """).bind("state", trash ? "TRASHED" : "ACTIVE").bind("previousState", trash ? "ACTIVE" : "TRASHED")
-                .bind("now", now).bind("next", expected + 1).bind("subject", subject).bind("expected", expected);
-        return changedOne(trash ? statement.bind("deleted", now) : statement.bindNull("deleted", Instant.class));
     }
 
     private Mono<Void> restoreArticlePosition(Target target, String folder, Instant now) {
@@ -4626,9 +4600,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private Mono<Anchor> validateDiscussionAnchor(Target target, Anchor anchor) {
-        return head(target).flatMap(head -> {
+        return documentWrites.head(target).flatMap(head -> {
             if (head.revision() != anchor.revisionNo()) return Mono.error(new ArticleFailure(STALE_ANCHOR));
-            return revision(target, anchor.revisionNo()).publishOn(Schedulers.parallel())
+            return documentWrites.revision(target, anchor.revisionNo()).publishOn(Schedulers.parallel())
                     .filter(revision -> ArticleAnchors.matches(anchor, revision.content().json()))
                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(STALE_ANCHOR))).thenReturn(anchor);
         });
@@ -4664,7 +4638,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
-    private static Mono<Void> changedOne(DatabaseClient.GenericExecuteSpec statement) {
+    static Mono<Void> changedOne(DatabaseClient.GenericExecuteSpec statement) {
         return statement.fetch().rowsUpdated().filter(rows -> rows == 1)
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
     }
@@ -4679,30 +4653,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<Draft> ownDraft(Target target, String draftId, String subject, boolean lock) {
         return drafts.findOwn(target, draftId, subject, lock);
-    }
-
-    private Mono<Void> saveDraft(Target target, String subject, String draft, String editor, long expected, Document content) {
-        return changeDraft(scoped(target, """
-                        UPDATE arte_article_draft SET canonical_json = :json, digest = :digest, document_schema = :schema,
-                            draft_revision = draft_revision + 1, updated_at = :now
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id AND subject_id = :subject
-                          AND editor_instance = :editor AND draft_revision = :expected AND state = 'EDITING'
-                        """).bind("id", draft).bind("subject", subject).bind("editor", editor).bind("expected", expected)
-                .bind("json", content.json()).bind("digest", content.digest()).bind("schema", content.schemaVersion())
-                .bind("now", PlatformTimes.businessNow(clock)));
-    }
-
-    private Mono<Void> finishDraft(Target target, String subject, String draft, long expected, String state) {
-        return changeDraft(scoped(target, """
-                        UPDATE arte_article_draft SET state = :state, draft_revision = draft_revision + 1, updated_at = :now
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :id AND subject_id = :subject
-                          AND draft_revision = :expected AND state = 'EDITING'
-                        """).bind("id", draft).bind("subject", subject).bind("expected", expected).bind("state", state)
-                .bind("now", PlatformTimes.businessNow(clock)));
-    }
-
-    private static Mono<Void> changeDraft(DatabaseClient.GenericExecuteSpec update) {
-        return update.fetch().rowsUpdated().filter(rows -> rows == 1).switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT))).then();
     }
 
     private static long nextDraftRevision(long expected) {
@@ -4866,7 +4816,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 if (draft.draft().draftRevision() != input.branch().revisionNo()) return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
                 document = Mono.just(draft.document());
             } else {
-                document = revision(target, input.branch().revisionNo()).map(row -> new DocumentInput(row.content().schemaVersion(), row.content().json()));
+                document = documentWrites.revision(target, input.branch().revisionNo()).map(row -> new DocumentInput(row.content().schemaVersion(), row.content().json()));
             }
             change = document.flatMap(contents -> {
                 String path = ArticleCanvasDocument.positionPathDigest(contents, input.targetNode());
@@ -5068,8 +5018,10 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private Mono<DocumentInput> branchDocument(Target target, ArticleCanvas.Branch branch, Draft draft) {
-        if (draft == null) return revision(target, branch.revisionNo())
-                .map(row -> new DocumentInput(row.content().schemaVersion(), row.content().json()));
+        if (draft == null) {
+            return documentWrites.revision(target, branch.revisionNo())
+                    .map(row -> new DocumentInput(row.content().schemaVersion(), row.content().json()));
+        }
         if (draft.draft().draftRevision() != branch.revisionNo()) return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
         return Mono.just(draft.document());
     }
@@ -5077,12 +5029,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private Mono<ArticleCanvas.CommitReceipt> applyCanvasPlacement(CanvasPlacement placement, Principal principal, WorkspaceSnapshot snapshot,
             Draft branch, Long expectedArticle, Long expectedDraft, String operation, Instant now, CommandMeta meta) {
         var target = placement.target();
-        return head(target).flatMap(head -> {
+        return documentWrites.head(target).flatMap(head -> {
             long currentRevision = branch == null ? head.revision() : branch.draft().draftRevision();
             if (expectedArticle != null && expectedArticle > head.version()) return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
             if (branch != null && (placement.branch().revisionNo() > currentRevision || expectedDraft != null && expectedDraft > currentRevision))
                 return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
-            var previous = branch == null ? revision(target, currentRevision).singleOptional() : Mono.<java.util.Optional<Revision>>just(java.util.Optional.empty());
+            var previous = branch == null ? documentWrites.revision(target, currentRevision).singleOptional() : Mono.<java.util.Optional<Revision>>just(java.util.Optional.empty());
             return previous.flatMap(formal -> {
                 var contents = formal.map(value -> new DocumentInput(value.content().schemaVersion(), value.content().json()))
                         .orElseGet(() -> branch.document());
@@ -5132,7 +5084,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                             null, null, node, view, false));
                         }
                         var articleDraft = branch.draft();
-                        return saveDraft(target, principal.subjectId(), articleDraft.draftId(), branch.editorInstance(), currentRevision, document)
+                        return drafts.save(target, principal.subjectId(), articleDraft.draftId(), branch.editorInstance(), currentRevision, document, PlatformTimes.businessNow(clock))
                                 .then(bindings.bindDraft(principal, snapshot, target, document, articleDraft.draftId(), next, articleDraft.baseRevision(), currentRevision))
                                 .thenReturn(new ArticleCanvas.CommitReceipt(target.articleId(), head.version(), head.revision(),
                                         articleDraft.draftId(), next, node, view, false));
@@ -5201,9 +5153,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             var identity = new CommandIdentity(principal.subjectId(), scope, type, meta.operationKey());
             return access.requireReadAndEdit(principal, target).flatMap(snapshot -> receipts.findCurrent(identity)
                     .flatMap(saved -> replaySave(saved, digest, meta, target))
-                    .switchIfEmpty(Mono.defer(() -> head(target).flatMap(head -> {
+                    .switchIfEmpty(Mono.defer(() -> documentWrites.head(target).flatMap(head -> {
                         if (head.version() != expected) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
-                        return revision(target, head.revision()).flatMap(previous -> change.apply(head, previous).flatMap(candidate ->
+                        return documentWrites.revision(target, head.revision()).flatMap(previous -> change.apply(head, previous).flatMap(candidate ->
                                 applyRevision(identity, digest, meta, principal, snapshot, target, head, previous, candidate, null)));
                     }))));
         }));
@@ -5230,14 +5182,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         ArticleContracts.version(version);
         ArticleContracts.version(revision);
         var now = PlatformTimes.notBefore(clock, head.updatedAt());
-        var update = scoped(target, """
-                UPDATE arte_article_document SET current_revision = :revision, title = :title, updated_by = :subject, updated_at = :now, version = version + 1
-                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'ACTIVE' AND version = :expected
-                """).bind("revision", revision).bind("title", candidate.title()).bind("subject", principal.subjectId())
-                .bind("now", now).bind("expected", head.version());
         long inherited = "RESTORE".equals(candidate.origin()) && candidate.sourceRevision() != null ? candidate.sourceRevision() : head.revision();
-        return update.fetch().rowsUpdated().filter(rows -> rows == 1).switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
-                .then(insertRevision(target, candidate, revision, principal.subjectId(), now, meta))
+        return documentWrites.advanceHead(target, revision, candidate.title(), principal.subjectId(), now, head.version())
+                .then(documentWrites.insertRevision(target, candidate, revision, principal.subjectId(), now, meta))
                 .then(projections.search(target, version, now))
                 .then(bindings.bind(principal, snapshot, target, candidate.content(), candidate.metadata(), revision, inherited, sourceDraft))
                 .then(emitRevision(target, principal.subjectId(), "article:save", operation, version, revision, now, meta))
@@ -5250,72 +5197,14 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(Mono.defer(() -> audit(target, subject, action, operation, now, meta)));
     }
 
-    private Mono<Head> head(Target target) {
-        return head(target, true);
-    }
-
-    private Mono<Head> head(Target target, boolean lock) {
-        return scoped(target, """
-                SELECT current_revision, title, version, updated_at FROM arte_article_document
-                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
-                """ + (lock ? " FOR UPDATE" : "")).map((row, metadata) -> new Head(row.get("current_revision", Long.class), row.get("title", String.class),
-                row.get("version", Long.class), row.get("updated_at", Instant.class))).one()
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
-    }
-
-    private Mono<Revision> revision(Target target, long revision) {
-        return revision(target, revision, true);
-    }
-
-    private Mono<Revision> revision(Target target, long revision, boolean lock) {
-        return scoped(target, """
-                SELECT document_schema, canonical_json, content_digest, plain_text, metadata_snapshot
-                FROM arte_article_revision WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
-                """ + (lock ? " FOR UPDATE" : "")).bind("revision", revision).map((row, metadata) -> {
-            var document = new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class));
-            return new Revision(ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class)), new Document(document.canonicalJson(),
-                    row.get("content_digest", String.class), row.get("plain_text", String.class), document.schemaVersion()));
-        }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
-    }
-
-    private Mono<Void> insertRevision(Target target, RevisionChange candidate, long revision, String author, Instant now, CommandMeta meta) {
-        var content = candidate.content();
-        var insert = scoped(target, """
-                INSERT INTO arte_article_revision (tenant_id, workspace_id, article_id, revision_no, document_schema, digest_version,
-                    converter_version, canonical_json, plain_text, content_digest, metadata_snapshot, origin_kind, origin_ref, created_by, created_at)
-                VALUES (:tenant, :space, :article, :revision, :schema, :digestVersion, :converterVersion,
-                    :json, :text, :digest, :metadata, :kind, :source, :subject, :now)
-                """).bind("revision", revision).bind("schema", content.schemaVersion()).bind("digestVersion", ArticleDocumentCodec.DIGEST_VERSION)
-                .bind("converterVersion", ArticleDocumentCodec.CONVERTER_VERSION).bind("json", content.json())
-                .bind("digest", content.digest()).bind("metadata", ArticleDocumentCodec.writeRevisionMetadata(candidate.title(), candidate.metadata()))
-                .bind("kind", candidate.origin()).bind("subject", author).bind("now", now);
-        insert = content.plainText() == null ? insert.bindNull("text", String.class) : insert.bind("text", content.plainText());
-        if (candidate.sourceRevision() == null) {
-            insert = insert.bindNull("source", String.class);
-        } else {
-            var origin = candidate.sourceArticleId() == null ? Map.of("revisionNo", candidate.sourceRevision())
-                    : Map.of("articleId", candidate.sourceArticleId(), "revisionNo", candidate.sourceRevision());
-            insert = insert.bind("source", json.write(origin));
-        }
-        return written(insert, meta);
-    }
-
     private Mono<CommandReceipt<Checkpoint>> apply(CommandIdentity identity, String digest, CommandMeta meta, Target target, long revision, String name) {
-        return scoped(target, """
-                SELECT revision_no FROM arte_article_revision
-                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision FOR UPDATE
-                """).bind("revision", revision).mapValue(Long.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+        return documentWrites.lockRevisionNumber(target, revision)
                 .flatMap(current -> {
                     var accepted = PlatformTimes.businessNow(clock);
                     String operation = ids.nextId();
                     String checkpointId = ids.nextId();
                     String subject = identity.actorSubjectId();
-                    var insert = scoped(target, """
-                            INSERT INTO arte_article_revision_checkpoint
-                                (id, tenant_id, workspace_id, article_id, revision_no, name, created_by, version, created_at, updated_at)
-                            VALUES (:id, :tenant, :space, :article, :revision, :name, :subject, 0, :now, :now)
-                            """).bind("id", checkpointId).bind("revision", revision).bind("name", name).bind("subject", subject).bind("now", accepted);
-                    return written(insert, meta).then(audit(target, subject, CHECKPOINT, operation, accepted, meta))
+                    return documentWrites.insertCheckpoint(target, checkpointId, revision, name, subject, accepted, meta).then(audit(target, subject, CHECKPOINT, operation, accepted, meta))
                             .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, CHECKPOINT_RESULT_SCHEMA,
                                     new Checkpoint(target.articleId(), checkpointId, revision, name), 0)));
                 });
@@ -5385,38 +5274,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return database.sql(sql).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId()).bind("article", target.articleId());
     }
 
-    private static Mono<Void> written(DatabaseClient.GenericExecuteSpec spec, CommandMeta meta) {
+    static Mono<Void> written(DatabaseClient.GenericExecuteSpec spec, CommandMeta meta) {
         return spec.fetch().rowsUpdated().filter(rows -> rows == 1)
                 .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()))).then();
     }
 
-    /**
-     * 正式文章当前头部和比较用的乐观锁版本。
-     *
-     * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/19 17:56 ✾
-     */
-    private record Head(long revision, String title, long version, Instant updatedAt) {
-    }
-
-    /**
-     * 已持久化的正式修订正文和同期元数据。
-     *
-     * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/19 17:56 ✾
-     */
-    private record Revision(MetadataSnapshot snapshot, Document content) {
-    }
-
-    /**
-     * 新修订内容及继承附件和画布时使用的源修订。
-     *
-     * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/19 17:56 ✾
-     */
-    private record RevisionChange(String title, Metadata metadata, Document content, String origin, Long sourceRevision, String sourceArticleId) {
-        private RevisionChange(String title, Metadata metadata, Document content, String origin, Long sourceRevision) {
-            this(title, metadata, content, origin, sourceRevision, null);
-        }
-    }
 }
