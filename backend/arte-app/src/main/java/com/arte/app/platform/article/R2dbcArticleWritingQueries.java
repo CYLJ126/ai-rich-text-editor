@@ -115,6 +115,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final R2dbcArticleCanvasWriteStore canvases;
     private final R2dbcArticleDraftListStore draftList;
     private final R2dbcArticleRevisionReadStore revisionReads;
+    private final R2dbcArticleExportReadStore exportReads;
     private final PlatformJson json;
     private final boolean canvasEnabled;
     private final boolean publicTags;
@@ -177,6 +178,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this.canvases = new R2dbcArticleCanvasWriteStore(database, json);
         this.draftList = new R2dbcArticleDraftListStore(database);
         this.revisionReads = new R2dbcArticleRevisionReadStore(database);
+        this.exportReads = new R2dbcArticleExportReadStore(database);
         this.canvasEnabled = canvasEnabled;
         this.publicTags = publicTags;
         this.searchCursors = new ArticleFeedCursor(searchCursorKey);
@@ -1530,24 +1532,14 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<Binary> exportDownload(Authentication authentication, Scope scope, String id) {
         return displayRead(authentication, principal -> authorizedExport(principal, scope, id)
-                .filter(job -> "READY".equals(job.state())).flatMap(job -> database.sql("""
-                                SELECT payload FROM arte_article_export
-                                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id AND subject_id = :subject
-                                  AND state = 'READY' AND payload IS NOT NULL
-                                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
-                        .bind("id", id).bind("subject", principal.subjectId()).mapValue(byte[].class).one()
+                .filter(job -> "READY".equals(job.state()))
+                .flatMap(job -> exportReads.findReadyPayload(scope, id, principal.subjectId())
                         .map(payload -> ArticleFileExchangeService.exportFile(job, payload)))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))));
     }
 
     private Mono<Export> authorizedExport(Principal principal, Scope scope, String id) {
-        return database.sql("""
-                        SELECT article_id, revision_no, format, state FROM arte_article_export
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id AND subject_id = :subject
-                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("id", id)
-                .bind("subject", principal.subjectId()).map((row, metadata) -> new Export(id,
-                        new Target(scope, row.get("article_id", String.class)), row.get("revision_no", Long.class),
-                        ExportFormat.valueOf(row.get("format", String.class)), row.get("state", String.class))).one()
+        return exportReads.findStatus(scope, id, principal.subjectId())
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
                 .flatMap(job -> articles.displayWorkspaces(principal, Set.of(scope))
                         .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))

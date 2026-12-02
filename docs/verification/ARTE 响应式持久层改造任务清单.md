@@ -33,7 +33,7 @@
 
 ## 当前优先项
 
-**任务 02 已通过单节点验收。下一项是任务 03 的行为基线。** 从 `/article/exports/status` 固定作业范围、当前权限、状态和错误契约，并对照共用校验的下载入口。
+**任务 03 已通过单节点验收。下一项是任务 04 的行为基线。** 从 `/base/summary/getSummaryByTargetIdAndType` 核对目标类型、操作授权、同 ID 的不同类型、缺失时的返回和历史数据。
 
 | 候选 | 排序依据 |
 | --- | --- |
@@ -80,6 +80,24 @@
 | 成员资格撤销 | 404 `NOT_FOUND` | 11 / 20 | 0 |
 | 未登录 | 401 `PLATFORM_UNAUTHENTICATED` | 0 / 0 | 0 |
 
+### 03 的行为基线与验收
+
+- `POST /article/exports/status` 与 `GET /article/exports/download` 共用 `authorizedExport`。解析当前主体后，在 `displayRead` 的只读快照中按租户、空间、作业 ID 和请求主体查作业。查不到作业返回 `NOT_FOUND`；找到后复核当前工作空间可见性及文章 `article:read`、`article:export` 权限，拒绝时返回 `ACCESS_DENIED`。[HTTP 入口](../../backend/arte-article/src/main/java/com/arte/article/transport/ArticleCollaborationController.java) · [宿主查询实现](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleWritingQueries.java)。
+- 状态投影仅含 `article_id`、`revision_no`、`format`、`state`。下载在授权通过且状态为 `READY` 时用同一组范围和主体条件读取 `payload`，SQL 再检查 `READY` 和 `payload IS NOT NULL`。两段读取及映射归入同一个 Store，权限、错误响应和文件响应仍由原调用链处理。[导出读取 Store](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleExportReadStore.java)。
+- 2026-12-02 用 JDK 21 依次运行基线包 `ff0ffd769` 与候选包，共用隔离 Docker MySQL 和 Redis。通过真实接口创建固定修订的导出作业，使用 Worker 实际生成的 24 字节 Markdown 对照下载内容的 SHA-256、文件名、媒体类型和缓存响应头。在隔离数据库中构造其余状态和缺失文件，并切换工作空间导出策略验证权限撤销与恢复。
+- 两版在连接预热后对照 17 组真实 HTTP 请求，状态码、业务数据、下载文件和响应头、SQL 投影及执行次数一致。表中总语句包含会话和事务控制，统计窗口避开后台作业轮询。另通过 10 个单元测试和 1 个真实 MySQL 导出用例，覆盖创建、回放、文件生成和授权撤销。脱敏证据见 `backend/arte-app/target/article-export-status-03.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
+- **多实例-01、05、08 待验。** 补齐跨实例撤权后的状态与下载、Worker 接管后状态与文件一致性，以及下载断连后重新读取。
+
+| 行为对照 | HTTP 与业务结果 | 整条请求 SELECT / 总语句 | 状态 / 文件投影 |
+| --- | --- | ---: | ---: |
+| 查询四种作业状态、权限恢复后查询 | 200，返回作业的固定修订、格式及 `PENDING`、`READY`、`DENIED` 或 `FAILED` | 各 13 / 27 | 各 1 / 0 |
+| 下载已就绪文件 | 200，按固定修订返回文件 | 14 / 28 | 1 / 1 |
+| 下载状态为 `FAILED` 或 `DENIED` 的作业文件 | 404 `NOT_FOUND` | 各 13 / 27 | 各 1 / 0 |
+| 作业已就绪但无文件 | 404 `NOT_FOUND` | 14 / 28 | 1 / 1 |
+| 作业不存在，或主体、空间、租户不匹配 | 404 `NOT_FOUND` | 各 9 / 23 | 各 1 / 0 |
+| 当前导出策略撤权后查询或下载 | 403 `ACCESS_DENIED` | 各 13 / 27 | 各 1 / 0 |
+| 未登录 | 401 `PLATFORM_UNAUTHENTICATED` | 0 / 0 | 0 / 0 |
+
 ## 改造与单节点验收清单
 
 路由按控制器路径记录。通过部署默认入口调用时，在前面加 `/arte`。
@@ -88,7 +106,7 @@
 
 - [x] **01 文章草稿列表。** SQL 和映射已归入草稿列表 Store。改造前后 7 组真实 HTTP 对照通过，记录见上节。关联多实例-01，待多实例复验。
 - [x] **02 文章固定修订读取。** 固定修订查询和映射已归入专用 Store，改造前后 10 组真实 HTTP 对照通过，记录见上节。历史列表及检查点归任务 18。关联多实例-01、07，待多实例复验。
-- [ ] **03 文章导出状态。** `/article/exports/status`。单表状态行按租户、空间、作业 ID 和主体读取；核对后续文章授权、状态与错误契约，回归共用校验的下载入口。关联多实例-01、05、08。
+- [x] **03 文章导出状态。** 状态投影和已就绪文件读取已归入导出 Store，状态及下载入口的 17 组真实 HTTP 对照通过。关联多实例-01、05、08，待多实例复验。
 - [ ] **04 摘要读取。** `/base/summary/getSummaryByTargetIdAndType`。核对目标类型、操作授权、同 ID 不同类型、缺失时的成功空结果和历史数据；确定归属边界后再整理读取 SQL。关联多实例-01。
 - [ ] **05 个人便笺读取。** `/dw/sticky/listStickies`、`getStickyById`。先固定详情的主体与标签顺序，再对照列表的分页、可选计数、排序白名单和同一快照。关联多实例-01。
 - [ ] **06 摘要和便笺写入。** `saveSummary` 和便笺创建、更新、大小、排序、折叠、主题及删除分别验收。核对摘要锁定及插入分支、便笺归属、受影响行数和失败回滚。关联多实例-02、03。
