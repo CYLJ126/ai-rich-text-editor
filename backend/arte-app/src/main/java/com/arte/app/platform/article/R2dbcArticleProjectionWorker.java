@@ -48,6 +48,7 @@ import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERAT
 public final class R2dbcArticleProjectionWorker implements ArticleProjectionService.ReactiveWork {
     private static final int INCREMENTAL_BATCH = 12;
     private static final int PRIVATE_BATCH_CONCURRENCY = 2;
+    private static final int PUBLIC_RECOVERY_BATCH = 4;
     private static final int BUILD_BATCH = 20;
     private final DatabaseClient database;
     private final R2dbcArticleProjectionWorkStore workStore;
@@ -73,19 +74,27 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
 
     @Override
     public Mono<Void> poll(ArticleSearchIndex index, boolean includePrivateBody) {
+        return poll(index, includePrivateBody, false).then(Mono.defer(() -> poll(index, includePrivateBody, true)));
+    }
+
+    private Mono<Void> poll(ArticleSearchIndex index, boolean includePrivateBody, boolean recovering) {
         return transactions.readOnly(() -> {
             Instant pollTime = now();
+            if (recovering) {
+                return workStore.dueFailures(Kind.PRIVATE, pollTime, INCREMENTAL_BATCH)
+                        .concatWith(workStore.dueFailures(Kind.PUBLIC, pollTime, PUBLIC_RECOVERY_BATCH)).collectList();
+            }
             return workStore.due(Kind.PRIVATE, pollTime, INCREMENTAL_BATCH * PRIVATE_BATCH_CONCURRENCY)
                     .concatWith(workStore.due(Kind.PUBLIC, pollTime, INCREMENTAL_BATCH)).collectList();
         }).flatMap(rows ->
                 Flux.fromIterable(rows).filter(work -> work.kind() == Kind.PRIVATE).buffer(INCREMENTAL_BATCH)
                     .flatMap(batch -> {
                         // 各实例按同一主键顺序获取写锁，选取任务仍使用到期顺序。
-                        var ordered = batch.stream().sorted(Comparator.comparing((Work work) -> work.scope().tenantId())
+                        List<Work> ordered = batch.stream().sorted(Comparator.comparing((Work work) -> work.scope().tenantId())
                                 .thenComparing(work -> work.scope().workspaceId()).thenComparing(Work::id)).toList();
-                        return projectBatch(index, ordered, includePrivateBody);
+                        return projectBatch(index, ordered, includePrivateBody, recovering);
                     }, PRIVATE_BATCH_CONCURRENCY).thenMany(Flux.fromIterable(rows).filter(work -> work.kind() == Kind.PUBLIC)
-                        .concatMap(work -> projectBatch(index, List.of(work), includePrivateBody), 1)).then());
+                        .concatMap(work -> projectBatch(index, List.of(work), includePrivateBody, recovering), 1)).then());
     }
 
     @Override
@@ -151,14 +160,15 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
         return transactions.required(() -> Mono.defer(() -> workStore.fail(build, code, terminal, now())));
     }
 
-    private Mono<Void> projectBatch(ArticleSearchIndex index, List<Work> rows, boolean includePrivateBody) {
-        return transactions.required(() -> Flux.fromIterable(rows).concatMap(work -> workStore.claim(work, now()), 1).collectList())
+    private Mono<Void> projectBatch(ArticleSearchIndex index, List<Work> rows, boolean includePrivateBody, boolean recovering) {
+        return transactions.required(() -> Flux.fromIterable(rows)
+                        .concatMap(work -> recovering ? workStore.claimFailure(work, now()) : workStore.claim(work, now()), 1).collectList())
                 .filter(claimed -> !claimed.isEmpty())
                 .flatMap(claimed -> transactions.readOnly(() -> prepareProjections(claimed, includePrivateBody).collectList())
                         .onErrorReturn(RuntimeException.class, List.of())
                         .flatMap(prepared -> writeProjections(index, prepared))
                         .flatMap(applied -> transactions.required(() -> Flux.fromIterable(claimed)
-                                .concatMap(work -> workStore.finish(work, applied.get(work), now()), 1).then())));
+                                .concatMap(work -> workStore.finish(work, applied.get(work), now(), recovering), 1).then())));
     }
 
     private Flux<PreparedProjection> prepareProjections(List<Work> claimed, boolean includePrivateBody) {

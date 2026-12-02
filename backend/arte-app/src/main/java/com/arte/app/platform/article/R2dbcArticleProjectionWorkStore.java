@@ -23,9 +23,18 @@ import static com.arte.article.domain.ArticleProjectionRetryPolicy.retryAt;
  * @since 2026/12/02 12:47 ✾
  */
 final class R2dbcArticleProjectionWorkStore {
+    private static final long RECOVERY_RETRY_SECONDS = 15;
+    private static final String WORK_COLUMNS = """
+            SELECT tenant_id, workspace_id, kind, resource_id, source_version, fencing, attempts
+            FROM arte_article_search_work
+            """;
     private static final String WORK_FENCE = """
             WHERE tenant_id = :tenant AND workspace_id = :space AND kind = :kind AND resource_id = :id
               AND source_version = :version AND fencing = :fence
+            """;
+    private static final String RECOVERABLE_FAILURE = """
+             AND state = 'FAILED' AND error_code = 'INDEX_UNAVAILABLE' AND attempts = :attempts
+             AND ((lease_until IS NULL AND run_at <= :retryBefore) OR lease_until <= :now)
             """;
     private static final String BUILD_FENCE = """
             WHERE tenant_id = :tenant AND workspace_id = :space AND version = :version AND fencing = :fence
@@ -127,15 +136,37 @@ final class R2dbcArticleProjectionWorkStore {
     }
 
     Flux<Work> due(Kind kind, Instant now, int limit) {
-        return database.sql("""
-                SELECT tenant_id, workspace_id, kind, resource_id, source_version, fencing, attempts
-                FROM arte_article_search_work
+        return database.sql(WORK_COLUMNS + """
                 WHERE kind = :kind AND ((state = 'PENDING' AND run_at <= :now) OR (state = 'RUNNING' AND lease_until <= :now))
                 ORDER BY run_at, resource_id LIMIT :limit
-                """).bind("kind", kind.name()).bind("now", now).bind("limit", limit).map((row, metadata) -> new Work(
+                """).bind("kind", kind.name()).bind("now", now).bind("limit", limit).map((row, metadata) -> work(row)).all();
+    }
+
+    Flux<Work> dueFailures(Kind kind, Instant now, int limit) {
+        return recoveryWindow(database.sql(WORK_COLUMNS + " WHERE kind = :kind" + RECOVERABLE_FAILURE
+                + " ORDER BY run_at, resource_id LIMIT :limit"), now)
+                .bind("kind", kind.name()).bind("limit", limit).map((row, metadata) -> work(row)).all();
+    }
+
+    private static Work work(Row row) {
+        return new Work(
                 new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
                 Kind.valueOf(row.get("kind", String.class)), row.get("resource_id", String.class),
-                row.get("source_version", Long.class), row.get("fencing", Long.class), row.get("attempts", Integer.class))).all();
+                row.get("source_version", Long.class), row.get("fencing", Long.class), row.get("attempts", Integer.class));
+    }
+
+    private static DatabaseClient.GenericExecuteSpec recoveryWindow(DatabaseClient.GenericExecuteSpec statement, Instant now) {
+        // 旧制品也按最终一次普通重试的退避写入 run_at，据此给终态失败计算独立的探测间隔。
+        return statement.bind("attempts", MAX_ATTEMPTS).bind("now", now)
+                .bind("retryBefore", retryAt(now.minusSeconds(RECOVERY_RETRY_SECONDS), MAX_ATTEMPTS));
+    }
+
+    Mono<Work> claimFailure(Work work, Instant now) {
+        return recoveryWindow(workSql(work, """
+                UPDATE arte_article_search_work SET fencing = fencing + 1, lease_until = :lease
+                """ + WORK_FENCE + RECOVERABLE_FAILURE), now)
+                .bind("lease", now.plusSeconds(45)).fetch().rowsUpdated().filter(changed -> changed == 1)
+                .map(changed -> new Work(work.scope(), work.kind(), work.id(), work.sourceVersion(), work.fence() + 1, work.attempts()));
     }
 
     Mono<Work> claim(Work work, Instant now) {
@@ -152,13 +183,14 @@ final class R2dbcArticleProjectionWorkStore {
                 .map(count -> new Work(work.scope(), work.kind(), work.id(), work.sourceVersion(), work.fence() + 1, work.attempts() + 1));
     }
 
-    Mono<Void> finish(Work work, Long version, Instant now) {
+    Mono<Void> finish(Work work, Long version, Instant now, boolean recovering) {
         boolean completed = version != null;
         String state = completed ? "DONE" : work.attempts() >= MAX_ATTEMPTS ? "FAILED" : "PENDING";
         DatabaseClient.GenericExecuteSpec update = workSql(work, """
                 UPDATE arte_article_search_work SET state = :state, applied_version = COALESCE(:applied, applied_version),
                     run_at = :run, lease_until = NULL, error_code = :error
-                """ + WORK_FENCE + " AND state = 'RUNNING' AND lease_until > :now")
+                """ + WORK_FENCE + " AND state = :claimedState AND lease_until > :now")
+                .bind("claimedState", recovering ? "FAILED" : "RUNNING")
                 .bind("state", state).bind("run", completed ? now : retryAt(now, work.attempts())).bind("now", now);
         return (completed ? update.bind("applied", version).bindNull("error", String.class)
                 : update.bindNull("applied", Long.class).bind("error", "INDEX_UNAVAILABLE")).then();

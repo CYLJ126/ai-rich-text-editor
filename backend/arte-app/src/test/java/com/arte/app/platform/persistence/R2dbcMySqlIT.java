@@ -2363,6 +2363,7 @@ class R2dbcMySqlIT {
                       AND resource_id IN (:ids) AND state = 'DONE'
                     """).bind("ids", ids).mapValue(Long.class).one().block(DEADLINE));
             verifyLatePublicationProjection(scope, publication, pollTime);
+            verifyTerminalProjectionRecovery(scope, article, peer, pollTime);
         } finally {
             db.sql("""
                             DELETE FROM arte_platform_resource_grant WHERE resource_key IN
@@ -2375,6 +2376,58 @@ class R2dbcMySqlIT {
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then(), 1))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private void verifyTerminalProjectionRecovery(Scope scope, String article, String peer, Instant failedAt) {
+        scopeSql(scope, """
+                UPDATE arte_article_search_work SET state = 'FAILED', attempts = 6, lease_until = NULL, run_at = :retry,
+                    error_code = CASE WHEN resource_id = :article THEN 'INDEX_UNAVAILABLE' ELSE 'RETRY_LIMIT' END
+                WHERE tenant_id = :tenant AND workspace_id = :workspace AND kind = 'PRIVATE' AND resource_id IN (:ids)
+                """).bind("retry", failedAt.plusSeconds(64)).bind("article", article).bind("ids", Set.of(article, peer))
+                .then().block(DEADLINE);
+        Map<String, Object> before = privateProjectionWork(scope, article).block(DEADLINE);
+        Map<String, Object> excluded = privateProjectionWork(scope, peer).block(DEADLINE);
+        AtomicBoolean available = new AtomicBoolean();
+        List<String> attempts = new CopyOnWriteArrayList<>();
+        ArticleSearchIndex index = articleIndexFixture(ArticleSearchIndex.class);
+        Mockito.doAnswer(call -> {
+            List<ArticleSearchIndex.Projection> batch = call.getArgument(1);
+            assertEquals(List.of(article), batch.stream().map(ArticleSearchIndex.Projection::id).toList());
+            attempts.add(call.getArgument(0));
+            return available.get() ? Mono.empty() : Mono.error(new IOException("article index returned HTTP 503"));
+        }).when(index).putBatch(ArgumentMatchers.anyString(), ArgumentMatchers.anyList());
+
+        R2dbcArticleProjectionWorker tooEarly = new R2dbcArticleProjectionWorker(db, transactions,
+                Clock.fixed(failedAt.plusSeconds(14), ZoneOffset.UTC), true);
+        tooEarly.poll(index, false).block(DEADLINE);
+        assertTrue(attempts.isEmpty());
+        R2dbcArticleProjectionWorker whileUnavailable = new R2dbcArticleProjectionWorker(db, transactions,
+                Clock.fixed(failedAt.plusSeconds(15), ZoneOffset.UTC), true);
+        whileUnavailable.poll(index, false).block(DEADLINE);
+        assertEquals(1, attempts.size());
+        Map<String, Object> deferred = privateProjectionWork(scope, article).block(DEADLINE);
+        assertEquals("FAILED", deferred.get("state"));
+        assertEquals("INDEX_UNAVAILABLE", deferred.get("error_code"));
+        assertNull(deferred.get("lease_until"));
+        assertEquals(((Number) before.get("fencing")).longValue() + 1, deferred.get("fencing"));
+        tooEarly = new R2dbcArticleProjectionWorker(db, transactions, Clock.fixed(failedAt.plusSeconds(29), ZoneOffset.UTC), true);
+        tooEarly.poll(index, false).block(DEADLINE);
+        assertEquals(1, attempts.size());
+
+        available.set(true);
+        Clock recoveredAt = Clock.fixed(failedAt.plusSeconds(30), ZoneOffset.UTC);
+        R2dbcArticleProjectionWorker first = new R2dbcArticleProjectionWorker(db, transactions, recoveredAt, true);
+        R2dbcArticleProjectionWorker second = new R2dbcArticleProjectionWorker(db, transactions, recoveredAt, true);
+        Mono.when(first.poll(index, false), second.poll(index, false)).block(FIXTURE_DEADLINE);
+        Map<String, Object> recovered = privateProjectionWork(scope, article).block(DEADLINE);
+        assertEquals("DONE", recovered.get("state"));
+        assertNull(recovered.get("error_code"));
+        assertNull(recovered.get("lease_until"));
+        assertEquals(6, recovered.get("attempts"));
+        assertEquals(((Number) deferred.get("fencing")).longValue() + 1, recovered.get("fencing"));
+        assertEquals(attempts.size() - 1, new HashSet<>(attempts.subList(1, attempts.size())).size());
+        assertTrue(attempts.size() > 1);
+        assertEquals(excluded, privateProjectionWork(scope, peer).block(DEADLINE));
     }
 
     private static void verifyLatePublicationProjection(Scope scope, String publication, Instant pollTime) {
