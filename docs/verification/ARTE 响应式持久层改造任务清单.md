@@ -105,7 +105,7 @@
 - 将四列投影 `id`、`target_id`、`type`、`content` 的参数化 SQL 和映射移入 `R2dbcSummaryReadStore`。保留 `type` 的原有等值匹配和存量字符串读取，查询缺失时由控制器返回成功且 `data: null`。保存继续使用原事务与锁定 SQL，归任务 06 独立验收。[摘要读取 Store](../../backend/arte-app/src/main/java/com/arte/app/service/base/R2dbcSummaryReadStore.java)。
 - 2026-12-02 用 JDK 21 依次运行基线包 `76a67f9a8` 和候选包，共用隔离 Docker MySQL 与 Redis。用三个真实登录会话和七条合成历史记录对照 17 组 HTTP 请求。响应与 SQL 次数一致，覆盖相同目标的不同类型、相同类型的不同目标、空类型、含单引号类型、空正文、历史负值目标 ID 和正文的换行及 Unicode 字符。统计窗口预热连接并避开后台轮询，总语句包含会话及事务控制。
 - 另通过 2 个格式化单元测试及 1 个真实 MySQL 保存回归，覆盖自然键、显式主键不匹配、空正文更新和调用方事务回滚。脱敏证据见 `backend/arte-app/target/summary-read-04.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
-- **多实例-01 待验。** 在实例 A 撤销或恢复 `summary:list` 后，用同一会话从实例 B 验证权限变化；结合任务 06 复验在另一节点保存后读取同一自然键。
+- **多实例-01 已补验。** A 保存摘要后，B 读取同一自然键的新正文。A 通过正式 RBAC 入口撤销、恢复 `summary:list`，B 的原会话随当前权限拒绝或恢复读取。
 
 | 行为对照 | HTTP 与业务结果 | 整条请求 SELECT / 总语句 | 摘要投影 |
 | --- | --- | ---: | ---: |
@@ -122,7 +122,7 @@
 - 将详情、标签、计数、分页 SQL 和行映射归入专用 Store。服务继续在 `readOnly` 中组合详情与标签、计数与列表。计数和列表共用 ID、标题、正文、结束日期下限与标签条件，任一本人 `sticky` 标签匹配即纳入结果。列表排序沿用列白名单，并以主键处理同值。创建便笺后的回读共用主键投影，仍在原写事务内完成。[便笺读取 Store](../../backend/arte-app/src/main/java/com/arte/app/service/dw/R2dbcStickyReadStore.java) · [服务编排](../../backend/arte-app/src/main/java/com/arte/app/service/dw/StickyServiceImpl.java)。
 - 2026-12-02 用 JDK 21 依次运行基线包 `24d4a1068` 和候选包，共用隔离 Docker MySQL 与 Redis，使用 3 个真实登录会话、6 条合成便笺与 7 条标签关联。29 组真实 HTTP 请求的状态码、业务数据、业务 SQL 和总语句数一致。通过 MySQL 日志的连接 ID 与事务边界，确认详情与标签、计数与列表分别共用可重复读的只读事务。表中总语句含会话和事务控制，统计窗口避开后台轮询。
 - 另通过 2 个分页单元测试和 1 个真实 MySQL 便笺读写回归，覆盖创建回读、主体与标签类型隔离、更新和调用方回滚。脱敏证据见 `backend/arte-app/target/sticky-read-05.json`。[真实 MySQL 用例](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
-- **多实例-01 待验。** 在实例 A 保存、关闭便笺或撤销 `sticky:list` 后，从实例 B 核对详情与列表可见性、当前权限和新旧版本输出。
+- **多实例-01 已补验。** A 保存、关闭便笺后，B 立即读到新详情且列表隐藏关闭记录。撤销与恢复 `sticky:list` 后，B 原会话按当前权限返回。实际发布制品兼容性随放行复验。
 
 | 行为对照 | HTTP 与业务结果 | 整条请求 SELECT / 总语句 | 便笺与标签查询 |
 | --- | --- | ---: | --- |
@@ -605,6 +605,12 @@
 - A 提交工作空间策略更新，仅移除文章导出能力。B 使用原会话发出的第一笔下载以及随后状态查询均返回 `403 ACCESS_DENIED`。拒绝响应没有附件响应头和导出内容。B 继续读到当前正文修订 2。
 - A 恢复原导出策略后，B 用原作业 ID 查到修订 1 的 `READY` 状态。文件字节、SHA-256 和下载响应头与撤权前一致。MySQL 在三个阶段均只有一条导出作业记录，作业主体、创建时间、修订、状态及文件摘要一致。
 - 1 个文件响应单测及 2 个真实 MySQL 导出集成用例通过。脱敏证据 `backend/arte-app/target/article-export-revocation-multi01.json`。复跑使用 [双实例导出撤权脚本](../../deploy/tests/reactive-baseline/article-export-revocation.py)。准备 `arte-s13-export-revoke-YYYYMMDDHHmmss` 隔离 Compose、两个回环实例，以及租户上限允许文章导出的合成工作空间。通过 `ARTE_EXPORT_TEST_BEARER` 提供所有者会话。脚本会在该空间新建文章、登记导出并切换工作空间导出策略。
+
+### 多实例-01、09 摘要与便笺的当前读取和撤权补验
+
+- 本地两个实例使用候选包 `109f38f3a`，共享隔离 MySQL 和 Redis。A 新建并更新摘要，B 在 A 保存返回后读取同一自然键和行 ID，立即得到新正文。成员在 A 创建、更新和关闭本人便笺，B 只读取本人的详情和列表，保存后读到更新值，关闭后列表为空而原详情仍可读。
+- A 使用实际 RBAC 管理接口移除合成成员的 `summary:list` 与 `sticky:list`。B 以同一会话请求摘要、便笺详情和列表均返回 `403 PLATFORM_ACCESS_DENIED`，登录身份仍有效。A 恢复权限后原会话重读通过。
+- 复跑用 [S13 双实例补验脚本](../../deploy/tests/reactive-baseline/s13-cross-node-persistence.py) 的 `access` 场景。两个回环应用共用 `arte-s13-remaining-YYYYMMDDHHmmss` 一次性 Compose；用 `ARTE_S13_TEST_OWNER_BEARER`、`ARTE_S13_TEST_MEMBER_BEARER` 传合成会话。所有者需 `rbac:grant`、`summary:add`、`sticky:list`。脚本在隔离环境修改合成账号的菜单操作授权并创建数据。证据 `backend/arte-app/target/s13-current-reads-multi01-09.json`。
 
 ### 多实例-02 工作空间改名验收
 
