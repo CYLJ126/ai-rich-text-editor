@@ -578,7 +578,7 @@
 - [ ] **多实例-03 锁、版本和成员代次。** 双进程竞争同一父记录、热点空间、负责人、关系代次或资源版本，验证锁顺序、死锁或超时、事务回滚和写入结果对账。工作空间改名的父行锁等待与版本竞争已验收，其余锁顺序、超时和成员代次场景待验。
 - [ ] **多实例-04 Redis 的共享、撤销与故障。** A 写会话、游标或缓存后由 B 读取，跨实例退出和撤销，模拟冷启动、超时或失效事件重投。工作空间目录跨实例续读、撤权重查和游标过期已通过，其他会话、缓存共享和故障路径待验。
 - [ ] **多实例-05 Outbox、调度和 Worker 接管。** 双实例竞争领取、租约到期、发布后确认前断连，旧 Worker 迟到。对账租约、令牌、单条业务效果、幂等消费和积压恢复。工作空间改名的发布接管与迟到确认已经验收，其他 Worker 和消费侧去重待验。
-- [ ] **多实例-06 搜索降级、代次切换和索引恢复。** 核对文章/会话各自的版本权威；在查询和批写故障下切换实例，验证拒绝或有界回源，防止旧投影覆盖、已撤销数据重现。
+- [x] **多实例-06 搜索降级、代次切换和索引恢复。** 文章和会话各自完成本地同包双实例故障演练。文章验证故障期间拒绝回源和新代次接管，会话验证故障期间拒绝查询、恢复索引，并以真实依赖专项补验独立代次、校准切换及归档过滤。
 - [ ] **多实例-07 新旧版本持久格式。** 互读写 Schema、回执、事件、快照、游标、索引或任务格式；变更按兼容的新增、回填、校验、切换和收缩顺序演练。
 - [ ] **多实例-08 外部副作用和对象恢复。** 模型、MCP、对象存储或资讯源超时、提交后断连、重试和清理；对账不确定结果、重复外呼及对象与数据库状态。
 - [ ] **多实例-09 权限变更、凭据撤销和发布。** A 停用账户、撤销模型凭据、分享范围、助手版本或审批资格后，B 重查权限；核对生效时间、固定版本和敏感信息处理。
@@ -627,6 +627,16 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - 放行 A 的迟到确认，实际 Store 返回 `false`，B 已确认的记录保持一致。Redis 的两条记录使用不同 Stream 消息 ID，事件 ID 和 JSON 内容一致。改名只增加一个业务版本，回执、审计和 Outbox 各一条，原键重放返回同一回执。随后再提交一条改名事件，验收其完成一次领取、投递和确认。A 释放逾期 Redis 锁时曾记录 `Redis lease release failed`。本次覆盖发布端和事件去重键，关联下游的消费验收待补。
 - 两轮双实例演练结果一致，1 个发布器单元用例和 2 个真实 MySQL／Redis 集成用例通过。本地证据 `backend/arte-app/target/workspace-outbox-multi05.json`。
 - 复跑时编译 [验收启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/OutboxHandoffFixture.java)，将该类及内部类按包结构放入 `loader.path` 的外部目录，用 `PropertiesLauncher` 和 `-Dloader.main=com.arte.app.platform.persistence.OutboxHandoffFixture` 启动。两个实例开启 `arte.platform.outbox.enabled`，分别设置 `arte.outbox-drill.role=a` 和 `b`，并将 `arte.outbox-drill.directory` 指向同一空目录。沿用 [双实例改名脚本](../../deploy/tests/reactive-baseline/workspace-rename-replay.py) 的端口、空间及令牌参数，追加 `--scenario outbox-handoff --outbox-gate "$OUTBOX_GATE"`。
+
+### 多实例-06 文章与会话搜索故障恢复验收
+
+- 两个独立 JVM 在各场景使用同一候选包 `b9c091bca`，共享隔离 MySQL、Redis 和 Elasticsearch。通过回环代理让 `_search` 和 `_bulk` 持续返回 HTTP 503。各场景均在故障期间停掉 A，并在 A 的监听端口关闭后由 B 检查错误行为和恢复结果。
+- 文章使用 `REJECT` 回源模式。故障期间 B 返回 `503 INDEX_NOT_READY`，仍能读取 A 已提交的新修订及确认已移入回收站的文章返回 404。A 接受新代次重建请求，代理核对该代次的批量请求进入故障注入。解除故障后由 B 独立激活该代次，索引能搜到最新修订，旧修订和已移入回收站的文章均未重现。
+- 首轮 90 秒等待结束时，MySQL 已记录 B 领取后完成 `PRIVATE` 分页，并进入 `PUBLIC`。现有重建租约为 90 秒，另有调度和校验等待。复验将脚本恢复等待上限设为 130 秒，两轮分别在解除故障后 99.5 秒和 99.4 秒激活原请求指定的新代次。
+- 会话先从 A 获取检索游标并在 B 续页。故障期间 B 返回 `503 AI_SEARCH_UNAVAILABLE`，仍能读取 A 写入的新标题和元数据版本。解除故障后约 3 秒，B 在同一物理代次查到最新标题，旧词只命中对照会话。会话独立代次、校准后切换、旧租约隔离及归档过滤由既有真实依赖专项覆盖。
+- 8 个文章单元测试、3 个真实 MySQL 集成用例及 4 个会话真实依赖专项通过。本地证据 `backend/arte-app/target/search-multi06.json`。本节给出本地功能结果，目标负载、告警和入口摘流见多实例-10。
+- 使用 [双实例搜索验收脚本](../../deploy/tests/reactive-baseline/search-handoff.py) 的 `relay --upstream-port "$ES_PORT" --control "$CONTROL_DIR"` 启动代理，将两个实例的 Elasticsearch 地址指向控制目录 `es-relay.port` 记录的回环端口。每种场景使用新建的控制目录及可销毁的工作空间。注入故障后，脚本写入该目录的 `stop-a`，由本地演练进程仅停止本轮启动的实例 A。
+- 将合成用户令牌通过 `ARTE_SEARCH_HANDOFF_BEARER` 传入。文章使用 `verify`，会话使用 `verify-conversation`。两种命令均提供 `--instance-a`、`--instance-b`、`--tenant-id`、`--workspace-id`、`--control` 和 `--evidence` 参数。会话需要两个实例共享索引代次、读写别名和 Redis 会话配置，并启用该代次的初始化与扫描。
 
 ## 盘点范围与入口覆盖
 
