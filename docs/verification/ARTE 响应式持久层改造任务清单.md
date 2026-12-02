@@ -582,8 +582,8 @@
 - [ ] **多实例-07 新旧版本持久格式。** 互读写 Schema、回执、事件、快照、游标、索引或任务格式；变更按兼容的新增、回填、校验、切换和收缩顺序演练。
 - [ ] **多实例-08 外部副作用和对象恢复。** 文章附件写入后断连、同对象键接管、删除重试和数据库对账通过本地验收。真实七牛、模型、MCP 和资讯源依赖的外部故障场景待验。
 - [ ] **多实例-09 权限变更、凭据撤销和发布。** 文章授权与撤销、匿名链接轮换与撤销、固定发布与撤回，以及模型草稿凭据撤销已通过本地双实例验收。账户停用、助手版本和审批资格变化待验。
-- [ ] **多实例-10 容量、观测与目标入口。** 在目标或等价环境测正常和故障混合负载，记录总连接池、获取等待、锁等待、关键写入延迟、回源、积压、恢复和告警送达；用实际入口摘流。
-- [ ] **多实例-11 SSE、续页和事件重连。** 在 A 拉取事件或打开流，切换到 B 从原序号/游标恢复；覆盖断开、积压和授权变化，区分耐久事件与瞬时流片段。
+- [ ] **多实例-10 容量、观测与目标入口。** 本轮暂缓。目标或等价环境就绪后验收正常与故障混合负载、连接池、锁等待、关键写入延迟、回源、积压恢复、告警送达与实际入口摘流。
+- [x] **多实例-11 SSE、续页和事件重连。** AI 调用从 A 断开后在 B 按原序号续读，分页与 SSE 的积压序列一致，实时预览和耐久事件各自按契约交付。撤权后新请求被拒绝，现有连接关闭。本地双实例验收通过。
 
 ### 多实例-01 工作空间成员撤权验收
 
@@ -655,6 +655,16 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - 个人模型凭据在 A 配置、撤销，B 依次读到脱敏版本 1 和已撤销版本 2。B 使用撤销前版本发起验证时得到 `403 PLATFORM_ACCESS_DENIED`。撤销回执可在 B 用原键重放。HTTP 响应未出现凭据材料，MySQL 确认撤销后密文清空。
 - 三轮文章双实例演练结果一致，模型凭据演练通过。5 个凭据加密单元测试及 6 个真实 MySQL 集成用例通过，覆盖匿名会话凭据摘要、发布权限和版本、凭据撤销责任及派发前复核。本地证据 `backend/arte-app/target/permission-publication-multi09.json`。
 - 复跑使用 [文章交付脚本](../../deploy/tests/reactive-baseline/article-delivery-handoff.py) 和 [模型凭据脚本](../../deploy/tests/reactive-baseline/model-credential-handoff.py)。准备两个回环端口和可销毁的租户、工作空间、合成所有者及普通成员。文章脚本使用 `ARTE_ARTICLE_DELIVERY_OWNER_BEARER` 和 `ARTE_ARTICLE_DELIVERY_GUEST_BEARER`，并需要成员主体 ID。模型脚本使用 `ARTE_MODEL_HANDOFF_BEARER`，并需要符合审核计划、尚无凭据的个人模型草稿 ID。
+
+### 多实例-11 调用 SSE、续页与撤权验收
+
+- 两个独立 JVM 使用同一候选包 `7ab990b5f`，共用隔离 MySQL、Redis 和认证配置，事件传输使用 `REDIS`。A 的测试启动类初始化合成调用和执行尝试。事件追加走正式 R2DBC Store，发布、订阅、分页及授权均使用生产组件。
+- 成员从 A 读取耐久序号 1、2 并主动断开。断开期间提交 72 条记录，超过 SSE 单页上限 64。B 用原序号 2 建连，按顺序返回 3–74，无重复或缺号。HTTP 单页上限设为 13，6 页的顺序与 SSE 一致。
+- A 断开前和 B 重连后均收到 `text-delta`，帧无 SSE `id`，HTTP 耐久页保持原游标。B 重连后收到 A 通过 Redis 广播的实时预览，随后收到已提交的耐久序号 75。
+- 负责人在 A 移除成员后，成员原令牌首次向 B 发起 SSE 重连和 HTTP 重放均返回 403。已打开的 B 连接返回带 403 的 `error` 帧并关闭，未收到撤权后提交的事件 76，成员原登录会话仍有效。MySQL 对账共 76 条有序事件，对应 76 条已确认的 EVENT Outbox。
+- 两轮双实例演练结果一致。7 个预览单元测试、7 个事件装配用例和 11 个真实 MySQL 集成用例通过，装配验收含真实 Redis 订阅。本地证据 `backend/arte-app/target/invocation-sse-multi11.json`。
+- 复跑时编译 [测试启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/ai/InvocationSseHandoffFixture.java)，将类按包结构加入 `loader.path`。A 使用 `PropertiesLauncher` 和 `-Dloader.main=com.arte.app.platform.ai.InvocationSseHandoffFixture`，并将 `arte.invocation-sse-drill.directory` 指向新的空目录。B 使用正常入口，两个实例均开启 AI 及 `arte.ai-events.transport=REDIS`。
+- [SSE 接管脚本](../../deploy/tests/reactive-baseline/invocation-sse-handoff.py) 使用 `ARTE_SSE_HANDOFF_OWNER_BEARER` 和 `ARTE_SSE_HANDOFF_MEMBER_BEARER`。传入两个回环端口、可销毁的工作空间、合成普通成员的账号和主体 ID、共享控制目录及证据文件。脚本会移除该成员在目标工作空间的资格。
 
 ## 盘点范围与入口覆盖
 
