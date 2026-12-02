@@ -5,7 +5,6 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService.PairedActor;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.InvitationRow;
-import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
@@ -31,7 +30,6 @@ import com.arte.core.pojo.workspace.WorkspaceViews.TenantMemberView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -61,12 +59,12 @@ public final class R2dbcMembershipAcceptanceService {
     private static final String TENANT_JOIN = DefaultMembershipGovernanceService.TENANT_JOIN;
     private static final String WORKSPACE_JOIN = DefaultMembershipGovernanceService.SPACE_JOIN;
 
-    private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceWriteService writes;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcMemberWriteStore memberStore;
     private final R2dbcWorkspaceMutationEffects effects;
     private final PlatformIdGenerator ids;
     private final Clock clock;
@@ -74,12 +72,12 @@ public final class R2dbcMembershipAcceptanceService {
     public R2dbcMembershipAcceptanceService(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                             R2dbcCommandReceiptStore receipts, R2dbcWorkspaceWriteService writes, PublicOutboxStore outbox,
                                             PlatformJson json, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
-        this.database = database;
         this.transactions = transactions;
         this.identities = identities;
         this.receipts = receipts;
         this.writes = writes;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.memberStore = new R2dbcMemberWriteStore(database);
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.ids = ids;
         this.clock = clock;
@@ -232,46 +230,26 @@ public final class R2dbcMembershipAcceptanceService {
     }
 
     private Mono<TenantMembership> joinTenant(String tenant, String subject, TenantRoleEnum role, TenantMembership old, CommandMeta meta) {
-        var next = new TenantMembership(old == null ? ids.nextId() : old.id(), tenant, subject, role, MembershipStateEnum.ACTIVE,
+        TenantMembership next = new TenantMembership(old == null ? ids.nextId() : old.id(), tenant, subject, role, MembershipStateEnum.ACTIVE,
                 old == null ? 0 : active(old) ? old.generation() : Math.incrementExact(old.generation()),
                 old == null ? 0 : Math.incrementExact(old.version()));
         if (old == null) {
-            var insert = database.sql("""
-                    INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
-                    VALUES (:id, :tenant, :subject, :role, 0, 0, 0)
-                    """).bind("id", next.id()).bind("tenant", tenant).bind("subject", subject).bind("role", role.getValue());
-            return writeOne(insert, meta).thenReturn(next);
+            return writeOne(memberStore.insertTenant(next), meta).thenReturn(next);
         }
-        var update = database.sql("""
-                UPDATE arte_platform_tenant_member SET role = :role, state = 0, generation = :generation, version = :version
-                WHERE tenant_id = :tenant AND subject_id = :subject AND id = :id AND version = :expected AND generation <= :generation
-                """).bind("tenant", tenant).bind("subject", subject).bind("id", next.id()).bind("role", role.getValue())
-                .bind("generation", next.generation()).bind("version", next.version()).bind("expected", old.version());
-        var cleared = active(old) ? Mono.<Void>empty() : writes.revokeTenantAccess(tenant, subject);
+        Mono<Long> update = memberStore.rejoinTenant(next, old.version());
+        Mono<Void> cleared = active(old) ? Mono.empty() : writes.revokeTenantAccess(tenant, subject);
         return cleared.then(writeOne(update, meta)).thenReturn(next);
     }
 
     private Mono<WorkspaceMembership> joinWorkspace(Workspace workspace, String subject, WorkspaceRoleEnum role, WorkspaceMembership old,
                                                     CommandMeta meta) {
-        var scope = workspace.scope();
-        var next = new WorkspaceMembership(old == null ? ids.nextId() : old.id(), scope, subject, role, MembershipStateEnum.ACTIVE,
+        Scope scope = workspace.scope();
+        WorkspaceMembership next = new WorkspaceMembership(old == null ? ids.nextId() : old.id(), scope, subject, role, MembershipStateEnum.ACTIVE,
                 old == null ? 0 : Math.incrementExact(old.generation()), old == null ? 0 : Math.incrementExact(old.version()));
         if (old == null) {
-            var insert = database.sql("""
-                    INSERT INTO arte_platform_workspace_member
-                        (id, tenant_id, workspace_id, subject_id, subject_digest, workspace_created_at, role, state, generation, version)
-                    VALUES (:id, :tenant, :workspace, :subject, :digest, :created, :role, 0, 0, 0)
-                    """).bind("id", next.id()).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("subject", subject)
-                    .bind("digest", ContentDigests.sha256(subject)).bind("created", PlatformUtcTimes.encode(workspace.createdAt())).bind("role", role.getValue());
-            return writeOne(insert, meta).thenReturn(next);
+            return writeOne(memberStore.insertWorkspace(workspace, next), meta).thenReturn(next);
         }
-        var update = database.sql("""
-                UPDATE arte_platform_workspace_member SET role = :role, state = 0, generation = :generation, version = :version
-                WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject AND id = :id
-                  AND version = :expected AND generation <= :generation
-                """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("subject", subject).bind("id", next.id())
-                .bind("role", role.getValue()).bind("generation", next.generation()).bind("version", next.version()).bind("expected", old.version());
-        return writeOne(update, meta).thenReturn(next);
+        return writeOne(memberStore.rejoinWorkspace(next, old.version()), meta).thenReturn(next);
     }
 
     private <T> Mono<CommandReceipt<T>> finish(CommandIdentity identity, String digest, CommandMeta meta, String operation, Instant accepted,

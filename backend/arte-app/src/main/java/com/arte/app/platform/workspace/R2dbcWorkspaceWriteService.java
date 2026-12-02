@@ -47,7 +47,6 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -78,15 +77,12 @@ public final class R2dbcWorkspaceWriteService {
     private static final List<String> RECEIPT_TYPES = List.of(CREATE, RENAME, LEAVE, DECLINE_TENANT, DECLINE_WORKSPACE,
             REVOKE_TENANT, REVOKE_WORKSPACE, ISSUE_TENANT, ISSUE_WORKSPACE);
     private static final String SCHEMA = "workspace:view:v1";
-    private static final String INVITATION_SELECT = """
-            SELECT id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, version
-            FROM arte_platform_membership_invitation WHERE id = :id
-            """;
 
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcInvitationWriteStore invitationStore;
     private final R2dbcTenantCoreWriteStore tenantWrites;
     private final R2dbcWorkspaceCoreWriteStore workspaceWrites;
     private final R2dbcWorkspaceLeaveStore leaveStore;
@@ -107,6 +103,7 @@ public final class R2dbcWorkspaceWriteService {
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.invitationStore = new R2dbcInvitationWriteStore(database);
         this.tenantWrites = new R2dbcTenantCoreWriteStore(database, json);
         this.workspaceWrites = new R2dbcWorkspaceCoreWriteStore(database, json);
         this.leaveStore = new R2dbcWorkspaceLeaveStore(database, transactions);
@@ -441,21 +438,11 @@ public final class R2dbcWorkspaceWriteService {
                 if (related.filter(principal -> principal.status() == PrincipalStatusEnum.ACTIVE).isEmpty()) return Mono.error(missingInvitation());
                 if (identity.actorSubjectId().equals(draft.target())) return Mono.error(membershipDenied());
                 return alreadyMember.flatMap(member -> member ? Mono.error(new PlatformException(PlatformErrorCodeEnum.ALREADY_MEMBER, "membership"))
-                        : pendingInvitation(draft.scope(), draft.target()).flatMap(pending -> pending
+                        : invitationStore.pending(draft.scope(), draft.target(), clock.instant()).flatMap(pending -> pending
                         ? Mono.error(new PlatformException(PlatformErrorCodeEnum.INVITATION_PENDING, "membership"))
                         : insertInvitation(identity, draft, digest, schema, view)));
             });
         });
-    }
-
-    private Mono<Boolean> pendingInvitation(CommandScope scope, String target) {
-        var query = database.sql("""
-                        SELECT id FROM arte_platform_membership_invitation
-                        WHERE tenant_id = :tenant AND workspace_id <=> :workspace AND target_subject_id = :subject
-                          AND state = :pending AND expires_at > :now ORDER BY id LIMIT 1 FOR UPDATE
-                        """).bind("tenant", scope.tenantId()).bind("subject", target).bind("pending", InvitationStateEnum.PENDING.getValue())
-                .bind("now", PlatformUtcTimes.encode(clock.instant()));
-        return bindInvitationWorkspace(query, scope).mapValue(String.class).one().hasElement();
     }
 
     private <T> Mono<CommandReceipt<T>> insertInvitation(CommandIdentity identity, InvitationDraft draft, String digest, String schema,
@@ -468,25 +455,13 @@ public final class R2dbcWorkspaceWriteService {
         String operation = ids.nextId();
         var row = new InvitationRow(ids.nextId(), draft.scope(), draft.target(), identity.actorSubjectId(),
                 draft.role().getValue(), InvitationStateEnum.PENDING.getValue(), expires, 0);
-        var insert = database.sql("""
-                        INSERT INTO arte_platform_membership_invitation
-                            (id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, accepted_member_id, version)
-                        VALUES (:id, :tenant, :workspace, :target, :issuer, :role, :state, :expires, NULL, 0)
-                        """).bind("id", row.id()).bind("tenant", row.scope().tenantId()).bind("target", row.subject())
-                .bind("issuer", identity.actorSubjectId()).bind("role", row.role()).bind("state", row.state()).bind("expires", PlatformUtcTimes.encode(expires));
-        return writeOne(bindInvitationWorkspace(insert, row.scope()), draft.meta())
+        return writeOne(invitationStore.insert(row), draft.meta())
                 .then(effects.append(identity.actorSubjectId(), row.scope(), identity.commandType(), operation, 0, Map.of("recordId", row.id())))
                 .then(Mono.defer(() -> save(identity, digest, draft.meta(), operation, now, schema, view.apply(row, InvitationStateEnum.PENDING), 0)));
     }
 
     Mono<InvitationRow> lockedInvitation(String id, CommandScope scope) {
-        var query = database.sql(INVITATION_SELECT + " AND tenant_id = :tenant AND workspace_id <=> :workspace FOR UPDATE")
-                .bind("id", id).bind("tenant", scope.tenantId());
-        return readInvitation(bindInvitationWorkspace(query, scope));
-    }
-
-    private static DatabaseClient.GenericExecuteSpec bindInvitationWorkspace(DatabaseClient.GenericExecuteSpec query, CommandScope scope) {
-        return scope.workspaceId() == null ? query.bindNull("workspace", String.class) : query.bind("workspace", scope.workspaceId());
+        return invitationStore.lockedInvitation(id, scope);
     }
 
     private <T> Mono<CommandReceipt<T>> replayInvitation(StoredCommandReceipt stored, String digest, String schema,
@@ -523,26 +498,12 @@ public final class R2dbcWorkspaceWriteService {
     }
 
     Mono<Void> updateInvitation(InvitationRow row, InvitationStateEnum state, String acceptedMember, CommandMeta meta) {
-        var update = database.sql("""
-                        UPDATE arte_platform_membership_invitation SET state = :state, accepted_member_id = :member, version = :version
-                        WHERE id = :id AND target_subject_id = :subject AND state = :pending AND version = :expected
-                        """).bind("id", row.id()).bind("subject", row.subject()).bind("state", state.getValue())
-                .bind("pending", row.state()).bind("version", Math.incrementExact(row.version())).bind("expected", row.version());
-        return writeOne(acceptedMember == null ? update.bindNull("member", String.class) : update.bind("member", acceptedMember), meta);
+        return writeOne(invitationStore.updateInvitation(row, state, acceptedMember), meta);
     }
 
     Mono<InvitationRow> invitation(String id, String subject, boolean tenantOnly, boolean lock) {
-        return readInvitation(database.sql(INVITATION_SELECT + " AND target_subject_id = :subject"
-                        + (tenantOnly ? " AND workspace_id IS NULL" : " AND workspace_id IS NOT NULL") + (lock ? " FOR UPDATE" : ""))
-                .bind("id", id).bind("subject", subject))
+        return invitationStore.invitation(id, subject, tenantOnly, lock)
                 .switchIfEmpty(Mono.error(R2dbcWorkspaceWriteService::missingInvitation));
-    }
-
-    private Mono<InvitationRow> readInvitation(DatabaseClient.GenericExecuteSpec query) {
-        return query.map((row, metadata) -> new InvitationRow(row.get("id", String.class),
-                new CommandScope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
-                row.get("target_subject_id", String.class), row.get("issued_by", String.class), row.get("role", Integer.class), row.get("state", Integer.class),
-                PlatformUtcTimes.decode(row.get("expires_at", LocalDateTime.class)), row.get("version", Long.class))).one();
     }
 
     Mono<Void> revokeTenantAccess(String tenant, String subject) {

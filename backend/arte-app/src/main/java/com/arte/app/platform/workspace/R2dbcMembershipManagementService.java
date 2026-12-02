@@ -71,6 +71,7 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceWriteService writes;
     private final R2dbcWorkspaceAccessStore access;
+    private final R2dbcMemberWriteStore memberStore;
     private final R2dbcMembershipDirectoryStore directory;
     private final WorkspaceDefaultScopeStore defaultScopes;
     private final R2dbcWorkspaceMutationEffects effects;
@@ -86,6 +87,7 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
         this.receipts = receipts;
         this.writes = writes;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.memberStore = new R2dbcMemberWriteStore(database);
         this.directory = new R2dbcMembershipDirectoryStore(database);
         this.defaultScopes = new R2dbcWorkspaceDefaultScopeStore(database);
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
@@ -533,21 +535,11 @@ public final class R2dbcMembershipManagementService implements SmartInitializing
     }
 
     private Mono<Void> replace(TenantMembership member, TenantRoleEnum role, MembershipStateEnum state, CommandMeta meta) {
-        return writeOne(database.sql("""
-                UPDATE arte_platform_tenant_member SET role = :role, state = :state, version = :version
-                WHERE tenant_id = :tenant AND subject_id = :subject AND id = :id AND version = :expected AND state = 0
-                """).bind("role", role.getValue()).bind("state", state.getValue()).bind("version", Math.incrementExact(member.version()))
-                .bind("tenant", member.tenantId()).bind("subject", member.subjectId()).bind("id", member.id()).bind("expected", member.version()), meta);
+        return writeOne(memberStore.replaceTenant(member, role, state), meta);
     }
 
     private Mono<Void> replace(WorkspaceMembership member, WorkspaceRoleEnum role, MembershipStateEnum state, CommandMeta meta) {
-        var scope = member.scope();
-        return writeOne(database.sql("""
-                UPDATE arte_platform_workspace_member SET role = :role, state = :state, version = :version
-                WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject AND id = :id AND version = :expected AND state = 0
-                """).bind("role", role.getValue()).bind("state", state.getValue()).bind("version", Math.incrementExact(member.version()))
-                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("subject", member.subjectId())
-                .bind("id", member.id()).bind("expected", member.version()), meta);
+        return writeOne(memberStore.replaceWorkspace(member, role, state), meta);
     }
 
     private Mono<TenantSnapshot> tenantManager(Principal principal, String tenant) {
