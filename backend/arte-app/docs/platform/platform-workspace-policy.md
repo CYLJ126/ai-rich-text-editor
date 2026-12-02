@@ -1,7 +1,8 @@
 # 政策治理与个人租户模板
 
-`WorkspacePolicyService` 由 `DefaultWorkspacePolicyService` 实现，并装配为 `workspacePolicyService`。HTTP 经
-`ReactiveWorkspaceOperations` 在既有数据库线程执行可信身份核验和完整同步服务调用。
+HTTP 经 `ReactiveWorkspaceOperations` 调用 `R2dbcWorkspacePolicyService`，在响应式事务中取得可信身份与治理锁。
+`R2dbcWorkspaceAccessStore` 读取当前授权和策略，`R2dbcWorkspacePolicyStore` 按预期版本更新策略。
+`DefaultWorkspacePolicyService` 的纯规则方法用于校验租户上限、计算生效策略和生成命令摘要字段。
 
 ## 治理 HTTP
 
@@ -11,8 +12,9 @@
 |-----------------------------------------|--------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------|
 | `/arte/workspace/getTenantPolicy`       | `tenantId`                                                                                 | `{policy, tenantVersion, tenantEpoch, tenantName, tenantType}`                                         |
 | `/arte/workspace/getWorkspacePolicy`    | `scope`                                                                                    | `{policy, workspaceVersion, workspaceEpoch, tenantPolicyVersion, tenantEpoch, tenantName, tenantType}` |
+| `/arte/workspace/previewWorkspacePolicy` | `scope, expectedWorkspaceVersion, expectedPolicyVersion, expectedTenantPolicyVersion, rules` | `{scope, workspaceVersion, policyVersion, tenantPolicyVersion, proposed}` |
 | `/arte/workspace/updateTenantPolicy`    | `tenantId, expectedTenantVersion, expectedPolicyVersion, rules, membersMayCreateWorkspace` | `CommandReceipt<TenantPolicy>`                                                                         |
-| `/arte/workspace/updateWorkspacePolicy` | `scope, expectedWorkspaceVersion, expectedPolicyVersion, rules`                            | `CommandReceipt<WorkspacePolicy>`                                                                      |
+| `/arte/workspace/updateWorkspacePolicy` | `scope, expectedWorkspaceVersion, expectedPolicyVersion, rules`，可选 `expectedTenantPolicyVersion` | `CommandReceipt<WorkspacePolicy>`                                             |
 
 两个更新接口必须携带 `Idempotency-Key`。`rules` 为完整 `PolicyRules` 目标值；缺失集合不是保留原值，空集合表示禁止。
 治理端先查询政策视图，用同次读取返回的父版本和 `policy.version` 构造更新。首次成功更新使政策版本、父记录版本及父权限
