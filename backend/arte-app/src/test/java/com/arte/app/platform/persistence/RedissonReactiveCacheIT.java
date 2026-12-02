@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
@@ -225,25 +226,28 @@ class RedissonReactiveCacheIT {
     }
 
     @Test
-    void lateDisplayRefillExpiresAndAnOverdueLoaderDoesNotPopulateRedis() {
-        var config = configuration(false);
+    void lateDisplayRefillAfterNamespaceClearExpiresAndAnOverdueLoaderDoesNotPopulateRedis() {
+        CacheConfig config = configuration(false);
         config.setDefaultTtl(Duration.ofSeconds(1));
         config.setLoadDeadline(Duration.ofMillis(700));
-        var cache = new RedissonReactiveCache<>(client, "refill", String.class, String.class, config);
-        var readStarted = Sinks.<Boolean>one();
-        var queryResult = Sinks.<String>one();
-        var pending = cache.get("display", key -> {
+        RedissonReactiveCache<String, String> cache = new RedissonReactiveCache<>(client, "refill", String.class, String.class, config);
+        RedissonReactiveCache<String, String> peer = new RedissonReactiveCache<>(client, "refill", String.class, String.class, config);
+        Sinks.One<Boolean> readStarted = Sinks.one();
+        Sinks.One<String> queryResult = Sinks.one();
+        CompletableFuture<String> pending = cache.get("display", key -> {
             readStarted.tryEmitValue(true);
             return queryResult.asMono();
         }).toFuture();
         assertTrue(readStarted.asMono().block(DEADLINE));
-        assertFalse(cache.evict("display").block(DEADLINE));
+        assertEquals(0L, peer.clear().block(DEADLINE));
         assertEquals(Sinks.EmitResult.OK, queryResult.tryEmitValue("previous"));
         assertEquals("previous", Mono.fromFuture(pending).block(DEADLINE));
-        long remaining = cache.getExpire("display").block(DEADLINE);
+        assertEquals("previous", peer.get("display").block(DEADLINE));
+        long remaining = peer.getExpire("display").block(DEADLINE);
         assertTrue(remaining > 0 && remaining <= config.getDefaultTtl().toMillis());
-        assertNull(Mono.delay(config.getDefaultTtl()).then(cache.get("display")).block(DEADLINE));
-        var failed = assertThrows(RuntimeException.class,
+        assertEquals("latest", Mono.delay(config.getDefaultTtl())
+                .then(peer.get("display", key -> Mono.just("latest"))).block(DEADLINE));
+        RuntimeException failed = assertThrows(RuntimeException.class,
                 () -> cache.get("deadline", key -> Mono.never()).block(DEADLINE));
         assertInstanceOf(TimeoutException.class, failed.getCause());
         assertFalse(cache.exists("deadline").block(DEADLINE));

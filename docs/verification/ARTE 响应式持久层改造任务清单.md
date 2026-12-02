@@ -653,6 +653,14 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - Redis 恢复后，成员在线会话可读，但已撤销的工作空间仍返回 `404 PLATFORM_NOT_FOUND`。原键跨实例重放取得同一回执，MySQL 对账一条原操作记录。仅移除本轮游标键后，原游标返回 `410 PLATFORM_CURSOR_EXPIRED`，重新打开目录可翻页。成员在 A 退出当前会话后 B 查询失败，独立所有者会话仍有效。
 - 本地证据 `backend/arte-app/target/redis-recovery-multi04.json`。复跑使用 [Redis 故障验收脚本](../../deploy/tests/reactive-baseline/redis-recovery.py)，准备 `arte-s13-redis-fault-YYYYMMDDHHmmss` 一次性 Compose 项目、两个共享依赖的回环实例和合成所有者、成员。所有者需要 `user:list` 与 `rbac:grant`，拥有同租户至少两个工作空间。会话通过 `ARTE_REDIS_TEST_OWNER_BEARER` 与 `ARTE_REDIS_TEST_MEMBER_BEARER` 传入。脚本会暂停隔离 Redis、修改测试资料并撤销测试成员。
 
+### 多实例-04、05 Redis 并发回填与关闭工作项接管补验
+
+- 2026-12-02，两份候选进程共享隔离 Docker MySQL 和 Redis，并启用 Outbox。合成账号资料初次冷读、更新失效后和同一失效事件再次投递后三轮，每轮 A、B 合计 8 个并发请求均返回同一资料，各只触发一次 MySQL 资料投影 SQL。判定范围为资料投影，当前授权及账号名解析仍独立执行。
+- 对一次性库的测试失效事件重置发布状态来重投原事件 ID。实际发布器再领取一次并确认，缓存再次清除，回填得到新资料，资料行版本及关联事件数保持不变。
+- 真实 Redis 的受控交错覆盖 A 已发起旧值读取、B 清除命名空间、A 旧值迟到。展示缓存允许旧值在测试 TTL 1 秒内存在，期满后 B 回填新值。超过加载期限的读取未写入缓存。该窗口仅适用于展示资料，生产 TTL 和容量仍按目标环境配置验收。
+- 工作空间关闭 Worker 使用两个不同时间的服务实例和真实 MySQL。未过期租约保持围栏 5，接管后推进至 6 并等待预算释放。预算释放后工作空间只推进一次至删除终态，围栏增至 7，保留已就绪附件，只退役未完成对象，最终审计主体为系统 Worker。
+- 复跑使用 `deploy/tests/reactive-baseline/s13-cross-node-persistence.py --scenario cache`、`RedissonReactiveCacheIT` 及 `R2dbcMySqlIT#workspaceClosureWorkerRetainsObjectsWaitsForBudgetAndFencesPreviousLease`。本地资料回填证据为 `backend/arte-app/target/s13-redis-refill-multi04-05.json`。
+
 ### 多实例-05 工作空间改名 Outbox 接管验收
 
 - 两个独立 JVM 启动同一候选包 `312adfb47`，共用隔离 MySQL、Redis 和认证配置。实际发布器、Redis Stream、MySQL 领取与确认均参与验收。测试专用启动类控制两个实例的领取和确认时点，本地租约 8 秒、轮询间隔 250 毫秒。

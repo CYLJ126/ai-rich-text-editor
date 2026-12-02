@@ -10,6 +10,7 @@ import re
 import runpy
 import selectors
 import subprocess
+from threading import Barrier
 import uuid
 
 
@@ -189,9 +190,92 @@ def commands(args, owner, member):
             'preference_row_waiters_observed': observed, 'concurrent_http_status': [pair[0] for pair in results],
             'losing_command_absent': True, 'revoked_preferences_filtered_and_replay_hidden': True}
 
+def cache(args, owner, _member):
+    mysql = WORKSPACE['isolated_service'](args.compose_project, 'mysql')
+    redis = WORKSPACE['isolated_service'](args.compose_project, 'redis')
+    post, ok = WORKSPACE['post'], WORKSPACE['successful']
+    wait = SEARCH['await_result']
+    a, b = args.instance_a, args.instance_b
+
+    def sql(statement):
+        return mysql_text(mysql, statement, admin=True)
+
+    def cli(*options):
+        return subprocess.check_output(['docker', 'exec', redis, 'redis-cli', '--raw', *options],
+                                       text=True, timeout=8).strip()
+
+    def keys():
+        return cli('--scan', '--pattern', f'*:userCache:v1:{args.member_name}').splitlines()
+
+    def display(port):
+        return ok(post(port, '/arte/rbac/user/getUserByName', {'userName': args.member_name}, owner))
+
+    def profile_selects():
+        return int(sql("""SELECT COUNT(*) FROM mysql.general_log
+            WHERE SUBSTRING_INDEX(user_host,'[',1)='arte' AND command_type IN ('Query','Execute')
+              AND LOWER(CONVERT(argument USING utf8mb4)) LIKE
+                  'select id, user_name, status, mobile, email, description,%';"""))
+
+    def cold_refill():
+        assert not keys()
+        before = profile_selects()
+        clients_ready = Barrier(8)
+
+        def request(index):
+            clients_ready.wait(timeout=5)
+            return display((a, b)[index % 2])
+
+        with ThreadPoolExecutor(max_workers=8) as clients:
+            profiles = list(clients.map(request, range(8)))
+        assert profiles[0] is not None and profiles[0]['userName'] == args.member_name
+        assert all(profile == profiles[0] for profile in profiles)
+        current_keys = keys()
+        assert len(current_keys) == 1, ('display key count', len(current_keys), profile_selects() - before)
+        key, = current_keys
+        assert int(cli('PTTL', key)) > 0
+        assert profile_selects() - before == 1
+        return profiles[0]
+
+    condition = """event_type='CACHE_INVALIDATE' AND state=2 AND published_at IS NOT NULL
+        AND lease_token IS NULL AND JSON_UNQUOTE(JSON_EXTRACT(event,'$.attributes.cacheName'))='userCache'"""
+
+    def completed_ids():
+        return set(sql(f'SELECT id FROM arte_platform_outbox WHERE {condition};').splitlines())
+
+    assert re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', args.member_name)
+    sql("SET GLOBAL log_output='TABLE'; SET GLOBAL general_log=ON;")
+    try:
+        for key in keys():
+            assert cli('DEL', key) == '1'
+        first = cold_refill()
+        old_events = completed_ids()
+        changed = 'redis-refill-' + uuid.uuid4().hex[:10]
+        assert ok(post(a, '/arte/rbac/user/updateUser', {'id': first['id'], 'description': changed}, owner)) is True
+        event_id, = wait(lambda: (completed_ids() - old_events) if not keys() else None,
+                         'The profile cache invalidation did not finish', seconds=20)
+        assert cold_refill()['description'] == changed
+
+        # Repeat delivery of the same event in the isolated fixture, without rerunning the write.
+        event = WORKSPACE['sql_value'](event_id)
+        attempts = int(sql(f'SELECT attempts FROM arte_platform_outbox WHERE id={event};'))
+        row_version = ("SELECT row_version FROM arte_rbac_user WHERE "
+                       f"user_name={WORKSPACE['sql_value'](args.member_name)} COLLATE utf8mb4_unicode_ci;")
+        version = sql(row_version)
+        sql(f"""UPDATE arte_platform_outbox SET state=0, available_at=UTC_TIMESTAMP(6), published_at=NULL
+                WHERE id={event} AND {condition};""")
+        wait(lambda: event_id in completed_ids() and not keys(), 'Repeated invalidation did not finish', seconds=20)
+        assert int(sql(f'SELECT attempts FROM arte_platform_outbox WHERE id={event};')) == attempts + 1
+        assert cold_refill()['description'] == changed
+        assert sql(row_version) == version and completed_ids() - old_events == {event_id}
+    finally:
+        sql('SET GLOBAL general_log=OFF;')
+    return {'concurrent_queries_each_round': 8, 'database_profile_loads_by_round': [1, 1, 1],
+            'invalidation_event_replayed': True, 'business_version_unchanged_on_replay': True}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    scenarios = {'access': access, 'commands': commands}
+    scenarios = {'access': access, 'commands': commands, 'cache': cache}
     parser.add_argument('--scenario', choices=scenarios, required=True)
     parser.add_argument('--instance-a', type=int, required=True)
     parser.add_argument('--instance-b', type=int, required=True)
