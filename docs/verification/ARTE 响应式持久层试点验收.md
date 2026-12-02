@@ -184,6 +184,20 @@ Spring Data R2DBC 对照与 `DatabaseClient` 的读取形状、快照及缺失�
 - 脱敏证据为 `backend/arte-app/target/s13-cloud-release-cutover.json`。本次 AC3 证据覆盖 DDL 安装和两版兼容启动。实际发布批次仍需核验对象 Worker 的暂停与恢复顺序、生产分流入口、值班告警通道及镜像安全检查。
 - 复验完成后清理了专用容器、网络、数据卷和远端工作子目录。清理后检查既有 Nginx 与 Elasticsearch 容器均在线，Elasticsearch 回环接口仍返回预期的未认证响应。
 
+#### 生产放行预演与暂行预算
+
+2026-12-02 复用云主机上的 Nginx 容器，临时新增只监听回环地址的验收入口。候选 `109f38f3a` 和专用回退 `9c63a9257` 分别封装为云主机本地镜像，并核对镜像内 JAR 的 SHA-256。预演镜像基于主机现有的后端运行镜像。仓库 `git pull --ff-only` 后仍为 `2637ed8c`。制品来源、镜像 ID 和 JAR 摘要见 `backend/arte-app/target/s13-release-artifact-manifest.json`。
+
+| 检查项 | 本轮暂行预算 | 实测 |
+| --- | --- | --- |
+| 客户端调度 | 从每秒 1 写 2 查逐档升至 4 写 8 查，开始延迟 p99 ≤ 100 ms | 共六个 15 秒窗口，最高调度 p99 为 6.190 ms，峰值 4 个在途请求 |
+| 请求与对账 | 写入 p99 ≤ 600 ms，搜索 p99 ≤ 750 ms，意外状态和未对账写入均为 0 | 正常 4 写 8 查时 HTTP 写入和搜索 p99 为 177.046 ms 和 216.637 ms，Nginx 上游对应 176 ms 和 215 ms。六个窗口 285 笔写入全部对账，索引故障窗口 240 次搜索均返回预期的 503 |
+| 连接及锁 | 每实例 8 条，窗口末 MySQL 连接 ≤ 24，池等待采样峰值 ≤ 2 | 窗口末最大 9 条，池等待 100 ms 采样峰值 1。受控竞争观测到一次 MySQL 行锁等待 |
+| 摘流与恢复 | 摘流就绪 ≤ 5 秒，索引及 Outbox 恢复各 ≤ 60 秒 | Nginx 0.312 秒进入仅回退版接流，停止候选后原键重放取得相同回执。122 条待处理投影在解除故障后 24.347 秒完成对账。Outbox 恢复由 Redis 专项计时 |
+| 告警 | 故障触发和恢复分别有记录 | 回环接收器各记录一次触发和恢复。按本轮范围将告警留在测试记录中 |
+
+暂行预算适用于本次容器资源限制和合成样本。实际生产预算还需要结合用户负载与恢复目标确认。复跑使用 [现有 Nginx 验收脚本](../../deploy/tests/reactive-baseline/nginx-release-preflight.py) 和 [容量采样器](../../deploy/tests/reactive-baseline/CapacityTelemetryFixture.java)，验收退出时清除自身配置并比较现有 Nginx 配置摘要。证据为 `backend/arte-app/target/s13-release-nginx-capacity.json`。
+
 ## 第 11 步展示授权只读查询与回退复验
 
 本批选择工作空间展示授权对 `arte_platform_workspace_preference` 的批量默认范围查询。它从同一只读快照中取得个人租户的已核验主体，按主体去重后一次查询。入口为 `/workspace/access/checkWorkspaceAccess` 和 `/workspace/access/batchCheckWorkspaceAccess`，资源和预算的展示权限链复用同一服务。完整工作空间偏好读取包含当前读和父记录锁，策略查询复用多条读写授权链，本批保留这两个候选供单项评估。

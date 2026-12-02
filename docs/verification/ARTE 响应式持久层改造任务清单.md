@@ -821,6 +821,7 @@ printf '%s\n' 'org.springframework.context.ApplicationContextInitializer=com.art
 - 本地制品预检复对候选包 `49791e3cb` 与专用回退包 `9c63a9257` 的既有 SHA-256、Spring Boot 启动入口及两版受版本管理的建库、迁移和初始化脚本。摘要一致、两版脚本无差异。人为传入错误摘要时预检拒绝。证据 `backend/arte-app/target/persistence-release-preflight.json`。
 - 2026-12-02 复核本轮候选 `109f38f3a` 和 S12 专用回退包 `9c63a9257`。两个本地制品的摘要和启动入口已核对。预检返回 2，定位到 AC3 增加 `arte_article_attachment_storage_lease`，需对附件对象 Worker 的迁移顺序、混部和回退补验。证据 `backend/arte-app/target/s13-current-release-preflight.json`。
 - 已在用户提供的云主机完成隔离双实例复验。回退版 Schema 安装候选 AC3 追加表后，两版均通过受保护入口。索引持续 HTTP 503 时，独立回环入口切到专用回退包，退出原键回执、改名写入与重放、恢复索引和 Outbox 确认均通过。生产入口、实际发布制品、写入及连接预算、值班告警通道仍待验。[云主机复验记录](ARTE%20响应式持久层试点验收.md#云主机隔离环境复验)
+- 现有 Nginx 容器的回环预演完成每秒 4 写、8 查的分档容量、故障摘流和恢复。285 笔文章写入均已对账，240 次故障搜索按契约拒绝，告警触发和恢复已记录。[生产放行预演](ARTE%20响应式持久层试点验收.md#生产放行预演与暂行预算)
 
 ## 盘点范围与入口覆盖
 

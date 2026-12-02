@@ -121,7 +121,9 @@ def pool_summary(path, start, end):
                for field in ('allocated', 'acquired', 'idle', 'pending')}}
 
 
-def exercise(current, rollback, scope, bearer, project, directory, seconds):
+def exercise(current, rollback, scope, bearer, project, directory, seconds,
+             writes_per_second=WRITES_PER_SECOND, searches_per_second=SEARCHES_PER_SECOND,
+             client_limit=24, ingress_factory=ingress, ramp_rates=()):
     mysql = WORKSPACE['isolated_service'](project, 'mysql')
     verify = SEARCH['checked']
     await_result = SEARCH['await_result']
@@ -145,11 +147,11 @@ def exercise(current, rollback, scope, bearer, project, directory, seconds):
 
     run = 'capacity' + uuid.uuid4().hex[:12]
     all_writes = []
-    evidence = {'window_seconds': seconds, 'writes_per_second': WRITES_PER_SECOND,
-                'searches_per_second': SEARCHES_PER_SECOND, 'windows': {}}
+    evidence = {'window_seconds': seconds, 'writes_per_second': writes_per_second,
+                'searches_per_second': searches_per_second, 'client_limit': client_limit, 'windows': {}}
     fault = directory / 'es-fault'
 
-    with ingress(current, rollback) as (entry, detach, alerts):
+    with ingress_factory(current, rollback) as (entry, detach, alerts):
         def create_body(keyword):
             return {'scope': scope, 'title': keyword,
                     'document': SEARCH['document'](keyword, keyword + '-paragraph')}
@@ -181,7 +183,8 @@ def exercise(current, rollback, scope, bearer, project, directory, seconds):
                        'rejected_by_node': totals}
             assert post(entry, ALERT_PATH, message)[0] == 200
 
-        def load(phase, nodes, expected_status, on_complete=None):
+        def load(phase, nodes, expected_status, on_complete=None, rates=None):
+            write_rate, search_rate = rates or (writes_per_second, searches_per_second)
             mysql_before = mysql_status()
             epoch = time.time_ns() // 1_000_000
             start = time.monotonic()
@@ -189,11 +192,11 @@ def exercise(current, rollback, scope, bearer, project, directory, seconds):
             pending = set()
             peak_inflight = 0
 
-            def request_at(kind, number):
-                begun = time.monotonic_ns()
+            def request_at(kind, number, scheduled):
+                begun = time.monotonic()
                 token = f'{run}{phase}{number}'
                 status, payload, node = write(token) if kind == 'write' else search(run)
-                latency = (time.monotonic_ns() - begun) / 1_000_000
+                latency = (time.monotonic() - begun) * 1000
                 assert node in nodes, (phase, node)
                 if kind == 'write':
                     receipt = verify((status, payload))
@@ -207,10 +210,11 @@ def exercise(current, rollback, scope, bearer, project, directory, seconds):
                     assert page['mode'] == 'INDEXED'
                     assert anchor in {row['article']['articleId'] for row in page['items']}
                     record = {'node': node}
-                return kind, {**record, 'latency_ms': latency, 'http': status}
+                return kind, {**record, 'latency_ms': latency, 'http': status,
+                              'client_start_delay_ms': max(0, begun - scheduled) * 1000}
 
             schedule = sorted((index / rate, kind, index)
-                              for kind, rate in (('write', WRITES_PER_SECOND), ('search', SEARCHES_PER_SECOND))
+                              for kind, rate in (('write', write_rate), ('search', search_rate))
                               for index in range(seconds * rate))
 
             def collect(completed):
@@ -220,13 +224,13 @@ def exercise(current, rollback, scope, bearer, project, directory, seconds):
                 if on_complete:
                     on_complete(reports)
 
-            with ThreadPoolExecutor(max_workers=24) as clients:
+            with ThreadPoolExecutor(max_workers=client_limit) as clients:
                 for offset, kind, number in schedule:
                     time.sleep(max(0, start + offset - time.monotonic()))
                     completed, pending = wait(pending, timeout=0)
                     collect(completed)
-                    assert len(pending) < 24, f'Local driver saturated during {phase}'
-                    pending.add(clients.submit(request_at, kind, number))
+                    assert len(pending) < client_limit, f'Local driver saturated during {phase} at {client_limit} in flight'
+                    pending.add(clients.submit(request_at, kind, number, start + offset))
                     peak_inflight = max(peak_inflight, len(pending))
                 collect(wait(pending).done)
             time.sleep(max(0, start + seconds - time.monotonic()))
@@ -234,6 +238,8 @@ def exercise(current, rollback, scope, bearer, project, directory, seconds):
             mysql_after = mysql_status()
             all_writes.extend(reports['write'])
             evidence['windows'][phase] = {
+                'start_epoch_ms': epoch, 'end_epoch_ms': end,
+                'writes_per_second': write_rate, 'searches_per_second': search_rate,
                 'elapsed_ms': end - epoch, 'peak_client_inflight': peak_inflight, 'mysql': {
                     'row_lock_waits_delta': mysql_after['Innodb_row_lock_waits'] - mysql_before['Innodb_row_lock_waits'],
                     'row_lock_ms_delta': mysql_after['Innodb_row_lock_time'] - mysql_before['Innodb_row_lock_time'],
@@ -245,6 +251,7 @@ def exercise(current, rollback, scope, bearer, project, directory, seconds):
                 assert {row['node'] for row in requests} == set(nodes)
                 evidence['windows'][phase][kind] = {
                     'count': len(requests), 'latency_ms': percentiles([row['latency_ms'] for row in requests]),
+                    'client_start_delay_ms': percentiles([row['client_start_delay_ms'] for row in requests]),
                     'by_node': {node: sum(row['node'] == node for row in requests) for node in nodes},
                     'http': {status: sum(row['http'] == status for row in requests)
                              for status in sorted({row['http'] for row in requests})},
@@ -253,6 +260,8 @@ def exercise(current, rollback, scope, bearer, project, directory, seconds):
             return reports['write']
 
         both = ('current', 'rollback')
+        for index, rates in enumerate(ramp_rates, start=1):
+            load(f'ramp_{index}', both, 200, rates=rates)
         load('healthy', both, 200)
         initial_totals = fallback_totals()
         assert initial_totals == {'current': 0, 'rollback': 0}
@@ -354,9 +363,14 @@ def main():
     parser.add_argument('--control', type=Path, required=True)
     parser.add_argument('--evidence', type=Path, required=True)
     parser.add_argument('--window-seconds', type=int, default=20, choices=range(10, 61), metavar='[10-60]')
+    parser.add_argument('--writes-per-second', type=int, default=WRITES_PER_SECOND)
+    parser.add_argument('--searches-per-second', type=int, default=SEARCHES_PER_SECOND)
+    parser.add_argument('--client-limit', type=int, default=24)
     args = parser.parse_args()
     if args.current == args.rollback or not all(0 < port <= 65535 for port in (args.current, args.rollback)):
         parser.error('需要两个不同的本地实例端口')
+    if args.writes_per_second < 1 or args.searches_per_second < 2 or not 2 <= args.client_limit <= 128:
+        parser.error('写入每秒至少 1 次，搜索每秒至少 2 次，在途上限须为 2 到 128')
     if not (args.control / 'es-relay.port').is_file() or any(
         (args.control / name).exists() for name in ('es-fault', 'es-failures', 'stop-a')
     ):
@@ -365,7 +379,8 @@ def main():
     if not bearer:
         parser.error('需要在 ARTE_CAPACITY_BEARER 中提供合成工作空间所有者的登录令牌')
     scope = {'tenantId': args.tenant_id, 'workspaceId': args.workspace_id}
-    result = exercise(args.current, args.rollback, scope, bearer, args.compose_project, args.control, args.window_seconds)
+    result = exercise(args.current, args.rollback, scope, bearer, args.compose_project, args.control, args.window_seconds,
+                      args.writes_per_second, args.searches_per_second, args.client_limit)
     args.evidence.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     print('Local ingress, capacity observations and alert delivery passed', flush=True)
 
