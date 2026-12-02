@@ -184,7 +184,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess, A
         if (profile == null || !"chat-profile".equals(profile.type())) return Mono.empty();
         var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
         return transactions.required(() -> workspace(context).onErrorResume(AdmissionException.class, ignored -> Mono.empty()).singleOptional()
-                .flatMap(current -> fixedRelease(scope, profile, current.isPresent()).flatMap(published -> {
+                .flatMap(current -> fixedRelease(scope, profile, false).flatMap(published -> {
                             var resource = published.resource();
                             var content = published.content();
                             var summary = new Summary(resource.resource().resourceId(), content.displayName(), content.description(),

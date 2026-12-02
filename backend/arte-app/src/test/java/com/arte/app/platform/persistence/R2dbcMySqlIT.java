@@ -13037,8 +13037,13 @@ class R2dbcMySqlIT {
                                                 return Mono.empty();
                                             }))
                                     .then(store.resolve(context, profile).doOnNext(historical -> assertEquals(profile, historical.source().profile())))
-                                    .then(db.sql("UPDATE arte_ai_assistant_resource SET current_release_version = 1 WHERE assistant_id = :id")
-                                            .bind("id", assistant).then())
+                                    .then(store.conversationAssistant(context, profile)
+                                            .switchIfEmpty(Mono.error(new AssertionError("The bound version summary must survive a newer publication"))))
+                                    .doOnNext(historical -> {
+                                        assertEquals(published.summary(), historical.summary());
+                                        assertTrue(historical.available());
+                                        assertFalse(historical.disabled());
+                                    })
                                     .then(accessStore.currentSnapshot(current.actor().principal(), scope)
                                             .flatMap(authority -> assistantAcl.checkInSnapshot(useRequest, authority)))
                                     .doOnNext(decision -> {
