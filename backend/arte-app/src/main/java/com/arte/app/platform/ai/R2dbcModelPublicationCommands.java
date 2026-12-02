@@ -38,7 +38,6 @@ import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -49,13 +48,9 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
-import static com.arte.app.platform.ai.R2dbcModelDispatchEligibility.bindingKey;
-import static com.arte.app.platform.ai.R2dbcModelDispatchEligibility.scopeKey;
-import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_PUBLISH;
 
 /**
@@ -69,6 +64,7 @@ import static com.arte.core.constant.platform.PlatformActions.MODEL_PUBLISH;
 public final class R2dbcModelPublicationCommands {
     private static final String RESULT_SCHEMA = "model:version:v2";
     private final DatabaseClient database;
+    private final R2dbcModelPublicationWriteStore publicationRows;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore workspaces;
@@ -88,6 +84,7 @@ public final class R2dbcModelPublicationCommands {
                                          R2dbcCommandReceiptStore receipts, PublicOutboxStore outbox, PlatformIdGenerator ids, PlatformJson json,
                                          @Qualifier("platformWorkspaceClock") Clock clock, AiProperties infrastructure, ObjectProvider<ModelGateway> gateways) {
         this.database = database;
+        this.publicationRows = new R2dbcModelPublicationWriteStore(database, json);
         this.transactions = transactions;
         this.identities = identities;
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
@@ -238,14 +235,8 @@ public final class R2dbcModelPublicationCommands {
                 modelVersion, old.createdAt(), old.managementScope(), old.disabledVersions(), modelVersion);
         String operation = ids.nextId();
         return verifyDirectory(scope, publication, catalog).then(models.checkReleaseSharing(locked, release))
-                .then(Mono.defer(() -> writeVersion(version, release)))
-                .then(Mono.defer(() -> changed(database.sql("""
-                        UPDATE arte_ai_model_resource SET version = :version, payload = :payload
-                        WHERE resource_key = :key AND tenant_id = :tenant AND workspace_id = :workspace
-                          AND resource_id = :id AND version = :expected
-                        """).bind("version", modelVersion).bind("payload", json.write(updated)).bind("key", resourceKey(ref))
-                        .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("id", ref.resourceId())
-                        .bind("expected", old.version()))))
+                .then(Mono.defer(() -> publicationRows.writeVersion(version, release)))
+                .then(Mono.defer(() -> publicationRows.advance(old, updated, scope)))
                 .then(Mono.defer(() -> effects.publishChange(locked.root(), locked.snapshot(), identity, "model:published", operation,
                         PlatformTimes.businessNow(clock), modelVersion, ids, outbox,
                         Map.of("resourceId", ref.resourceId(), "bindingId", binding.id(), "bindingVersion", binding.version(), "operationId", operation))))
@@ -265,52 +256,6 @@ public final class R2dbcModelPublicationCommands {
                         ModelPublicationRules.mergeDefinitions(base, all);
                     }).then();
         });
-    }
-
-    private Mono<Void> writeVersion(ModelResourceVersion version, Release release) {
-        var ref = version.resource();
-        var binding = release.binding();
-        String modelKey = resourceKey(ref);
-        String key = bindingKey(ref.tenantId(), binding);
-        var definitions = version.publication().definitionDigests().entrySet().stream()
-                .sorted(Comparator.comparing((Map.Entry<DefinitionRef, String> item) -> item.getKey().type())
-                        .thenComparing(item -> item.getKey().id()).thenComparing(item -> item.getKey().version())).toList();
-        int source = version.publication().source().code();
-        return Flux.fromIterable(definitions).concatMap(entry -> registerDefinition(entry.getKey(), entry.getValue(), source), 1).then()
-                .then(Mono.defer(() -> changed(database.sql("""
-                        INSERT INTO arte_ai_model_version (binding_key, resource_key, tenant_id, binding_id, binding_version, snapshot_digest, payload)
-                        VALUES (:key, :model, :tenant, :binding, :version, :digest, :payload)
-                        """).bind("key", key).bind("model", modelKey).bind("tenant", ref.tenantId()).bind("binding", binding.id())
-                        .bind("version", binding.version()).bind("digest", PlatformJson.modelVersionDigest(version)).bind("payload", json.write(version)))))
-                .then(Mono.defer(() -> changed(database.sql("""
-                        INSERT INTO arte_ai_model_publication (binding_key, scope_key, resource_key, digest, payload)
-                        VALUES (:key, :scope, :model, :digest, :payload)
-                        """).bind("key", key).bind("scope", scopeKey(release.scope())).bind("model", modelKey)
-                        .bind("digest", CanonicalJson.digest(release)).bind("payload", json.write(release)))));
-    }
-
-    private Mono<Void> registerDefinition(DefinitionRef ref, String digest, int source) {
-        String key = DefaultCommandExecutor.digest(List.of(ref.type(), ref.id(), ref.version()));
-        return database.sql("""
-                        INSERT INTO arte_ai_model_definition_source (definition_key, definition_type, definition_id, definition_version, source, content_digest)
-                        VALUES (:key, :type, :id, :version, :source, :digest)
-                        """).bind("key", key).bind("type", ref.type()).bind("id", ref.id()).bind("version", ref.version())
-                .bind("source", source).bind("digest", digest).fetch().rowsUpdated().filter(rows -> rows == 1)
-                .onErrorResume(DuplicateKeyException.class, duplicate -> database.sql("""
-                        SELECT definition_type, definition_id, definition_version, source, content_digest
-                        FROM arte_ai_model_definition_source WHERE definition_key = :key FOR UPDATE
-                        """).bind("key", key).map((row, metadata) -> ref.type().equals(row.get("definition_type", String.class))
-                                && ref.id().equals(row.get("definition_id", String.class)) && ref.version().equals(row.get("definition_version", String.class))
-                                && digest.equals(row.get("content_digest", String.class))
-                                && (!"binding".equals(ref.type()) || Integer.valueOf(source).equals(row.get("source", Integer.class))))
-                        .one().filter(Boolean::booleanValue).map(compatible -> 1L))
-                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.IDENTITY_CONFLICT))).then();
-    }
-
-    private static Mono<Void> changed(DatabaseClient.GenericExecuteSpec statement) {
-        return statement.fetch().rowsUpdated().filter(rows -> rows == 1)
-                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
-                .onErrorMap(DuplicateKeyException.class, duplicate -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)).then();
     }
 
     private static PlatformException error(PlatformErrorCodeEnum code) {

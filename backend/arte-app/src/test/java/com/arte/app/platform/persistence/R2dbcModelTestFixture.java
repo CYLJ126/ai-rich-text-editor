@@ -4,6 +4,7 @@ import com.arte.app.platform.ai.PlatformModelDraftConfiguration;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.ai.R2dbcModelValidationService;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDefaultScopeStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
 import com.arte.app.web.controller.platform.ModelDraftController;
 import com.arte.app.web.controller.platform.ModelResourceController;
@@ -33,7 +34,8 @@ final class R2dbcModelTestFixture {
 
     static ApplicationContextRunner context(R2dbcPlatformTestFixture fixture) {
         return new ApplicationContextRunner().withUserConfiguration(TransactionAdvice.class, PlatformModelDraftConfiguration.class,
-                        R2dbcWorkspaceDisplayAccess.class, R2dbcModelAclOperations.class, R2dbcModelValidationService.class,
+                        R2dbcWorkspaceDefaultScopeStore.class, R2dbcWorkspaceDisplayAccess.class,
+                        R2dbcModelAclOperations.class, R2dbcModelValidationService.class,
                         ModelDraftController.class, ModelResourceController.class, ResourceAccessController.class)
                 .withBean(DatabaseClient.class, fixture.database::client)
                 .withBean(PublicTransactionRunner.class, fixture.database::transactions)
