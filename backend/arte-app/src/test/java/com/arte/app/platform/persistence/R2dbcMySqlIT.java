@@ -2705,7 +2705,8 @@ class R2dbcMySqlIT {
         var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
         var service = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), codec, clock,
-                true, true, true, false, false, false, true,
+                // 写入侧登记索引工作项，供本用例核对待处理、失败与恢复状态。
+                true, true, true, true, false, false, true,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false);
         var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identities, receipts, json,

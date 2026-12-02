@@ -162,6 +162,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private static final int FOLDER_CHILD_BATCH = 100;
 
     private final DatabaseClient database;
+    private final R2dbcArticleInteractionStore interactions;
     private final R2dbcArticleOrganizationStore organization;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -212,6 +213,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                         boolean governanceEnabled,
                                        ObjectProvider<ArticlePrivateObjectStore> objects) {
         this.database = database;
+        this.interactions = new R2dbcArticleInteractionStore(database, json);
         this.organization = new R2dbcArticleOrganizationStore(database);
         this.drafts = new R2dbcArticleDraftStore(database);
         this.documentWrites = new R2dbcArticleDocumentWriteStore(database, json);
@@ -4037,12 +4039,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     Mono<Personal> personal(Target target, String subject, boolean current) {
-        return scoped(target, """
-                        SELECT read_at, favorite_at FROM arte_article_personal
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject
-                        """ + (current ? " FOR UPDATE" : "")).bind("subject", subject).map((row, metadata) ->
-                        new Personal(target.articleId(), row.get("read_at", Instant.class), row.get("favorite_at", Instant.class)))
-                .one().defaultIfEmpty(new Personal(target.articleId(), null, null));
+        return interactions.personal(target, subject, current);
     }
 
     @Override
@@ -4059,22 +4056,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .switchIfEmpty(Mono.defer(() -> personal(target, principal.subjectId(), true).flatMap(previous -> {
                         var accepted = PlatformTimes.businessNow(clock);
                         var next = previous.change(favorite, accepted);
-                        var write = next.equals(previous) ? Mono.<Void>empty() : savePersonal(target, principal.subjectId(), next);
+                        var write = next.equals(previous) ? Mono.<Void>empty() : interactions.savePersonal(target, principal.subjectId(), next);
                         String operation = ids.nextId();
                         return write.then(documentWrites.head(target)).flatMap(head ->
                                 save(identity, digest, meta, operation, accepted, PERSONAL_RESULT, next, head.version()));
                     })));
         }));
-    }
-
-    private Mono<Void> savePersonal(Target target, String subject, Personal value) {
-        var write = scoped(target, """
-                        INSERT INTO arte_article_personal (tenant_id, workspace_id, article_id, subject_id, read_at, favorite_at)
-                        VALUES (:tenant, :space, :article, :subject, :read, :favorite)
-                        ON DUPLICATE KEY UPDATE read_at = :read, favorite_at = :favorite
-                        """).bind("subject", subject);
-        write = value.readAt() == null ? write.bindNull("read", Instant.class) : write.bind("read", value.readAt());
-        return (value.favoriteAt() == null ? write.bindNull("favorite", Instant.class) : write.bind("favorite", value.favoriteAt())).then();
     }
 
     private static Mono<CommandReceipt<Personal>> replayPersonal(StoredCommandReceipt stored, String digest, CommandMeta meta, Target target) {
@@ -4261,17 +4248,14 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var fields = new ArrayList<>(List.of(target.articleId(), text));
         fields.addAll(ArticleCollaborationService.anchorFields(anchor));
         return discussionCommand(auth, meta, target, "article:comment:create", THREAD_RESULT, ThreadView.class, fields, true,
-                (snapshot, saved) -> discussionThread(target, saved.id()).then(),
+                (snapshot, saved) -> interactions.thread(target, saved.id(), true).then(),
                 (snapshot, operation) -> validateDiscussionAnchor(target, anchor).flatMap(valid -> {
                     String subject = snapshot.tenant().principal().subjectId();
                     Instant now = PlatformTimes.businessNow(clock);
                     var thread = new ThreadView(ids.nextId(), target, valid, subject, "OPEN", false, 0, now);
                     var comment = new Comment(ids.nextId(), thread.id(), subject, text, "ACTIVE", 0, now, now);
-                    return changedOne(scoped(target, """
-                            INSERT INTO arte_article_comment_thread (id, tenant_id, workspace_id, article_id, anchor_json, creator, state, version, created_at)
-                            VALUES (:thread, :tenant, :space, :article, :anchor, :subject, 'OPEN', 0, :now)
-                            """).bind("thread", thread.id()).bind("anchor", json.write(valid)).bind("subject", subject).bind("now", now))
-                            .then(insertDiscussionComment(target, comment))
+                    return interactions.insertThread(target, thread)
+                            .then(interactions.insertDiscussionComment(target, comment))
                             .then(postDiscussionNotices(target, comment, null, operation))
                             .thenReturn(new DiscussionChange<>(thread, 0, "article:comment:created", 0));
                 }));
@@ -4285,25 +4269,16 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         ArticleContracts.resourceId(threadId);
         return discussionCommand(auth, meta, target, "article:comment:reply", COMMENT_RESULT, Comment.class,
                 List.of(target.articleId(), threadId, Long.toString(expected), text), true,
-                (snapshot, saved) -> discussionThread(target, threadId).then(),
-                (snapshot, operation) -> discussionThread(target, threadId).flatMap(old -> {
+                (snapshot, saved) -> interactions.thread(target, threadId, true).then(),
+                (snapshot, operation) -> interactions.thread(target, threadId, true).flatMap(old -> {
                     if (old.version() != expected || !"OPEN".equals(old.state())) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                     String subject = snapshot.tenant().principal().subjectId();
                     Instant now = PlatformTimes.businessNow(clock);
                     var reply = new Comment(ids.nextId(), threadId, subject, text, "ACTIVE", 0, now, now);
-                    return insertDiscussionComment(target, reply).then(postDiscussionNotices(target, reply, old.creator(), operation))
-                            .then(Mono.defer(() -> bumpDiscussionThread(old, old.anchor(), old.state())))
+                    return interactions.insertDiscussionComment(target, reply).then(postDiscussionNotices(target, reply, old.creator(), operation))
+                            .then(Mono.defer(() -> interactions.bumpDiscussionThread(old, old.anchor(), old.state())))
                             .map(next -> new DiscussionChange<>(reply, 0, "article:comment:replied", next.version()));
                 }));
-    }
-
-    private Mono<Void> insertDiscussionComment(Target target, Comment comment) {
-        return changedOne(scoped(target, """
-                INSERT INTO arte_article_comment (id, tenant_id, workspace_id, article_id, thread_id, author_id, body, state,
-                    version, created_at, updated_at)
-                VALUES (:comment, :tenant, :space, :article, :thread, :author, :body, 'ACTIVE', 0, :now, :now)
-                """).bind("comment", comment.id()).bind("thread", comment.threadId()).bind("author", comment.author())
-                .bind("body", comment.body()).bind("now", comment.createdAt()));
     }
 
     private Mono<Void> postDiscussionNotices(Target target, Comment comment, String replyTo, String operation) {
@@ -4344,20 +4319,15 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         String action = delete ? "article:comment:delete" : "article:comment:edit";
         return discussionCommand(auth, meta, target, action, COMMENT_RESULT, Comment.class,
                 List.of(target.articleId(), threadId, commentId, Long.toString(expected), text), false,
-                (snapshot, old) -> discussionThread(target, threadId).then(discussionPermission(target, snapshot, old.author(), delete)),
-                (snapshot, operation) -> discussionThread(target, threadId).then(discussionComment(target, threadId, commentId))
+                (snapshot, old) -> interactions.thread(target, threadId, true).then(discussionPermission(target, snapshot, old.author(), delete)),
+                (snapshot, operation) -> interactions.thread(target, threadId, true).then(interactions.discussionComment(target, threadId, commentId))
                         .flatMap(old -> discussionPermission(target, snapshot, old.author(), delete).then(Mono.defer(() -> {
                             if (old.version() != expected || !"ACTIVE".equals(old.state())) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                             long version = expected + 1;
                             ArticleContracts.version(version);
                             var next = new Comment(old.id(), old.threadId(), old.author(), text, delete ? "DELETED" : "ACTIVE",
                                     version, old.createdAt(), PlatformTimes.businessNow(clock));
-                            return changedOne(scoped(target, """
-                                    UPDATE arte_article_comment SET body = :body, state = :state, version = :next, updated_at = :now
-                                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
-                                      AND thread_id = :thread AND id = :comment AND state = 'ACTIVE' AND version = :expected
-                                    """).bind("body", text).bind("state", next.state()).bind("next", version).bind("now", next.updatedAt())
-                                    .bind("thread", threadId).bind("comment", commentId).bind("expected", expected))
+                            return interactions.updateComment(target, next, expected)
                                     .thenReturn(new DiscussionChange<>(next, version, action, version));
                         }))));
     }
@@ -4378,14 +4348,14 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         if (anchor != null) fields.addAll(ArticleCollaborationService.anchorFields(anchor));
         String action = "article:thread:" + ("deleteThread".equals(operation) ? "delete" : operation);
         return discussionCommand(auth, meta, target, action, THREAD_RESULT, ThreadView.class, fields, false,
-                (snapshot, old) -> ("DELETED".equals(state) ? Mono.<Void>empty() : discussionThread(target, threadId).then())
+                (snapshot, old) -> ("DELETED".equals(state) ? Mono.<Void>empty() : interactions.thread(target, threadId, true).then())
                         .then(discussionPermission(target, snapshot, old.creator(), true)),
-                (snapshot, operationId) -> discussionThread(target, threadId).flatMap(old ->
+                (snapshot, operationId) -> interactions.thread(target, threadId, true).flatMap(old ->
                         discussionPermission(target, snapshot, old.creator(), true).then(Mono.defer(() -> {
                             if (old.version() != expected) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                             var nextAnchor = state == null ? validateDiscussionAnchor(target, Objects.requireNonNull(anchor, "anchor"))
                                     : Mono.just(old.anchor());
-                            return nextAnchor.flatMap(value -> bumpDiscussionThread(old, value, state == null ? old.state() : state))
+                            return nextAnchor.flatMap(value -> interactions.bumpDiscussionThread(old, value, state == null ? old.state() : state))
                                     .map(next -> new DiscussionChange<>(next, next.version(), action, next.version()));
                         }))));
     }
@@ -4450,36 +4420,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .filter(revision -> ArticleAnchors.matches(anchor, revision.content().json()))
                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(STALE_ANCHOR))).thenReturn(anchor);
         });
-    }
-
-    private Mono<ThreadView> bumpDiscussionThread(ThreadView old, Anchor anchor, String state) {
-        long version = old.version() + 1;
-        ArticleContracts.version(version);
-        var next = new ThreadView(old.id(), old.target(), anchor, old.creator(), state, false, version, old.createdAt());
-        return changedOne(scoped(old.target(), """
-                UPDATE arte_article_comment_thread SET state = :state, anchor_json = :anchor, version = :next
-                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :thread AND version = :expected
-                """).bind("state", state).bind("anchor", json.write(anchor)).bind("next", version).bind("thread", old.id())
-                .bind("expected", old.version())).thenReturn(next);
-    }
-
-    private Mono<ThreadView> discussionThread(Target target, String threadId) {
-        return scoped(target, """
-                        SELECT id, anchor_json, creator, state, version, created_at FROM arte_article_comment_thread
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :thread
-                          AND state <> 'DELETED' FOR UPDATE
-                        """).bind("thread", threadId).map((row, metadata) -> R2dbcArticleWritingQueries.threadRow(target, row, json)).one()
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
-    }
-
-    private Mono<Comment> discussionComment(Target target, String thread, String comment) {
-        return scoped(target, """
-                        SELECT id, thread_id, author_id, body, state, version, created_at, updated_at FROM arte_article_comment
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND thread_id = :thread
-                          AND id = :comment FOR UPDATE
-                        """).bind("thread", thread).bind("comment", comment)
-                .map((row, metadata) -> R2dbcArticleWritingQueries.comment(row)).one()
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     static Mono<Void> changedOne(DatabaseClient.GenericExecuteSpec statement) {
