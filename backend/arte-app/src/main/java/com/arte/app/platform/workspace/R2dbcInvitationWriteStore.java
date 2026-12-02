@@ -4,6 +4,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.InvitationRow;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.Scope;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 
@@ -69,6 +70,14 @@ final class R2dbcInvitationWriteStore {
                 .bind("pending", row.state()).bind("version", Math.incrementExact(row.version())).bind("expected", row.version());
         return (acceptedMember == null ? update.bindNull("member", String.class) : update.bind("member", acceptedMember))
                 .fetch().rowsUpdated();
+    }
+
+    /** 在提交关闭的事务中撤回空间的全部待处理邀请。 */
+    Mono<Void> revokePendingForWorkspace(Scope scope) {
+        return database.sql("""
+                        UPDATE arte_platform_membership_invitation SET state = 2, version = version + 1
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND state = 0
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).then();
     }
 
     Mono<InvitationRow> invitation(String id, String subject, boolean tenantOnly, boolean lock) {

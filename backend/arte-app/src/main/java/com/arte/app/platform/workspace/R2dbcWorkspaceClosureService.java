@@ -20,6 +20,7 @@ import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.workspace.WorkspaceClosureInspector.Inspection;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +34,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.function.Function;
 
@@ -48,7 +50,7 @@ public final class R2dbcWorkspaceClosureService {
     private static final String CLOSE = "workspace:close";
     private static final String CLOSURE_WORKER_ACTOR = "system:workspace-closure";
     private static final Duration WORK_LEASE = Duration.ofSeconds(30);
-    private final DatabaseClient database;
+    private final R2dbcInvitationWriteStore invitationStore;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore access;
@@ -66,7 +68,7 @@ public final class R2dbcWorkspaceClosureService {
                                        PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
                                        R2dbcWorkspaceRetentionChecks retention, R2dbcCommandReceiptStore receipts,
                                        PublicOutboxStore outbox, PlatformIdGenerator ids) {
-        this.database = database;
+        this.invitationStore = new R2dbcInvitationWriteStore(database);
         this.transactions = transactions;
         this.identities = identities;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
@@ -133,26 +135,29 @@ public final class R2dbcWorkspaceClosureService {
 
     private Mono<CommandReceipt<ClosureView>> apply(CloseWorkspace command, CommandIdentity identity, String digest,
                                                     R2dbcWorkspaceWriteService.LifecycleContext current) {
-        if (current.defaultSpace()) return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
-        var workspace = current.workspace();
-        var scope = workspace.scope();
+        if (current.defaultSpace()) {
+            return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+        }
+        Workspace workspace = current.workspace();
+        Scope scope = workspace.scope();
         return store.ready().flatMap(installed -> {
-            if (!installed) return Mono.error(error(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+            if (!installed) {
+                return Mono.error(error(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+            }
             if (workspace.version() != command.expectedWorkspaceVersion()
-                    || workspace.state() != WorkspaceStateEnum.ACTIVE && workspace.state() != WorkspaceStateEnum.ARCHIVED)
+                    || workspace.state() != WorkspaceStateEnum.ACTIVE && workspace.state() != WorkspaceStateEnum.ARCHIVED) {
                 return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+            }
             return retention.inspect(scope).flatMap(inspections -> {
-                if (inspections.values().stream().flatMap(inspection -> inspection.blockers().stream()).anyMatch(blocker -> !blocker.retryable()))
+                if (inspections.values().stream().map(Inspection::blockers).flatMap(Collection::stream).anyMatch(blocker -> !blocker.retryable())) {
                     return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
-                var now = PlatformTimes.businessNow(clock);
-                var operation = new ClosureOperation(ids.nextId(), scope, identity.actorSubjectId(), command.reason(),
+                }
+                Instant now = PlatformTimes.businessNow(clock);
+                ClosureOperation operation = new ClosureOperation(ids.nextId(), scope, identity.actorSubjectId(), command.reason(),
                         ClosureWorkStateEnum.PENDING, 0, now, now);
                 long epoch = Math.incrementExact(workspace.authEpoch());
                 return writes.transitionWorkspace(workspace, WorkspaceStateEnum.CLOSING, Math.incrementExact(workspace.version()), epoch, command.meta())
-                        .then(database.sql("""
-                                        UPDATE arte_platform_membership_invitation SET state = 2, version = version + 1
-                                        WHERE tenant_id = :tenant AND workspace_id = :space AND state = 0
-                                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).then())
+                        .then(invitationStore.revokePendingForWorkspace(scope))
                         .then(store.insertOperation(operation, command.meta()))
                         .thenMany(Flux.fromIterable(retention.domains()).concatMap(domain -> store.ensureWork(operation, domain), 1)).then()
                         .then(effects.append(identity.actorSubjectId(), identity.scope(), CLOSE, operation.id(), epoch, Map.of("state", "CLOSING")))
