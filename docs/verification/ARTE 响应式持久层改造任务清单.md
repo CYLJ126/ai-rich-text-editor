@@ -581,7 +581,7 @@
 - [x] **多实例-06 搜索降级、代次切换和索引恢复。** 文章和会话各自完成本地同包双实例故障演练。文章验证故障期间拒绝回源和新代次接管，会话验证故障期间拒绝查询、恢复索引，并以真实依赖专项补验独立代次、校准切换及归档过滤。
 - [ ] **多实例-07 新旧版本持久格式。** 互读写 Schema、回执、事件、快照、游标、索引或任务格式；变更按兼容的新增、回填、校验、切换和收缩顺序演练。
 - [ ] **多实例-08 外部副作用和对象恢复。** 文章附件写入后断连、同对象键接管、删除重试和数据库对账通过本地验收。真实七牛、模型、MCP 和资讯源依赖的外部故障场景待验。
-- [ ] **多实例-09 权限变更、凭据撤销和发布。** A 停用账户、撤销模型凭据、分享范围、助手版本或审批资格后，B 重查权限；核对生效时间、固定版本和敏感信息处理。
+- [ ] **多实例-09 权限变更、凭据撤销和发布。** 文章授权与撤销、匿名链接轮换与撤销、固定发布与撤回，以及模型草稿凭据撤销已通过本地双实例验收。账户停用、助手版本和审批资格变化待验。
 - [ ] **多实例-10 容量、观测与目标入口。** 在目标或等价环境测正常和故障混合负载，记录总连接池、获取等待、锁等待、关键写入延迟、回源、积压、恢复和告警送达；用实际入口摘流。
 - [ ] **多实例-11 SSE、续页和事件重连。** 在 A 拉取事件或打开流，切换到 B 从原序号/游标恢复；覆盖断开、积压和授权变化，区分耐久事件与瞬时流片段。
 
@@ -646,6 +646,15 @@ python3 deploy/tests/reactive-baseline/workspace-rename-replay.py \
 - 6 个附件单元测试和 2 个真实 MySQL 集成用例通过。本地证据 `backend/arte-app/target/attachment-object-multi08.json`。本次使用共享文件适配器验证外部副作用，实际七牛端到端接管待目标环境验证。
 - 复跑时编译 [测试启动类](../../backend/arte-app/src/test/java/com/arte/app/platform/article/ArticleObjectHandoffFixture.java)，将类及内部类按包结构加入 `loader.path`，以 `PropertiesLauncher` 和 `-Dloader.main=com.arte.app.platform.article.ArticleObjectHandoffFixture` 启动。将 `arte.article-object-drill.directory` 指向同一新建目录及其空 `objects` 子目录，`arte.article-object-drill.role` 分别设为 `a` 和 `b`。
 - [对象接管脚本](../../deploy/tests/reactive-baseline/attachment-object-handoff.py) 以 `ARTE_ATTACHMENT_HANDOFF_BEARER` 接收合成所有者令牌，并接收 A 的回环端口、隔离 Compose 项目、工作空间、控制目录和证据文件。控制器收到控制目录中的 `stop-a` 后，只终止本轮 A，随后启动 B 并将其就绪端口写入 `instance-b.port`。
+
+### 多实例-09 文章授权、发布与模型凭据撤销验收
+
+- 两个实例使用同一候选包 `5c777f4cf`，共用隔离 MySQL、Redis 和认证配置。使用合成租户、成员及个人模型草稿。A 授权后，B 可用成员原会话读取文章。A 撤销授权后，B 的第一笔读取返回 404，负责人仍可读。
+- A 发布固定修订后，B 可匿名读取。A 保存更新的正文时，B 的发布内容仍停在原修订。A 显式替换固定发布后，B 返回新修订。撤回后 B 返回 404，负责人仍可读取原文章。
+- 匿名链接在 A 创建会话，其 Cookie 可在 B 使用。A 轮换后，B 立即拒绝旧 Cookie 和旧密钥。B 用原幂等键重放轮换时获得同一回执，响应里没有密钥。新密钥能换取会话，撤销后 B 立即拒绝该会话及密钥。
+- 个人模型凭据在 A 配置、撤销，B 依次读到脱敏版本 1 和已撤销版本 2。B 使用撤销前版本发起验证时得到 `403 PLATFORM_ACCESS_DENIED`。撤销回执可在 B 用原键重放。HTTP 响应未出现凭据材料，MySQL 确认撤销后密文清空。
+- 三轮文章双实例演练结果一致，模型凭据演练通过。5 个凭据加密单元测试及 6 个真实 MySQL 集成用例通过，覆盖匿名会话凭据摘要、发布权限和版本、凭据撤销责任及派发前复核。本地证据 `backend/arte-app/target/permission-publication-multi09.json`。
+- 复跑使用 [文章交付脚本](../../deploy/tests/reactive-baseline/article-delivery-handoff.py) 和 [模型凭据脚本](../../deploy/tests/reactive-baseline/model-credential-handoff.py)。准备两个回环端口和可销毁的租户、工作空间、合成所有者及普通成员。文章脚本使用 `ARTE_ARTICLE_DELIVERY_OWNER_BEARER` 和 `ARTE_ARTICLE_DELIVERY_GUEST_BEARER`，并需要成员主体 ID。模型脚本使用 `ARTE_MODEL_HANDOFF_BEARER`，并需要符合审核计划、尚无凭据的个人模型草稿 ID。
 
 ## 盘点范围与入口覆盖
 
