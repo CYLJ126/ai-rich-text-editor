@@ -3,6 +3,7 @@ package com.arte.app.platform.persistence;
 import com.arte.ai.application.tool.discovery.StaticToolRegistry;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,37 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
                 assertEquals(0, version(r));
                 assertEquals(0, receipts(r));
                 r.post(client, "tool/invokeTool", p.command(), p.key(), 403);
+            });
+        }
+    }
+
+    @Test
+    void approvalDecisionOnSecondContextRechecksCurrentQualification() throws Exception {
+        try (ToolAcceptanceRig rig = new ToolAcceptanceRig()) {
+            rig.context().run(first -> {
+                assertNull(first.getStartupFailure());
+                ManagementHttpHarness initialClient = rig.client(first);
+                Pending pending = submit(rig, initialClient, publish(rig, first, initialClient), "0", "Approval qualification");
+                rig.context().run(second -> {
+                    assertNull(second.getStartupFailure());
+                    ManagementHttpHarness decisionClient = rig.client(second);
+                    Map<String, Object> lookup = Map.of("scope", rig.scope, "invocationId", pending.id());
+                    JsonNode before = rig.post(decisionClient, "tool/getApproval", lookup, null, 200);
+                    Map<String, Object> decision = Map.of("scope", rig.scope, "approvalId", before.get("approvalId").asString(),
+                            "expectedVersion", before.get("version").asString(), "subjectDigest", before.get("subjectDigest").asString(),
+                            "decision", "APPROVE");
+                    String key = "qualification-" + pending.id();
+                    rig.database.execute("DELETE FROM arte_rbac_relation WHERE source='alice' AND target='aiTool:invoke'");
+                    rig.post(decisionClient, "tool/decideApproval", decision, key, 403);
+                    JsonNode after = rig.post(initialClient, "tool/getApproval", lookup, null, 200);
+                    assertEquals(before.get("version"), after.get("version"));
+                    assertEquals("WAITING_APPROVAL", status(rig, initialClient, pending.id()).get("state").asString());
+                    assertEquals(0, version(rig));
+                    assertEquals(0, receipts(rig));
+
+                    rig.database.execute("INSERT INTO arte_rbac_relation(source,binding_type,target) VALUES('alice','user_to_operation','aiTool:invoke')");
+                    rig.post(decisionClient, "tool/decideApproval", decision, key, 202);
+                });
             });
         }
     }

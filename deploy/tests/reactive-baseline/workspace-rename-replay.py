@@ -36,7 +36,7 @@ def post(port, path, body, bearer, key=None):
         connection.close()
 
 
-def drop_rename_response(upstream, body, bearer, key):
+def drop_committed_response(upstream, path, body, bearer, key):
     responses = []
 
     class DropResponse(BaseHTTPRequestHandler):
@@ -45,16 +45,16 @@ def drop_rename_response(upstream, body, bearer, key):
 
         def do_POST(self):
             received = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            assert self.path == RENAME and received == body
+            assert self.path == path and received == body
             assert self.headers['Idempotency-Key'] == key
-            responses.append(post(upstream, RENAME, received, bearer, key))
+            responses.append(post(upstream, path, received, bearer, key))
             self.close_connection = True
 
     with HTTPServer(('127.0.0.1', 0), DropResponse) as relay, ThreadPoolExecutor(max_workers=1) as pool:
         relay.timeout = 45
         request = pool.submit(relay.handle_request)
         try:
-            post(relay.server_port, RENAME, body, bearer, key)
+            post(relay.server_port, path, body, bearer, key)
         except RemoteDisconnected:
             pass
         else:
@@ -152,7 +152,7 @@ def exercise(instance_a, instance_b, container, scope, bearer):
             'description': workspace.get('description')}
     before = snapshot(container, scope, key, key)
     assert before['receipts'] == 0
-    first = drop_rename_response(instance_a, body, bearer, key)
+    first = drop_committed_response(instance_a, RENAME, body, bearer, key)
     assert first['resultVersion'] == workspace['version'] + 1
     after = snapshot(container, scope, key, first['operationId'])
     verify_snapshot(before, after, body)
