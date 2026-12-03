@@ -7,13 +7,17 @@ import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.pojo.conversation.Conversation;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.VisionInput;
 import com.arte.ai.web.AiHttpContext;
 import com.arte.ai.web.request.ConversationRequests.Scope;
 import com.arte.app.platform.ai.image.R2dbcAiImages.Image;
+import com.arte.app.platform.article.R2dbcArticleAiOperations;
 import com.arte.article.application.ArticleAiService;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.reference.ArtifactRef;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
@@ -32,9 +36,11 @@ import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -44,12 +50,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.HashMap;
-import java.util.Random;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import javax.imageio.ImageIO;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -70,6 +72,7 @@ class AiImageUploadMySqlIT {
     @TempDir Path files;
     private DatabaseClient db;
     private R2dbcAiImages store;
+    private TransactionalOperator transaction;
 
     @BeforeEach
     void connect() {
@@ -78,7 +81,54 @@ class AiImageUploadMySqlIT {
                 .mutate().option(ConnectionFactoryOptions.USER, System.getenv("ARTE_M2_IT_MYSQL_USER"))
                 .option(ConnectionFactoryOptions.PASSWORD, System.getenv("ARTE_M2_IT_MYSQL_PASSWORD")).build());
         db = DatabaseClient.create(factory);
-        store = new R2dbcAiImages(db, new R2dbcTransactionManager(factory));
+        R2dbcTransactionManager manager = new R2dbcTransactionManager(factory);
+        store = new R2dbcAiImages(db, manager);
+        transaction = TransactionalOperator.create(manager);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void bindsVersionsAtomicallyAndReadsHistoryOnlyWhileReferencesAreActive() throws Exception {
+        Clock now = Clock.systemUTC();
+        AiQiniuImages qiniu = mock(AiQiniuImages.class);
+        AiImageUploads uploads = service("local", now.instant(), qiniu);
+        ObjectProvider<R2dbcArticleAiOperations> articles = mock(ObjectProvider.class);
+        AiChatImageAccess access = new AiChatImageAccess(store, uploads, articles, db, now, true);
+        ExecutionAuthorization authorization = new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), "test",
+                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of(AdmissionAuthorization.CONVERSATION), "grant");
+        ExecutionContext context = new ExecutionContext("execution", "trace", authorization, now.instant().plusSeconds(60),
+                null, null, "release", null);
+        byte[] png = png();
+        Image image = uploads.create(owner, chat, "question.png", "image/png", png.length, "register").block(WAIT);
+        uploads.upload(owner, chat, image.id(), image.ticket(), "upload", parts(png), Mono::empty).block(WAIT);
+        uploads.tick().block(WAIT);
+        ArtifactRef original = access.draft(context, chat, new com.arte.ai.spi.vision.ChatImages.Draft(image.id(), 1)).block(WAIT);
+        assertNotNull(original);
+        assertThrows(RuntimeException.class, () -> access.draft(context, "different-chat",
+                new com.arte.ai.spi.vision.ChatImages.Draft(image.id(), 1)).block(WAIT));
+        VisionInput input = access.resolve(context, chat, List.of(original), List.of(), "deepseek-flash").block(WAIT);
+        assertEquals(List.of(original), input.dependencies());
+        assertEquals(1024, input.imageTokens());
+        assertThrows(RuntimeException.class, () -> access.payload(context, input).block(WAIT));
+        ChatMessage user = new ChatMessage("turn-1", ChatMessage.Role.USER,
+                List.of(new ChatMessage.Artifact(ChatMessage.Modality.IMAGE, original)), List.of(), null);
+        assertThrows(IllegalStateException.class, () -> transaction.transactional(access.bind(context, input, "turn-1",
+                "candidate-1", user).then(Mono.error(new IllegalStateException("rollback")))).block(WAIT));
+        assertEquals("READY", uploads.status(owner, chat, image.id()).block(WAIT).state());
+        assertFalse(store.referenced(image.id(), 1).block(WAIT));
+        transaction.transactional(access.bind(context, input, "turn-1", "candidate-1", user)).block(WAIT);
+        assertTrue(store.referenced(input.images().getFirst().derivative().artifactId(), 1).block(WAIT));
+        assertTrue(access.payload(context, input).block(WAIT).get(original).startsWith("data:image/"));
+        AiImageUploads reopened = service("local", now.instant().plus(Duration.ofHours(25)), qiniu);
+        assertEquals("BOUND", reopened.preview(owner, chat, image.id(), 1).block(WAIT).state());
+
+        VisionInput inherited = access.resolve(context, chat, List.of(), input.dependencies(), "qwen4-max").block(WAIT);
+        assertEquals(0, inherited.imageTokens());
+        assertTrue(access.payload(context, inherited).block(WAIT).isEmpty());
+        db.sql("UPDATE arte_ai_image_link SET retired_at = 1 WHERE artifact_id = :id")
+                .bind("id", image.id()).fetch().rowsUpdated().block(WAIT);
+        assertThrows(RuntimeException.class, () -> access.authorizeRead(context, inherited).block(WAIT));
+        assertThrows(AiUploadFailure.class, () -> reopened.preview(owner, chat, image.id(), 1).block(WAIT));
     }
 
     @Test

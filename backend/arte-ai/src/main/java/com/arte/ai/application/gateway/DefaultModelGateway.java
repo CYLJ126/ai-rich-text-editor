@@ -15,6 +15,7 @@ import com.arte.ai.pojo.tool.ToolSetSnapshot;
 import com.arte.ai.spi.adapter.GenerationRoute;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.persistence.ProviderContinuationStore;
+import com.arte.ai.spi.vision.ChatImages;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -44,6 +45,12 @@ public final class DefaultModelGateway implements ModelGateway {
     private final Map<ModelRouteKey, GenerationRoute<?, ?, ?>> routes;
     private final Clock clock;
     private final Supplier<ProviderContinuationStore> continuationStore;
+    private Supplier<ChatImages> images = () -> null;
+
+    public DefaultModelGateway images(Supplier<ChatImages> images) {
+        this.images = images;
+        return this;
+    }
 
     public DefaultModelGateway(CapabilityCatalog capabilities, BindingManager bindings, ConnectionManager connections,
                                List<GenerationRoute<?, ?, ?>> registrations, Clock clock) {
@@ -92,6 +99,14 @@ public final class DefaultModelGateway implements ModelGateway {
     @Override
     public boolean supportsTextChat(ResolvedBinding binding, ConnectionDefinition connection) {
         return textRoute(binding, connection) != null;
+    }
+
+    @Override
+    public boolean supportsImageChat(ResolvedBinding binding, ConnectionDefinition connection) {
+        ChatImages access = images.get();
+        return access != null && access.enabled() && supportsTextChat(binding, connection)
+                && binding.capability().features().contains(CapabilityDescriptor.Feature.IMAGE_INPUT)
+                && VisionInput.supportsModel(connection.providerId(), binding.remoteOperation());
     }
 
     @Override
@@ -217,12 +232,33 @@ public final class DefaultModelGateway implements ModelGateway {
             });
             var runtime = route.runtime();
             var frames = continuations.flatMapMany(materials -> {
-                var request = route.provider().mapRequest(call, tools, materials);
-                return Flux.usingWhen(runtime.acquire(connection, call.runtime()),
-                                lease -> route.protocol().exchange(request, lease, call), runtime::release,
+                VisionInput vision = call.request().input().vision();
+                ChatImages access = vision == null ? null : images.get();
+                Mono<Q> mapped;
+                if (vision == null) {
+                    mapped = Mono.fromSupplier(() -> route.provider().mapRequest(call, tools, materials));
+                } else {
+                    if (access == null || tools != null || !materials.isEmpty()
+                            || !vision.images().isEmpty() && !supportsImageChat(call.binding(), connection)) {
+                        return Flux.error(GenerationException.beforeSend("IMAGE_CONTENT_UNAVAILABLE"));
+                    }
+                    mapped = access.payload(call.runtime().execution(), vision)
+                            .onErrorMap(error -> GenerationException.beforeSend("IMAGE_CONTENT_UNAVAILABLE"))
+                            .map(payload -> payload.isEmpty() ? route.provider().mapRequest(call)
+                                    : route.provider().mapVisionRequest(call, payload));
+                }
+                return mapped.flatMapMany(request -> Flux.usingWhen(runtime.acquire(connection, call.runtime()),
+                                lease -> {
+                                    if (vision == null) {
+                                        return route.protocol().exchange(request, lease, call);
+                                    }
+                                    return access.authorize(call.runtime().execution(), vision)
+                                            .onErrorMap(error -> GenerationException.beforeSend("IMAGE_CONTENT_UNAVAILABLE"))
+                                            .thenMany(Flux.defer(() -> route.protocol().exchange(request, lease, call)));
+                                }, runtime::release,
                                 (lease, error) -> runtime.release(lease), runtime::release)
                         .contextWrite(values -> tools == null ? values.put(GatewayCall.class, call)
-                                : values.put(GatewayCall.class, call).put(ToolSetSnapshot.class, tools));
+                                : values.put(GatewayCall.class, call).put(ToolSetSnapshot.class, tools)));
             }).takeUntilOther(stop).concatWith(Flux.defer(() -> interruption.get() == null
                     ? Flux.empty() : Flux.error(interruption.get())));
             return route.provider().mapStream(frames, call, tools);

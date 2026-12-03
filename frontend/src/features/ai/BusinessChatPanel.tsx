@@ -75,9 +75,9 @@ import {
   useChatSelectionDirectory
 } from './ChatComposer';
 import {useChatCommands} from './useChatCommands';
-import {type ChatResultEvidence} from '@/services/arte-ai/chatCommands';
+import {type ChatResultEvidence, type VisionChatPart} from '@/services/arte-ai/chatCommands';
 import {useChatComposerDraft} from './chatComposerDraft';
-import {ChatImageDrafts, useChatImages} from './ChatImageUploads';
+import {ChatImageDrafts, HistoricalChatImage, useChatImages} from './ChatImageUploads';
 import ChatResultActions from './ChatResultActions';
 import {ThinkingControl} from './ThinkingControls';
 import ChatExamples from './ChatExamples';
@@ -185,8 +185,12 @@ export default function BusinessChatPanel({
   const thinkingValue = thinkingChoice?.model === thinkingModel ? thinkingChoice.value : thinkingCapability?.defaultValue;
   const thinkingEffort = thinkingValue === 'off' ? undefined : thinkingValue;
   const command = useChatCommands(context, conversationId, workArea, publicSend, draftState.draft.revision,
-    JSON.stringify([config, dirty, writable, conversation.state, !!location, thinkingCapability, thinkingValue, configurationUnavailable]), (receipt, revision, observeImmediately) => {
-      if (revision) draftState.syncAccepted(revision);
+    JSON.stringify([config, dirty, writable, conversation.state, !!location, thinkingCapability, thinkingValue, configurationUnavailable,
+      images.items.map(item => [item.clientId, item.draft?.contentVersion, item.removal?.key])]), (receipt, revision, observeImmediately) => {
+      if (revision) {
+        draftState.syncAccepted(revision);
+      }
+      images.refreshSent();
       if (receipt.kind === 'INVOCATION') chat.observePublicInvocation(receipt.executionId, observeImmediately);
       else {
         if (observeImmediately) setAcceptedRun(receipt.executionId);
@@ -253,8 +257,15 @@ export default function BusinessChatPanel({
   const incompleteSelection = publicSend && [currentChoices.assistant, currentChoices.tools].some(value => value.mode === 'OVERRIDE' && !value.values.length);
   const incompatibleMaterials = publicSend && effectiveTools.length > 0 && (currentChoices.materials.length > 0 || !!currentChoices.rewriteSource);
 
+  const imageParts = images.items.flatMap(({draft: image, removal}): VisionChatPart[] =>
+    image?.state === 'READY' && image.contentVersion && !removal
+      ? [{type: 'IMAGE', source: {kind: 'DRAFT', draftId: image.draftId, version: image.contentVersion}}] : []);
+  const hasImages = images.items.length > 0;
+  const imageBlocked = hasImages && (!publicSend || !option?.imageInputSupported || imageParts.length !== images.items.length
+    || effectiveTools.length > 0 || !!thinkingEffort);
+
   function sendMessage() {
-    if (configurationUnavailable || images.items.length) {
+    if (configurationUnavailable || imageBlocked) {
       return;
     }
     if (publicSend) {
@@ -262,7 +273,13 @@ export default function BusinessChatPanel({
       void command.start({
         conversationId,
         conversationVersion: chat.executionState.version,
-        text: draft.trim(),
+        ...(hasImages ? {
+            content: [...(draft.trim() ? [{
+              type: 'TEXT' as const,
+              text: draft.trim()
+            }] : []), ...imageParts]
+          }
+          : {text: draft.trim()}),
         binding: {type: 'binding', id: config.bindingId, version: config.bindingVersion},
         capability: {type: 'capability', id: config.capabilityId, version: config.capabilityVersion},
         modelBudgetRef: config.budgetRef,
@@ -289,7 +306,14 @@ export default function BusinessChatPanel({
           ...(toolChoices.readOnly ? {readOnlyTools: true} : {}),
           toolBudgetRefs: Object.fromEntries(Object.entries(toolChoices.toolBudgetRefs ?? {}).filter(([id]) => toolChoices.toolBindingIds.includes(id))),
         } : {}),
-      }, currentChoices.revision);
+      }, currentChoices.revision, async plan => await confirmation.confirm({
+        title: '确认本轮费用',
+        content: <><p>本轮费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>
+          <p>发送后按当时可用额度预留并按实际用量结算。</p></>,
+        okText: '确认发送',
+        cancelText: '返回编辑',
+        focusable: {autoFocusButton: 'cancel'},
+      }));
       return;
     }
     if (assistantChat || !toolChoice) {
@@ -782,7 +806,7 @@ export default function BusinessChatPanel({
         const detailsId = `ai-execution-${turn.turnId}`;
         const previewKey = candidate ? `${candidate.kind}:${candidate.executionId}` : '';
         const preview = command.previews[previewKey];
-        const regenerate = !located.active && turn.sequence === chat.total && latest?.kind === 'GENERATION' && !isActive(latest) && latest.blocksConversation === false;
+        const regenerate = turn.userMessage.content.every(part => 'text' in part) && !located.active && turn.sequence === chat.total && latest?.kind === 'GENERATION' && !isActive(latest) && latest.blocksConversation === false;
         const selectedView = selected?.kind === 'INVOCATION' ? visibleViews[selected.executionId] : undefined;
         const adopted = selectedView?.status?.state === 'SUCCEEDED' && selectedView.result?.kind === 'GENERATION' && selectedView.result.result.value.complete;
         const skippedTurn = selectedView?.status && !isActive(selectedView.status) && selectedView.status.state !== 'SUCCEEDED' && selectedView.status.blocksConversation === false;
@@ -797,7 +821,13 @@ export default function BusinessChatPanel({
             <Flex vertical
                   className={`ai-user${highlight === turn.userMessage.messageId ? ' is-search-target' : ''}`}
                   data-message-id={turn.userMessage.messageId}>
-              <Typography.Paragraph>{messageText(turn.userMessage)}</Typography.Paragraph></Flex>
+              {turn.userMessage.content.map((part, index) => 'text' in part
+                ? <Typography.Paragraph key={`text-${index}`}>{part.text}</Typography.Paragraph>
+                : part.modality === 'IMAGE' ?
+                  <HistoricalChatImage key={`${part.reference.artifactId}:${part.reference.version}`}
+                                       target={{scope: context.scope, conversationId}} id={part.reference.artifactId}
+                                       version={part.reference.version}
+                                       mediaType={part.reference.mediaType}/> : null)}</Flex>
           </MessageRow>
           <MessageRow role="assistant">
           <Flex vertical className="ai-answer">
@@ -994,10 +1024,13 @@ export default function BusinessChatPanel({
     </Flex>
     <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
                   scrollActions={presentation?.scrollComposerActions}
-                  blocked={blocked || tooLarge || images.items.length > 0 || (publicSend && !sendConfigurationReady)}
+                  blocked={blocked || tooLarge || imageBlocked || (publicSend && !sendConfigurationReady)}
+                  hasImageInput={hasImages && !imageBlocked}
                   onImageFiles={writable && !location ? images.add : undefined}
                   busy={chat.submitting || toolCommand.busy || command.busy}
-                  reason={primaryStatus || (images.items.length ? '当前支持图片上传和预览。移除图片后可发送文字。' : '')} statusItems={statusItems} hasStatusDetails={hasStatusDetails}
+                  reason={primaryStatus || (imageBlocked ? !option?.imageInputSupported ? '请选择支持图片输入的模型。'
+                    : effectiveTools.length > 0 || thinkingEffort ? '发送图片前请关闭工具和思考。' : '等待图片就绪。' : '')}
+                  statusItems={statusItems} hasStatusDetails={hasStatusDetails}
                   statusAction={displayedStatus === '历史读取失败，请刷新状态。' ?
                     <Button type="link" size="small" onClick={() => void chat.loadHistory()}>重试</Button> :
                     displayedStatus === '预算读取失败，请刷新状态。' ?

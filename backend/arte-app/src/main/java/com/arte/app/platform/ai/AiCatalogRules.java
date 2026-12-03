@@ -161,6 +161,9 @@ final class AiCatalogRules {
         List<ReviewedModelPlan> familyPlans = old.reviewedPlans().stream().filter(plan -> plan.planRef().id().equals(family)).toList();
         ReviewedModelPlan previous = familyPlans.isEmpty() ? null : familyPlans.getLast();
         Set<CapabilityDescriptor.Feature> features = new HashSet<>(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING));
+        if (com.arte.ai.pojo.generation.VisionInput.supportsModel(connection.providerId(), settings.remoteModel())) {
+            features.add(CapabilityDescriptor.Feature.IMAGE_INPUT);
+        }
         if (settings.usageReporting()) {
             features.add(CapabilityDescriptor.Feature.USAGE_REPORTING);
         }

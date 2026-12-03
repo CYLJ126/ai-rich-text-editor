@@ -63,7 +63,7 @@ public final class TextInputs {
     }
 
     public static void validate(List<ChatMessage> messages, AiProperties.Limits limits) {
-        if (messages.size() != 1) {
+        if (messages.size() != 1 || messages.getFirst().content().stream().anyMatch(part -> !(part instanceof ChatMessage.Text))) {
             throw new AdmissionException(ResultCodeEnum.AI_ONLY_SINGLE_USER_TEXT_SUPPORTED);
         }
         validateContext(messages, limits);
@@ -88,7 +88,9 @@ public final class TextInputs {
                     : (i - offset) % 2 == 0 ? ChatMessage.Role.USER : ChatMessage.Role.ASSISTANT;
             if (message.role() != expected
                     || !message.toolCalls().isEmpty() || message.toolCallId() != null
-                    || message.content().stream().anyMatch(part -> !(part instanceof ChatMessage.Text))) {
+                    || message.content().stream().anyMatch(part -> !(part instanceof ChatMessage.Text)
+                    && !(expected == ChatMessage.Role.USER && part instanceof ChatMessage.Artifact image
+                    && image.modality() == ChatMessage.Modality.IMAGE))) {
                 throw new AdmissionException(ResultCodeEnum.AI_ONLY_SINGLE_USER_TEXT_SUPPORTED);
             }
         }
@@ -106,7 +108,8 @@ public final class TextInputs {
      */
     public static long utf8Bytes(List<ChatMessage> messages) {
         return messages.stream().flatMap(message -> message.content().stream())
-                .mapToLong(part -> ((ChatMessage.Text) part).text().getBytes(StandardCharsets.UTF_8).length).sum();
+                .filter(ChatMessage.Text.class::isInstance).map(ChatMessage.Text.class::cast)
+                .mapToLong(part -> part.text().getBytes(StandardCharsets.UTF_8).length).sum();
     }
 
     /**
@@ -124,8 +127,10 @@ public final class TextInputs {
      * 消息 ID 为服务端分配的身份，首批无工具时不进入实际文本语义摘要。
      */
     public static Object semanticMessages(List<ChatMessage> messages) {
-        return messages.stream().map(message -> CanonicalJson.fields("role", message.role(),
-                "textParts", message.content().stream().map(part -> ((ChatMessage.Text) part).text()).toList())).toList();
+        return messages.stream().map(message -> message.content().stream().allMatch(ChatMessage.Text.class::isInstance)
+                ? CanonicalJson.fields("role", message.role(),
+                "textParts", message.content().stream().map(part -> ((ChatMessage.Text) part).text()).toList())
+                : CanonicalJson.fields("role", message.role(), "content", message.content())).toList();
     }
 
     public static String contentDigest(List<ChatMessage> messages) {

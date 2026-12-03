@@ -42,7 +42,16 @@ public record ChatConfigurationOptions(List<ModelOption> options) {
                               boolean toolCallsSupported, @JsonInclude(JsonInclude.Include.NON_NULL) String resourceId,
                               @JsonInclude(JsonInclude.Include.NON_NULL) String source,
                               @JsonInclude(JsonInclude.Include.NON_NULL)
-                              com.arte.ai.pojo.thinking.ThinkingContracts.Capability thinking) {
+                              com.arte.ai.pojo.thinking.ThinkingContracts.Capability thinking,
+                              @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean imageInputSupported) {
+
+        public ModelOption(String displayName, DefinitionRef binding, DefinitionRef capability,
+                           long contextWindowTokens, Limits limits, Defaults defaults, List<String> budgetRefs,
+                           boolean toolCallsSupported, String resourceId, String source,
+                           com.arte.ai.pojo.thinking.ThinkingContracts.Capability thinking) {
+            this(displayName, binding, capability, contextWindowTokens, limits, defaults, budgetRefs,
+                    toolCallsSupported, resourceId, source, thinking, false);
+        }
 
         public ModelOption(String displayName, DefinitionRef binding, DefinitionRef capability,
                            long contextWindowTokens, Limits limits, Defaults defaults, List<String> budgetRefs, boolean toolCallsSupported) {

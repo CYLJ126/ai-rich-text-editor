@@ -131,7 +131,8 @@ public class AiGenerationConfiguration {
     @Bean("aiModelGateway")
     ModelGateway modelGateway(CapabilityCatalog capabilities, BindingManager bindings, ConnectionManager connections,
                               List<GenerationRoute<?, ?, ?>> routes,
-                              @Qualifier("aiClock") Clock clock, ObjectProvider<ProviderContinuationStore> continuations) {
-        return new DefaultModelGateway(capabilities, bindings, connections, routes, clock, continuations::getIfAvailable);
+                              @Qualifier("aiClock") Clock clock, ObjectProvider<ProviderContinuationStore> continuations,
+                              ObjectProvider<com.arte.ai.spi.vision.ChatImages> images) {
+        return new DefaultModelGateway(capabilities, bindings, connections, routes, clock, continuations::getIfAvailable).images(images::getIfAvailable);
     }
 }

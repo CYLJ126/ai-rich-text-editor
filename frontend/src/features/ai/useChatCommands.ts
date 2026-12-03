@@ -279,7 +279,8 @@ export function useChatCommands(
     }
   }
 
-  function start(intent: Omit<ChatCommandIntent, 'defaultsVersion'>, revision: string) {
+  function start(intent: Omit<ChatCommandIntent, 'defaultsVersion'>, revision: string,
+                 confirmImageFee?: (plan: ChatPreview) => Promise<boolean>) {
     if (!enabled || !ready || local.current || pending || storageError) return;
     const identity = callbacks.current.configurationIdentity;
     return run(async signal => {
@@ -289,6 +290,12 @@ export function useChatCommands(
       const versioned = {...intent, defaultsVersion: settings.version};
       const plan = await preflightChat({scope: context.scope, intent: versioned}, {signal});
       signal.throwIfAborted();
+      if (plan.requiresImageConfirmation) {
+        if (!confirmImageFee || !await confirmImageFee(plan)) {
+          return;
+        }
+        signal.throwIfAborted();
+      }
       if (callbacks.current.draftRevision !== revision || callbacks.current.configurationIdentity !== identity) {
         setProblem('发送内容或配置已更改，请重新发送。');
         return;

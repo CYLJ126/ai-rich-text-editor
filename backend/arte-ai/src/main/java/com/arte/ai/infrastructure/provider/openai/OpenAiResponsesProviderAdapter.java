@@ -12,12 +12,7 @@ import com.arte.ai.pojo.control.ExecutionTarget;
 import com.arte.ai.pojo.control.ResolvedBinding;
 import com.arte.ai.pojo.execution.GatewayCall;
 import com.arte.ai.pojo.execution.Usage;
-import com.arte.ai.pojo.generation.ChatMessage;
-import com.arte.ai.pojo.generation.GenerationEvent;
-import com.arte.ai.pojo.generation.GenerationOptions;
-import com.arte.ai.pojo.generation.GenerationRequest;
-import com.arte.ai.pojo.generation.GenerationSignal;
-import com.arte.ai.pojo.generation.ModelResult;
+import com.arte.ai.pojo.generation.*;
 import com.arte.ai.pojo.thinking.ThinkingContracts;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.adapter.GenerationProviderAdapter;
@@ -36,10 +31,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeoutException;
 
-import static com.arte.ai.pojo.control.CapabilityDescriptor.Feature.STREAMING;
-import static com.arte.ai.pojo.control.CapabilityDescriptor.Feature.TEXT_INPUT;
-import static com.arte.ai.pojo.control.CapabilityDescriptor.Feature.THINKING;
-import static com.arte.ai.pojo.control.CapabilityDescriptor.Feature.USAGE_REPORTING;
+import static com.arte.ai.pojo.control.CapabilityDescriptor.Feature.*;
 
 /**
  * OpenAI Responses 单次文本生成和思考摘要映射
@@ -57,7 +49,7 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
     private static final int CONTEXT_WINDOW = 400_000;
     private static final int MAX_OUTPUT = 128_000;
     private static final int MIN_OUTPUT = 16;
-    private static final Set<CapabilityDescriptor.Feature> FEATURES = Set.of(TEXT_INPUT, STREAMING, USAGE_REPORTING, THINKING);
+    private static final Set<CapabilityDescriptor.Feature> FEATURES = Set.of(TEXT_INPUT, STREAMING, USAGE_REPORTING, THINKING, CapabilityDescriptor.Feature.IMAGE_INPUT);
     private static final ThinkingContracts.Capability THINKING_OPTIONS = new ThinkingContracts.Capability(true, List.of(
             new ThinkingContracts.Option("off", "关闭"),
             new ThinkingContracts.Option("low", "低"),
@@ -130,6 +122,12 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
 
     @Override
     public OpenAiResponsesWire.Request mapRequest(GatewayCall<GenerationRequest> call) {
+        return mapVisionRequest(call, java.util.Map.of());
+    }
+
+    @Override
+    public OpenAiResponsesWire.Request mapVisionRequest(GatewayCall<GenerationRequest> call,
+                                                        java.util.Map<com.arte.core.pojo.reference.ArtifactRef, String> images) {
         var input = call.request().input();
         var options = input.options();
         if (!supportsModel(call.binding()) || !(input.outputFormat() instanceof GenerationRequest.TextOutput)
@@ -141,14 +139,15 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
                 || input.action() != null || call.runtime().execution().parentExecutionId() != null)) {
             throw GenerationException.beforeSend("UNSUPPORTED_THINKING_CONFIGURATION");
         }
-        var messages = input.messages().stream().map(OpenAiResponsesProviderAdapter::message).toList();
+        List<OpenAiResponsesWire.Message> messages = input.messages().stream().map(message -> message(message, images)).toList();
         var reasoning = effort == null ? new OpenAiResponsesWire.Reasoning("none", null)
                 : new OpenAiResponsesWire.Reasoning(effort, "auto");
         return new OpenAiResponsesWire.Request(MODEL, messages, options.maxOutputTokens(), options.temperature(),
                 options.topP(), reasoning, "disabled", true, false);
     }
 
-    private static OpenAiResponsesWire.Message message(ChatMessage message) {
+    private static OpenAiResponsesWire.Message message(ChatMessage message,
+                                                       java.util.Map<com.arte.core.pojo.reference.ArtifactRef, String> images) {
         if (!message.toolCalls().isEmpty() || message.toolCallId() != null) {
             throw GenerationException.beforeSend("UNSUPPORTED_GENERATION_FEATURE");
         }
@@ -158,6 +157,12 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
             case ASSISTANT -> "assistant";
             case TOOL -> throw GenerationException.beforeSend("UNSUPPORTED_GENERATION_FEATURE");
         };
+        if (message.content().stream().anyMatch(ChatMessage.Artifact.class::isInstance)) {
+            if (message.role() != ChatMessage.Role.USER) {
+                throw GenerationException.beforeSend("UNSUPPORTED_GENERATION_FEATURE");
+            }
+            return new OpenAiResponsesWire.Message(role, com.arte.ai.infrastructure.provider.VisionWire.responses(message, images));
+        }
         var text = new StringBuilder();
         for (var part : message.content()) {
             if (!(part instanceof ChatMessage.Text fragment)) {

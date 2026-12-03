@@ -9,6 +9,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('sends an empty text field when a ready image is attached', () => {
+  const send = vi.fn();
+  const props = {inputRef: null, value: '', onChange: vi.fn(), blocked: false, busy: false, reason: '', onSend: send};
+  const view = render(<ChatComposer {...props}/>);
+  expect(screen.getByRole('button', {name: '发送'})).toBeDisabled();
+  view.rerender(<ChatComposer {...props} hasImageInput/>);
+  fireEvent.click(screen.getByRole('button', {name: '发送'}));
+  fireEvent.keyDown(screen.getByRole('textbox', {name: '输入问题'}), {key: 'Enter'});
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it.each([false, true])('collapses and restores the composer with draft, controls and stop action in compact=%s', async compact => {
   const stop = vi.fn();
 

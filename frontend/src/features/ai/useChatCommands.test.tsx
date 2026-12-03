@@ -78,6 +78,28 @@ beforeEach(() => {
 });
 
 describe('public chat commands', () => {
+  it('registers a pure-image message only after the user confirms its fee', async () => {
+    const panel = await mount('chat', vi.fn(), '');
+    const image = {type: 'IMAGE' as const, source: {kind: 'DRAFT' as const, draftId: 'draft', version: 1}};
+    const vision = {...intent, text: undefined, content: [image]};
+    const quote = {...preview, requiresImageConfirmation: true, fees: [{currency: 'USD', amount: '0.05'}]};
+    vi.mocked(api.preflightChat).mockResolvedValue(quote);
+    vi.mocked(api.sendChatCommand).mockImplementation(async (_, operationKey) => accepted(operationKey));
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await act(async () => {
+      await panel.result.current.command.start(vision, panel.result.current.draft.draft.revision, confirm);
+    });
+    expect(confirm).toHaveBeenCalledWith(quote);
+    expect(api.sendChatCommand).not.toHaveBeenCalled();
+    expect(readValue(key).value).toBeNull();
+    await act(async () => {
+      await panel.result.current.command.start(vision, panel.result.current.draft.draft.revision, confirm);
+    });
+    expect(api.sendChatCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      intent: expect.objectContaining({content: [image]}), confirmation: quote.confirmation, mode: 'ONCE',
+    }), expect.any(String), expect.anything());
+  });
+
   it('uses fresh defaults and sends with a durable original key on the same action', async () => {
     const panel = await mount('chat');
     vi.mocked(api.getChatDefaults).mockResolvedValue({version: 4, settings});

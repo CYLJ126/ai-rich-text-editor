@@ -39,7 +39,7 @@ public final class ControlDefinitionChecks {
                             && INPUT_SCHEMA.equals(capability.inputSchema()) && OUTPUT_SCHEMA.equals(capability.outputSchema()),
                     "Only registered text generation schemas are supported");
             ContractChecks.require(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING,
-                    CapabilityDescriptor.Feature.USAGE_REPORTING, CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING).containsAll(capability.features())
+                    CapabilityDescriptor.Feature.USAGE_REPORTING, CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING, CapabilityDescriptor.Feature.IMAGE_INPUT).containsAll(capability.features())
                     && capability.features().contains(CapabilityDescriptor.Feature.TEXT_INPUT), "Unsupported advertised capability features");
         }
         for (var binding : bindings.values()) {

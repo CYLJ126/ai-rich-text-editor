@@ -6,6 +6,7 @@ import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.conversation.AnswerCandidate;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.conversation.Turn;
@@ -21,7 +22,6 @@ import com.arte.ai.pojo.tool.ToolChatCommands;
 import com.arte.ai.pojo.tool.ToolChatRun;
 import com.arte.ai.pojo.tool.ToolChatRunSnapshot;
 import com.arte.ai.pojo.tool.ToolChatStep;
-import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -352,7 +352,11 @@ final class R2dbcConversationAdmission {
                                     """).bind("id", conversationKey).bind("fact", fact).mapValue(Long.class).one()
                             .map(ignored -> title.value()).switchIfEmpty(Mono.defer(() -> {
                                 String question = ConversationText.question(turn.userMessage());
-                                String name = title.resolved() || title.manual() || question.isBlank() ? title.value() : ConversationText.shorten(question, 20);
+                                long imageCount = turn.userMessage().content().stream().filter(ChatMessage.Artifact.class::isInstance).count();
+                                boolean pureImages = question.isBlank() && imageCount > 0;
+                                String preview = pureImages ? imageCount + " 张图片" : ConversationText.shorten(question, 30);
+                                String name = title.resolved() || title.manual() || question.isBlank()
+                                        ? title.value() : ConversationText.shorten(question, 20);
                                 var at = turn.createdAt();
                                 long micros = Math.addExact(Math.multiplyExact(at.getEpochSecond(), 1_000_000), at.getNano() / 1_000);
                                 return writeOne(database.sql("""
@@ -361,12 +365,12 @@ final class R2dbcConversationAdmission {
                                                 """).bind("id", conversationKey).bind("fact", fact).bind("at", micros))
                                         .then(writeOne(database.sql("""
                                                 UPDATE arte_ai_conversation_metadata SET title = :title, metadata_version = metadata_version + :increment,
-                                                    auto_title_resolved = TRUE, preview_text = :preview, user_message_count = user_message_count + 1,
+                                                            auto_title_resolved = :resolved, preview_text = :preview, user_message_count = user_message_count + 1,
                                                     last_message_micros = GREATEST(COALESCE(last_message_micros, :at), :at),
                                                     sort_micros = GREATEST(COALESCE(last_message_micros, :at), :at)
                                                 WHERE id_key = :id
                                                 """).bind("id", conversationKey).bind("title", name).bind("increment", title.value().equals(name) ? 0 : 1)
-                                                .bind("preview", ConversationText.shorten(question, 30)).bind("at", micros))).thenReturn(name);
+                                                .bind("preview", preview).bind("resolved", title.resolved() || title.manual() || !pureImages).bind("at", micros))).thenReturn(name);
                             }));
                 }).defaultIfEmpty(conversation.title());
     }

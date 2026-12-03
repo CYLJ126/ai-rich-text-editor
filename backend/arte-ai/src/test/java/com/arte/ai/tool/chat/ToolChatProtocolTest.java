@@ -61,7 +61,7 @@ public class ToolChatProtocolTest {
                 capability.features(), capability.sideEffect(), capability.availability());
         assertFalse(beforePublication.supports(unknownSchema));
         var unsupportedFeatures = new java.util.HashSet<>(capability.features());
-        unsupportedFeatures.add(CapabilityDescriptor.Feature.IMAGE_INPUT);
+        unsupportedFeatures.add(CapabilityDescriptor.Feature.AUDIO_INPUT);
         assertFalse(beforePublication.supports(new CapabilityDescriptor(capability.definition(), capability.kind(), capability.inputSchema(), capability.outputSchema(),
                 unsupportedFeatures, capability.sideEffect(), capability.availability())));
         assertFalse(beforePublication.supports(new CapabilityDescriptor(capability.definition(), capability.kind(), capability.inputSchema(), capability.outputSchema(),

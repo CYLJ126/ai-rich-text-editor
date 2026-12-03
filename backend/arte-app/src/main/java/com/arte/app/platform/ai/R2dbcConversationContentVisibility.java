@@ -42,6 +42,13 @@ public final class R2dbcConversationContentVisibility implements ConversationCon
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
     private final ConversationArchiveReader archives;
+    private com.arte.app.platform.ai.image.AiChatImageAccess imageAccess;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void imageAccess(com.arte.app.platform.ai.image.AiChatImageAccess access) {
+        this.imageAccess = access;
+    }
+
 
     public R2dbcConversationContentVisibility(DatabaseClient database, PublicTransactionRunner transactions,
                                               ExecutionRecordCodec codec, ConversationArchiveReader archives) {
@@ -76,7 +83,23 @@ public final class R2dbcConversationContentVisibility implements ConversationCon
                                     .filter(invocation -> readable(invocation, current, ready))
                                     .map(invocation -> invocation.request().context().executionId())
                                     .collect(Collectors.toUnmodifiableSet())))));
-        });
+        }).flatMap(accepted -> reactor.core.publisher.Flux.fromIterable(owned)
+                .filter(invocation -> accepted.contains(invocation.request().context().executionId()))
+                .filterWhen(this::currentImageAccess)
+                .map(invocation -> invocation.request().context().executionId())
+                .collect(Collectors.toUnmodifiableSet()));
+    }
+
+    private Mono<Boolean> currentImageAccess(Invocation invocation) {
+        if (!(invocation.request().input() instanceof com.arte.ai.pojo.generation.GenerationRequest generation)
+                || generation.vision() == null) {
+            return Mono.just(true);
+        }
+        if (imageAccess == null) {
+            return Mono.just(false);
+        }
+        return imageAccess.authorizeRead(invocation.request().context(), generation.vision()).thenReturn(true)
+                .onErrorReturn(com.arte.ai.application.support.AdmissionException.class, false);
     }
 
     Mono<Set<String>> archived(ExecutionOwner owner, Set<String> conversationIds) {

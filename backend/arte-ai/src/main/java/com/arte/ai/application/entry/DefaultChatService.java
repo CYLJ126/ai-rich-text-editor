@@ -17,6 +17,7 @@ import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.control.ResolvedBinding;
 import com.arte.ai.pojo.conversation.AnswerCandidate;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.conversation.Turn;
@@ -25,6 +26,8 @@ import com.arte.ai.pojo.execution.ExecutionOptions;
 import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.execution.InvocationRequest;
 import com.arte.ai.pojo.execution.InvocationSubmission;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationOptions;
 import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.spi.persistence.ConversationStateStore;
 import com.arte.ai.spi.persistence.ExecutionLookupStore;
@@ -107,6 +110,35 @@ public final class DefaultChatService implements ChatService {
         return prepare(request, context, null, null, use);
     }
 
+    private com.arte.ai.spi.vision.ChatImages images;
+
+    public DefaultChatService images(com.arte.ai.spi.vision.ChatImages access) {
+        this.images = access;
+        return this;
+    }
+
+    private Mono<java.util.Optional<com.arte.ai.pojo.generation.VisionInput>> vision(
+            ContextSnapshot snapshot, ExecutionContext current, String conversationId, ResolvedBinding binding,
+            boolean publicCommand, GenerationOptions options) {
+        List<com.arte.core.pojo.reference.ArtifactRef> direct = snapshot.messages().stream()
+                .flatMap(message -> message.content().stream()).filter(ChatMessage.Artifact.class::isInstance)
+                .map(ChatMessage.Artifact.class::cast).map(ChatMessage.Artifact::reference).toList();
+        List<com.arte.core.pojo.reference.ArtifactRef> inherited = snapshot.lineage() == null ? List.of() : snapshot.lineage().images();
+        if (direct.isEmpty() && inherited.isEmpty()) {
+            return Mono.just(java.util.Optional.empty());
+        }
+        if (!publicCommand || images == null || options.thinkingEffort() != null
+                || !direct.isEmpty() && !binding.capability().features().contains(com.arte.ai.pojo.control.CapabilityDescriptor.Feature.IMAGE_INPUT)) {
+            return Mono.error(new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY));
+        }
+        return images.resolve(current, conversationId, direct, inherited, binding.remoteOperation()).map(input -> {
+            if (Math.addExact(snapshot.inputTokens(), input.imageTokens()) > snapshot.budget().maxInputTokens()) {
+                throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
+            }
+            return java.util.Optional.of(input);
+        });
+    }
+
     public Mono<InvocationSubmission<GenerationRequest>> prepareCommand(EntryRequests.Chat request, ExecutionContext context,
                                                                         String turnId, com.arte.core.pojo.reference.DefinitionRef assistant) {
         return prepare(request, context, Objects.requireNonNull(turnId), assistant, Mono::just);
@@ -135,14 +167,16 @@ public final class DefaultChatService implements ChatService {
                             // 解析绑定
                             return bindingManager.resolve(request.binding(), request.capability(), currentContext)
                                     // 组装上下文
-                                    .flatMap(binding -> profile == null
+                                    .flatMap(binding -> (profile == null
                                             ? contextService.assemble(selection, binding, currentContext)
                                             : contextService.assembleForAssistant(selection, binding, currentContext, profile))
                                     // 提交执行
-                                    .flatMap(snapshot -> states.nextTurnSequence(ExecutionOwners.from(currentContext), conversation.conversationId())
+                                            .flatMap(snapshot -> vision(snapshot, currentContext, conversation.conversationId(), binding,
+                                                    fixedTurnId != null, request.generationOptions()).flatMap(vision ->
+                                                    states.nextTurnSequence(ExecutionOwners.from(currentContext), conversation.conversationId())
                                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)))
                                             .flatMap(sequence -> {
-                                                GenerationRequest generation = new GenerationRequest(snapshot.messages(), request.generationOptions(), List.of(), new GenerationRequest.TextOutput(), snapshot.sources(), null);
+                                                GenerationRequest generation = new GenerationRequest(snapshot.messages(), request.generationOptions(), List.of(), new GenerationRequest.TextOutput(), snapshot.sources(), null, vision.orElse(null));
                                                 InvocationRequest<GenerationRequest> invocation = new InvocationRequest<>(request.capability(), request.binding(), generation.kind(), generation, request.options(), currentContext);
                                                 Instant now = clock.instant();
                                                 // 组装轮次
@@ -152,7 +186,7 @@ public final class DefaultChatService implements ChatService {
                                                 Invocation.ConversationLink link = new Invocation.ConversationLink(conversation.conversationId(), request.expectedVersion(), turn.turnId());
                                                 // 委托给执行协调器
                                                 return use.apply(new InvocationSubmission<>(invocation, snapshot, link, turn, null));
-                                            }));
+                                            }))));
                         }))
                 .doOnSubscribe(ignored -> log.info("AI chat submission started, invocationId={}, traceId={}, conversationId={}, expectedVersion={}, bindingId={}",
                         context.executionId(), context.traceId(), request.conversationId(), request.expectedVersion(), request.binding().id()))

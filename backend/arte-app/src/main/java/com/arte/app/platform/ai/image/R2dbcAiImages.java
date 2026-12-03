@@ -11,12 +11,13 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 
 import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
- * 图片、草稿和分块的 R2DBC 持久化。状态、处理租约及回收通过行版本和 SQL 条件仲裁。
+ * 图片元数据、草稿和会话引用的 R2DBC 持久化。状态、处理租约及回收通过行版本和 SQL 条件仲裁。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/12/3 12:00 ✾
@@ -245,6 +246,52 @@ final class R2dbcAiImages {
                     AND NOT EXISTS (SELECT 1 FROM arte_ai_image_link l WHERE l.artifact_id = arte_ai_image.artifact_id)
                 ORDER BY purged_at LIMIT 32
                 """).bind("before", now - Duration.ofDays(30).toMillis()).fetch().rowsUpdated().then();
+    }
+
+    Mono<Image> derivative(Image original) {
+        if (original.derived == null) {
+            return Mono.empty();
+        }
+        return read(database.sql("""
+                SELECT * FROM arte_ai_image WHERE artifact_id = :id AND purpose = 'DERIVED' AND state = 'READY'
+                    AND original_id = :original AND original_version = :version
+                """).bind("id", original.derived).bind("original", original.id).bind("version", original.contentVersion));
+    }
+
+    Mono<Boolean> referenced(String id, long contentVersion) {
+        return database.sql("""
+                SELECT 1 FROM arte_ai_image_link WHERE artifact_id = :id
+                    AND content_version = :version AND retired_at IS NULL LIMIT 1
+                """).bind("id", id).bind("version", contentVersion).mapValue(Integer.class).one().hasElement();
+    }
+
+    Flux<Image> bound(ExecutionOwner owner, String chat, List<String> artifacts) {
+        return database.sql("""
+                        SELECT i.* FROM arte_ai_image i WHERE i.artifact_id IN (:ids)
+                            AND i.owner_key = :owner AND i.conversation_key = :chat
+                            AND i.purpose = 'UPLOAD' AND i.state = 'BOUND'
+                            AND EXISTS (SELECT 1 FROM arte_ai_image_link l WHERE l.artifact_id = i.artifact_id
+                                AND l.content_version = i.content_version AND l.retired_at IS NULL)
+                        """).bind("ids", artifacts).bind("owner", ownerKey(owner)).bind("chat", key(chat))
+                .map(R2dbcAiImages::row).all();
+    }
+
+    Mono<Void> bind(Image original, Image derivative, String chat, String turn, String candidate, int position) {
+        return update("SET state = 'BOUND', row_version = row_version + 1, reserved_bytes = 0", original, """
+                AND state = 'READY' AND expires_at > CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED)
+                """, spec -> spec).flatMap(updated -> updated
+                ? link(original, chat, turn, candidate, "ORIGINAL", position)
+                .then(link(derivative, chat, turn, candidate, "INPUT", position))
+                : Mono.error(AiUploadFailure.version()));
+    }
+
+    private Mono<Void> link(Image image, String chat, String turn, String candidate, String role, int position) {
+        return database.sql("""
+                        INSERT INTO arte_ai_image_link
+                            (artifact_id, content_version, conversation_key, turn_id, candidate_id, role, position_no)
+                        VALUES (:id, :version, :chat, :turn, :candidate, :role, :position)
+                        """).bind("id", image.id).bind("version", image.contentVersion).bind("chat", key(chat)).bind("turn", turn)
+                .bind("candidate", candidate).bind("role", role).bind("position", position).fetch().rowsUpdated().then();
     }
 
     Mono<Image> internal(String id) {

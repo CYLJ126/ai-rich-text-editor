@@ -79,8 +79,12 @@ export async function previewChatImage(target: ChatImageTarget, draft: ChatImage
   if (!draft.contentVersion) {
     throw new Error('图片尚未就绪');
   }
-  const response = await imageRequest(target, `${encodeURIComponent(draft.draftId)}/content`, {signal}, draft.contentVersion);
-  if (response.headers.get('Content-Type') !== draft.mediaType) {
+  return readImageContent(target, draft.draftId, draft.contentVersion, draft.mediaType, signal);
+}
+
+export async function readImageContent(target: ChatImageTarget, id: string, version: number, mediaType: string, signal: AbortSignal) {
+  const response = await imageRequest(target, `${encodeURIComponent(id)}/content`, {signal}, version);
+  if (response.headers.get('Content-Type') !== mediaType) {
     throw new Error('图片预览格式不一致');
   }
   return response.blob();

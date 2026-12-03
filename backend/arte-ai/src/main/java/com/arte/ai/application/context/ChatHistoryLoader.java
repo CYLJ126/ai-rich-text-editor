@@ -23,15 +23,11 @@ import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.pojo.generation.ModelResult;
 import com.arte.ai.pojo.tool.ToolChatRun;
 import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
-import com.arte.ai.spi.persistence.ContextSnapshotReader;
-import com.arte.ai.spi.persistence.ExecutionResultStore;
-import com.arte.ai.spi.persistence.ExecutionLookupStore;
-import com.arte.ai.spi.persistence.ExecutionStore;
-import com.arte.ai.spi.persistence.GenerationAdmissionStore;
-import com.arte.ai.spi.persistence.ToolChatRunStore;
+import com.arte.ai.spi.persistence.*;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageParam;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.reference.ArtifactRef;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -76,13 +72,22 @@ public final class ChatHistoryLoader {
      */
     private record Completed(Turn turn, ChatMessage answer, List<SourceRef> sources, ChatLineage.Candidate candidate,
                              boolean unknown, List<ChatLineage.ToolOutcome> tools, boolean truncated,
-                             boolean toolRestricted) {
+                             boolean toolRestricted, List<com.arte.core.pojo.reference.ArtifactRef> images) {
+        private Completed(Turn turn, ChatMessage answer, List<SourceRef> sources, ChatLineage.Candidate candidate,
+                          boolean unknown, List<ChatLineage.ToolOutcome> tools, boolean truncated, boolean toolRestricted) {
+            this(turn, answer, sources, candidate, unknown, tools, truncated, toolRestricted, List.of());
+        }
+
+        private Completed images(List<com.arte.core.pojo.reference.ArtifactRef> refs) {
+            return new Completed(turn, answer, sources, candidate, unknown, tools, truncated, toolRestricted, refs);
+        }
+
         private Completed(Turn turn, ChatMessage answer, List<SourceRef> sources) {
             this(turn, answer, sources, null, true, List.of(), false, false);
         }
 
         private boolean managedOrUnknown() {
-            return unknown || !sources.isEmpty();
+            return unknown || !sources.isEmpty() || !images.isEmpty();
         }
     }
 
@@ -306,7 +311,12 @@ public final class ChatHistoryLoader {
                         return Mono.error(new IllegalStateException("Successful history result is incomplete"));
                     }
                     List<SourceRef> sources = invocation.request().input() instanceof GenerationRequest input ? input.sources() : List.of();
-                    if (mode == ContextRequest.HistoryMode.EXCLUDE_MANAGED && !sources.isEmpty()) {
+                    GenerationRequest generation = (GenerationRequest) invocation.request().input();
+                    List<ArtifactRef> imageDependencies = generation.vision() == null ? List.of()
+                            : java.util.stream.Stream.concat(generation.vision().dependencies().stream(),
+                                    generation.vision().images().stream().map(com.arte.ai.pojo.generation.VisionInput.Image::original))
+                            .distinct().toList();
+                    if (mode == ContextRequest.HistoryMode.EXCLUDE_MANAGED && (!sources.isEmpty() || !imageDependencies.isEmpty())) {
                         return Mono.just(new Completed(turn, null, sources));
                     }
                     var answer = executionResultStore.find(owner, id, invocation.result())
@@ -319,8 +329,8 @@ public final class ChatHistoryLoader {
                                 return withEvidence(found, candidate, invocation.result(), sources, proof == null || proof.unknown(),
                                         proof == null ? List.of() : proof.tools(),
                                         !snapshot.truncations().isEmpty() || proof != null && proof.truncated(),
-                                        proof != null && proof.toolRestricted());
-                            }).defaultIfEmpty(withEvidence(found, candidate, invocation.result(), sources, true, List.of(), false, false))
+                                        proof != null && proof.toolRestricted()).images(imageDependencies);
+                            }).defaultIfEmpty(withEvidence(found, candidate, invocation.result(), sources, true, List.of(), false, false).images(imageDependencies))
                             .flatMap(item -> checkExclusion(item, mode, current))
                             .onErrorResume(AdmissionException.class, invalid -> mode == ContextRequest.HistoryMode.EXCLUDE_MANAGED
                                     ? Mono.just(new Completed(turn, null, List.of())) : Mono.error(invalid)));
@@ -418,7 +428,8 @@ public final class ChatHistoryLoader {
     private static ChatLineage lineage(List<Completed> retained, int excluded) {
         var tools = retained.stream().flatMap(value -> value.tools().stream()).distinct().limit(257).toList();
         return new ChatLineage(retained.stream().map(Completed::candidate).filter(java.util.Objects::nonNull).toList(), excluded,
-                retained.stream().anyMatch(Completed::unknown) || tools.size() > 256, tools.stream().limit(256).toList(), retained.stream().anyMatch(Completed::truncated), null, retained.stream().anyMatch(Completed::toolRestricted));
+                retained.stream().anyMatch(Completed::unknown) || tools.size() > 256, tools.stream().limit(256).toList(), retained.stream().anyMatch(Completed::truncated), null, retained.stream().anyMatch(Completed::toolRestricted),
+                retained.stream().flatMap(item -> item.images().stream()).distinct().toList());
     }
 
 }

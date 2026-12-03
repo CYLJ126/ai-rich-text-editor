@@ -7,9 +7,11 @@ import com.arte.ai.pojo.execution.GatewayCall;
 import com.arte.ai.pojo.generation.*;
 import com.arte.ai.pojo.thinking.ThinkingContracts;
 import com.arte.ai.pojo.tool.ToolSetSnapshot;
+import com.arte.core.pojo.reference.ArtifactRef;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 生成供应商的流映射扩展
@@ -26,6 +28,10 @@ public interface GenerationProviderAdapter<Q, S> extends ProviderAdapter<Generat
     /**
      * 校验受审模型与连接的组合，供发布、发现及发送共同使用。
      */
+    default Q mapVisionRequest(GatewayCall<GenerationRequest> call, Map<ArtifactRef, String> images) {
+        throw new UnsupportedOperationException("Vision protocol is not supported");
+    }
+
     default boolean supportsBinding(ResolvedBinding binding, ConnectionDefinition connection) {
         return supports(binding.capability());
     }

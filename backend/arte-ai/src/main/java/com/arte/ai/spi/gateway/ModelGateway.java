@@ -47,6 +47,10 @@ public interface ModelGateway {
      * 本地元数据判断：该网关是否支持此绑定／连接的纯文本流式聊天。
      * 不读取凭据、不发请求、不授予权限；自定义网关须显式声明支持，否则不进入聊天发现列表。
      */
+    default boolean supportsImageChat(ResolvedBinding binding, ConnectionDefinition connection) {
+        return false;
+    }
+
     default boolean supportsTextChat(ResolvedBinding binding, ConnectionDefinition connection) {
         return false;
     }

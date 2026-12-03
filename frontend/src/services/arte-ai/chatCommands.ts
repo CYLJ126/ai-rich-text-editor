@@ -82,11 +82,15 @@ export interface ChatDefaults {
   settings: ChatDefaultSettings;
 }
 
+export type VisionChatPart = { type: 'TEXT'; text: string }
+  | { type: 'IMAGE'; source: { kind: 'DRAFT'; draftId: string; version: number } };
+
 export interface ChatCommandIntent {
   conversationId: string;
   conversationVersion: number;
   defaultsVersion: number;
-  text: string;
+  text?: string;
+  content?: VisionChatPart[];
   binding: DefinitionRef<'binding'>;
   capability: DefinitionRef<'capability'>;
   modelBudgetRef: string;
@@ -131,6 +135,7 @@ export interface ChatPreview {
   expiresAt: string;
   canRemember: boolean;
   canReuse: boolean;
+  requiresImageConfirmation?: boolean;
   historyTurnIds: string[];
   materials: {
     resolved: FixedResourceReference[];

@@ -47,7 +47,7 @@ public final class QwenGenerationProviderAdapter implements GenerationProviderAd
     private static final int QWEN4_MAX_THINKING_OUTPUT = 262_144;
     // 百炼在思考上限处补充结束标记，计入 completion_tokens。
     private static final int REASONING_TOKEN_OVERHEAD = 16;
-    private static final Set<CapabilityDescriptor.Feature> FEATURES = Set.of(TEXT_INPUT, STREAMING, USAGE_REPORTING, THINKING, TOOL_CALLS);
+    private static final Set<CapabilityDescriptor.Feature> FEATURES = Set.of(TEXT_INPUT, STREAMING, USAGE_REPORTING, THINKING, TOOL_CALLS, CapabilityDescriptor.Feature.IMAGE_INPUT);
     private static final ThinkingContracts.Capability PLUS_THINKING = new ThinkingContracts.Capability(true, List.of(
             new ThinkingContracts.Option("off", "关闭"),
             new ThinkingContracts.Option("on", "开启")), "off", ThinkingContracts.Visibility.TEXT, true, false, PLUS_MAX_OUTPUT);
@@ -133,6 +133,17 @@ public final class QwenGenerationProviderAdapter implements GenerationProviderAd
 
     @Override
     public QwenWire.Request mapRequest(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
+        return request(call, tools, java.util.Map.of());
+    }
+
+    @Override
+    public QwenWire.Request mapVisionRequest(GatewayCall<GenerationRequest> call,
+                                             java.util.Map<com.arte.core.pojo.reference.ArtifactRef, String> images) {
+        return request(call, null, images);
+    }
+
+    private QwenWire.Request request(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
+                                     java.util.Map<com.arte.core.pojo.reference.ArtifactRef, String> images) {
         var input = call.request().input();
         var options = input.options();
         boolean max = qwen4Max(call.binding());
@@ -147,7 +158,8 @@ public final class QwenGenerationProviderAdapter implements GenerationProviderAd
             throw GenerationException.beforeSend("UNSUPPORTED_THINKING_CONFIGURATION");
         }
         var toolProtocol = new ChatCompletionsTools(call, tools);
-        var messages = toolProtocol.messages(input.messages());
+        List<ChatCompletionsWire.Message> messages = images.isEmpty() ? toolProtocol.messages(input.messages())
+                : com.arte.ai.infrastructure.provider.VisionWire.chatCompletions(input.messages(), images, true);
         var stop = options.stopSequences().isEmpty() ? null : options.stopSequences();
         if (max) {
             // 仅当前轮展示思考，显式关闭供应商默认的历史思考回放。

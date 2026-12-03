@@ -16,7 +16,15 @@ import java.util.Objects;
  * @since 2026/10/4 22:01 ✾
  */
 public record BudgetSettlement(String settlementKey, String reservationId, State state,
-                               Usage usage, Money charge, Instant recordedAt) implements Serializable {
+                               Usage usage, Money charge, Instant recordedAt,
+                               @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                               Money providerCharge) implements Serializable {
+
+    public BudgetSettlement(String settlementKey, String reservationId, State state, Usage usage, Money charge, Instant recordedAt) {
+        this(settlementKey, reservationId, state, usage, charge, recordedAt, null);
+    }
+
+
     public enum State {PENDING_RECONCILIATION, SETTLED, RELEASED}
 
     public BudgetSettlement {
@@ -29,5 +37,9 @@ public record BudgetSettlement(String settlementKey, String reservationId, State
                 "Unknown charge requires reconciliation");
         ContractChecks.require(state != State.RELEASED || charge.amount().signum() == 0,
                 "Release requires known zero charge");
+        if (providerCharge != null) {
+            ContractChecks.require(state == State.SETTLED && charge.currency().equals(providerCharge.currency())
+                    && providerCharge.amount().compareTo(charge.amount()) >= 0, "Invalid provider charge evidence");
+        }
     }
 }

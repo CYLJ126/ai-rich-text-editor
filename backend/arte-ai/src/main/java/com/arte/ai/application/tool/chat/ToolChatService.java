@@ -158,6 +158,11 @@ public final class ToolChatService {
                 var initial = settings == null || settings.assistant() == null ? contexts.assemble(selection, model, current)
                         : contexts.assembleForAssistant(selection, model, current, settings.assistant());
                 return policies.current(current).flatMap(policy -> initial.flatMap(snapshot -> {
+                    if (snapshot.lineage() != null && !snapshot.lineage().images().isEmpty()
+                            || snapshot.messages().stream().flatMap(message -> message.content().stream())
+                            .anyMatch(ChatMessage.Artifact.class::isInstance)) {
+                        throw new AdmissionException(ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED);
+                    }
                     if (historyMode != null && (snapshot.lineage() == null || snapshot.lineage().unknown() || !snapshot.sources().isEmpty()))
                         throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
                     if (input.generation().thinkingEffort() != null && snapshot.messages().stream().anyMatch(message ->

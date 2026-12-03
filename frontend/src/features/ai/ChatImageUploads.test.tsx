@@ -1,13 +1,14 @@
-import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
+import React from 'react';
+import {act, cleanup, render, renderHook, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
 import * as api from '@/services/arte-ai/images';
-import {useChatImages} from './ChatImageUploads';
+import {HistoricalChatImage, useChatImages} from './ChatImageUploads';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/images', () => ({
   registerChatImage: vi.fn(), readChatImage: vi.fn(), uploadChatImage: vi.fn(),
-  previewChatImage: vi.fn(), removeChatImage: vi.fn(),
+  previewChatImage: vi.fn(), readImageContent: vi.fn(), removeChatImage: vi.fn(),
 }));
 
 const context = {userId: 'image-test-user', scope: {tenantId: 'tenant', workspaceId: 'workspace'}};
@@ -37,6 +38,22 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it('reopens a bound image by its fixed version and asks the server again after reopening', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.mocked(api.readImageContent).mockResolvedValueOnce(new Blob([], {type: 'image/png'}))
+    .mockRejectedValueOnce(new AiApiError(404, null));
+  const target = {scope: context.scope, conversationId: 'chat'};
+  const element = <HistoricalChatImage target={target} id="original" version="1" mediaType="image/png"/>;
+  const first = render(element);
+  expect(await screen.findByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:preview');
+  first.unmount();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview');
+  render(element);
+  expect(await screen.findByRole('button', {name: '图片不可用，重试'})).toBeVisible();
+  expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  expect(api.readImageContent).toHaveBeenNthCalledWith(2, target, 'original', 1, 'image/png', expect.any(AbortSignal));
 });
 
 it('reconciles a lost content reply under the same draft and reloads its authorized preview', async () => {

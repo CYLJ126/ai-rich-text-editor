@@ -349,10 +349,11 @@ public class AiAdmissionConfiguration {
     DefaultChatService chatService(AdmissionAuthorization authorization, ConversationService conversations, BindingManager bindings,
                             ContextService contexts, InvocationCoordinator coordinator, @Qualifier("aiClock") Clock clock,
                             ObjectProvider<ExecutionStore> executions, ConversationStateStore states, AiProperties properties,
-                            ExecutionLookupStore lookups, ObjectProvider<GenerationAdmissionStore> admissions) {
+                                   ExecutionLookupStore lookups, ObjectProvider<GenerationAdmissionStore> admissions,
+                                   ObjectProvider<com.arte.ai.spi.vision.ChatImages> images) {
         var admission = admissions.getIfAvailable();
         return new DefaultChatService(authorization, conversations, bindings, contexts, coordinator, clock,
-                admission == null ? executions.getObject() : null, states, properties).executionReads(lookups, admission);
+                admission == null ? executions.getObject() : null, states, properties).executionReads(lookups, admission).images(images.getIfAvailable());
     }
 
     @Bean
@@ -373,11 +374,12 @@ public class AiAdmissionConfiguration {
                                           ObjectProvider<ChatCommandService.ReactiveChatStore> reactiveChatStore,
                                           @Qualifier("aiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
                                           @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                          @Qualifier("aiClock") Clock clock, AiProperties properties) {
+                                          @Qualifier("aiClock") Clock clock, AiProperties properties,
+                                          ObjectProvider<com.arte.ai.spi.vision.ChatImages> images) {
         var reactive = reactiveChatStore.getIfAvailable();
         return new ChatCommandService(reactive == null ? commands.getObject() : null, reactive, conversations, chat, coordinator,
                 tools, toolSets, assistants, authorization, guard, entitlements, catalog, policies, gateways, egress.getIfAvailable(),
-                scheduler, budgets, clock, properties.limits(), true);
+                scheduler, budgets, clock, properties.limits(), true).images(images.getIfAvailable());
     }
 
     @Bean

@@ -59,6 +59,8 @@ elasticsearch:
 # 首页资讯配置（公共平台配置由 platform/config/application.properties 导入）
 arte:
   ai:
+    vision:
+      enabled: ${ARTE_AI_VISION_ENABLED:false}
     images:
       storage: ${ARTE_AI_IMAGES_STORAGE:local}
       local-root: ${ARTE_AI_IMAGES_LOCAL_ROOT:./data/ai-images}

@@ -43,7 +43,7 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
         for (var capability : capabilities) {
             ContractChecks.require(capability.kind() == kind() && Set.of(CapabilityDescriptor.Feature.TEXT_INPUT,
                             CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.USAGE_REPORTING,
-                            CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING).containsAll(capability.features()),
+                            CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING, CapabilityDescriptor.Feature.IMAGE_INPUT).containsAll(capability.features()),
                     "Unsupported DeepSeek capability features");
         }
     }
@@ -82,7 +82,8 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
                 && capability.sideEffect() == CapabilityDescriptor.SideEffect.READ_ONLY
                 && capability.features().containsAll(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING))
                 && Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING,
-                CapabilityDescriptor.Feature.USAGE_REPORTING, CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING).containsAll(capability.features())
+                CapabilityDescriptor.Feature.USAGE_REPORTING, CapabilityDescriptor.Feature.TOOL_CALLS,
+                CapabilityDescriptor.Feature.THINKING, CapabilityDescriptor.Feature.IMAGE_INPUT).containsAll(capability.features())
                 && (useBuiltInSchemas
                 ? com.arte.ai.infrastructure.control.ControlDefinitionChecks.INPUT_SCHEMA.equals(capability.inputSchema())
                 && com.arte.ai.infrastructure.control.ControlDefinitionChecks.OUTPUT_SCHEMA.equals(capability.outputSchema())
@@ -131,8 +132,25 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
                 || !(input.outputFormat() instanceof GenerationRequest.TextOutput)) {
             throw GenerationException.beforeSend("UNSUPPORTED_GENERATION_FEATURE");
         }
-        var toolProtocol = new ChatCompletionsTools(call, tools);
-        var messages = toolProtocol.messages(input.messages());
+        return request(call, tools, continuations, java.util.Map.of());
+    }
+
+    @Override
+    public DeepSeekWire.Request mapVisionRequest(GatewayCall<GenerationRequest> call,
+                                                 java.util.Map<com.arte.core.pojo.reference.ArtifactRef, String> images) {
+        return request(call, null, List.of(), images);
+    }
+
+    private DeepSeekWire.Request request(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
+                                         List<ProviderContinuationMaterial> continuations,
+                                         java.util.Map<com.arte.core.pojo.reference.ArtifactRef, String> images) {
+        GenerationRequest input = call.request().input();
+        if (!supports(call.binding().capability()) || !(input.outputFormat() instanceof GenerationRequest.TextOutput)) {
+            throw GenerationException.beforeSend("UNSUPPORTED_GENERATION_FEATURE");
+        }
+        ChatCompletionsTools toolProtocol = new ChatCompletionsTools(call, tools);
+        List<ChatCompletionsWire.Message> messages = images.isEmpty() ? toolProtocol.messages(input.messages())
+                : com.arte.ai.infrastructure.provider.VisionWire.chatCompletions(input.messages(), images, false);
         var options = input.options();
         String effort = options.thinkingEffort();
         boolean continuation = continuationCall(call, tools);

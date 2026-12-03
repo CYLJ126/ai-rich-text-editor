@@ -17,7 +17,14 @@ import java.util.Objects;
 public record ChatLineage(List<Candidate> candidates, int excluded, boolean unknown,
                           List<ToolOutcome> tools, boolean truncated,
                           @JsonInclude(JsonInclude.Include.NON_NULL)
-                          ResultSelection rewriteSource, boolean toolRestricted) implements Serializable {
+                          ResultSelection rewriteSource, boolean toolRestricted,
+                          @JsonInclude(JsonInclude.Include.NON_EMPTY)
+                          List<com.arte.core.pojo.reference.ArtifactRef> images) implements Serializable {
+
+    public ChatLineage(List<Candidate> candidates, int excluded, boolean unknown, List<ToolOutcome> tools,
+                       boolean truncated, ResultSelection rewriteSource, boolean toolRestricted) {
+        this(candidates, excluded, unknown, tools, truncated, rewriteSource, toolRestricted, List.of());
+    }
 
     public ChatLineage(List<Candidate> candidates, int excluded, boolean unknown, List<ToolOutcome> tools) {
         this(candidates, excluded, unknown, tools, false, null, !tools.isEmpty());
@@ -30,6 +37,7 @@ public record ChatLineage(List<Candidate> candidates, int excluded, boolean unkn
     public ChatLineage {
         candidates = List.copyOf(candidates);
         tools = List.copyOf(tools);
+        images = images == null ? List.of() : images.stream().distinct().toList();
         if (!tools.isEmpty() && !toolRestricted)
             throw new IllegalArgumentException("Tool lineage requires restricted use");
         if (excluded < 0 || excluded > 10 || candidates.size() > 10 || tools.size() > 256)

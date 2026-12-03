@@ -123,6 +123,7 @@ export function ChatComposer({
                                onSend,
                                beforeInput,
                                onImageFiles,
+                               hasImageInput = false,
                                statusItems = [],
                                statusDetails,
                                hasStatusDetails = false,
@@ -148,6 +149,7 @@ export function ChatComposer({
   onSend: () => void;
   beforeInput?: React.ReactNode;
   onImageFiles?: (files: File[]) => void;
+  hasImageInput?: boolean;
   statusItems?: string[];
   statusDetails?: React.ReactNode;
   hasStatusDetails?: boolean;
@@ -293,11 +295,13 @@ export function ChatComposer({
                     onKeyDown={event => {
                       if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return;
                       event.preventDefault();
-                      if (!blocked && value.trim()) onSend();
+                      if (!blocked && (value.trim() || hasImageInput)) {
+                        onSend();
+                      }
                     }}/>
       {scrollActions && <div className="ai-composer-enter">{stop || recovery ||
         <Button type="text" aria-label="发送" title="Enter 发送，Shift + Enter 换行" loading={busy}
-                disabled={blocked || !value.trim()} onClick={onSend}>Enter ↵</Button>}</div>}
+                disabled={blocked || (!value.trim() && !hasImageInput)} onClick={onSend}>Enter ↵</Button>}</div>}
     </div>
     <Flex align="center" gap={8} className="ai-compose-actions">
       <Button type="text" className="ai-composer-collapse" aria-label="收起输入区" title="收起输入区"
@@ -322,7 +326,7 @@ export function ChatComposer({
                 icon={<svg className="ai-send-icon" viewBox="0 0 24 24" aria-hidden="true">
                   <path fill="currentColor" d="M3 3.6 21 12 3 20.4l2.3-7 9.1-1.4-9.1-1.4L3 3.6Z"/>
                 </svg>} loading={busy}
-                disabled={blocked || !value.trim()} onClick={onSend}/>}</div>}
+                disabled={blocked || (!value.trim() && !hasImageInput)} onClick={onSend}/>}</div>}
     </Flex>
     </Flex></>;
 }

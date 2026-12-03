@@ -9,6 +9,7 @@ import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.application.support.InvocationTiming;
 import com.arte.ai.application.support.TextInputs;
 import com.arte.ai.application.tool.chat.ToolChatContinuations;
+import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.execution.LiveTextDelta;
@@ -34,6 +35,7 @@ import com.arte.ai.spi.control.AiExecutionPolicyProvider;
 import com.arte.ai.spi.control.PublishedAiCatalog;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.persistence.*;
+import com.arte.ai.spi.vision.ChatImages;
 import com.arte.core.diagnostics.SafeExceptionDiagnostics;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -89,6 +91,21 @@ public final class GenerationDispatcher {
     private ProviderContinuationStore providerContinuations;
     private ToolChatRunStore toolChats;
     private ToolChatContinuations toolChatContinuations;
+    private ChatImages images;
+
+    public void images(ChatImages access) {
+        this.images = access;
+    }
+
+    private Mono<Void> authorizeImages(ExecutionContext current, GenerationRequest generation) {
+        if (generation.vision() == null) {
+            return Mono.empty();
+        }
+        if (images == null) {
+            return Mono.error(new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY));
+        }
+        return images.authorize(current, generation.vision());
+    }
 
     public GenerationDispatcher toolChatContinuations(ToolChatContinuations service) {
         this.toolChatContinuations = service;
@@ -304,6 +321,7 @@ public final class GenerationDispatcher {
                                                     .map(step -> ((ToolChatStep.Model) step.input()).continuations());
                                             return com.arte.ai.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), current, lookups, admissionAuthorization)
                                                     .then(admissionAuthorization.resourceContexts().authorize(generation.sources(), Purpose.DISPATCH, current))
+                                                    .then(authorizeImages(current, generation))
                                                     .then(Mono.fromRunnable(() -> timing.mark("DISPATCH_SOURCES_READY")))
                                                     .then(tools.zipWith(references).flatMap(pair -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
                                                             admissionGuard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, pair.getT1().orElse(null), AiAdmissionAuthorizationGuard.Boundary.DISPATCH))
@@ -471,8 +489,17 @@ public final class GenerationDispatcher {
                                         : reported ? GenerationPricing.amount(price, attempt.usage().inputTokens(), attempt.usage().outputTokens()) : null;
                                 var state = release ? BudgetSettlement.State.RELEASED
                                         : reported ? BudgetSettlement.State.SETTLED : BudgetSettlement.State.PENDING_RECONCILIATION;
-                                var settlement = new BudgetSettlement(CanonicalJson.key(attempt.attemptId(), "dispatch-settlement"),
-                                        reservation.reservationId(), state, attempt.usage(), charge, attempt.updatedAt());
+                                com.arte.ai.pojo.budget.Money providerCharge = null;
+                                if (!release && reported && invocation.request().input() instanceof GenerationRequest generation
+                                        && generation.vision() != null) {
+                                    providerCharge = charge;
+                                    ExecutionOptions.SpendLimit spendLimit = invocation.request().options().spendLimit();
+                                    java.math.BigDecimal ceiling = spendLimit == null ? reservation.reserved().amount()
+                                            : spendLimit.maximum().amount().min(reservation.reserved().amount());
+                                    charge = new com.arte.ai.pojo.budget.Money(charge.amount().min(ceiling), charge.currency());
+                                }
+                                BudgetSettlement settlement = new BudgetSettlement(CanonicalJson.key(attempt.attemptId(), "dispatch-settlement"),
+                                        reservation.reservationId(), state, attempt.usage(), charge, attempt.updatedAt(), providerCharge);
                                 var evidence = notSent ? BudgetCommands.Evidence.PROVEN_NOT_DISPATCHED
                                         : noExecution ? BudgetCommands.Evidence.PROVEN_NO_EXECUTION : reported ? BudgetCommands.Evidence.PROVIDER_BILL : BudgetCommands.Evidence.UNKNOWN_COST;
                                 return budgetService.settle(new BudgetCommands.Settle(owner, reservation.version(), settlement, evidence,

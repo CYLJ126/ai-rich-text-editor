@@ -103,7 +103,8 @@ public final class ChatConfigurationQueryService {
                                         && modelGateway.supportsToolChat(binding, value.connection()),
                                         value.modelAccess() == null ? null : value.modelAccess().resource().resourceId(),
                                         value.modelAccess() == null ? null : value.modelAccess().definitionSource().name(),
-                                        thinking(modelGateway, binding, value.connection()));
+                                        thinking(modelGateway, binding, value.connection()),
+                                        modelGateway.supportsImageChat(binding, value.connection()));
                     })
                             .filter(option -> includeUnpreparedModels || !option.budgetRefs().isEmpty())
                             .collectList().map(ChatConfigurationOptions::new));

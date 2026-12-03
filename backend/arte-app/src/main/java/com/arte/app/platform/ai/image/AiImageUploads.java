@@ -150,8 +150,11 @@ final class AiImageUploads {
     }
 
     Mono<Image> preview(ExecutionOwner owner, String chat, String id, long version) {
-        return images.find(owner, chat, id).filter(row -> row.state().equals("READY") && row.expires() > now()
-                && row.contentVersion() == version).switchIfEmpty(Mono.error(AiUploadFailure.notFound()));
+        return images.find(owner, chat, id)
+                .filter(row -> row.contentVersion() == version)
+                .filterWhen(row -> row.state().equals("BOUND") ? images.referenced(row.id(), row.contentVersion())
+                        : Mono.just(row.state().equals("READY") && row.expires() > now()))
+                .switchIfEmpty(Mono.error(AiUploadFailure.notFound()));
     }
 
     Flux<byte[]> previewBytes(Image row, java.util.function.Supplier<Mono<Void>> recheck) {
@@ -286,7 +289,7 @@ final class AiImageUploads {
         }).then(Mono.defer(() -> images.purged(row, now())));
     }
 
-    private Flux<byte[]> bytes(Image row) {
+    Flux<byte[]> bytes(Image row) {
         return objectBytes(row.backend(), row.object(), row.size());
     }
 

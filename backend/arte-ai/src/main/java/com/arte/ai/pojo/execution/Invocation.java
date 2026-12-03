@@ -99,12 +99,13 @@ public record Invocation(InvocationRequest<? extends CapabilityInput> request, S
      */
     public boolean ordinaryTextRequest() {
         return request.kind() == CapabilityDescriptor.Kind.GENERATION
-                && request.input() instanceof GenerationRequest input
+                && request.input() instanceof GenerationRequest input && input.vision() == null
                 && input.outputFormat() instanceof GenerationRequest.TextOutput
                 && request.context().parentExecutionId() == null && input.tools().isEmpty()
                 && input.messages().stream().allMatch(message ->
                 message.role() != ChatMessage.Role.TOOL
-                        && message.toolCalls().isEmpty() && message.toolCallId() == null);
+                        && message.toolCalls().isEmpty() && message.toolCallId() == null
+                        && message.content().stream().allMatch(ChatMessage.Text.class::isInstance));
     }
 
     /**

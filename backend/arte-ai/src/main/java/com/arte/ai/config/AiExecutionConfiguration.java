@@ -21,6 +21,7 @@ import com.arte.ai.spi.control.PublishedAiCatalog;
 import com.arte.ai.spi.conversation.ConversationContentVisibility;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.persistence.*;
+import com.arte.ai.spi.vision.ChatImages;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -71,12 +72,14 @@ public class AiExecutionConfiguration {
                                     AiProperties admission, AiExecutionProperties execution, @Qualifier("aiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<ToolChatRunStore> runs,
                                     ObjectProvider<DispatchPreparationStore> preparations, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
-                                    ObjectProvider<ThinkingSnapshotStore> thinking, ObjectProvider<ProviderContinuationStore> continuations) {
+                                    ObjectProvider<ThinkingSnapshotStore> thinking, ObjectProvider<ProviderContinuationStore> continuations,
+                                    ObjectProvider<ChatImages> images) {
         var legacy = attempts instanceof ExecutionAttemptStore.ReactiveDispatch ? null : executions.getObject();
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, legacy, events, outbox, snapshots, results,
                 budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
                 .executionAttempts(attempts).executionCompletions(completions);
         thinking.ifAvailable(dispatcher::thinkingSnapshots);
+        images.ifAvailable(dispatcher::images);
         var continuationStore = continuations.getIfAvailable();
         if (continuationStore != null) dispatcher.providerContinuations(continuationStore);
         var store = runs.getIfAvailable();

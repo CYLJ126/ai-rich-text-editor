@@ -23,7 +23,12 @@ public final class OpenAiResponsesWire {
                           BigDecimal temperature, @JsonProperty("top_p") BigDecimal topP,
                           Reasoning reasoning, String truncation, boolean stream, boolean store) {}
 
-    public record Message(String role, String content) {}
+    public record Message(String role, Object content) {
+        @Override
+        public String toString() {
+            return "OpenAiResponsesWire.Message[role=" + role + "]";
+        }
+    }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Reasoning(String effort, String summary) {}

@@ -32,7 +32,13 @@ import java.util.Objects;
 public record GenerationRequest(List<ChatMessage> messages, GenerationOptions options,
                                 List<ToolDefinition> tools, OutputFormat outputFormat,
                                 @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SourceRef> sources,
-                                @JsonInclude(JsonInclude.Include.NON_NULL) DefinitionRef action) implements CapabilityInput {
+                                @JsonInclude(JsonInclude.Include.NON_NULL) DefinitionRef action,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) VisionInput vision) implements CapabilityInput {
+
+    public GenerationRequest(List<ChatMessage> messages, GenerationOptions options,
+                             List<ToolDefinition> tools, OutputFormat outputFormat, List<SourceRef> sources, DefinitionRef action) {
+        this(messages, options, tools, outputFormat, sources, action, null);
+    }
 
     public GenerationRequest(List<ChatMessage> messages, GenerationOptions options,
                              List<ToolDefinition> tools, OutputFormat outputFormat) {

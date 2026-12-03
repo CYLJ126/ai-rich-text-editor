@@ -20,11 +20,7 @@ import com.arte.ai.pojo.generation.ModelResult;
 import com.arte.ai.pojo.tool.ToolChatRun;
 import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ai.spi.conversation.ConversationContentVisibility;
-import com.arte.ai.spi.persistence.ContextSnapshotReader;
-import com.arte.ai.spi.persistence.ConversationStateStore;
-import com.arte.ai.spi.persistence.ExecutionLookupStore;
-import com.arte.ai.spi.persistence.ExecutionResultStore;
-import com.arte.ai.spi.persistence.ToolChatRunStore;
+import com.arte.ai.spi.persistence.*;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
@@ -212,7 +208,14 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
 
     private static Evidence evidence(Query query, Invocation value, ContextSnapshot snapshot, InvocationResult result) {
         ChatLineage lineage = snapshot.lineage();
-        Adoption adoption = lineage == null || lineage.unknown() ? Adoption.INCOMPLETE_LINEAGE
+        boolean vision = value.request().input() instanceof com.arte.ai.pojo.generation.GenerationRequest generation
+                && generation.vision() != null;
+        if (vision && lineage != null) {
+            com.arte.ai.pojo.generation.GenerationRequest generation = (com.arte.ai.pojo.generation.GenerationRequest) value.request().input();
+            lineage = new ChatLineage(lineage.candidates(), lineage.excluded(), lineage.unknown(), lineage.tools(),
+                    lineage.truncated(), lineage.rewriteSource(), lineage.toolRestricted(), generation.vision().dependencies());
+        }
+        Adoption adoption = vision || lineage == null || lineage.unknown() ? Adoption.INCOMPLETE_LINEAGE
                 : lineage.toolRestricted() ? Adoption.TOOL_RESTRICTED
                 : (!snapshot.truncations().isEmpty() || lineage.truncated()) ? Adoption.TRUNCATED : Adoption.ELIGIBLE;
         return new Evidence(query, value.result(), value.version(), text(result), snapshot.sources(), snapshot.truncations(), lineage, adoption, snapshot.assistant(), List.of());

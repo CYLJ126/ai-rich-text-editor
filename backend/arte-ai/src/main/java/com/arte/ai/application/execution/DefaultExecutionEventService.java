@@ -224,7 +224,8 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     }
 
     private Mono<Invocation> readInvocation(Invocation invocation, ExecutionContext current) {
-        return authorization.readInvocation(invocation, current).flatMap(checked -> {
+        return authorization.readInvocation(invocation, current)
+                .flatMap(checked -> requireImageVisibility(checked, current).thenReturn(checked)).flatMap(checked -> {
             if (!checked.request().options().hasInheritedToolEvidence()) return Mono.just(checked);
             if (contextSnapshots == null || checked.contextSnapshotId() == null)
                 return Mono.error(new org.springframework.security.access.AccessDeniedException("Chat input evidence unavailable"));
@@ -234,6 +235,19 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                     .flatMap(snapshot -> com.arte.ai.application.context.ChatLineageAccess
                             .requireTools(snapshot.lineage(), current, executionStore, authorization).thenReturn(checked));
         });
+    }
+
+    private Mono<Void> requireImageVisibility(Invocation invocation, ExecutionContext current) {
+        if (!(invocation.request().input() instanceof GenerationRequest input) || input.vision() == null) {
+            return Mono.empty();
+        }
+        if (contentVisibility == null) {
+            return Mono.error(new org.springframework.security.access.AccessDeniedException("Chat image evidence unavailable"));
+        }
+        String id = invocation.request().context().executionId();
+        return contentVisibility.readableInvocations(ExecutionOwners.from(current), Map.of(id, invocation))
+                .filter(ids -> ids.contains(id))
+                .switchIfEmpty(Mono.error(new org.springframework.security.access.AccessDeniedException("Chat image evidence unavailable"))).then();
     }
 
     private Mono<Set<String>> readable(ExecutionOwner owner, Map<String, Invocation> invocations, ExecutionContext context) {
@@ -435,7 +449,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
 
         private Mono<Void> checkContent() {
             Invocation known = target;
-            if (known != null && (!(known.request().input() instanceof GenerationRequest generation) || generation.sources().isEmpty())) {
+            if (known != null && (!(known.request().input() instanceof GenerationRequest generation) || generation.vision() == null && generation.sources().isEmpty())) {
                 return Mono.empty();
             }
             return check().then();
@@ -455,7 +469,8 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                     .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                     .flatMapMany(invocation -> {
                         Flux<LiveTextDelta> live = liveTextNotifier.watch(owner, invocationId).publishOn(Schedulers.parallel(), 1);
-                        if (invocation.request().input() instanceof GenerationRequest generation && !generation.sources().isEmpty()) {
+                        if (invocation.request().input() instanceof GenerationRequest generation
+                                && (generation.vision() != null || !generation.sources().isEmpty())) {
                             return live.concatMap(delta -> authorizeRead(invocationId, context).thenReturn(delta), 1);
                         }
                         return live;

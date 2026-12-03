@@ -119,7 +119,10 @@ public final class TextContextService implements ContextService {
                     if (!actualBinding.equals(resolvedBinding) || !contextRequest.memoryIds().isEmpty()) {
                         throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
                     }
-                    TextInputs.validate(contextRequest.messages(), ExecutionPolicies.legacy(policy));
+                    if (contextRequest.messages().size() != 1) {
+                        throw new AdmissionException(ResultCodeEnum.AI_ONLY_SINGLE_USER_TEXT_SUPPORTED);
+                    }
+                    TextInputs.validateContext(contextRequest.messages(), ExecutionPolicies.legacy(policy));
                     // Token 容量约束必须采用固定模型绑定的上下文窗口；当前不执行工具，工具预留必须为零。
                     // 这里校验的是模型输入／输出容量，不是预算账户的金额或供应商实际计费用量。
                     if (contextRequest.budget().contextWindowTokens() != resolvedBinding.contextWindowTokens()
@@ -177,7 +180,8 @@ public final class TextContextService implements ContextService {
                     tools.stream().limit(256).toList(), prior.truncated() || !evidence.truncations().isEmpty()
                     || source != null && source.truncated(), original,
                     prior.toolRestricted() || evidence.adoption() == com.arte.ai.api.entry.ChatResultEvidenceService.Adoption.TOOL_RESTRICTED
-                            || source != null && source.toolRestricted());
+                            || source != null && source.toolRestricted(),
+                    Stream.concat(prior.images().stream(), source == null ? Stream.empty() : source.images().stream()).distinct().toList());
             var sources = Stream.concat(history.sources().stream(), evidence.sources().stream()).distinct().toList();
             return admissionAuthorization.resourceContexts().authorize(sources, Purpose.HISTORY, context)
                     .thenReturn(new PreparedInput(new ChatHistoryLoader.Loaded(history.messages(), history.selection(), history.assistant(),

@@ -54,6 +54,12 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
     private final LocalDispatchNotifier dispatch;
     private final R2dbcConversationAdmission conversations;
     private final ObjectProvider<R2dbcToolDispatchPreparation> runDispatch;
+    private com.arte.app.platform.ai.image.AiChatImageAccess imageAccess;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void imageAccess(com.arte.app.platform.ai.image.AiChatImageAccess imageAccess) {
+        this.imageAccess = imageAccess;
+    }
 
     public R2dbcGenerationAdmissionStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                          R2dbcContextSnapshotStore snapshots, R2dbcBudgetSettlementService execution,
@@ -133,7 +139,7 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
                 .then(database.sql("SELECT id_key FROM arte_ai_invocation WHERE id_key = :id FOR UPDATE").bind("id", id).mapValue(String.class).one().hasElement())
                 .doOnNext(exists -> require(!exists, IDEMPOTENCY_CONFLICT))
                 .then(candidate.conversation() == null ? execution.databaseTime() : conversations.claim(command, owner))
-                .flatMap(acceptedAt -> snapshots.putInCurrentTransaction(owner, snapshot)
+                .flatMap(acceptedAt -> bindImages(command).then(snapshots.putInCurrentTransaction(owner, snapshot))
                         .doOnNext(saved -> require(saved.successful(), saved.code()))
                         .then(execution.databaseTime()).flatMap(now -> {
                             require(candidate.request().options().deadline().isAfter(now) && snapshot.expiresAt().isAfter(now), INVALID_STATE);
@@ -153,6 +159,20 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
                                     .then(outbox.insertGenerationDispatch(invocation, command.dispatchPlan()))
                                     .then(notifyDispatch()).thenReturn(StoreOutcome.applied(invocation));
                         }));
+    }
+
+    private Mono<Void> bindImages(Accept command) {
+        GenerationRequest generation = (GenerationRequest) command.invocation().request().input();
+        if (generation.vision() == null) {
+            return Mono.empty();
+        }
+        if (imageAccess == null || command.turn() == null || command.invocation().conversation() == null
+                || !command.invocation().conversation().conversationId().equals(generation.vision().conversationId())) {
+            return Mono.error(com.arte.ai.application.support.AdmissionException.fromStoreRejection(INVALID_STATE));
+        }
+        com.arte.ai.common.execution.ExecutionContext context = command.invocation().request().context();
+        return imageAccess.bind(context, generation.vision(), command.turn().turnId(), context.executionId(),
+                command.turn().userMessage());
     }
 
     private Mono<Void> requireCurrentRun(Invocation invocation) {

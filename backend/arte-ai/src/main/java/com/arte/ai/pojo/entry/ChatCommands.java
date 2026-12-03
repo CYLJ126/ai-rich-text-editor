@@ -80,6 +80,36 @@ public final class ChatCommands {
         }
     }
 
+    /**
+     * 用户输入内容，图片只接受有版本的草稿标识。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 13:00 ✾
+     */
+    public record Content(String type, String text, ImageSource source) {
+        public Content {
+            if ("TEXT".equals(type) && source == null) {
+                ContractChecks.text(text, "text", ContractChecks.MAX_TEXT_CHARS);
+            } else if (!"IMAGE".equals(type) || text != null || source == null) {
+                throw new IllegalArgumentException("Invalid chat content");
+            }
+        }
+    }
+
+    /**
+     * 客户端选择的在本会话上传的图片版本。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 13:00 ✾
+     */
+    public record ImageSource(String kind, String draftId, long version) {
+        public ImageSource {
+            ContractChecks.require("DRAFT".equals(kind), "Unsupported image source");
+            ContractChecks.id(draftId, "draftId");
+            ContractChecks.range(version, "version", 1, Long.MAX_VALUE);
+        }
+    }
+
     public record Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
                          DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
                          GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
@@ -88,7 +118,8 @@ public final class ChatCommands {
                          @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ResourceSelection> resources,
                          @JsonInclude(JsonInclude.Include.NON_NULL) HistoryMode historyMode,
                          @JsonInclude(JsonInclude.Include.NON_NULL) ResultSelection rewriteSource,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean readOnlyTools) {
+                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean readOnlyTools,
+                         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Content> content) {
         public Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
                       DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
                       GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
@@ -107,11 +138,33 @@ public final class ChatCommands {
                     toolBudgetRefs, resources, historyMode, rewriteSource, null);
         }
 
+        public Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
+                      DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
+                      GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
+                      ToolChatRunSnapshot.Limits toolLimits, List<Money> runBudgets, Map<String, String> toolBudgetRefs,
+                      List<ResourceSelection> resources, HistoryMode historyMode, ResultSelection rewriteSource, Boolean readOnlyTools) {
+            this(conversationId, conversationVersion, defaultsVersion, text, binding, capability, modelBudgetRef,
+                    maxInputTokens, generation, timeoutSeconds, assistant, tools, toolLimits, runBudgets, toolBudgetRefs,
+                    resources, historyMode, rewriteSource, readOnlyTools, List.of());
+        }
+
+        public boolean hasImages() {
+            return content.stream().anyMatch(part -> part.source() != null);
+        }
+
         public Intent {
             ContractChecks.id(conversationId, "conversationId");
             ContractChecks.range(conversationVersion, "conversation version", 0, Long.MAX_VALUE - 1);
             ContractChecks.range(defaultsVersion, "defaults version", 0, Long.MAX_VALUE - 1);
-            ContractChecks.text(text, "text", ContractChecks.MAX_TEXT_CHARS);
+            content = ContractChecks.list(content == null ? List.of() : content, "content", 0, ContractChecks.MAX_PARTS);
+            if (content.isEmpty()) {
+                ContractChecks.text(text, "text", ContractChecks.MAX_TEXT_CHARS);
+            } else {
+                ContractChecks.require(text == null, "Specify either text or content");
+                List<String> drafts = content.stream().filter(part -> part.source() != null).map(part -> part.source().draftId()).toList();
+                ContractChecks.require(drafts.size() <= 4, "Too many uploaded images");
+                ContractChecks.unique(drafts, "draftIds");
+            }
             Objects.requireNonNull(binding, "binding").requireType("binding");
             Objects.requireNonNull(capability, "capability").requireType("capability");
             ContractChecks.id(modelBudgetRef, "modelBudgetRef");
@@ -166,7 +219,7 @@ public final class ChatCommands {
     public record Preview(String confirmation, Settings effective, AcceptedExecution.Kind kind, List<Money> fees,
                           List<String> accountRefs, long inputTokens, long maxInputTokens, int maxOutputTokens,
                           Instant expiresAt, boolean canRemember, boolean canReuse, List<String> historyTurnIds,
-                          Materials materials) {
+                          Materials materials, boolean requiresImageConfirmation) {
     }
 
     /** 服务端在准备输入前分配，只有发送登记成功后才作为耐久调用的身份。 */

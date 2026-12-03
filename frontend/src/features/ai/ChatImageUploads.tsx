@@ -5,6 +5,7 @@ import {
   type ChatImageTarget,
   previewChatImage,
   readChatImage,
+  readImageContent,
   registerChatImage,
   removeChatImage,
   uploadChatImage,
@@ -261,7 +262,7 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
         patch(item.clientId, {draft, notice: '图片仍在处理，可重试查询状态。'});
         return;
       }
-      if (draft.state === 'REMOVED' || draft.state === 'EXPIRED') {
+      if (draft.state === 'REMOVED' || draft.state === 'EXPIRED' || draft.state === 'BOUND') {
         forget(item.clientId);
       } else if (draft.state === 'READY' && !item.preview) {
         const blob = await previewChatImage(target, draft, signal);
@@ -356,7 +357,15 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
     drive({...item, file}, true);
   }
 
-  return {items, add, remove, retry: drive, resumeFile, notice};
+  function refreshSent() {
+    for (const item of itemsRef.current) {
+      if (item.draft?.state === 'READY') {
+        drive(item, false);
+      }
+    }
+  }
+
+  return {items, add, remove, retry: drive, resumeFile, refreshSent, notice};
 }
 
 export function ChatImageDrafts({images, disabled}: {images: ReturnType<typeof useChatImages>; disabled?: boolean}) {
@@ -382,4 +391,67 @@ export function ChatImageDrafts({images, disabled}: {images: ReturnType<typeof u
     </ul>}
     {images.notice && <small role="status">{images.notice}</small>}
   </div>;
+}
+
+
+export function HistoricalChatImage({target, id, version, mediaType}: {
+  target: ChatImageTarget; id: string; version: string; mediaType: string;
+}) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [preview, setPreview] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const {tenantId, workspaceId} = target.scope;
+  const {conversationId} = target;
+  useEffect(() => {
+    if (!anchor.current || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(anchor.current);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    setPreview(undefined);
+    setFailed(false);
+    void readImageContent({
+      scope: {tenantId, workspaceId},
+      conversationId
+    }, id, Number(version), mediaType, controller.signal)
+      .then(blob => {
+        if (!controller.signal.aborted) {
+          objectUrl = URL.createObjectURL(blob);
+          setPreview(objectUrl);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setFailed(true);
+        }
+      });
+    return () => {
+      controller.abort();
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [tenantId, workspaceId, conversationId, id, version, mediaType, visible, retry]);
+  return preview ? <a href={preview} target="_blank" rel="noopener noreferrer" aria-label="查看聊天图片">
+    <img className="ai-history-image" src={preview} alt="聊天图片"/>
+  </a> : <span ref={anchor}>
+    {failed ? <button type="button" onClick={() => setRetry(value => value + 1)}>图片不可用，重试</button>
+      : <span role="status">{visible ? '正在读取图片…' : '聊天图片'}</span>}
+  </span>;
 }

@@ -4,6 +4,7 @@ import com.arte.ai.application.support.InvocationTiming;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.config.ChatCompletionsSseOptions;
 import com.arte.ai.pojo.execution.GatewayCall;
+import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.spi.adapter.ConnectionRuntime;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
@@ -13,6 +14,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
+import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -29,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 final class HttpSseExchange<Q> {
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE = new ParameterizedTypeReference<>() {};
+    private static final int MAX_VISION_REQUEST_BYTES = 48 * 1024 * 1024;
     private final JsonMapper json;
     private final ChatCompletionsSseOptions properties;
 
@@ -38,8 +41,10 @@ final class HttpSseExchange<Q> {
     }
 
     Flux<SseFrame> exchange(Q request, ConnectionRuntime.Lease<HttpConnectionRuntime.Handle> connection, GatewayCall<?> call) {
+        boolean sendsImages = call.request().input() instanceof GenerationRequest generation
+                && generation.vision() != null && !generation.vision().images().isEmpty();
         // 延迟到订阅时执行；实际发送仍受 Lease 的一次请求约束。
-        return Flux.defer(() -> {
+        Flux<SseFrame> exchange = Flux.defer(() -> {
             // 借用的连接必须匹配本次绑定和执行主体。
             if (!connection.connection().equals(call.binding().connection())
                     || !connection.owner().equals(ExecutionOwners.from(call.runtime().execution()))) {
@@ -54,7 +59,7 @@ final class HttpSseExchange<Q> {
                 throw GenerationException.beforeSend("REQUEST_ENCODING_FAILED");
             }
             // 先编码并检查实际字节数，超限请求不进入 HTTP 发送。
-            if (body.length > properties.maxRequestBytes()) {
+            if (body.length > (sendsImages ? MAX_VISION_REQUEST_BYTES : properties.maxRequestBytes())) {
                 throw GenerationException.beforeSend("REQUEST_LIMIT_EXCEEDED");
             }
             var timing = InvocationTiming.start(call.runtime().execution(), call.attempt().attemptId());
@@ -122,5 +127,6 @@ final class HttpSseExchange<Q> {
                     }).doFinally(signal -> timing.mark("PROVIDER_STREAM_END_" + signal.name()))
                     .contextWrite(context -> context.put(InvocationTiming.class, timing));
         });
+        return sendsImages ? exchange.subscribeOn(Schedulers.boundedElastic()) : exchange;
     }
 }

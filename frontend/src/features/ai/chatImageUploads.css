@@ -37,3 +37,11 @@
 
 .ai-image-item img { display: block; width: 100%; height: 3rem; object-fit: contain; border-radius: 4px; }
 .ai-image-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ai-history-image {
+  display: block;
+  max-width: min(100%, 20rem);
+  max-height: 18rem;
+  border-radius: 8px;
+  object-fit: contain;
+}

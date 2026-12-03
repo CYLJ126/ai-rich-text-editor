@@ -11,8 +11,10 @@ import com.arte.ai.pojo.execution.InvocationRequest;
 import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.generation.GenerationOptions;
 import com.arte.ai.pojo.generation.GenerationRequest;
+import com.arte.ai.pojo.generation.VisionInput;
 import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.reference.ArtifactRef;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -46,6 +48,7 @@ public final class ExecutionPolicyChecks {
             throw new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY);
         }
         ExecutionOptions options = request.options();
+        requireVision(check, generation);
         if (tools.isEmpty() && (options.maxToolSteps() != 0 || options.maxConcurrentTools() != 0)
                 || options1.maxOutputTokens() > policy.maxOutputTokens() || options.maxOutputBytes() > policy.maxOutputBytes()) {
             throw new AdmissionException(ResultCodeEnum.AI_EXECUTION_LIMIT_EXCEEDED);
@@ -89,5 +92,33 @@ public final class ExecutionPolicyChecks {
         } else if (check.tools() != null) {
             ToolChatInputs.estimate(messages, check.tools(), limits);
         } else if (tools.isEmpty()) TextInputs.validateContext(messages, limits);
+    }
+
+    private static void requireVision(AiAdmissionAuthorizationGuard.Check check, GenerationRequest generation) {
+        List<ArtifactRef> direct = generation.messages().stream().flatMap(message -> message.content().stream())
+                .filter(ChatMessage.Artifact.class::isInstance).map(ChatMessage.Artifact.class::cast)
+                .map(ChatMessage.Artifact::reference).toList();
+        VisionInput vision = generation.vision();
+        if (vision == null) {
+            if (!direct.isEmpty()) {
+                throw new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY);
+            }
+            return;
+        }
+        int maximum = VisionInput.maximumImageTokens(check.binding().remoteOperation());
+        if (generation.action() != null || generation.options().thinkingEffort() != null || !generation.tools().isEmpty()
+                || check.request().context().parentExecutionId() != null || check.request().options().spendLimit() == null
+                || !direct.isEmpty() && (maximum == 0
+                || !check.binding().capability().features().contains(CapabilityDescriptor.Feature.IMAGE_INPUT))) {
+            throw new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY);
+        }
+        if (!vision.images().stream().map(VisionInput.Image::original).toList().equals(direct.stream().distinct().toList())
+                || !vision.dependencies().containsAll(direct) || vision.imageTokens() != (long) direct.size() * maximum) {
+            throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
+        }
+        ContextSnapshot snapshot = check.snapshot();
+        if (snapshot != null && Math.addExact(snapshot.inputTokens(), vision.imageTokens()) > snapshot.budget().maxInputTokens()) {
+            throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
+        }
     }
 }

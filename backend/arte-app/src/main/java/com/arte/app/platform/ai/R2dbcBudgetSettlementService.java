@@ -1,8 +1,8 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.api.execution.BudgetService;
-import com.arte.ai.application.execution.LocalExecutionEventNotifier;
 import com.arte.ai.application.conversation.ConversationExecutionPolicy;
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionEvent;
 import com.arte.ai.common.execution.ExecutionOwners;
@@ -14,11 +14,7 @@ import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.conversation.Turn;
-import com.arte.ai.pojo.execution.Attempt;
-import com.arte.ai.pojo.execution.ExecutionPayload;
-import com.arte.ai.pojo.execution.Invocation;
-import com.arte.ai.pojo.execution.InvocationBudgetState;
-import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.execution.*;
 import com.arte.ai.pojo.tool.ToolCharge;
 import com.arte.ai.pojo.tool.ToolChatBudget;
 import com.arte.ai.pojo.tool.ToolChatBudgetAllocation;
@@ -383,6 +379,12 @@ public final class R2dbcBudgetSettlementService implements BudgetService, ToolBi
                     require(reservation.state() == BudgetReservation.State.RESERVED
                             || reservation.state() == BudgetReservation.State.PENDING_RECONCILIATION, INVALID_STATE);
                     require(settlement.charge() == null || settlement.charge().currency().equals(reservation.reserved().currency()), CURRENCY_MISMATCH);
+                    if (settlement.charge() != null && fact.invocation().request().input() instanceof com.arte.ai.pojo.generation.GenerationRequest generation
+                            && generation.vision() != null) {
+                        com.arte.ai.pojo.execution.ExecutionOptions.SpendLimit limit = fact.invocation().request().options().spendLimit();
+                        require(limit != null && settlement.charge().amount().compareTo(limit.maximum().amount()) <= 0
+                                && settlement.charge().amount().compareTo(reservation.reserved().amount()) <= 0, INSUFFICIENT_BUDGET);
+                    }
                     return verifyEvidence(command, fact, reservation)
                             .then(Mono.defer(() -> apply(command, fact, runBudget, account, reservation, reported, digest)));
                 }));

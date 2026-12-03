@@ -6,11 +6,12 @@ import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.ai.context.ExecutionContextRequest;
 import com.arte.ai.context.ExecutionRuntimeContext;
+import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
 import com.arte.ai.infrastructure.http.*;
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekWire;
-import com.arte.ai.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
 import com.arte.ai.infrastructure.provider.openai.OpenAiResponsesProviderAdapter;
+import com.arte.ai.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.control.ResolvedBinding;
@@ -26,12 +27,15 @@ import com.arte.ai.spi.persistence.ProviderContinuationStore;
 import com.arte.ai.testing.TestAiConfiguration;
 import com.arte.ai.testing.TestAuthorizationResolver;
 import com.arte.ai.testing.TestControlCatalog;
+import com.arte.core.pojo.reference.ArtifactRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
@@ -57,6 +61,75 @@ import static org.junit.jupiter.api.Assertions.*;
 public class GenerationGatewayTest {
 
     private static final Duration WAIT = Duration.ofSeconds(10);
+
+    @Test
+    void mapsPureImageAndMixedMessagesForEveryVisionProvider() throws Exception {
+        try (Rig rig = new Rig()) {
+            GatewayCall<GenerationRequest> base = rig.call();
+            JsonMapper json = GenerationJson.mapper(65536);
+            ArtifactRef image = new ArtifactRef("original", "1", "image/png", "a".repeat(64), 4);
+            ArtifactRef derivative = new ArtifactRef("derived", "1", "image/png", "b".repeat(64), 4);
+            String data = "data:image/png;base64,dGVzdA==";
+            for (String model : List.of("deepseek-flash", "qwen4-max", OpenAiResponsesProviderAdapter.MODEL)) {
+                CapabilityDescriptor capability = new CapabilityDescriptor(base.request().capability(),
+                        CapabilityDescriptor.Kind.GENERATION, ControlDefinitionChecks.INPUT_SCHEMA,
+                        ControlDefinitionChecks.OUTPUT_SCHEMA, Set.of(CapabilityDescriptor.Feature.TEXT_INPUT,
+                        CapabilityDescriptor.Feature.IMAGE_INPUT, CapabilityDescriptor.Feature.STREAMING),
+                        CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
+                ResolvedBinding binding = new ResolvedBinding(base.binding().definition(), capability, base.binding().connection(),
+                        model, base.binding().contextWindowTokens(), base.binding().rate());
+                for (boolean pure : List.of(true, false)) {
+                    ChatMessage.Artifact part = new ChatMessage.Artifact(ChatMessage.Modality.IMAGE, image);
+                    ChatMessage user = new ChatMessage("user", ChatMessage.Role.USER,
+                            pure ? List.of(part) : List.of(part, new ChatMessage.Text("描述图片")), List.of(), null);
+                    GenerationRequest input = new GenerationRequest(List.of(user),
+                            new GenerationOptions(256, null, null, List.of()), List.of(), new GenerationRequest.TextOutput(),
+                            List.of(), null, new VisionInput("conversation", List.of(new VisionInput.Image(image, derivative)),
+                            List.of(image), VisionInput.maximumImageTokens(model)));
+                    InvocationRequest<GenerationRequest> request = new InvocationRequest<>(capability.definition(),
+                            binding.definition(), capability.kind(), input, base.request().options(), base.request().context());
+                    GatewayCall<GenerationRequest> call = new GatewayCall<>(request, binding, base.attempt(), base.runtime());
+                    Object payload = switch (model) {
+                        case "deepseek-flash" ->
+                                new DeepSeekGenerationProviderAdapter(json).mapVisionRequest(call, Map.of(image, data));
+                        case "qwen4-max" ->
+                                new QwenGenerationProviderAdapter(json).mapVisionRequest(call, Map.of(image, data));
+                        default -> new OpenAiResponsesProviderAdapter(json).mapVisionRequest(call, Map.of(image, data));
+                    };
+                    boolean responses = model.equals(OpenAiResponsesProviderAdapter.MODEL);
+                    JsonNode content = json.readTree(json.writeValueAsString(payload)).get(responses ? "input" : "messages").get(0).get("content");
+                    assertEquals(pure ? 1 : 2, content.size(), model);
+                    assertEquals(responses ? "input_image" : "image_url", content.get(0).get("type").asText(), model);
+                    JsonNode representation = content.get(0).get("image_url");
+                    assertEquals(data, responses ? representation.asText() : representation.get("url").asText(), model);
+                    if (!pure) {
+                        assertEquals("描述图片", content.get(1).get("text").asText(), model);
+                    }
+                    if (model.equals("qwen4-max")) {
+                        assertEquals("low", representation.get("detail").asText());
+                    }
+                    assertFalse(payload.toString().contains(data), model);
+                    if (pure && model.equals("deepseek-flash")) {
+                        assertLargeVisionRequestReachesHttp(rig, call, image, json);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void assertLargeVisionRequestReachesHttp(Rig rig, GatewayCall<GenerationRequest> call,
+                                                            ArtifactRef image, JsonMapper json) {
+        DeepSeekGenerationProviderAdapter provider = new DeepSeekGenerationProviderAdapter(json);
+        DeepSeekWire.Request request = provider.mapVisionRequest(call, Map.of(image, "data:image/png;base64," + "a".repeat(1024 * 1024)));
+        ChatCompletionsSseProtocolAdapter<DeepSeekWire.Request> protocol = new ChatCompletionsSseProtocolAdapter<>(json, rig.generation);
+        ConnectionRuntime.Lease<HttpConnectionRuntime.Handle> lease = rig.runtime.acquire(rig.connection, call.runtime()).block(WAIT);
+        try {
+            assertFalse(protocol.exchange(request, lease, call).collectList().block(WAIT).isEmpty());
+            assertTrue(rig.requestBody.get().length() > 1024 * 1024);
+        } finally {
+            rig.runtime.release(lease).block(WAIT);
+        }
+    }
 
     @Test
     public void registeredRouteRequiresExactProviderAndProtocolBeforeNetwork() throws Exception {

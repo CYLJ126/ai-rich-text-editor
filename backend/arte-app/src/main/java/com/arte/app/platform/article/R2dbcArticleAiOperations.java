@@ -884,6 +884,35 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                 """).bind("article", target.articleId()).mapValue(String.class).all().collectList());
     }
 
+    /**
+     * 由已验证的会话归属复核关联文章，供上传图片的受理及实际外发使用。
+     */
+    public Mono<Void> requireChatImageRead(com.arte.core.pojo.platform.ExecutionOwner owner, String conversation) {
+        Scope scope = new Scope(owner.tenantId(), owner.workspaceId());
+        java.util.function.Supplier<Mono<Void>> read = () -> linkedArticle(owner.subjectId(), scope, conversation, false)
+                .flatMap(article -> identities.findExecutionActorInSnapshot(owner.subjectId())
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                        .flatMap(current -> {
+                            Principal principal = current.actor().principal();
+                            return workspaces.displaySnapshot(principal, scope)
+                                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                                    .flatMap(snapshot -> access.requireReadInSnapshot(principal, new Target(scope, article), snapshot));
+                        }));
+        return transactions.isTransactionActive().flatMap(active -> {
+            if (!active) {
+                return transactions.readOnly(read);
+            }
+            return transactions.isReadOnly().flatMap(readOnly -> {
+                if (readOnly) {
+                    return read.get();
+                }
+                return linkedArticle(owner.subjectId(), scope, conversation, true)
+                        .flatMap(article -> identities.requireCurrentExecutionActor(owner.subjectId())
+                                .flatMap(current -> access.requireRead(current.actor().principal(), new Target(scope, article))));
+            });
+        }).onErrorMap(PlatformException.class, denied -> new ArticleFailure(NOT_FOUND));
+    }
+
     @Override
     public Mono<String> linkedArticle(TrustedActor actor, Scope scope, String conversation) {
         return transactions.readOnly(() -> snapshotPrincipal(actor).flatMap(principal -> linkedArticle(principal.subjectId(), scope, conversation, false)));

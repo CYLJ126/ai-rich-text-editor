@@ -35,6 +35,7 @@ export interface ChatModelOption {
   budgetRefs: string[];
   /** 由当前网关及固定模型契约共同确认；旧服务未返回时按不支持处理。 */
   toolCallsSupported?: boolean;
+  imageInputSupported?: boolean;
   thinking?: ThinkingCapability;
 }
 
