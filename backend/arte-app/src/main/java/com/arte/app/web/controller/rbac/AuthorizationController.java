@@ -10,8 +10,11 @@ import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.UserPo;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.app.service.rbac.ReactiveOnlineSessions;
+import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.core.annotations.AnonymousAccess;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.i18n.MessageUtils;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.UserOnlineInfo;
@@ -21,12 +24,16 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.ReactiveAuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -95,25 +102,26 @@ public class AuthorizationController {
     }
 
     @PostMapping("/changePassword")
-    @AnonymousAccess
-    public Mono<ResultContext<Boolean>> changePassword(@RequestHeader HttpHeaders headers, @RequestBody UserParam param, Locale locale) {
+    @PreAuthorize("isAuthenticated()")
+    public Mono<ResultContext<Boolean>> changePassword(Authentication current, @RequestBody UserParam param, Locale locale,
+            ServerWebExchange exchange) {
         Assert.notBlank(param.getUserName(), MessageUtils.get(locale, "error.field.userNameRequired"));
         Assert.notBlank(param.getOldPassword(), MessageUtils.get(locale, "error.field.oldPasswordRequired"));
         Assert.notBlank(param.getNewPassword(), MessageUtils.get(locale, "error.field.newPasswordRequired"));
-        return authenticate(param.getUserName(), param.getOldPassword())
-                .flatMap(verified -> onlineSessions.revoke(tokenService.getToken(headers)).flatMap(deleted -> {
-                    if (!deleted) return Mono.just(ResultContext.<Boolean>fail(ResultCodeEnum.FAIL, "error.auth.logout", locale));
-                    return decrypt(param.getNewPassword()).flatMap(password -> userService.changePassword(verified, password)
-                            .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
-                            .onErrorResume(error -> {
-                                log.warn("Password update failed, type={}", error.getClass().getSimpleName());
-                                return Mono.just(ResultContext.exception(error, locale));
-                            }));
-                })).defaultIfEmpty(ResultContext.fail(ResultCodeEnum.FAIL, "error.auth.wrongOldPassword", locale))
-                .onErrorResume(error -> {
-                    log.warn("Previous password verification failed, type={}", error.getClass().getSimpleName());
-                    return Mono.just(ResultContext.fail(ResultCodeEnum.FAIL, "error.auth.verifyOldPassword", locale));
-                });
+        String operationId = PlatformHttpContext.traceId(exchange);
+        if (!(current.getPrincipal() instanceof JwtUserDto session) || session.userOnlineInfo().getSecurityEpoch() == null) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.UNAUTHENTICATED, operationId));
+        }
+        if (!current.getName().equals(param.getUserName())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId));
+        }
+        return authenticate(current.getName(), param.getOldPassword())
+                .onErrorMap(error -> error instanceof BadCredentialsException || error instanceof UsernameNotFoundException,
+                        error -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId))
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId)))
+                .flatMap(verified -> decrypt(param.getNewPassword())
+                        .flatMap(password -> userService.changePassword(current, verified, password, operationId)))
+                .thenReturn(ResultContext.success(true, ResultCodeEnum.SUCCESS, locale));
     }
 
     private Mono<Authentication> authenticate(String username, String password) {

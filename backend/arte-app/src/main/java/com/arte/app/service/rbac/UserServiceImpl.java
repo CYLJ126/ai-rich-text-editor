@@ -6,6 +6,7 @@ import com.arte.app.api.rbac.UserService;
 import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.common.enums.TagTypeEnum;
 import com.arte.app.config.bean.WebSecurityProperties;
+import com.arte.app.platform.identity.AccountSecurityEvents;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.UserParam;
@@ -13,6 +14,8 @@ import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.exception.BusinessException;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -64,6 +67,9 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
     @Resource
     private PublicOutboxStore publicOutboxStore;
 
+    @Resource
+    private AccountSecurityEvents accountSecurity;
+
     public UserServiceImpl(DatabaseClient databaseClient) {
         this.store = new R2dbcRbacUserStore(databaseClient);
     }
@@ -86,10 +92,28 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
     }
 
     @Override
-    public Mono<Boolean> updateUser(String actor, UserDto user) {
-        Mono<Long> update = store.update(actor, user);
-        return publicTransactionRunner.required(() -> update.flatMap(updated -> updated != 1 ? Mono.just(false)
-                : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER).thenReturn(true)));
+    public Mono<Boolean> updateUser(Authentication actor, UserDto user, String operationId) {
+        var session = verifiedAccount(actor);
+        if (session == null) return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId));
+        String status = user.getStatus() == null ? null : user.getStatus().getValue().toString();
+        return publicTransactionRunner.required(() -> lockSession(session)
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId)))
+                .then(accountSecurity.lock(user.getId()))
+                .flatMap(target -> {
+                    if (status == null || status.equals(target.status())) {
+                        return store.update(session.getUserName(), user, null).flatMap(this::userUpdated);
+                    }
+                    long epoch = target.afterStatus(status, operationId);
+                    return accountSecurity.actor(actor).flatMap(subject -> store.update(session.getUserName(), user, epoch)
+                            .flatMap(rows -> rows != 1 ? Mono.just(false) : accountSecurity
+                                    .record(subject, "rbac.account.status.changed", operationId, target, epoch)
+                                    .then(userUpdated(rows))));
+                }).defaultIfEmpty(false));
+    }
+
+    private Mono<Boolean> userUpdated(long updated) {
+        return updated != 1 ? Mono.just(false)
+                : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER).thenReturn(true);
     }
 
     @Override
@@ -167,22 +191,39 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
     }
 
     @Override
-    public Mono<Boolean> changePassword(Authentication verified, String newPassword) {
-        if (verified == null || !verified.isAuthenticated() || !(verified.getPrincipal() instanceof JwtUserDto principal)) {
-            return Mono.just(false);
+    public Mono<Void> changePassword(Authentication current, Authentication verified, String newPassword, String operationId) {
+        var session = verifiedAccount(current);
+        var account = verifiedAccount(verified);
+        if (session == null || account == null || !session.getId().equals(account.getId())
+                || !session.getAccountCreatedAt().equals(account.getAccountCreatedAt()) || CharSequenceUtil.isBlank(account.getPassword())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId));
         }
-        UserOnlineInfo account = principal.userOnlineInfo();
-        Long id = account.getId();
-        String name = account.getUserName();
-        LocalDateTime createdAt = account.getAccountCreatedAt();
-        String oldHash = principal.getPassword();
-        if (id == null || id <= 0 || CharSequenceUtil.isBlank(name) || createdAt == null || CharSequenceUtil.isBlank(oldHash)) {
-            return Mono.just(false);
-        }
+        if (!session.getSecurityEpoch().equals(account.getSecurityEpoch())) return Mono.error(conflict(operationId));
         return Mono.fromCallable(() -> bCryptPasswordEncoder.encode(newPassword))
                 .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(newHash -> publicTransactionRunner.required(() -> store.updatePassword(id, name, createdAt, oldHash, newHash).flatMap(updated -> updated != 1 ? Mono.just(false)
-                                : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER).thenReturn(true))));
+                .flatMap(newHash -> publicTransactionRunner.required(() -> lockSession(session)
+                        .switchIfEmpty(Mono.error(() -> conflict(operationId)))
+                        .then(accountSecurity.actor(current))
+                        .flatMap(subject -> accountSecurity.lock(session.getId()).flatMap(target -> {
+                            long epoch = target.incrementEpoch(operationId);
+                            return store.updatePassword(account, newHash, epoch).flatMap(updated -> updated != 1
+                                    ? Mono.error(conflict(operationId))
+                                    : accountSecurity.record(subject, "rbac.account.password.changed", operationId, target, epoch)
+                                            .then(userUpdated(updated)));
+                        })))).then();
+    }
+
+    private Mono<Long> lockSession(UserOnlineInfo session) {
+        return store.lockActiveAccount(session.getId(), session.getUserName(), session.getAccountCreatedAt(), session.getSecurityEpoch());
+    }
+
+    private static UserOnlineInfo verifiedAccount(Authentication authentication) {
+        return authentication != null && authentication.isAuthenticated() && authentication.getPrincipal() instanceof JwtUserDto user
+                && hasSessionIdentity(user.userOnlineInfo()) ? user.userOnlineInfo() : null;
+    }
+
+    private static PlatformException conflict(String operationId) {
+        return new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, operationId);
     }
 
     private Mono<Void> initializeAfterCommit(Long id, String name) {

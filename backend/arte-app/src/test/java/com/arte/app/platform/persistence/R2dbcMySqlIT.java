@@ -88,6 +88,7 @@ import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
+import com.arte.app.platform.identity.AccountSecurityEvents;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.workspace.*;
 import com.arte.app.platform.workspace.WorkspaceDirectoryBrowser.Page;
@@ -280,7 +281,8 @@ class R2dbcMySqlIT {
                 "spring.r2dbc.pool.max-acquire-time", System.getProperty("arte.reactive.it.acquire-timeout", "3s")
         )));
         context.register(R2dbcAutoConfiguration.class, R2dbcTransactionManagerAutoConfiguration.class,
-                R2dbcTransactionConfiguration.class, R2dbcRbacAccountService.class);
+                R2dbcTransactionConfiguration.class, R2dbcRbacAccountService.class,
+                R2dbcRbacIdentityService.class, AccountSecurityEvents.class);
         context.registerBean(PublicOutboxStore.class, () -> {
             var store = new R2dbcPublicOutboxStore(context.getBean(DatabaseClient.class), context.getBean(PublicTransactionRunner.class));
             return event -> {
@@ -321,7 +323,7 @@ class R2dbcMySqlIT {
     @BeforeEach
     void resetAccounts() {
         purgeEvents().then(clearGrants()).then(grant(ACTOR, "user_to_operation", "user:delete"))
-                .then(db.sql("UPDATE arte_rbac_user SET status = '1', update_by = :audit WHERE user_name IN (:actor, :target)")
+                .then(db.sql("UPDATE arte_rbac_user SET status = '1', security_epoch = 0, update_by = :audit WHERE user_name IN (:actor, :target)")
                         .bind("audit", RUN).bind("actor", ACTOR).bind("target", TARGET).then()).block(FIXTURE_DEADLINE);
     }
 
@@ -669,6 +671,7 @@ class R2dbcMySqlIT {
     @Test
     void reactiveAccountProfileWriteKeepsCredentialsAndCommitsCacheInvalidation() {
         var users = new UserServiceImpl(db);
+        ReflectionTestUtils.setField(users, "accountSecurity", context.getBean(AccountSecurityEvents.class));
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, false));
@@ -683,9 +686,9 @@ class R2dbcMySqlIT {
             update.setCreateBy("fixture-body-ignored");
             update.setUpdateBy("fixture-body-ignored");
             assertEquals("profile rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    users.updateUser(ACTOR, update).then(Mono.error(new IllegalStateException("profile rollback")))).block(DEADLINE)).getMessage());
+                    users.updateUser(authentication(actorCreatedAt, "admin"), update, RUN + "-profile").then(Mono.error(new IllegalStateException("profile rollback")))).block(DEADLINE)).getMessage());
             assertNull(users.getDisplayByName(name).block(DEADLINE).getDescription());
-            assertTrue(users.updateUser(ACTOR, update).block(DEADLINE));
+            assertTrue(users.updateUser(authentication(actorCreatedAt, "admin"), update, RUN + "-profile").block(DEADLINE));
             var saved = users.getDisplayByName(name).block(DEADLINE);
             assertEquals("profile description", saved.getDescription());
             assertEquals(original.getCreateBy(), saved.getCreateBy());
@@ -1054,6 +1057,7 @@ class R2dbcMySqlIT {
     @Test
     void reactivePasswordWriteRequiresTheCurrentVerifiedAccountAndCommitsInvalidation() {
         var users = new UserServiceImpl(db);
+        ReflectionTestUtils.setField(users, "accountSecurity", context.getBean(AccountSecurityEvents.class));
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
@@ -1069,7 +1073,7 @@ class R2dbcMySqlIT {
                     .bind("hash", oldHash).bind("id", original.getId()).then().block(DEADLINE);
             var storedHash = db.sql("SELECT password FROM arte_rbac_user WHERE id = :id")
                     .bind("id", original.getId()).mapValue(String.class).one();
-            var online = new UserOnlineInfo().setId(original.getId()).setUserName(name)
+            var online = new UserOnlineInfo().setId(original.getId()).setUserName(name).setSecurityEpoch(0L)
                     .setAccountCreatedAt(original.getCreateTime()).setPassword(oldHash).setStatus(StatusEnum.DOING);
             var provider = new org.springframework.security.authentication.dao.DaoAuthenticationProvider(
                     username -> new JwtUserDto(online));
@@ -1077,18 +1081,25 @@ class R2dbcMySqlIT {
             var manager = new org.springframework.security.authentication.ProviderManager(provider);
             var verified = manager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(name, oldPassword));
             assertNull(verified.getCredentials());
-            assertFalse(users.changePassword(UsernamePasswordAuthenticationToken.unauthenticated(name, oldPassword),
-                    "fixture-new-password").block(DEADLINE));
-            var stale = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(new UserOnlineInfo()
-                    .setId(original.getId()).setUserName(name).setPassword(oldHash)
-                    .setAccountCreatedAt(original.getCreateTime().minusSeconds(1))), null, List.of());
-            assertFalse(users.changePassword(stale, "fixture-new-password").block(DEADLINE));
+            var current = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(online), null, List.of());
+            String operation = RUN + "-password";
+            assertThrows(PlatformException.class, () -> users.changePassword(current,
+                    UsernamePasswordAuthenticationToken.unauthenticated(name, oldPassword), "fixture-new-password", operation)
+                    .block(DEADLINE));
             assertEquals("password rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    users.changePassword(verified, "fixture-new-password")
+                    users.changePassword(current, verified, "fixture-new-password", operation)
                             .then(Mono.error(new IllegalStateException("password rollback")))).block(DEADLINE)).getMessage());
             assertTrue(encoder.matches(oldPassword, storedHash.block(DEADLINE)));
-            assertTrue(users.changePassword(verified, "fixture-new-password").block(DEADLINE));
-            assertFalse(users.changePassword(verified, "fixture-overwrite").block(DEADLINE));
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation")
+                    .bind("operation", operation).mapValue(Long.class).one().block(DEADLINE));
+            users.changePassword(current, verified, "fixture-new-password", operation).block(DEADLINE);
+            assertEquals(com.arte.core.enums.platform.PlatformErrorCodeEnum.VERSION_CONFLICT,
+                    assertThrows(PlatformException.class, () -> users.changePassword(current, verified, "fixture-overwrite", operation)
+                            .block(DEADLINE)).getCode());
+            assertEquals("1", db.sql("""
+                            SELECT JSON_UNQUOTE(JSON_EXTRACT(details, '$.securityEpochAfter'))
+                            FROM arte_platform_audit WHERE operation_id = :operation
+                            """).bind("operation", operation).mapValue(String.class).one().block(DEADLINE));
             assertTrue(encoder.matches("fixture-new-password", storedHash.block(DEADLINE)));
             assertEquals(name, users.getDisplayByName(name).block(DEADLINE).getUpdateBy());
             assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
@@ -1449,10 +1460,10 @@ class R2dbcMySqlIT {
     @Test
     void accountInvalidationEventCommitsWithTheWriteAndDuplicateConflictsRollBack() {
         assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET)
+                accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET, RUN + "-deactivate")
                         .then(Mono.error(new IllegalStateException("abort")))).block(DEADLINE));
         assertEquals(List.of(), storedEvents().block(DEADLINE));
-        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET).block(DEADLINE));
+        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET, RUN + "-deactivate").block(DEADLINE));
         var events = storedEvents().block(DEADLINE);
         assertNotNull(events);
         assertEquals(1, events.size());
@@ -19448,13 +19459,13 @@ class R2dbcMySqlIT {
     void authorizedWriteRollsBackWithAnOuterErrorOrExplicitRollbackOnly() {
         var operator = authentication(actorCreatedAt, "user:delete");
         assertThrows(IllegalArgumentException.class, () -> transactions.required(() ->
-                accounts.deactivate(operator, TARGET).then(Mono.error(new IllegalArgumentException("abort"))))
+                accounts.deactivate(operator, TARGET, RUN + "-deactivate").then(Mono.error(new IllegalArgumentException("abort"))))
                 .block(DEADLINE));
         assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                accounts.deactivate(operator, TARGET).then(transactions.markRollbackOnly()).thenReturn(true))
+                accounts.deactivate(operator, TARGET, RUN + "-deactivate").then(transactions.markRollbackOnly()).thenReturn(true))
                 .block(DEADLINE));
         assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                transactions.required(() -> accounts.deactivate(operator, TARGET)
+                transactions.required(() -> accounts.deactivate(operator, TARGET, RUN + "-deactivate")
                                 .then(Mono.<Boolean>error(new IllegalArgumentException("inner failure"))))
                         .onErrorReturn(IllegalArgumentException.class, true)).block(DEADLINE));
         assertEquals("1", status().block(DEADLINE));
@@ -19465,16 +19476,16 @@ class R2dbcMySqlIT {
     void validatesAuthorityAndLifecycleAndCommitsStatusAndAuditBeforeEmittingSuccess() {
         clearGrants().block(DEADLINE);
         assertThrows(AccessDeniedException.class,
-                () -> accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET).block(DEADLINE));
+                () -> accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET, RUN + "-deactivate").block(DEADLINE));
         grant(ACTOR, "user_to_operation", "user:delete").block(DEADLINE);
         assertThrows(AccessDeniedException.class,
-                () -> accounts.deactivate(authentication(actorCreatedAt.minusSeconds(1), "admin"), TARGET).block(DEADLINE));
+                () -> accounts.deactivate(authentication(actorCreatedAt.minusSeconds(1), "admin"), TARGET, RUN + "-deactivate").block(DEADLINE));
         assertEquals("1", status().block(DEADLINE));
-        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "user:delete"), TARGET)
+        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "user:delete"), TARGET, RUN + "-deactivate")
                 .flatMap(updated -> status().doOnNext(status -> assertEquals("3", status))
                         .then(auditActor()).doOnNext(name -> assertEquals(ACTOR, name)).thenReturn(updated))
                 .block(DEADLINE));
-        assertFalse(accounts.deactivate(authentication(actorCreatedAt, "admin"), RUN + "-missing").block(DEADLINE));
+        assertFalse(accounts.deactivate(authentication(actorCreatedAt, "admin"), RUN + "-missing", RUN + "-deactivate").block(DEADLINE));
     }
 
     @Test
@@ -19486,17 +19497,17 @@ class R2dbcMySqlIT {
                 .then(grant(ACTOR, "user_to_role", ROLE))
                 .then(grant(ROLE, "role_to_operation", "admin"))
                 .block(DEADLINE);
-        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "user:list"), TARGET).block(DEADLINE));
+        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "user:list"), TARGET, RUN + "-deactivate").block(DEADLINE));
         db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
         assertThrows(AccessDeniedException.class, () ->
-                accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET).block(DEADLINE));
+                accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET, RUN + "-deactivate").block(DEADLINE));
     }
 
     @Test
     void cancelRollsBackAndReleasesTheRowLockBeforeTheNextWrite() {
         var held = Sinks.<Boolean>one();
         var publisher = transactions.required(() ->
-                accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET)
+                accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET, RUN + "-deactivate")
                         .doOnNext(held::tryEmitValue).then(Mono.never()));
         var waiting = publisher.subscribe();
         try {
@@ -19513,14 +19524,14 @@ class R2dbcMySqlIT {
                         SELECT status FROM arte_rbac_user WHERE user_name = :name FOR UPDATE
                         """).bind("name", TARGET).mapValue(String.class).one()).block(DEADLINE));
         assertEquals(RUN, auditActor().block(DEADLINE));
-        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET).block(DEADLINE));
+        assertTrue(accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET, RUN + "-deactivate").block(DEADLINE));
     }
 
     @Test
     void killedConnectionPreventsACommitResultFromEscapingTheAuthorizedChain() {
         var emitted = new AtomicBoolean();
         var killing = new AtomicBoolean();
-        var result = transactions.required(() -> accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET)
+        var result = transactions.required(() -> accounts.deactivate(authentication(actorCreatedAt, "admin"), TARGET, RUN + "-deactivate")
                         .flatMap(updated -> connectionId()
                                 .flatMap(id -> separately("KILL CONNECTION " + id))
                                 .doOnSuccess(ignored -> killing.set(true)).thenReturn(updated)))
@@ -19557,7 +19568,7 @@ class R2dbcMySqlIT {
     }
 
     private static Authentication authentication(LocalDateTime createdAt, String authority) {
-        var online = new UserOnlineInfo().setId(actorId).setUserName(ACTOR).setAccountCreatedAt(createdAt);
+        var online = new UserOnlineInfo().setId(actorId).setUserName(ACTOR).setAccountCreatedAt(createdAt).setSecurityEpoch(0L);
         return UsernamePasswordAuthenticationToken.authenticated(
                 new JwtUserDto(online), null, List.of(new SimpleGrantedAuthority(authority)));
     }

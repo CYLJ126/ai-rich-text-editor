@@ -52,7 +52,7 @@ final class R2dbcRbacUserStore {
                 .bind("name", name).mapValue(Long.class).one();
     }
 
-    Mono<Long> update(String actor, UserDto user) {
+    Mono<Long> update(String actor, UserDto user, Long securityEpoch) {
         Map<String, Object> fields = new LinkedHashMap<String, Object>();
         fields.put("user_name", user.getUserName());
         fields.put("status", user.getStatus() == null ? null : user.getStatus().getValue().toString());
@@ -60,6 +60,7 @@ final class R2dbcRbacUserStore {
         fields.put("email", user.getEmail());
         fields.put("description", user.getDescription());
         fields.put("row_version", user.getRowVersion());
+        fields.put("security_epoch", securityEpoch);
         fields.values().removeIf(Objects::isNull);
         StringBuilder sql = new StringBuilder("UPDATE arte_rbac_user SET update_by = :actor, update_time = CURRENT_TIMESTAMP");
         fields.keySet().forEach(column -> sql.append(", ").append(column).append(" = :").append(column));
@@ -220,6 +221,10 @@ final class R2dbcRbacUserStore {
         return activeAccount(id, name, createdAt, null, true).mapValue(Long.class).one();
     }
 
+    Mono<Long> lockActiveAccount(long id, String name, LocalDateTime createdAt, long epoch) {
+        return activeAccount(id, name, createdAt, epoch, true).mapValue(Long.class).one();
+    }
+
     private DatabaseClient.GenericExecuteSpec activeAccount(long id, String name, LocalDateTime createdAt, Long epoch, boolean lock) {
         var query = databaseClient.sql("""
                         SELECT id FROM arte_rbac_user
@@ -244,15 +249,17 @@ final class R2dbcRbacUserStore {
                 .all().collectMultimap(Map.Entry::getKey, Map.Entry::getValue);
     }
 
-    Mono<Long> updatePassword(long id, String name, LocalDateTime createdAt, String oldHash, String newHash) {
+    Mono<Long> updatePassword(UserOnlineInfo verified, String newHash, long nextEpoch) {
         return databaseClient.sql("""
                                 UPDATE arte_rbac_user
-                                SET password = :newHash, update_by = :name, update_time = CURRENT_TIMESTAMP
+                                SET password = :newHash, security_epoch = :nextEpoch, update_by = :name, update_time = CURRENT_TIMESTAMP
                                 WHERE id = :id AND BINARY user_name = BINARY :name AND create_time = :createdAt
-                                  AND status = :active AND BINARY password = BINARY :oldHash
+                                  AND status = :active AND security_epoch = :epoch AND BINARY password = BINARY :oldHash
                                 """)
-                        .bind("newHash", newHash).bind("id", id).bind("name", name).bind("createdAt", createdAt)
-                        .bind("active", StatusEnum.DOING.getValue().toString()).bind("oldHash", oldHash)
+                        .bind("newHash", newHash).bind("nextEpoch", nextEpoch).bind("id", verified.getId())
+                        .bind("name", verified.getUserName()).bind("createdAt", verified.getAccountCreatedAt())
+                        .bind("active", StatusEnum.DOING.getValue().toString()).bind("epoch", verified.getSecurityEpoch())
+                        .bind("oldHash", verified.getPassword())
                         .fetch().rowsUpdated();
     }
 

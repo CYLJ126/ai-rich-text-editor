@@ -18,7 +18,7 @@ public interface UserService {
 
     Mono<Boolean> addUser(String actor, UserDto user);
 
-    Mono<Boolean> updateUser(String actor, UserDto user);
+    Mono<Boolean> updateUser(Authentication actor, UserDto user, String operationId);
 
     Mono<UserDto> getDisplayByName(String userName);
 
@@ -31,9 +31,7 @@ public interface UserService {
     /**
      * 更改密码
      *
-     * @param verified 通过旧密码验证的账户
-     * @param newPassword 新密码
-     * @return 更新成功与否
+     * 验证两次认证的账号与代次，在同事务更新密码、代次和审计。
      */
-    Mono<Boolean> changePassword(Authentication verified, String newPassword);
+    Mono<Void> changePassword(Authentication current, Authentication verified, String newPassword, String operationId);
 }

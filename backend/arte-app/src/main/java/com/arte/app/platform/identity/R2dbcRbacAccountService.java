@@ -31,19 +31,22 @@ public class R2dbcRbacAccountService {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final PublicOutboxStore outbox;
+    private final AccountSecurityEvents accountSecurity;
 
-    public R2dbcRbacAccountService(DatabaseClient database, PublicTransactionRunner transactions, PublicOutboxStore outbox) {
+    public R2dbcRbacAccountService(DatabaseClient database, PublicTransactionRunner transactions, PublicOutboxStore outbox,
+            AccountSecurityEvents accountSecurity) {
         this.database = database;
         this.transactions = transactions;
         this.outbox = outbox;
+        this.accountSecurity = accountSecurity;
     }
 
-    public Mono<Boolean> deactivate(Authentication authentication, String targetName) {
+    public Mono<Boolean> deactivate(Authentication authentication, String targetName, String operationId) {
         if (authentication == null || !authentication.isAuthenticated()
                 || !(authentication.getPrincipal() instanceof JwtUserDto(UserOnlineInfo online))
                 || online == null || online.getId() == null || online.getId() <= 0
                 || online.getUserName() == null || online.getUserName().isBlank()
-                || online.getAccountCreatedAt() == null
+                || online.getAccountCreatedAt() == null || online.getSecurityEpoch() == null || online.getSecurityEpoch() < 0
                 || !Objects.equals(authentication.getName(), online.getUserName())) {
             return Mono.error(denied());
         }
@@ -51,7 +54,7 @@ public class R2dbcRbacAccountService {
         String actorName = online.getUserName();
         LocalDateTime actorCreatedAt = online.getAccountCreatedAt();
         return transactions.required(() -> database.sql("""
-                        SELECT user_name, status, create_time
+                        SELECT user_name, status, create_time, security_epoch
                         FROM arte_rbac_user
                         WHERE id = :actorId
                         FOR UPDATE
@@ -59,21 +62,26 @@ public class R2dbcRbacAccountService {
                 .bind("actorId", actorId)
                 .map((row, metadata) -> actorName.equals(row.get("user_name", String.class))
                         && StatusEnum.DOING.getValue().toString().equals(row.get("status", String.class))
+                        && online.getSecurityEpoch().equals(row.get("security_epoch", Long.class))
                         && actorCreatedAt.equals(row.get("create_time", LocalDateTime.class)))
                 .one()
                 .filter(Boolean::booleanValue)
                 .switchIfEmpty(Mono.error(R2dbcRbacAccountService::denied))
                 .then(requireDeactivatePermission(actorName))
-                .then(database.sql("""
-                                UPDATE arte_rbac_user
-                                SET status = :status, update_by = :actorName, update_time = CURRENT_TIMESTAMP
-                                WHERE user_name = :targetName
-                                """)
-                        .bind("status", StatusEnum.CLOSED.getValue().toString())
-                        .bind("actorName", actorName)
-                        .bind("targetName", targetName)
-                        .fetch().rowsUpdated())
-                .flatMap(updated -> updated == 0L ? Mono.just(false) : appendCacheInvalidation(targetName).thenReturn(true)));
+                .then(accountSecurity.lock(targetName))
+                .flatMap(target -> {
+                    String closed = StatusEnum.CLOSED.getValue().toString();
+                    if (closed.equals(target.status())) return Mono.just(true);
+                    long epoch = target.afterStatus(closed, operationId);
+                    return accountSecurity.actor(authentication).flatMap(subject -> database.sql("""
+                                    UPDATE arte_rbac_user
+                                    SET status = :status, security_epoch = :epoch, update_by = :actorName, update_time = CURRENT_TIMESTAMP
+                                    WHERE id = :id
+                                    """).bind("status", closed).bind("epoch", epoch).bind("actorName", actorName).bind("id", target.id())
+                            .fetch().rowsUpdated().flatMap(updated -> updated != 1L ? Mono.just(false)
+                                    : accountSecurity.record(subject, "rbac.account.deactivated", operationId, target, epoch)
+                                            .then(appendCacheInvalidation(targetName)).thenReturn(true)));
+                }).defaultIfEmpty(false));
     }
 
     private Mono<Void> appendCacheInvalidation(String targetName) {

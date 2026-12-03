@@ -1,5 +1,8 @@
 package com.arte.app.web.controller.rbac;
 
+import com.arte.app.web.platform.PlatformHttpContext;
+import org.springframework.web.server.ServerWebExchange;
+
 import com.arte.core.i18n.MessageUtils;
 
 import cn.hutool.core.lang.Assert;
@@ -58,17 +61,19 @@ public class UserController {
 
     @PostMapping("/updateUser")
     @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
-    public Mono<ResultContext<Boolean>> updateUser(Authentication authentication, @RequestBody UserDto param, Locale locale) {
+    public Mono<ResultContext<Boolean>> updateUser(Authentication authentication, @RequestBody UserDto param, Locale locale,
+            ServerWebExchange exchange) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.userIdRequired"));
-        return write(() -> grants.maintainIdentity(authentication, () -> userService.updateUser(authentication.getName(), param)), locale);
+        return write(() -> grants.maintainIdentity(authentication,
+                () -> userService.updateUser(authentication, param, PlatformHttpContext.traceId(exchange))), locale);
     }
 
     @PostMapping("/deactivateUser")
     @PreAuthorize("hasAnyAuthority('admin','user:delete')")
-    public Mono<ResultContext<Boolean>> deactivateUser(@RequestBody UserParam param, Authentication authentication) {
+    public Mono<ResultContext<Boolean>> deactivateUser(@RequestBody UserParam param, Authentication authentication, ServerWebExchange exchange) {
         String targetName = param.getUserName();
         Assert.notBlank(targetName, MessageUtils.get("error.field.userNameRequired"));
-        return r2dbcAccounts.deactivate(authentication, targetName).map(ResultContext::success);
+        return r2dbcAccounts.deactivate(authentication, targetName, PlatformHttpContext.traceId(exchange)).map(ResultContext::success);
     }
 
     @PostMapping("/getUserByName")
