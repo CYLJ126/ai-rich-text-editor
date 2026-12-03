@@ -1,10 +1,14 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.infrastructure.http.GenerationJson;
+import com.arte.ai.infrastructure.provider.ImageGenerationRoute;
+import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.execution.Usage;
+import com.arte.core.pojo.reference.DefinitionRef;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -45,5 +49,22 @@ class ImageGenerationHttpTest {
         assertThrows(ImageGenerationHttp.Rejected.class, () -> ImageGenerationHttp.qwenReply(GenerationJson.mapper(4096).readTree("""
                 {"output":{"task_id":"different","task_status":"RUNNING"}}
                 """), "original"));
+    }
+
+    @Test
+    void acceptsQwenAiPlatformAndItsObservedAcceleratedResultHost() {
+        ConnectionDefinition connection = new ConnectionDefinition(new DefinitionRef("connection", "qwen-ai", "1"),
+                "qwen", ImageGenerationRoute.QWEN_PROTOCOL, URI.create("https://maas.qianwenaiapi.com/api/v1"),
+                null, ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(10), 65536);
+        assertTrue(ImageGenerationRoute.supports(connection, "qwen-image-3.0"));
+        assertFalse(ImageGenerationRoute.supports(connection, "qwen4-max"));
+        ImageGenerationHttp.Reply reply = ImageGenerationHttp.qwenReply(GenerationJson.mapper(4096).readTree("""
+                {"output":{"task_id":"original","task_status":"SUCCEEDED","choices":[{"message":{"content":[
+                  {"image":"https://dashscope-a717.oss-accelerate.aliyuncs.com/output.png?signature=hidden"}
+                ]}}]},"usage":{"output_image_count":1}}
+                """), "original");
+        assertNotNull(reply.url());
+        assertEquals(1, reply.images());
+        assertFalse(ImageGenerationHttp.allowedImage(URI.create("https://some-other-bucket.oss-accelerate.aliyuncs.com/output.png")));
     }
 }

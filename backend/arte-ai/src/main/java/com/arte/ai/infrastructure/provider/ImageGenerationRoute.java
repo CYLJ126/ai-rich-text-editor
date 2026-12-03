@@ -17,6 +17,7 @@ public final class ImageGenerationRoute {
     public static final DefinitionRef OPENAI_PROTOCOL = new DefinitionRef("protocol", "openai-image-http", "v1");
     public static final DefinitionRef QWEN_PROTOCOL = new DefinitionRef("protocol", "dashscope-image-http", "v1");
     private static final URI OPENAI = URI.create("https://api.openai.com/v1");
+    private static final URI QWEN_CHINA = URI.create("https://maas.qianwenaiapi.com/api/v1");
     private static final String OPENAI_MODEL = "gpt-image-2.5-flare-2026-09-08";
     private static final String QWEN_MODEL = "qwen-image-3.0";
 
@@ -34,7 +35,8 @@ public final class ImageGenerationRoute {
             return OPENAI_MODEL.equals(model) && OPENAI_PROTOCOL.equals(connection.protocol()) && OPENAI.equals(endpoint);
         }
         return "qwen".equals(connection.providerId()) && QWEN_MODEL.equals(model) && QWEN_PROTOCOL.equals(connection.protocol())
-                && endpoint.toString().matches("https://(?:dashscope(?:-intl)?\\.aliyuncs\\.com|[a-z0-9-]+\\.(?:cn-beijing|ap-southeast-1|us-east-1|cn-hongkong|eu-central-1|ap-northeast-1)\\.maas\\.aliyuncs\\.com)/api/v1");
+                && (QWEN_CHINA.equals(endpoint) || endpoint.toString().matches(
+                "https://(?:dashscope(?:-intl)?\\.aliyuncs\\.com|[a-z0-9-]+\\.(?:cn-beijing|ap-southeast-1|us-east-1|cn-hongkong|eu-central-1|ap-northeast-1)\\.maas\\.aliyuncs\\.com)/api/v1"));
     }
 
     public static boolean mediaProtocol(DefinitionRef protocol) {

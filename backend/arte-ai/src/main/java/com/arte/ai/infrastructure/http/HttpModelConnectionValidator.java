@@ -135,7 +135,7 @@ public final class HttpModelConnectionValidator implements ModelConnectionValida
                                         return new ProbeResult(false, "INVALID_RESPONSE");
                                     }
                                     for (JsonNode model : data) {
-                                        if (model.path("id").isString() && (qwenImage || model.path("id").asString().equals(probe.remoteModel()))) {
+                                        if (model.path("id").isString() && model.path("id").asString().equals(probe.remoteModel())) {
                                             return new ProbeResult(true, "MODEL_FOUND");
                                         }
                                     }

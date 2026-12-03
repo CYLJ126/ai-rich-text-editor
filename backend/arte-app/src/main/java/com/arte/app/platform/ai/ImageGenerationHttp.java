@@ -104,9 +104,13 @@ final class ImageGenerationHttp {
     }
 
     static boolean allowedImage(URI uri) {
-        return uri != null && "https".equalsIgnoreCase(uri.getScheme()) && uri.getUserInfo() == null && uri.getFragment() == null
-                && (uri.getPort() == -1 || uri.getPort() == 443) && uri.getHost() != null
-                && uri.getHost().toLowerCase(Locale.ROOT).matches("dashscope-result(?:-[a-z0-9]+)?\\.oss-[a-z0-9-]+\\.aliyuncs\\.com");
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo() != null || uri.getFragment() != null
+                || (uri.getPort() != -1 && uri.getPort() != 443) || uri.getHost() == null) {
+            return false;
+        }
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        return host.equals("dashscope-a717.oss-accelerate.aliyuncs.com")
+                || host.matches("dashscope-result(?:-[a-z0-9]+)?\\.oss-[a-z0-9-]+\\.aliyuncs\\.com");
     }
 
     private Mono<byte[]> exchange(URI uri, HttpMethod method, Map<String, Object> body, String bearer,
