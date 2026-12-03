@@ -210,11 +210,12 @@ public final class R2dbcConversationSearchSource implements ConversationSearchSo
     private Mono<Metadata> metadata(Conversation conversation) {
         var owner = conversation.owner();
         return database.sql("""
-                SELECT title, active, owner_key, conversation_id FROM arte_ai_conversation_metadata WHERE id_key = :id
+                SELECT title, active, purpose, owner_key, conversation_id FROM arte_ai_conversation_metadata WHERE id_key = :id
                 """).bind("id", key(conversation.conversationId())).map((row, metadata) -> {
             if (!key(owner.tenantId(), owner.workspaceId(), owner.subjectId()).equals(row.get("owner_key", String.class))
                     || !conversation.conversationId().equals(row.get("conversation_id", String.class))) throw new IllegalStateException("Metadata owner mismatch");
-            return new Metadata(row.get("title", String.class), Boolean.TRUE.equals(row.get("active", Boolean.class)));
+            return new Metadata(row.get("title", String.class), Boolean.TRUE.equals(row.get("active", Boolean.class))
+                    && "CHAT".equals(row.get("purpose", String.class)));
         }).one().defaultIfEmpty(new Metadata(conversation.title(), true));
     }
 

@@ -862,41 +862,90 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
 
     @Override
     public Mono<Void> link(TrustedActor actor, Target target, String conversation) {
+        return linkConversation(actor, target, conversation, false);
+    }
+
+    @Override
+    public Mono<Void> requireImageEditor(TrustedActor actor, Target target) {
+        return read(actor, target, (principal, snapshot) ->
+                access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_EDIT)))
+                .onErrorMap(PlatformException.class, denied -> new ArticleFailure(ACCESS_DENIED));
+    }
+
+    @Override
+    public Mono<Void> linkImageConversation(TrustedActor actor, Target target, String conversation) {
+        return linkConversation(actor, target, conversation, true);
+    }
+
+    private Mono<Void> linkConversation(TrustedActor actor, Target target, String conversation, boolean image) {
         return write(actor, principal -> {
             String subject = principal.subjectId();
-            return access.requireRead(principal, target).then(scoped(subject, target.scope(), """
+            Mono<Void> permission = image ? access.requireReadAndEdit(principal, target).then() : access.requireRead(principal, target);
+            return permission.then(scoped(subject, target.scope(), """
                             INSERT INTO arte_article_ai_conversation (id, tenant_id, workspace_id, subject_id, article_id, conversation_id, created_at)
                             VALUES (:id, :tenant, :space, :subject, :article, :conversation, :created)
                             ON DUPLICATE KEY UPDATE id = id
                             """).bind("id", ArticleAiStore.scopedId(subject, target.scope(), conversation))
                     .bind("article", target.articleId()).bind("conversation", conversation).bind("created", clock.instant()).then())
                     .then(linkedArticle(subject, target.scope(), conversation, true)).filter(target.articleId()::equals)
-                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(IDEMPOTENCY_CONFLICT))).then();
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(IDEMPOTENCY_CONFLICT)))
+                    .flatMap(ignored -> {
+                        if (!image) {
+                            return Mono.empty();
+                        }
+                        return database.sql("""
+                                UPDATE arte_ai_conversation_metadata SET purpose = 'ARTICLE_IMAGE'
+                                WHERE id_key = :id AND owner_key = :owner AND active = TRUE AND purpose = 'CHAT'
+                                """).bind("id", ContentDigests.key(conversation))
+                                .bind("owner", ContentDigests.key(target.scope().tenantId(), target.scope().workspaceId(), subject))
+                                .fetch().rowsUpdated().filter(count -> count == 1)
+                                .switchIfEmpty(Mono.error(() -> new ArticleFailure(IDEMPOTENCY_CONFLICT))).then();
+                    });
         });
     }
 
     @Override
     public Mono<List<String>> conversationIds(TrustedActor actor, Target target) {
         return read(actor, target, () -> scoped(actor.principal().subjectId(), target.scope(), """
-                SELECT conversation_id FROM arte_article_ai_conversation
-                WHERE tenant_id = :tenant AND workspace_id = :space AND subject_id = :subject AND article_id = :article
-                ORDER BY created_at DESC, conversation_id DESC LIMIT 50
-                """).bind("article", target.articleId()).mapValue(String.class).all().collectList());
+                SELECT r.conversation_id FROM arte_article_ai_conversation r
+                LEFT JOIN arte_ai_conversation_metadata m ON m.owner_key = :owner AND m.conversation_id = r.conversation_id
+                WHERE r.tenant_id = :tenant AND r.workspace_id = :space AND r.subject_id = :subject AND r.article_id = :article
+                  AND COALESCE(m.purpose, 'CHAT') = 'CHAT'
+                ORDER BY r.created_at DESC, r.conversation_id DESC LIMIT 50
+                """).bind("article", target.articleId())
+                .bind("owner", ContentDigests.key(target.scope().tenantId(), target.scope().workspaceId(), actor.principal().subjectId()))
+                .mapValue(String.class).all().collectList());
+    }
+
+    public Mono<Void> requireImageSession(TrustedActor actor, Target target, String conversation) {
+        return requireImageEditor(actor, target)
+                .then(imageConversation(actor.principal().subjectId(), target.scope(), conversation, false))
+                .filter(link -> link.image() && target.articleId().equals(link.articleId()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
     }
 
     /**
      * 由已验证的会话归属复核关联文章，供上传图片的受理及实际外发使用。
      */
-    public Mono<Void> requireChatImageRead(com.arte.core.pojo.platform.ExecutionOwner owner, String conversation) {
+    public Mono<Void> requireChatImageRead(ExecutionOwner owner, String conversation) {
+        return requireChatImageAccess(owner, conversation, false);
+    }
+
+    public Mono<Void> requireChatImageExecution(ExecutionOwner owner, String conversation) {
+        return requireChatImageAccess(owner, conversation, true);
+    }
+
+    private Mono<Void> requireChatImageAccess(ExecutionOwner owner, String conversation, boolean generation) {
         Scope scope = new Scope(owner.tenantId(), owner.workspaceId());
-        java.util.function.Supplier<Mono<Void>> read = () -> linkedArticle(owner.subjectId(), scope, conversation, false)
-                .flatMap(article -> identities.findExecutionActorInSnapshot(owner.subjectId())
+        Supplier<Mono<Void>> read = () -> imageConversation(owner.subjectId(), scope, conversation, false)
+                .flatMap(link -> identities.findExecutionActorInSnapshot(owner.subjectId())
                         .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
                         .flatMap(current -> {
                             Principal principal = current.actor().principal();
                             return workspaces.displaySnapshot(principal, scope)
                                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                                    .flatMap(snapshot -> access.requireReadInSnapshot(principal, new Target(scope, article), snapshot));
+                                    .flatMap(snapshot -> access.requireActionsInSnapshot(principal, new Target(scope, link.articleId()), snapshot,
+                                            imageActions(generation, link)));
                         }));
         return transactions.isTransactionActive().flatMap(active -> {
             if (!active) {
@@ -906,11 +955,38 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                 if (readOnly) {
                     return read.get();
                 }
-                return linkedArticle(owner.subjectId(), scope, conversation, true)
-                        .flatMap(article -> identities.requireCurrentExecutionActor(owner.subjectId())
-                                .flatMap(current -> access.requireRead(current.actor().principal(), new Target(scope, article))));
+                return imageConversation(owner.subjectId(), scope, conversation, true)
+                        .flatMap(link -> identities.requireCurrentExecutionActor(owner.subjectId()).flatMap(current ->
+                                access.requireActions(current.actor().principal(), new Target(scope, link.articleId()),
+                                        imageActions(generation, link)).then()));
             });
         }).onErrorMap(PlatformException.class, denied -> new ArticleFailure(NOT_FOUND));
+    }
+
+    private static List<Action> imageActions(boolean generation, ImageConversation link) {
+        return generation && link.image() ? List.of(ARTICLE_READ, ARTICLE_EDIT) : List.of(ARTICLE_READ);
+    }
+
+    private Mono<ImageConversation> imageConversation(String subject, Scope scope, String conversation, boolean current) {
+        return scoped(subject, scope, """
+                SELECT r.article_id, m.purpose FROM arte_article_ai_conversation r
+                LEFT JOIN arte_ai_conversation_metadata m ON m.id_key = :chat AND m.owner_key = :owner
+                WHERE r.tenant_id = :tenant AND r.workspace_id = :space AND r.subject_id = :subject
+                  AND r.id = :id AND r.conversation_id = :conversation
+                """ + (current ? " FOR UPDATE" : "")).bind("id", ArticleAiStore.scopedId(subject, scope, conversation))
+                .bind("conversation", conversation).bind("chat", ContentDigests.key(conversation))
+                .bind("owner", ContentDigests.key(scope.tenantId(), scope.workspaceId(), subject))
+                .map((row, metadata) -> new ImageConversation(row.get("article_id", String.class),
+                        "ARTICLE_IMAGE".equals(row.get("purpose", String.class)))).one();
+    }
+
+    /**
+     * 会话所属文章及用途，由当前会话归属与文章关联共同解析。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 16:30 ✾
+     */
+    private record ImageConversation(String articleId, boolean image) {
     }
 
     @Override

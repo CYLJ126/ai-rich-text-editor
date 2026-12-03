@@ -34,6 +34,7 @@ import {resource} from '@/services/arte-article/organization';
 import {readArticleNotices} from '@/services/arte-article/search';
 import ArticleGovernancePanel from '@/features/article/governance/ArticleGovernancePanel';
 import ArticleAiSidebar from '@/features/article/ai/ArticleAiSidebar';
+import type {ArticleImageResult} from '@/features/article/ai/ArticleImageGeneration';
 import ArticleQuickAiCard from '@/features/article/ai/ArticleQuickAiCard';
 import {type QuickSelectionTask, quickTaskLabels} from '@/features/article/ai/articleQuickAi';
 import {translationLanguage} from '@/features/article/ai/articleAiPreferences';
@@ -42,7 +43,7 @@ import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleA
 import {type ChatTestConfig} from '@/features/ai/config';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {readValue, storageKey, writeValue} from '@/features/ai/storage';
-import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
+import {transferArticleImage, type ArticleAiAdopted, type ArticleAiBase} from '@/services/arte-article/ai';
 import {
   ArticleDiscussionDrawer,
   ArticleDiscussionPanel,
@@ -1084,6 +1085,8 @@ function EditorSession({
   const uploadInFlight = useRef(false);
   const [imageInsert, setImageInsert] = useState<{ doc: Editor['state']['doc']; range: Range }>();
   const canInsertImage = canWrite && !!editor && format !== 'markdown' && !versionOpen;
+  const currentCanInsertImage = useRef(false);
+  currentCanInsertImage.current = canInsertImage && !!collaboration;
   useEffect(() => {
     if (!canInsertImage) setImageInsert(undefined);
   }, [canInsertImage]);
@@ -1626,6 +1629,64 @@ function EditorSession({
     }
     setImageInsert(undefined);
   };
+  async function insertGeneratedImage({conversationId, invocationId, artifact}: ArticleImageResult) {
+    if (!editor || editor.isDestroyed || !editor.isEditable || !currentCanInsertImage.current || uploadInFlight.current) {
+      throw new Error('请进入富文本编辑并等待当前的附件操作结束。');
+    }
+    const alreadyInserted = () => {
+      let found = false;
+      editor.state.doc.descendants(node => {
+        if (node.type.name === 'image' && node.attrs.nodeId === artifact.artifactId) {
+          found = true;
+        }
+      });
+      return found;
+    };
+    if (alreadyInserted()) {
+      return;
+    }
+    const anchor = trackArticleUploadPosition(editor, editor.state.selection.from);
+    const credential = currentAiCredential();
+    uploadInFlight.current = true;
+    setUploading(true);
+    try {
+      const {body: {data: attachment}} = await transferArticleImage(target, conversationId, invocationId);
+      if (!currentCanInsertImage.current || editor.isDestroyed || !editor.isEditable || credential !== currentAiCredential()) {
+        throw new Error('当前文章已不可编辑，请重新打开文章确认权限。');
+      }
+      if (alreadyInserted()) {
+        return;
+      }
+      const position = anchor.position();
+      if (position === undefined) {
+        throw new Error('原插图位置已失效，请在正文重新选择位置后重试。');
+      }
+      let references = 0;
+      editor.state.doc.descendants(node => {
+        if (node.attrs.attachmentId) {
+          references++;
+        }
+      });
+      if (references >= 32) {
+        throw new Error('每篇文章最多引用 32 个附件。');
+      }
+      if (attachment.mediaType !== 'image/png' || !editor.commands.insertContentAt(position, {
+        type: 'image', attrs: {nodeId: artifact.artifactId, attachmentId: attachment.id, alt: 'AI 生成插图'},
+      }, {updateSelection: false})) {
+        throw new Error('无法在当前位置插入图片。');
+      }
+      setUiError('');
+    } catch (failure) {
+      if (failure instanceof AiApiError && failure.httpStatus === 403) {
+        throw new Error('插入插图需要文章编辑和附件创建权限。');
+      }
+      throw failure;
+    } finally {
+      anchor.stop();
+      uploadInFlight.current = false;
+      setUploading(false);
+    }
+  }
   const captureCommentSelection = async () => {
     if (!editor || format === 'markdown' || editor.state.selection.empty) {
       throw new Error('请在已保存的富文本正文中选中文字。');
@@ -2317,7 +2378,8 @@ function EditorSession({
                         documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
                         onNavigate={(proceed, description) => leave(proceed, description ?? '打开 AI 聊天')}
                         onRefreshArticle={refreshAiArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
-                        onAdopt={applyAiAdoption}/>, aiSlot.target)}
+                        onAdopt={applyAiAdoption} canInsertImage={canInsertImage && !!collaboration}
+                        onInsertImage={collaboration ? insertGeneratedImage : undefined}/>, aiSlot.target)}
     <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}
            footer={compare?.revision && detail.editable ? <Button type="primary" disabled={!clean || !!model.draft}
                                                                   onClick={() => {

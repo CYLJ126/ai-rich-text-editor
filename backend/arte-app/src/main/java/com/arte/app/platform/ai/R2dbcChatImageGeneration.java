@@ -400,7 +400,7 @@ final class R2dbcChatImageGeneration implements ChatMedia {
     private Mono<Void> article(ExecutionOwner owner, String chat) {
         R2dbcArticleAiOperations current = articles.getIfAvailable();
         if (current != null) {
-            return current.requireChatImageRead(owner, chat);
+            return current.requireChatImageExecution(owner, chat);
         }
         return database.sql("""
                         SELECT 1 FROM arte_article_ai_conversation WHERE tenant_id = :tenant AND workspace_id = :space

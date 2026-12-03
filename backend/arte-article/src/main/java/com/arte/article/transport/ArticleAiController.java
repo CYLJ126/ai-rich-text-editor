@@ -36,18 +36,50 @@ public class ArticleAiController {
     private final ArticleActorResolver actors;
     private final ChatCommandService publicChat;
     private final ToolManagementAccess tools;
+    private final com.arte.article.spi.ArticleAiImageTransfer images;
 
     public ArticleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors,
-                               ChatCommandService publicChat, ToolManagementAccess tools) {
+                               ChatCommandService publicChat, ToolManagementAccess tools, com.arte.article.spi.ArticleAiImageTransfer images) {
         this.service = service;
         this.adoption = adoption;
         this.actors = actors;
         this.publicChat = publicChat;
         this.tools = tools;
+        this.images = images;
     }
 
     public boolean sharedChatAvailable() {
         return publicChat.sendsEnabled();
+    }
+
+    /** 按文章和当前主体打开固定生图会话，首次打开只登记会话。 */
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/images/session")
+    public Mono<ResultContext<ConversationLink>> imageSession(Authentication auth, @RequestBody Target target) {
+        return actors.resolve(auth).flatMap(actor -> service.openImageSession(actor, auth, target, publicChat))
+                .map(ResultContext::success);
+    }
+
+    /** 保存可被当前文章引用的附件，正文只通过独立的编辑保存命令变更。 */
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/images/attachment")
+    public Mono<ResultContext<com.arte.article.contract.ArticleCollaboration.Attachment>> imageAttachment(
+            Authentication auth, @RequestBody ImageAttachment body) {
+        if (images == null) {
+            return Mono.error(new com.arte.article.contract.ArticleFailure(com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY));
+        }
+        return actors.resolve(auth).flatMap(actor ->
+                        images.transfer(auth, actor, body.target(), body.conversationId(), body.invocationId()))
+                .map(ResultContext::success);
+    }
+
+    /**
+     * 由服务端按文章、生图会话和执行标识解析固定图片结果。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 16:30 ✾
+     */
+    public record ImageAttachment(Target target, String conversationId, String invocationId) {
     }
 
     @PreAuthorize("isAuthenticated()")

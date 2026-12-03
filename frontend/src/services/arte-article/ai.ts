@@ -8,6 +8,7 @@ import {
 import type {AiScope, DefinitionRef, GenerationOptions, ResourceRef} from '@/services/arte-ai/types';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import {ARTICLE_API} from './contract';
+import type {Attachment} from './collaboration';
 import type {ArticleTarget} from './writing';
 
 export interface ArticleAiBase {
@@ -194,6 +195,12 @@ export const listArticleConversations = (target: ArticleTarget, options?: AiRequ
   call<ArticleAiLink[]>('conversations/list', target, options);
 export const articleConversationOrigin = (scope: AiScope, conversationId: string, options?: AiRequestOptions) =>
   call<{ link: ArticleAiLink | null }>('conversations/origin', {scope, conversationId}, options);
+
+export const openArticleImageSession = (target: ArticleTarget, options?: AiRequestOptions) =>
+  call<ArticleAiLink>('images/session', target, options);
+
+export const transferArticleImage = (target: ArticleTarget, conversationId: string, invocationId: string, options?: AiRequestOptions) =>
+  call<Attachment>('images/attachment', {target, conversationId, invocationId}, options);
 
 function writingInput(data: ArticleAiSubmit) {
   return {

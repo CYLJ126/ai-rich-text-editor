@@ -8,6 +8,7 @@ import {storageKey, writeValue} from '@/features/ai/storage';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
 import {type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
 import {AiApiError} from '@/services/arte-ai/request';
+import {transferArticleImage} from '@/services/arte-article/ai';
 import {ARTICLE_SCHEMA, articleRecoveryKey} from '@/services/arte-article/contract';
 import {
   type Anchor,
@@ -103,6 +104,15 @@ vi.mock('./extension/canvas/ArticleWhiteboardPrototype', () => ({
 vi.mock('@/services/arte-ai', async original => ({
   ...await original<typeof import('@/services/arte-ai')>(),
   discoverChatOptions: vi.fn(async () => ({body: {data: {modelOptions: []}}})),
+}));
+vi.mock('@/services/arte-article/ai', async original => ({
+  ...await original<typeof import('@/services/arte-article/ai')>(), transferArticleImage: vi.fn(),
+}));
+vi.mock('@/features/article/ai/ArticleImageGeneration', () => ({
+  default: ({canInsert, onInsert}: React.ComponentProps<typeof import('@/features/article/ai/ArticleImageGeneration').default>) =>
+    <button disabled={!canInsert} onClick={() => void onInsert({conversationId: 'image-work', invocationId: 'image-task', artifact: {
+      artifactId: 'image-node', mediaType: 'image/png', version: '1', byteSize: 465,
+    }})}>插入测试插图</button>,
 }));
 vi.mock('@/services/arte-article/writing', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/writing')>(),
@@ -1056,6 +1066,39 @@ describe('原版文章内容页', () => {
     await panel.findByText('R53');
     expect(panel.getByRole('heading', {name: '当前正式版'}).parentElement).toHaveTextContent('R53');
     expect(panel.getByText('创建文章')).toBeInTheDocument();
+  });
+
+  it('显式插入生成图，重复操作保留同一个正文节点和附件', async () => {
+    const scope = detail.article.scope;
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    vi.mocked(request).mockImplementation(async url => url === '/arte/workspace/getWorkspace'
+      ? {status: 200, data: {success: true, code: '200', data: {scope, name: '写作空间', state: 0, currentRole: 0, version: 1}}}
+      : {status: 404});
+    vi.mocked(transferArticleImage).mockResolvedValue({httpStatus: 200, body: {success: true, code: '200', desc: 'OK', data: {
+      id: 'generated-attachment', name: 'generated.png', mediaType: 'image/png', version: 1,
+    }}});
+    vi.mocked(readIndependentAttachment).mockResolvedValue(new Blob(['image'], {type: 'image/png'}));
+    try {
+      render(articlePage('doc', true, undefined, undefined, false, false, undefined, true));
+      const paragraph = await screen.findByText('原来的正文');
+      const {editor} = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
+      const sidebar = within(screen.getByRole('complementary'));
+      fireEvent.click(sidebar.getByRole('button', {name: 'AI'}));
+      fireEvent.click(await sidebar.findByRole('tab', {name: '文章生图'}));
+      const insert = await sidebar.findByRole('button', {name: '插入测试插图'});
+      expect(transferArticleImage).not.toHaveBeenCalled();
+      expect(editor.getJSON().content?.some(node => node.type === 'image')).toBe(false);
+      fireEvent.click(insert);
+      await waitFor(() => expect(editor.getJSON().content?.filter(node => node.type === 'image')).toEqual([
+        expect.objectContaining({attrs: expect.objectContaining({nodeId: 'image-node', attachmentId: 'generated-attachment'})}),
+      ]));
+      fireEvent.click(insert);
+      expect(transferArticleImage).toHaveBeenCalledExactlyOnceWith({scope, articleId: 'doc'}, 'image-work', 'image-task');
+      expect(editor.getJSON().content?.filter(node => node.type === 'image')).toHaveLength(1);
+    } finally {
+      vi.mocked(request).mockReset();
+      vi.mocked(transferArticleImage).mockReset();
+    }
   });
 
   it('在插入图片弹窗导入附件，保留图片属性等到确认后再写入正文', async () => {

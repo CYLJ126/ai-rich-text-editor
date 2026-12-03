@@ -32,7 +32,7 @@ final class R2dbcArticleChatDirectory {
             JOIN arte_ai_conversation c ON c.id_key = m.id_key AND c.owner_key = m.owner_key
             LEFT JOIN arte_ai_chat_command pending ON pending.active_key = m.id_key
             WHERE r.tenant_id = :tenant AND r.workspace_id = :space AND r.subject_id = :subject AND r.article_id = :article
-              AND m.active = TRUE
+              AND m.active = TRUE AND m.purpose = 'CHAT'
             """;
     private static final String ITEM = """
             SELECT m.*, CASE WHEN pending.active_key IS NOT NULL THEN 'PENDING'

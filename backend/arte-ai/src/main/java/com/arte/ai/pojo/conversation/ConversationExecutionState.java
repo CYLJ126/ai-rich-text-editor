@@ -14,14 +14,16 @@ import java.util.Objects;
  * @param version         会话业务版本，对应提交的 expectedVersion。
  * @param activeExecution 当前活动执行；空闲时为 null，序列化时仍保留字段。
  * @param observedAt      数据库观察时间，仅供展示，不用于跨请求排序。
+ * @param latestMediaInvocationId 文章生图会话最近受理的媒体调用，供重新打开时恢复。
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/08 11:30 ✾
  */
 public record ConversationExecutionState(String conversationId, long version, ActiveExecution activeExecution,
-                                         Instant observedAt, String activeMediaInvocationId, String activeMediaStage) {
+                                         Instant observedAt, String activeMediaInvocationId, String activeMediaStage,
+                                         String latestMediaInvocationId) {
 
     public ConversationExecutionState(String conversationId, long version, ActiveExecution activeExecution, Instant observedAt) {
-        this(conversationId, version, activeExecution, observedAt, null, null);
+        this(conversationId, version, activeExecution, observedAt, null, null, null);
     }
 
     public enum Kind {INVOCATION, RUN}

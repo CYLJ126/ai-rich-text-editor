@@ -96,15 +96,17 @@ final class R2dbcConversationAdmission {
     private Mono<Conversation> lockConversation(String conversationId, ExecutionOwner owner, long version,
                                                 StoreOutcome.Code scopeMismatch, boolean media) {
         return database.sql("""
-                SELECT owner_key, version_no, active_invocation, active_media_invocation, workspace_snapshot
-                FROM arte_ai_conversation WHERE id_key = :id FOR UPDATE
+                SELECT c.owner_key, c.version_no, c.active_invocation, c.active_media_invocation, c.workspace_snapshot,
+                       (SELECT m.purpose FROM arte_ai_conversation_metadata m WHERE m.id_key = c.id_key) AS purpose
+                FROM arte_ai_conversation c WHERE c.id_key = :id FOR UPDATE
                 """).bind("id", key(conversationId)).map((row, metadata) -> {
                     var conversation = codec.decode(row.get("workspace_snapshot", String.class), Conversation.class);
                     require(conversationId.equals(conversation.conversationId())
                             && owner.equals(conversation.owner()) && ownerKey(owner).equals(row.get("owner_key", String.class)), scopeMismatch);
                     require(conversation.state() == Conversation.State.ACTIVE, INVALID_STATE);
+                    require(media || !"ARTICLE_IMAGE".equals(row.get("purpose", String.class)), INVALID_STATE);
                     require(conversation.version() == version && row.get("version_no", Long.class) == version, VERSION_CONFLICT);
-            require(row.get(media ? "active_media_invocation" : "active_invocation", String.class) == null, CONVERSATION_BUSY);
+                    require(row.get(media ? "active_media_invocation" : "active_invocation", String.class) == null, CONVERSATION_BUSY);
                     return conversation;
                 }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)));
     }

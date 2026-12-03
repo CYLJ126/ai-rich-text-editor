@@ -1,4 +1,4 @@
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import type {ComponentProps} from 'react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import BusinessChatPanel from '@/features/ai/BusinessChatPanel';
@@ -6,6 +6,7 @@ import {type ChatMediaOption, type ChatModelOption, type ConversationResponse, d
 import {type ArticleAiLink, articleChatWindow, articleConversationOrigin} from '@/services/arte-article/ai';
 import {getWorkspace} from '@/services/platform/workspace';
 import ArticleAiSidebar from './ArticleAiSidebar';
+import ArticleImageGeneration from './ArticleImageGeneration';
 
 vi.mock('@umijs/max', () => ({getLocale: () => 'zh-CN', history: {push: vi.fn()}, request: vi.fn()}));
 vi.mock('@/features/ai/BusinessChatPanel', () => ({default: vi.fn(() => <div>已打开文章聊天</div>)}));
@@ -19,6 +20,7 @@ vi.mock('@/services/platform/workspace', async original => ({
   ...await original<typeof import('@/services/platform/workspace')>(), getWorkspace: vi.fn(),
 }));
 vi.mock('./ArticleAiPanel', () => ({default: () => null, articleAiCompactControlsTheme: {}}));
+vi.mock('./ArticleImageGeneration', () => ({default: vi.fn(() => <div>独立插图任务</div>)}));
 
 const scope = {tenantId: 'tenant', workspaceId: 'workspace'};
 const target = {scope, articleId: 'article'};
@@ -75,4 +77,17 @@ it('拒绝使用来自另一篇文章的会话进入图片或媒体聊天', asyn
   await screen.findByText('此会话与当前文章没有可用关联。');
   expect(getConversation).not.toHaveBeenCalled();
   expect(BusinessChatPanel).not.toHaveBeenCalled();
+});
+
+it('文章生图页签使用独立任务和显式插入回调', async () => {
+  const insert = vi.fn(async () => undefined);
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  render(<ArticleAiSidebar {...props} onInsertImage={insert} canInsertImage/>);
+  await screen.findByText('已打开文章聊天');
+  expect(screen.queryByText('独立插图任务')).toBeNull();
+  fireEvent.click(screen.getByRole('tab', {name: '文章生图'}));
+  await screen.findByText('独立插图任务');
+  await waitFor(() => expect(vi.mocked(ArticleImageGeneration).mock.calls.some(([received]) =>
+    received.active && received.editable && received.canInsert && received.target.articleId === target.articleId
+    && received.models[0]?.binding.id === media.binding.id && received.onInsert === insert)).toBe(true));
 });

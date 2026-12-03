@@ -31,13 +31,16 @@ import ArticleChatProposal, {
   readPendingArticleAdoption
 } from './ArticleChatProposal';
 import ArticleChatMaterials from './ArticleChatMaterials';
+import ArticleImageGeneration, {type ArticleImageResult} from './ArticleImageGeneration';
 import './articleAiSidebar.css';
 
-type Tab = 'tasks' | 'directory' | 'settings' | 'messages';
+type Tab = 'tasks' | 'images' | 'directory' | 'settings' | 'messages';
 type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'sharedConfig'> & {
   active: boolean;
   focusRequest: number;
   onNavigate: (open: () => void, description?: string) => void;
+  canInsertImage?: boolean;
+  onInsertImage?: (result: ArticleImageResult) => Promise<void>;
 };
 
 const t = (key: string) => messages[`app.aiChat.${key}` as keyof typeof messages] ?? key;
@@ -380,6 +383,15 @@ export default function ArticleAiSidebar(props: Props) {
         children: pane('tasks', visited && <ArticleAiPanel {...props} close={() => undefined}
                                                            inlineTasks open sharedConfig={dirty ? null : config}/>)
       },
+      ...(props.onInsertImage ? [{
+        key: 'images',
+        label: '文章生图',
+        disabled: creating,
+        children: pane('images', <ArticleImageGeneration key={JSON.stringify([context.userId, target.scope, target.articleId])}
+          active={active && tab === 'images'} editable={props.editable && writable}
+          canInsert={props.canInsertImage === true} context={context} target={target} models={mediaOptions}
+          onInsert={props.onInsertImage}/>),
+      }] : []),
       {
         key: 'directory',
         label: '会话列表',

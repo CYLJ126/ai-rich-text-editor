@@ -253,6 +253,9 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         var plan = ticket.plan();
         var intent = plan.intent();
         String conversationKey = key(conversation.conversationId());
+        if (gate.articleImage() && !intent.imageGeneration()) {
+            return Mono.error(new AdmissionException(AI_CHAT_SELECTION_NOT_SUPPORTED));
+        }
         return execution.databaseTime().flatMap(now -> {
             if (!now.isBefore(ticket.expiresAt()) || !ownerKey(conversation.owner()).equals(ticket.ownerKey())
                     || !conversation.conversationId().equals(intent.conversationId())) return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
@@ -503,10 +506,23 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                 return new MediaDisplay(invocation.request().context().executionId(), invocation.state(), row.get("phase", String.class),
                         row.get("observe_until", Long.class));
             }).one();
-            return chat.flatMap(active -> media.singleOptional().flatMap(image -> execution.databaseTime()
-                    .map(now -> new ConversationExecutionState(id, gate.conversation().version(), active.orElse(null), now,
-                            image.map(MediaDisplay::id).orElse(null), image.map(value -> value.label(now)).orElse(null)))));
+            return chat.flatMap(active -> media.singleOptional().flatMap(image -> {
+                Mono<String> latest = gate.articleImage() ? image.map(value -> Mono.just(value.id()))
+                        .orElseGet(() -> latestMediaInvocation(id)) : Mono.empty();
+                return latest.singleOptional().flatMap(recent -> execution.databaseTime().map(now ->
+                    new ConversationExecutionState(id, gate.conversation().version(), active.orElse(null), now,
+                            image.map(MediaDisplay::id).orElse(null), image.map(value -> value.label(now)).orElse(null),
+                            recent.orElse(null))));
+            }));
         }));
+    }
+
+    private Mono<String> latestMediaInvocation(String conversation) {
+        return database.sql("""
+                    SELECT workspace_snapshot FROM arte_ai_turn WHERE conversation_key = :id AND turn_kind = 'MEDIA'
+                    ORDER BY sequence_no DESC LIMIT 1
+                    """).bind("id", key(conversation)).mapValue(String.class).one()
+                .map(payload -> decodeTurn(conversation, payload).invocationIds().getLast());
     }
 
     private record MediaDisplay(String id, Invocation.State state, String phase, Long observeUntil) {
@@ -543,14 +559,15 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     private Mono<Gate> gate(ExecutionOwner owner, String id, boolean lock) {
         ContractChecks.id(id, "conversationId");
         return database.sql("""
-                SELECT version_no, active_invocation, active_kind, active_media_invocation, workspace_snapshot
-                        FROM arte_ai_conversation WHERE id_key = :id AND owner_key = :owner
+                SELECT c.version_no, c.active_invocation, c.active_kind, c.active_media_invocation, c.workspace_snapshot,
+                       (SELECT m.purpose FROM arte_ai_conversation_metadata m WHERE m.id_key = c.id_key) AS purpose
+                        FROM arte_ai_conversation c WHERE c.id_key = :id AND c.owner_key = :owner
                         """ + (lock ? " FOR UPDATE" : "")).bind("id", key(id)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
                     var conversation = ownedConversation(owner, row.get("workspace_snapshot", String.class));
                     if (!id.equals(conversation.conversationId()) || conversation.version() != row.get("version_no", Long.class))
                         throw new IllegalStateException("Conversation execution version or identity mismatch");
             return new Gate(conversation, row.get("active_invocation", String.class), row.get("active_kind", String.class),
-                    row.get("active_media_invocation", String.class));
+                    row.get("active_media_invocation", String.class), "ARTICLE_IMAGE".equals(row.get("purpose", String.class)));
                 }).one();
     }
 
@@ -589,11 +606,16 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     public Mono<ConversationPage<Conversation>> listConversations(ExecutionOwner owner, long current, long size) {
         long offset = pageOffset(current, size);
         String ownerKey = ownerKey(owner);
-        return read(() -> database.sql("SELECT COUNT(*) FROM arte_ai_conversation WHERE owner_key = :owner")
+        String visible = """
+                FROM arte_ai_conversation c WHERE c.owner_key = :owner AND NOT EXISTS (
+                    SELECT 1 FROM arte_ai_conversation_metadata m WHERE m.id_key = c.id_key AND m.purpose = 'ARTICLE_IMAGE'
+                )
+                """;
+        return read(() -> database.sql("SELECT COUNT(*) " + visible)
                 .bind("owner", ownerKey).mapValue(Long.class).one()
-                .flatMap(total -> (offset >= total ? Mono.just(List.<Conversation>of()) : database.sql("""
-                                SELECT workspace_snapshot FROM arte_ai_conversation WHERE owner_key = :owner ORDER BY id_key LIMIT :size OFFSET :offset
-                                """).bind("owner", ownerKey).bind("size", size).bind("offset", offset).mapValue(String.class)
+                .flatMap(total -> (offset >= total ? Mono.just(List.<Conversation>of()) : database.sql(
+                                "SELECT c.workspace_snapshot " + visible + " ORDER BY c.id_key LIMIT :size OFFSET :offset")
+                        .bind("owner", ownerKey).bind("size", size).bind("offset", offset).mapValue(String.class)
                         .all().map(payload -> ownedConversation(owner, payload)).collectList())
                         .map(records -> new ConversationPage<>(current, size, total, records))));
     }
@@ -683,7 +705,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/20 00:28 ✾
      */
-    private record Gate(Conversation conversation, String active, String kind, String activeMedia) {
+    private record Gate(Conversation conversation, String active, String kind, String activeMedia, boolean articleImage) {
     }
 
     /**

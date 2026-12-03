@@ -115,6 +115,10 @@ public final class ArticleAiService {
 
         Mono<Void> link(TrustedActor actor, Target target, String conversation);
 
+        Mono<Void> requireImageEditor(TrustedActor actor, Target target);
+
+        Mono<Void> linkImageConversation(TrustedActor actor, Target target, String conversation);
+
         Mono<List<String>> conversationIds(TrustedActor actor, Target target);
 
         Mono<String> linkedArticle(TrustedActor actor, Scope scope, String conversation);
@@ -340,6 +344,22 @@ public final class ArticleAiService {
                         return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
                     return commands.createLinkedReactive(request.title(), digest, request.settings(), session, current,
                                     conversation -> reactiveOperations.link(actor, target, conversation.conversationId()))
+                            .map(conversation -> new ConversationLink(conversation.conversationId(), target, conversation.title(), null));
+                }));
+    }
+
+    public Mono<ConversationLink> openImageSession(TrustedActor actor, Authentication auth, Target target, ChatCommandService commands) {
+        String key = ContentDigests.key("article-image-session", target.articleId());
+        String digest = CanonicalJson.digest(target);
+        com.arte.ai.pojo.entry.ChatCommands.Settings settings = new com.arte.ai.pojo.entry.ChatCommands.Settings(null, List.of());
+        return reactiveOperations.requireImageEditor(actor, target).then(contexts.prepare(auth, target,
+                ArticleAiExecutionContext.Operation.CHAT, READ_TIMEOUT, null, properties.releaseRef(), key, current -> {
+                    sameActor(actor, current);
+                    if (!commands.supportsReactiveLinkedCreation()) {
+                        return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+                    }
+                    return commands.createLinkedReactive("文章生图", digest, settings, null, current,
+                                    conversation -> reactiveOperations.linkImageConversation(actor, target, conversation.conversationId()))
                             .map(conversation -> new ConversationLink(conversation.conversationId(), target, conversation.title(), null));
                 }));
     }

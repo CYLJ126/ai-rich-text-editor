@@ -90,6 +90,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -652,6 +653,27 @@ class R2dbcArticleAiFlowIT {
                 new com.arte.article.contract.ArticleChatDirectory.Page(article, next, "%")).block(WAIT).records().getFirst().conversationId());
         assertThrows(IllegalArgumentException.class, () -> operations.publicPage(actor,
                 new com.arte.article.contract.ArticleChatDirectory.Page(article, next, "普通")).block(WAIT));
+    }
+
+    @Test
+    void articleImageSessionRemainsSeparateAndRechecksEditAfterRevocation() {
+        TrustedActor member = actor(other);
+        ExecutionOwner owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), other);
+        String conversation = directoryId("article-image");
+        insertDirectoryRow(ContentDigests.key(scope.tenantId(), scope.workspaceId(), other), conversation, "文章生图", 1, false);
+        grantOtherArticleActions(ARTICLE_READ, ARTICLE_EDIT);
+        operations.linkImageConversation(member, article, conversation).block(WAIT);
+
+        operations.requireImageSession(member, article, conversation).block(WAIT);
+        operations.requireChatImageExecution(owner, conversation).block(WAIT);
+        assertEquals(List.of(), operations.conversationIds(member, article).block(WAIT));
+        assertThrows(ArticleFailure.class, () -> operations.requireImageSession(actor, article, conversation).block(WAIT));
+
+        revokeAccess("article", article.articleId());
+        grantOtherArticleActions(ARTICLE_READ);
+        operations.requireChatImageRead(owner, conversation).block(WAIT);
+        assertThrows(ArticleFailure.class, () -> operations.requireImageSession(member, article, conversation).block(WAIT));
+        assertThrows(ArticleFailure.class, () -> operations.requireChatImageExecution(owner, conversation).block(WAIT));
     }
 
     private void insertDirectoryRow(String owner, String id, String title, long time, boolean pinned) {

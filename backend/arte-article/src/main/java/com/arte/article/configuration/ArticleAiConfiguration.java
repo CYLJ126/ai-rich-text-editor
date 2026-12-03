@@ -160,11 +160,12 @@ class ArticleAiConfiguration {
 
     @Bean
     ArticleAiController articleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors,
-                                            ChatCommandService chatCommands, ObjectProvider<ToolManagementAccess> tools) {
+                                            ChatCommandService chatCommands, ObjectProvider<ToolManagementAccess> tools,
+                                            ObjectProvider<com.arte.article.spi.ArticleAiImageTransfer> images) {
         if (!chatCommands.supportsReactiveLinkedCreation()) {
             throw new IllegalStateException("Article AI directory and conversation initialization require reactive linked creation");
         }
-        return new ArticleAiController(service, adoption, actors, chatCommands, tools.getIfAvailable());
+        return new ArticleAiController(service, adoption, actors, chatCommands, tools.getIfAvailable(), images.getIfAvailable());
     }
 
     @Bean

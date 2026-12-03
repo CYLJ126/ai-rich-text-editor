@@ -34,7 +34,7 @@ final class R2dbcConversationMetadataStore {
             SELECT conversation_id, title, metadata_version, pinned, title_manually_edited, auto_title_resolved,
                 preview_text, user_message_count, last_message_micros, sort_micros, created_micros, statistics_ready
             """;
-    private static final String ACTIVE = " FROM arte_ai_conversation_metadata WHERE owner_key = :owner AND active = TRUE";
+    private static final String ACTIVE = " FROM arte_ai_conversation_metadata WHERE owner_key = :owner AND active = TRUE AND purpose = 'CHAT'";
     private static final String SECTION = ACTIVE + " AND pinned = :pinned";
 
     private final DatabaseClient database;

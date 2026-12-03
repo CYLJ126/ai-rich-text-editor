@@ -147,6 +147,7 @@ export interface ConversationExecutionState {
   observedAt: string;
   activeMediaInvocationId?: string | null;
   activeMediaStage?: string | null;
+  latestMediaInvocationId?: string | null;
 }
 
 export interface ConversationResponse {
