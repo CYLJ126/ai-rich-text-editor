@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from plan import TARGET_COLUMNS, as_json, query
 
 UTC = timezone.utc
+GUEST_ROLE = 3
 
 
 class Store:
@@ -83,9 +84,10 @@ class Store:
                 raise ValueError("Public workspace name collides with an existing workspace in the target organization.")
         return scope
 
-    def get(self, table, keys):
+    def get(self, table, keys, *, lock=False):
         where = " AND ".join(f"`{key}`=%s" for key in keys)
-        rows = query(self.conn, f"SELECT * FROM `{table}` WHERE {where}", tuple(keys.values()))
+        suffix = " FOR UPDATE" if lock else ""
+        rows = query(self.conn, f"SELECT * FROM `{table}` WHERE {where}{suffix}", tuple(keys.values()))
         if len(rows) > 1:
             raise ValueError(f"{table}: ambiguous target key")
         return rows[0] if rows else None
@@ -190,10 +192,14 @@ class Store:
                      dict(default_tenant_id=tenant, default_workspace_id=workspace, favorites='{"scopes":[]}', version=0),
                      compare=("default_tenant_id", "default_workspace_id"))
 
+    def memberships(self, scope, subject, *, lock=False):
+        tenant_key = {"tenant_id": scope["tenant"], "subject_id": subject}
+        workspace_key = {**tenant_key, "workspace_id": scope["workspace"]}
+        return (self.get("arte_platform_tenant_member", tenant_key, lock=lock),
+                self.get("arte_platform_workspace_member", workspace_key, lock=lock))
+
     def member(self, scope, subject):
-        tenant = self.get("arte_platform_tenant_member", {"tenant_id": scope["tenant"], "subject_id": subject})
-        workspace = self.get("arte_platform_workspace_member",
-                             {"tenant_id": scope["tenant"], "workspace_id": scope["workspace"], "subject_id": subject})
+        tenant, workspace = self.memberships(scope, subject)
         if not tenant or not workspace or tenant["state"] or workspace["state"]:
             return None
         return workspace
@@ -299,12 +305,25 @@ class Store:
         article, account = entry["article"], entry["account"]
         scope = article["scope"]
         subject, owner = account["subject"], article["owner"]["subject"]
-        if self.member(scope, subject) is not None:
+        tenant = self.get("arte_platform_tenant", {"id": scope["tenant"]}, lock=write)
+        workspace = self.get("arte_platform_workspace", {"tenant_id": scope["tenant"], "id": scope["workspace"]}, lock=write)
+        if tenant or workspace or write or scope["existing"]:
+            if (not tenant or not workspace or tenant["state"] != 0 or workspace["state"] != 0
+                    or tenant["type"] != 0 or tenant["personal_subject_id"] != owner):
+                return "scope_requires_review"
+            owner_member = self.member(scope, owner)
+            if owner_member is None or owner_member["role"] != 0:
+                return "scope_requires_review"
+            for table, key in (("arte_platform_tenant_policy", {"tenant_id": scope["tenant"]}),
+                               ("arte_platform_workspace_policy", {"tenant_id": scope["tenant"], "workspace_id": scope["workspace"]})):
+                policy = self.get(table, key)
+                if not policy or 0 not in json.loads(policy["rules"])["shareTargetKinds"]:
+                    return "scope_requires_review"
+        tenant_member, workspace_member = self.memberships(scope, subject, lock=write)
+        if tenant_member and workspace_member and tenant_member["state"] == workspace_member["state"] == 0:
             if write:
-                statuses = [self.grant(scope, "article", article["id"], owner, subject, action, "SHARE")
-                            for action in entry["actions"]]
-                return "changed_or_revoked" if "changed" in statuses else "ready"
-            generation = self.member(scope, subject)["generation"]
+                return self.write_share(entry)
+            generation = workspace_member["generation"]
             existing = [self.get("arte_platform_resource_grant", {
                 "id": self.planner.id("grant", "article", article["id"], "SHARE", subject, generation, action)
             }) for action in entry["actions"]]
@@ -313,22 +332,72 @@ class Store:
             if any(row and row["version"] != 0 for row in existing):
                 return "changed_or_revoked"
             return "eligible"
-        if self.config["sharing"]["missingMembership"] != "wait_for_acceptance":
+        mode = self.config["sharing"]["missingMembership"]
+        if mode == "report_only":
             return "waiting_membership"
+        if mode == "auto_accept" and (workspace_member or (tenant_member and tenant_member["state"] != 0)):
+            return "changed_or_revoked"
         ident = self.planner.id("visit", scope["workspace"], subject)
-        current = self.get("arte_platform_membership_invitation", {"id": ident})
+        current = self.get("arte_platform_membership_invitation", {"id": ident}, lock=write)
         if current:
-            if current["state"] != 0 or current["expires_at"] <= self.clock:
+            if (current["state"] != 0 or current["expires_at"] <= self.clock
+                    or current["tenant_id"] != scope["tenant"] or current["workspace_id"] != scope["workspace"]
+                    or current["target_subject_id"] != subject or current["issued_by"] != owner or current["role"] != GUEST_ROLE):
+                return "invitation_requires_review"
+        suffix = " FOR UPDATE" if write else ""
+        other = query(self.conn, """SELECT issued_by,role FROM arte_platform_membership_invitation
+                    WHERE tenant_id=%s AND workspace_id=%s AND target_subject_id=%s AND id<>%s
+                      AND state=0 AND expires_at>%s""" + suffix,
+                      (scope["tenant"], scope["workspace"], subject, ident, self.clock))
+        if other:
+            if (mode == "auto_accept" or current or len(other) != 1
+                    or other[0]["issued_by"] != owner or other[0]["role"] != GUEST_ROLE):
                 return "invitation_requires_review"
             return "waiting_acceptance"
-        if not write:
-            return "waiting_membership"
-        other = query(self.conn, """SELECT id FROM arte_platform_membership_invitation
-                    WHERE tenant_id=%s AND workspace_id=%s AND target_subject_id=%s AND state=0 AND expires_at>%s""",
-                      (scope["tenant"], scope["workspace"], subject, self.clock))
-        if not other:
+        invitation = dict(tenant_id=scope["tenant"], workspace_id=scope["workspace"], target_subject_id=subject,
+                          issued_by=owner, role=GUEST_ROLE, expires_at=self.clock + timedelta(days=7))
+        if mode == "wait_for_acceptance":
+            if current:
+                return "waiting_acceptance"
+            if not write:
+                return "waiting_membership"
             self.put("arte_platform_membership_invitation", {"id": ident},
-                     dict(tenant_id=scope["tenant"], workspace_id=scope["workspace"], target_subject_id=subject,
-                          issued_by=owner, role=3, state=0, expires_at=self.clock + timedelta(days=7),
-                          accepted_member_id=None, version=0))
-        return "waiting_acceptance"
+                     dict(**invitation, state=0, accepted_member_id=None, version=0))
+            return "waiting_acceptance"
+        if not write:
+            return "auto_accept_eligible"
+        self.accept_migration_visit(scope, subject, workspace, tenant_member, ident, current, invitation)
+        return self.write_share(entry)
+
+    def accept_migration_visit(self, scope, subject, workspace, tenant_member, ident, current, invitation):
+        tenant, space = scope["tenant"], scope["workspace"]
+        tenant_key = {"tenant_id": tenant, "subject_id": subject}
+        initial = dict(role=GUEST_ROLE, state=0, generation=0, version=0)
+        if tenant_member is None:
+            self.put("arte_platform_tenant_member", tenant_key,
+                     dict(id=self.planner.id("tenant-member", tenant, subject), **initial))
+        member = self.put("arte_platform_workspace_member", {**tenant_key, "workspace_id": space},
+                          dict(id=self.planner.id("space-member", space, subject), **initial,
+                               subject_digest=hashlib.sha256(subject.encode()).hexdigest(),
+                               workspace_created_at=workspace["created_at"]))
+        with self.conn.cursor() as cur:
+            if tenant_member is None:
+                cur.execute("""UPDATE arte_platform_tenant SET version=version+1,auth_epoch=auth_epoch+1,
+                               updated_at=GREATEST(updated_at,%s) WHERE id=%s""", (self.clock, tenant))
+            cur.execute("""UPDATE arte_platform_workspace SET version=version+1,auth_epoch=auth_epoch+1,
+                           updated_at=GREATEST(updated_at,%s) WHERE tenant_id=%s AND id=%s""", (self.clock, tenant, space))
+            if current:
+                cur.execute("""UPDATE arte_platform_membership_invitation
+                               SET state=1,accepted_member_id=%s,version=version+1
+                               WHERE id=%s AND state=0 AND version=%s""", (member["id"], ident, current["version"]))
+                if cur.rowcount != 1:
+                    raise ValueError("Migration invitation changed concurrently.")
+        if not current:
+            self.put("arte_platform_membership_invitation", {"id": ident},
+                     dict(**invitation, state=1, accepted_member_id=member["id"], version=0))
+
+    def write_share(self, entry):
+        article, account = entry["article"], entry["account"]
+        statuses = [self.grant(article["scope"], "article", article["id"], article["owner"]["subject"],
+                               account["subject"], action, "SHARE") for action in entry["actions"]]
+        return "changed_or_revoked" if "changed" in statuses else "ready"

@@ -271,6 +271,9 @@ def run(args):
                     **verify_import(store, accounts, articles, folders), **personal_data.verify(store)}
             if waiting["eligible"]:
                 planner.errors.append({"reason": "Eligible private grants are missing", "count": waiting["eligible"]})
+            if waiting["auto_accept_eligible"]:
+                planner.errors.append({"reason": "Eligible visitor memberships are missing",
+                                       "count": waiting["auto_accept_eligible"]})
         source.rollback()
         if not report.get("committed"):
             target.rollback()

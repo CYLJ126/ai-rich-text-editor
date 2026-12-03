@@ -77,7 +77,8 @@ sharing:
   expandLegacyRoleRecipients: true
   recipients: "migrated_or_explicitly_mapped_users"
   maximumArticlePermission: "EDIT"
-  missingMembership: "wait_for_acceptance"
+  # auto_accept 默认直接建立访客资格。可改为 wait_for_acceptance 或 report_only。
+  missingMembership: "auto_accept"
 
 personalData:
   # 目标已有相同数字 ID 时，可用此文件显式指定旧 ID 到目标 ID 的映射。

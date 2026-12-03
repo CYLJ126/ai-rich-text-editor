@@ -116,7 +116,7 @@ def load(path):
         ("articles", "publicArticleDestination", {"require_explicit_destination", "personal"}),
         ("sharing", "recipients", {"migrated_or_explicitly_mapped_users"}),
         ("sharing", "maximumArticlePermission", {"READ", "COMMENT", "EDIT"}),
-        ("sharing", "missingMembership", {"wait_for_acceptance", "report_only"}),
+        ("sharing", "missingMembership", {"auto_accept", "wait_for_acceptance", "report_only"}),
     ]
     for section, key, accepted in choices:
         if config[section][key] not in accepted:
