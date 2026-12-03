@@ -41,13 +41,13 @@ public class ArticleQiniuConfiguration {
             @Value("${arte.article.attachments.qiniu.bucket:}") String bucket,
             @Value("${arte.article.attachments.qiniu.domain:}") String domain) {
         if (accessKey.isBlank() || secretKey.isBlank() || bucket.isBlank() || domain.isBlank()) {
-            throw new IllegalStateException("Article Qiniu private storage configuration is incomplete");
+            throw new IllegalStateException("Article Qiniu storage configuration is incomplete");
         }
         URI origin = URI.create(domain);
         if (!"https".equals(origin.getScheme()) || origin.getHost() == null || origin.getPort() != -1
                 || origin.getRawUserInfo() != null || origin.getRawQuery() != null || origin.getRawFragment() != null
                 || !origin.getRawPath().isEmpty()) {
-            throw new IllegalStateException("Article Qiniu private storage requires a dedicated HTTPS origin");
+            throw new IllegalStateException("Article Qiniu storage requires a dedicated HTTPS origin");
         }
         com.qiniu.storage.Configuration config = new com.qiniu.storage.Configuration(Region.autoRegion());
         config.useHttpsDomains = true;
@@ -58,14 +58,17 @@ public class ArticleQiniuConfiguration {
         Auth auth = Auth.create(accessKey, secretKey);
         BucketManager buckets = new BucketManager(auth, config);
         try {
-            if (buckets.getBucketInfo(bucket).getPrivate() != 1
-                    || Arrays.stream(buckets.domainList(bucket)).noneMatch(origin.getHost()::equalsIgnoreCase)) {
-                throw new IllegalStateException("Article Qiniu requires a verified private bucket and its bound HTTPS domain");
-            }
+            verifyBoundDomain(buckets.domainList(bucket), origin);
         } catch (QiniuException exception) {
-            throw new IllegalStateException("Unable to verify Article Qiniu private storage");
+            throw new IllegalStateException("Unable to verify Article Qiniu bucket domain", exception);
         }
         return new QiniuObjects(bucket, origin, auth, buckets, new UploadManager(config));
+    }
+
+    static void verifyBoundDomain(String[] domains, URI origin) {
+        if (Arrays.stream(domains).noneMatch(origin.getHost()::equalsIgnoreCase)) {
+            throw new IllegalStateException("Article Qiniu requires a domain bound to the configured bucket");
+        }
     }
 
     private record QiniuObjects(String bucket, URI origin, Auth auth, BucketManager buckets,
