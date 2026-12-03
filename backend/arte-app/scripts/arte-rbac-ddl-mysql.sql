@@ -100,6 +100,8 @@ create table if not exists arte_rbac_user
     create_time timestamp default CURRENT_TIMESTAMP not null comment '创建时间',
     update_time timestamp default CURRENT_TIMESTAMP not null comment '更新时间',
     row_version smallint  default 0                 not null comment '版本号',
+    security_epoch bigint not null default 0       comment '账号安全事件代次',
+    constraint chk_rbac_user_security_epoch check (security_epoch >= 0),
     constraint uniq_user_email
         unique (email),
     constraint uniq_user_mobile

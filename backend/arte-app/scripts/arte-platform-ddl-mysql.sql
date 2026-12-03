@@ -209,6 +209,7 @@ CREATE TABLE arte_platform_audit
     reason           varchar(1000)                                          NOT NULL COMMENT '操作原因或审计说明',
     occurred_sec     bigint                                                 NOT NULL COMMENT '操作发生时间的 Unix 秒数，与 occurred_nano 配对',
     occurred_nano    int                                                    NOT NULL COMMENT '操作发生时间的秒内纳秒数，范围 0 至 999999999',
+    details          json                                                   NULL COMMENT '操作类型定义的结构化详情',
     PRIMARY KEY (id),
     KEY              ix_platform_audit_operation(operation_id),
     KEY              ix_platform_audit_scope(tenant_id,workspace_id)
