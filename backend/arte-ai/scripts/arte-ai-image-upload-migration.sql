@@ -1,0 +1,67 @@
+-- M2 图片上传。可先于应用升级执行，旧应用无需访问这里的表。
+create table if not exists arte_ai_image
+(
+    artifact_id         char(36) character set ascii collate ascii_bin comment '服务端生成的图片产物 ID，上传草稿沿用此 ID' primary key,
+    owner_key           char(64) character set ascii collate ascii_bin not null comment '租户、工作空间和创建主体组成的归属哈希',
+    conversation_key    char(64) character set ascii collate ascii_bin not null comment '所属 AI 会话 ID 的哈希',
+    workspace_key       char(64) character set ascii collate ascii_bin not null comment '租户和工作空间组成的哈希，用于核算暂存额度',
+    tenant_id           varchar(256)                                   not null comment '图片所属租户 ID',
+    workspace_id        varchar(256)                                   not null comment '图片所属工作空间 ID',
+    created_by          varchar(256)                                   not null comment '创建图片记录的主体 ID',
+    purpose             varchar(16)                                    not null comment '产物用途：UPLOAD 上传原图，DERIVED 派生图',
+    state               varchar(16)                                    not null comment '生命周期状态：UPLOADING、PROCESSING、READY、BOUND、FAILED、REMOVED 或 EXPIRED',
+    row_version         bigint                                         not null comment '可变记录的并发控制版本，状态更新时递增',
+    content_version     bigint                                         not null default 1 comment '不可变的图片字节版本，供引用和分块读取',
+    original_id         char(36) character set ascii collate ascii_bin null comment '派生图来源的原图产物 ID',
+    original_version    bigint                                         null comment '派生图转换所用的原图内容版本',
+    transform_version   varchar(40)                                    null comment '派生图所用的转换规则及实现版本',
+    backend             varchar(8)                                     not null comment '持久化后端：local 为本地持久目录，qiniu 为七牛私有对象',
+    object_key          varchar(128)                                   null comment '服务端分配的存储对象键，按上传尝试隔离',
+    upload_ticket       char(36)                                       null comment '接收草稿文件内容时校验的上传票据',
+    attempt_id          char(36)                                       null comment '当前内容上传尝试 ID，用于区分隔离对象',
+    processing_attempts int                                            not null default 0 comment '当前上传尝试已被后台领取处理的次数',
+    lease_until         bigint                                         null comment '处理租约截止或下次可领取时间，UTC Unix 毫秒，0 表示可立即领取',
+    expires_at          bigint                                         not null comment '草稿及其派生图的到期时间，UTC Unix 毫秒',
+    purge_at            bigint                                         null comment '下次允许领取物理回收的时间，UTC Unix 毫秒',
+    purged_at           bigint                                         null comment '确认完成主存储物理回收的时间，UTC Unix 毫秒',
+    created_at          bigint                                         not null comment '记录创建时间，UTC Unix 毫秒',
+    file_name           varchar(200)                                   null comment '用于展示的已清理文件名',
+    media_type          varchar(32)                                    not null comment '图片 MIME 类型，草稿登记时为声明值，发布前须通过内容校验',
+    byte_size           bigint                                         not null comment '图片字节数，草稿登记时为声明值，暂存须校验实际长度',
+    reserved_bytes      bigint                                         not null default 0 comment '工作空间已占用的草稿额度字节数，发布前按预留值，发布后按原图和派生图实际大小',
+    digest              char(64)                                       null comment '服务端计算的完整图片字节 SHA-256 摘要',
+    width               int                                            null comment '校验得到的图片宽度，单位为像素',
+    height              int                                            null comment '校验得到的图片高度，单位为像素',
+    frames              int                                            null comment '校验得到的图片帧数，静态图为 1',
+    failure_code        varchar(48)                                    null comment '上传暂存或后台处理的业务错误码',
+    create_key          char(64)                                       null comment '登记草稿操作的幂等键哈希',
+    create_digest       char(64)                                       null comment '登记草稿的请求摘要，用于检测同键异参',
+    content_key         char(64)                                       null comment '当前文件内容上传操作的幂等键哈希',
+    remove_key          char(64)                                       null comment '移除草稿操作的幂等键哈希',
+    remove_version      bigint                                         null comment '首次移除请求携带的期望行版本，供幂等重放核对',
+    derivative_id       char(36)                                       null comment '为本次处理预分配的派生图产物 ID',
+    unique key uk_ai_image_create (owner_key, create_key),
+    unique key uk_ai_image_content (owner_key, content_key),
+    unique key uk_ai_image_remove (owner_key, remove_key),
+    key idx_ai_image_owner (owner_key, conversation_key, purpose, state, expires_at),
+    key idx_ai_image_workspace (workspace_key, purpose, reserved_bytes),
+    key idx_ai_image_expiry (purpose, expires_at, state),
+    key idx_ai_image_work (purpose, state, lease_until),
+    key idx_ai_image_purge (purge_at)
+    ) engine = InnoDB
+    default charset = utf8mb4 comment ='AI 图片产物元数据，管理上传草稿、派生图及存储生命周期';
+
+create table if not exists arte_ai_image_link
+(
+    artifact_id      char(36) character set ascii collate ascii_bin not null comment '被引用的图片产物 ID',
+    content_version  bigint                                         not null comment '被引用的固定图片内容版本',
+    conversation_key char(64) character set ascii collate ascii_bin not null comment '引用所属 AI 会话 ID 的哈希',
+    turn_id          varchar(256)                                   not null comment '引用所属聊天轮次 ID',
+    candidate_id     varchar(256)                                   not null comment '引用所属候选结果 ID',
+    role             varchar(16)                                    not null comment '图片引用用途，区分原图、派生输入和输出',
+    position_no      int                                            not null comment '图片在所属内容中的排序位置',
+    retired_at       bigint                                         null comment '引用退役时间，UTC Unix 毫秒，空值表示引用仍有效',
+    primary key (artifact_id, content_version, turn_id, candidate_id, role),
+    key idx_ai_image_link_conversation (conversation_key, turn_id, candidate_id)
+    ) engine = InnoDB
+    default charset = utf8mb4 comment ='AI 会话对固定图片版本的引用，供授权读取及回收检查';
