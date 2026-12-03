@@ -118,6 +118,8 @@ jobs:
                       module, name = line.removeprefix("SOURCE /arte-schema/").removesuffix(";").split("/", 1)
                       path = Path("backend") / f"arte-{module}" / "scripts" / name
                       bundle.write(path, str(path))
+              account_upgrade = Path("backend/arte-app/scripts/arte-rbac-session-upgrade-mysql.sql")
+              bundle.write(account_upgrade, str(account_upgrade))
               for name in (
                   "arte-article-tags-location-upgrade-mysql.sql",
                   "arte-article-tags-location-retire-mysql.sql",

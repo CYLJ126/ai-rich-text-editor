@@ -1101,7 +1101,13 @@ class R2dbcMySqlIT {
             assertTrue(encoder.matches(oldPassword, storedHash.block(DEADLINE)));
             assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation")
                     .bind("operation", operation).mapValue(Long.class).one().block(DEADLINE));
-            users.changePassword(current, verified, "fixture-new-password", operation).block(DEADLINE);
+            var change = Mono.defer(() -> users.changePassword(current, verified, "fixture-new-password", operation).thenReturn(true)
+                    .onErrorResume(PlatformException.class, failure -> {
+                        assertEquals(com.arte.core.enums.platform.PlatformErrorCodeEnum.VERSION_CONFLICT, failure.getCode());
+                        return Mono.just(false);
+                    }));
+            var attempts = Mono.zip(change, change).block(DEADLINE);
+            assertNotEquals(attempts.getT1(), attempts.getT2());
             assertEquals(com.arte.core.enums.platform.PlatformErrorCodeEnum.VERSION_CONFLICT,
                     assertThrows(PlatformException.class, () -> users.changePassword(current, verified, "fixture-overwrite", operation)
                             .block(DEADLINE)).getCode());
@@ -1116,6 +1122,184 @@ class R2dbcMySqlIT {
         } finally {
             db.sql("DELETE FROM arte_rbac_user WHERE user_name = :name").bind("name", name).then().block(FIXTURE_DEADLINE);
         }
+    }
+
+    @Test
+    void s1aPasswordChangeRevokesBothNodesAndKeepsOneCommitWhenTheResponseIsLost() {
+        String address = System.getenv("ARTE_R3_TEST_REDIS_URL");
+        assumeTrue(address != null, "Set ARTE_R3_TEST_REDIS_URL to the isolated Redis instance");
+        assertTrue(Set.of("127.0.0.1", "localhost").contains(URI.create(address).getHost()));
+        var redisConfig = new Config();
+        redisConfig.useSingleServer().setAddress(address).setConnectionMinimumIdleSize(1).setConnectionPoolSize(4);
+        var firstRedis = Redisson.create(redisConfig);
+        var secondRedis = Redisson.create(redisConfig);
+        var properties = new com.arte.app.config.bean.WebSecurityProperties();
+        properties.setOnlineKey(RUN + ":s1a:");
+        properties.setHeader("Authorization");
+        properties.setTokenStartWith("Bearer");
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
+        var failAudit = new AtomicBoolean();
+        var auditDatabase = org.mockito.Mockito.mock(DatabaseClient.class, org.mockito.Mockito.withSettings()
+                .mockMaker(org.mockito.MockMakers.PROXY).defaultAnswer(org.mockito.AdditionalAnswers.delegatesTo(db)));
+        org.mockito.Mockito.doAnswer(call -> {
+            if (failAudit.get()) throw new org.springframework.dao.DataAccessResourceFailureException("fixture audit unavailable");
+            return db.sql(call.getArgument(0, String.class));
+        }).when(auditDatabase).sql(org.mockito.ArgumentMatchers.contains("INSERT INTO arte_platform_audit"));
+        var failingAudit = new AccountSecurityEvents(auditDatabase, context.getBean(R2dbcRbacIdentityService.class));
+        var firstUsers = s1aUsers(encoder, failingAudit);
+        var secondUsers = s1aUsers(encoder, context.getBean(AccountSecurityEvents.class));
+        byte[] key = new byte[32];
+        new java.security.SecureRandom().nextBytes(key);
+        var sm2 = com.arte.core.utils.crypto.Sm2Util.generateKeyPair();
+        var firstTokens = s1aTokens(key, properties, firstRedis.reactive(), firstUsers, sm2.privateKey(), sm2.publicKey());
+        var secondTokens = s1aTokens(key, properties, secondRedis.reactive(), secondUsers, sm2.privateKey(), sm2.publicKey());
+        String name = RUN + "-s1a";
+        String oldPassword = "fixture-original-password";
+        String newPassword = "fixture-updated-password";
+        insert(name, "8").then(grant(name, "user_to_operation", "tag:list"))
+                .then(db.sql("UPDATE arte_rbac_user SET password = :hash WHERE user_name = :name")
+                        .bind("name", name).bind("hash", encoder.encode(oldPassword)).then()).block(DEADLINE);
+        try (var firstWeb = s1aWeb(firstTokens, firstUsers); var secondWeb = s1aWeb(secondTokens, secondUsers)) {
+            var firstServer = s1aListener(firstWeb);
+            try {
+                var secondServer = s1aListener(secondWeb);
+                try {
+                    var first = s1aHttp(firstServer.port());
+                    var second = s1aHttp(secondServer.port());
+                    var login = Map.of("userName", name, "password", firstTokens.encrypt(oldPassword));
+                    String a = loginBearer(first, login);
+                    String b = loginBearer(second, login);
+                    Map<String, String> change = Map.of("userName", name, "oldPassword", firstTokens.encrypt(oldPassword),
+                            "newPassword", firstTokens.encrypt(newPassword));
+
+                    failAudit.set(true);
+                    first.post().uri("/auth/changePassword").headers(h -> h.setBearerAuth(a)).bodyValue(change)
+                            .exchange().expectStatus().isEqualTo(503).expectBody()
+                            .jsonPath("$.success").isEqualTo(false).jsonPath("$.data.commitStatus").isEqualTo("NOT_COMMITTED")
+                            .jsonPath("$.data.retryableWithSameKey").isEqualTo(false);
+                    assertEquals(0L, s1aEpoch(name));
+                    second.get().uri("/r6-probe/role").headers(h -> h.setBearerAuth(b)).exchange().expectStatus().isOk();
+
+                    failAudit.set(false);
+                    var losingResponse = first.mutate().filter((request, next) -> next.exchange(request)
+                            .flatMap(response -> {
+                                assertEquals(200, response.statusCode().value());
+                                return response.releaseBody().then(Mono.error(new IllegalStateException("fixture lost response")));
+                            })).build();
+                    assertThrows(IllegalStateException.class, () -> losingResponse.post().uri("/auth/changePassword")
+                            .headers(h -> h.setBearerAuth(a)).bodyValue(change).exchange());
+                    assertEquals(1L, s1aEpoch(name));
+                    first.get().uri("/r6-probe/role").headers(h -> h.setBearerAuth(a)).exchange().expectStatus().isUnauthorized();
+                    second.get().uri("/r6-probe/role").headers(h -> h.setBearerAuth(b)).exchange().expectStatus().isUnauthorized();
+                    first.post().uri("/auth/login").bodyValue(login).exchange().expectStatus().isOk()
+                            .expectBody().jsonPath("$.success").isEqualTo(false);
+                    assertNotNull(loginBearer(second, Map.of("userName", name, "password", firstTokens.encrypt(newPassword))));
+                    assertEquals(1L, db.sql("""
+                                    SELECT COUNT(*) FROM arte_platform_audit
+                                    WHERE action = 'rbac.account.password.changed'
+                                      AND JSON_UNQUOTE(JSON_EXTRACT(details, '$.targetAccountId')) =
+                                          (SELECT CAST(id AS CHAR) FROM arte_rbac_user WHERE user_name = :name)
+                                    """).bind("name", name).mapValue(Long.class).one().block(DEADLINE));
+                } finally {
+                    secondServer.disposeNow();
+                }
+            } finally {
+                firstServer.disposeNow();
+            }
+        } finally {
+            firstRedis.shutdown();
+            secondRedis.shutdown();
+            db.sql("DELETE FROM arte_rbac_relation WHERE source = :name").bind("name", name).then()
+                    .then(db.sql("DELETE FROM arte_rbac_user WHERE user_name = :name").bind("name", name).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static long s1aEpoch(String name) {
+        return db.sql("SELECT security_epoch FROM arte_rbac_user WHERE user_name = :name").bind("name", name)
+                .mapValue(Long.class).one().block(DEADLINE);
+    }
+
+    @Test
+    void s1aBothAccountManagementEntriesAdvanceTheEpochOnlyOnEffectiveDeactivation() {
+        var actor = authentication(actorCreatedAt, "admin");
+        String deactivate = RUN + "-s1a-deactivate";
+        assertTrue(accounts.deactivate(actor, TARGET, deactivate).block(DEADLINE));
+        assertTrue(accounts.deactivate(actor, TARGET, deactivate).block(DEADLINE));
+        assertEquals(1L, s1aEpoch(TARGET));
+        assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation")
+                .bind("operation", deactivate).mapValue(Long.class).one().block(DEADLINE));
+
+        grant(ACTOR, "user_to_operation", "rbac:grant").block(DEADLINE);
+        var governance = new com.arte.app.service.rbac.RbacGrantAdministration(db, transactions, null);
+        var users = s1aUsers(new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4),
+                context.getBean(AccountSecurityEvents.class));
+        var target = users.getDisplayByName(TARGET).block(DEADLINE);
+        var update = new com.arte.app.pojo.rbac.UserDto();
+        update.setId(target.getId());
+        update.setStatus(StatusEnum.DOING);
+        assertTrue(governance.maintainIdentity(actor, () -> users.updateUser(actor, update, RUN + "-s1a-restore")).block(DEADLINE));
+        assertEquals(1L, s1aEpoch(TARGET));
+        var oldSession = new UserOnlineInfo().setId(target.getId()).setUserName(TARGET).setSecurityEpoch(0L)
+                .setAccountCreatedAt(target.getCreateTime());
+        assertNull(users.refreshSessionPermissions(oldSession).block(DEADLINE));
+        update.setStatus(StatusEnum.CLOSED);
+        assertTrue(governance.maintainIdentity(actor, () -> users.updateUser(actor, update, RUN + "-s1a-update")).block(DEADLINE));
+        assertEquals(2L, s1aEpoch(TARGET));
+    }
+
+    private static UserServiceImpl s1aUsers(org.springframework.security.crypto.password.PasswordEncoder encoder,
+            AccountSecurityEvents security) {
+        var users = new UserServiceImpl(db);
+        ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
+        ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+        ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, false));
+        ReflectionTestUtils.setField(users, "accountSecurity", security);
+        ReflectionTestUtils.setField(users, "bCryptPasswordEncoder", encoder);
+        return users;
+    }
+
+    private static com.arte.app.service.rbac.TokenServiceImpl s1aTokens(byte[] key,
+            com.arte.app.config.bean.WebSecurityProperties properties, org.redisson.api.RedissonReactiveClient redis,
+            UserServiceImpl users, org.bouncycastle.crypto.params.ECPrivateKeyParameters privateKey,
+            org.bouncycastle.crypto.params.ECPublicKeyParameters publicKey) {
+        var sessions = new com.arte.app.service.rbac.ReactiveOnlineSessions(redis, properties, new com.arte.app.config.bean.LoginProperties());
+        var online = new com.arte.app.service.rbac.OnlineServiceImpl();
+        ReflectionTestUtils.setField(online, "userService", users);
+        ReflectionTestUtils.setField(online, "onlineSessions", sessions);
+        var tokens = new com.arte.app.service.rbac.TokenServiceImpl();
+        ReflectionTestUtils.setField(tokens, "onlineService", online);
+        ReflectionTestUtils.setField(tokens, "onlineSessions", sessions);
+        ReflectionTestUtils.setField(tokens, "key", key);
+        ReflectionTestUtils.setField(tokens, "webSecurityProperties", properties);
+        ReflectionTestUtils.setField(tokens, "privateKey", privateKey);
+        ReflectionTestUtils.setField(tokens, "publicKey", publicKey);
+        return tokens;
+    }
+
+    private static org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext s1aWeb(
+            com.arte.app.service.rbac.TokenServiceImpl tokens, UserServiceImpl users) {
+        var web = new org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext();
+        web.getBeanFactory().registerSingleton("tokenService", tokens);
+        web.getBeanFactory().registerSingleton("onlineSessions", ReflectionTestUtils.getField(tokens, "onlineSessions"));
+        web.getBeanFactory().registerSingleton("onlineService", ReflectionTestUtils.getField(tokens, "onlineService"));
+        web.getBeanFactory().registerSingleton("userService", users);
+        web.getBeanFactory().registerSingleton("authenticationManager", new com.arte.app.config.WebConfig()
+                .reactiveAuthenticationManager(users, new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4)));
+        web.register(ReactiveSecurityFixture.class, ReactiveSecurityEndpoints.class, com.arte.app.config.ReactiveWebSecurityConfig.class,
+                com.arte.app.web.controller.rbac.AuthorizationController.class, com.arte.app.web.advice.PlatformExceptionHandler.class);
+        web.refresh();
+        return web;
+    }
+
+    private static reactor.netty.DisposableServer s1aListener(org.springframework.context.ApplicationContext web) {
+        var handler = org.springframework.web.server.adapter.WebHttpHandlerBuilder.applicationContext(web).build();
+        return reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+                .handle(new org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(handler)).bindNow();
+    }
+
+    private static org.springframework.test.web.reactive.server.WebTestClient s1aHttp(int port) {
+        return org.springframework.test.web.reactive.server.WebTestClient.bindToServer()
+                .baseUrl("http://127.0.0.1:" + port).responseTimeout(DEADLINE).build();
     }
 
     @Test

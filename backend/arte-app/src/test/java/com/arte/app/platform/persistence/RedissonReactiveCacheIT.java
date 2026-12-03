@@ -352,6 +352,18 @@ class RedissonReactiveCacheIT {
         assertFalse(sessions.renew(first).block(DEADLINE));
         assertThrows(IllegalStateException.class, () -> sessions.save(old, delayed).block(DEADLINE));
         assertEquals(epoch, sessions.find(second).block(DEADLINE).getSecurityEpoch());
+
+        String concurrentA = sessionToken(newest, "concurrent-a");
+        String concurrentB = sessionToken(newest, "concurrent-b");
+        Mono.when(sessions.save(concurrentA, newest), sessions.save(concurrentB, newest)).block(DEADLINE);
+        var surviving = Mono.zip(sessions.find(concurrentA).hasElement(), sessions.find(concurrentB).hasElement()).block(DEADLINE);
+        assertNotEquals(surviving.getT1(), surviving.getT2());
+
+        var recovery = new WebSecurityProperties();
+        recovery.setOnlineKey(PREFIX + ":recovery:");
+        var afterRestore = new ReactiveOnlineSessions(client.reactive(), recovery, login);
+        assertNull(afterRestore.find(concurrentA).block(DEADLINE));
+        assertNull(afterRestore.find(concurrentB).block(DEADLINE));
     }
 
     private static UserOnlineInfo sessionAccount(long id, long epoch) {
