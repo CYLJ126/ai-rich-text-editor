@@ -1,4 +1,4 @@
-# 本次试跑参数。连接地址、数据库账号及密码通过配置示例中的环境变量传入。
+# 本机测试库完整迁移参数。连接地址、数据库账号及密码通过配置示例中的环境变量传入。
 configVersion: 1
 source:
   sourceId: "arte-cloud-legacy"
@@ -6,6 +6,9 @@ source:
 target:
   database: "migration_test"
   accountIdentityTimeZone: "Asia/Shanghai"
+modules:
+  personalTags: true
+  stickyNotes: true
 articles:
   # 本次测试库已确认保留不兼容的旧地址为链接或文字。
   legacyUrlFallback: "preserve_text"
