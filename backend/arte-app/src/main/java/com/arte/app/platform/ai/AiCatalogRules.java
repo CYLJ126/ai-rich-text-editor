@@ -108,8 +108,13 @@ final class AiCatalogRules {
     }
 
     static List<ModelRouteKey> generationRoutes(ModelGateway gateway) {
-        return gateway == null ? List.of() : gateway.routes().stream()
-                .filter(route -> route.kind() == CapabilityDescriptor.Kind.GENERATION).toList();
+        List<ModelRouteKey> routes = new ArrayList<>();
+        if (gateway != null) {
+            routes.addAll(gateway.routes().stream().filter(route -> route.kind() == CapabilityDescriptor.Kind.GENERATION).toList());
+        }
+        routes.add(new ModelRouteKey("qwen", com.arte.ai.infrastructure.provider.ImageGenerationRoute.QWEN_PROTOCOL, CapabilityDescriptor.Kind.MEDIA));
+        routes.add(new ModelRouteKey("openai", com.arte.ai.infrastructure.provider.ImageGenerationRoute.OPENAI_PROTOCOL, CapabilityDescriptor.Kind.MEDIA));
+        return List.copyOf(routes);
     }
 
     static Catalog withConnectionVersionState(Catalog old, DefinitionRef reference, boolean enabled) {
@@ -160,6 +165,10 @@ final class AiCatalogRules {
         String family = "reviewed-" + settings.id();
         List<ReviewedModelPlan> familyPlans = old.reviewedPlans().stream().filter(plan -> plan.planRef().id().equals(family)).toList();
         ReviewedModelPlan previous = familyPlans.isEmpty() ? null : familyPlans.getLast();
+        boolean image = settings.imageRate() != null;
+        if (previous != null && (previous.image() != null) != image) {
+            throw new IllegalArgumentException("A model plan family cannot change capability kind");
+        }
         Set<CapabilityDescriptor.Feature> features = new HashSet<>(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING));
         if (com.arte.ai.pojo.generation.VisionInput.supportsModel(connection.providerId(), settings.remoteModel())) {
             features.add(CapabilityDescriptor.Feature.IMAGE_INPUT);
@@ -173,26 +182,35 @@ final class AiCatalogRules {
         if (settings.thinking()) {
             features.add(CapabilityDescriptor.Feature.THINKING);
         }
+        if (image) {
+            features = Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.IMAGE_OUTPUT);
+            if ((settings.imageRate().perImage() != null) != "qwen".equals(connection.providerId())) {
+                throw new IllegalArgumentException("Image pricing units do not match the provider");
+            }
+        }
         List<ControlConfiguration.Rate> rates = new ArrayList<>(old.rates());
         Currency currency = Currency.getInstance(settings.currency());
-        Money input = new Money(new BigDecimal(settings.inputPerMillion()), currency);
-        Money output = new Money(new BigDecimal(settings.outputPerMillion()), currency);
+        Money input = image ? null : new Money(new BigDecimal(settings.inputPerMillion()), currency);
+        Money output = image ? null : new Money(new BigDecimal(settings.outputPerMillion()), currency);
         ControlConfiguration.Rate priorRate = previous == null ? null : rates.stream().filter(rate -> rate.definition().equals(previous.rate())).findFirst().orElseThrow();
         boolean unchangedPrice = previous != null && previous.remoteModel().equals(settings.remoteModel())
-                && priorRate.inputPerMillion().equals(input) && priorRate.outputPerMillion().equals(output);
+                && java.util.Objects.equals(priorRate.inputPerMillion(), input) && java.util.Objects.equals(priorRate.outputPerMillion(), output)
+                && java.util.Objects.equals(priorRate.image(), settings.imageRate());
         DefinitionRef rateRef;
         if (unchangedPrice) {
             rateRef = previous.rate();
         } else {
             long rateVersion = rates.stream().filter(rate -> rate.definition().id().equals(family)).count() + 1;
             rateRef = new DefinitionRef("rate", family, "v" + rateVersion);
-            rates.add(new ControlConfiguration.Rate(rateRef, input, output));
+            rates.add(new ControlConfiguration.Rate(rateRef, input, output, null, settings.imageRate()));
         }
         ReviewedModelPlan plan = new ReviewedModelPlan(new DefinitionRef("model-plan", family, "v" + (familyPlans.size() + 1)),
                 settings.remoteModel(), settings.connection(), settings.remoteModel(), features, settings.contextWindowTokens(), rateRef,
-                publishedAt, subject, Math.incrementExact(expected));
+                publishedAt, subject, Math.incrementExact(expected), image
+                ? new com.arte.ai.pojo.media.MediaRequest.ImageOptions("1024x1024", "standard", "png") : null);
         ResolvedBinding metadata = ReviewedModelPlanChecks.metadata(plan);
-        if (gateway == null || !gateway.supportsModel(metadata, connection)) {
+        if (image ? !com.arte.ai.infrastructure.provider.ImageGenerationRoute.supports(metadata, connection)
+                : gateway == null || !gateway.supportsModel(metadata, connection)) {
             throw new IllegalArgumentException("Reviewed capabilities are not supported by the model adapter");
         }
         List<ReviewedModelPlan> plans = new ArrayList<>(old.reviewedPlans());

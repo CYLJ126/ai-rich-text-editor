@@ -91,6 +91,13 @@ public final class R2dbcConversationContentVisibility implements ConversationCon
     }
 
     private Mono<Boolean> currentImageAccess(Invocation invocation) {
+        if (invocation.request().kind() == com.arte.ai.pojo.control.CapabilityDescriptor.Kind.MEDIA) {
+            if (imageAccess == null || invocation.conversation() == null) {
+                return Mono.just(false);
+            }
+            return imageAccess.requireConversationRead(invocation.request().context(), invocation.conversation().conversationId())
+                    .thenReturn(true).onErrorReturn(com.arte.ai.application.support.AdmissionException.class, false);
+        }
         if (!(invocation.request().input() instanceof com.arte.ai.pojo.generation.GenerationRequest generation)
                 || generation.vision() == null) {
             return Mono.just(true);

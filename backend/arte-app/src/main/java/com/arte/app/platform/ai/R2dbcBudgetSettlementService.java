@@ -273,12 +273,38 @@ public final class R2dbcBudgetSettlementService implements BudgetService, ToolBi
     Mono<Void> releaseUnblockedConversation(Invocation completed) {
         var link = completed.conversation();
         if (link == null || completed.request().context().parentExecutionId() != null) return Mono.empty();
+        if (completed.request().kind() == CapabilityDescriptor.Kind.MEDIA) {
+            return database.sql("""
+                            UPDATE arte_ai_conversation c SET active_media_invocation = NULL
+                            WHERE c.id_key = :conversation AND c.owner_key = :owner AND c.active_media_invocation = :id
+                            AND EXISTS (SELECT 1 FROM arte_ai_turn t WHERE t.id_key = :turn
+                              AND t.conversation_key = c.id_key AND t.turn_kind = 'MEDIA')
+                            """).bind("conversation", key(link.conversationId())).bind("id", key(completed.request().context().executionId()))
+                    .bind("owner", mediaOwnerKey(ExecutionOwners.from(completed.request().context()))).bind("turn", key(link.turnId())).then();
+        }
         if (completed.state() != Invocation.State.UNKNOWN) return releaseConversationOccupancy(completed);
         if (!completed.ordinaryTextRequest()) return Mono.empty();
         return snapshot("SELECT workspace_snapshot FROM arte_ai_conversation WHERE id_key = :id FOR UPDATE", key(link.conversationId()), Conversation.class)
                 .flatMap(conversation -> snapshot("SELECT workspace_snapshot FROM arte_ai_turn WHERE id_key = :id", key(link.turnId()), Turn.class)
                         .filter(turn -> !ConversationExecutionPolicy.blocksConversation(completed, conversation, turn))
                         .flatMap(turn -> releaseConversationOccupancy(completed)));
+    }
+
+    private static String mediaOwnerKey(ExecutionOwner owner) {
+        return key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+    }
+
+    Mono<Void> releaseUnsentMedia(ExecutionOwner owner, Invocation invocation, Attempt prior, Instant now) {
+        if (invocation.request().kind() != CapabilityDescriptor.Kind.MEDIA || prior == null || prior.budgetReservationId() == null
+                || prior.dispatch() != Attempt.Dispatch.NOT_STARTED) {
+            return Mono.empty();
+        }
+        return reservation(owner, prior.budgetReservationId()).filter(value -> value.state() == BudgetReservation.State.RESERVED)
+                .flatMap(value -> settle(new BudgetCommands.Settle(owner, value.version(),
+                        new BudgetSettlement(key(prior.attemptId(), "image-settlement"), value.reservationId(),
+                                BudgetSettlement.State.RELEASED, Usage.unknown(), new Money(java.math.BigDecimal.ZERO, value.reserved().currency()), now),
+                        BudgetCommands.Evidence.PROVEN_NOT_DISPATCHED, "image-attempt:" + prior.attemptId())))
+                .doOnNext(value -> require(value.successful(), value.code())).then();
     }
 
     Mono<BudgetCommands.Account> lockAccount(ExecutionOwner owner, String budgetRef, StoreOutcome.Code missing) {
@@ -376,18 +402,54 @@ public final class R2dbcBudgetSettlementService implements BudgetService, ToolBi
                     return StoreOutcome.replayed(codec.decode(row.get("result_snapshot", String.class), BudgetReservation.class));
                 }).one().switchIfEmpty(Mono.defer(() -> {
                     require(reservation.version() == command.expectedReservationVersion(), VERSION_CONFLICT);
+                    boolean media = fact.invocation().request().kind() == CapabilityDescriptor.Kind.MEDIA;
+                    boolean revision = media && command.evidence() == BudgetCommands.Evidence.MANUAL_PROVIDER_BILL
+                            && reservation.state() == BudgetReservation.State.SETTLED && settlement.state() == BudgetSettlement.State.SETTLED;
                     require(reservation.state() == BudgetReservation.State.RESERVED
-                            || reservation.state() == BudgetReservation.State.PENDING_RECONCILIATION, INVALID_STATE);
+                            || reservation.state() == BudgetReservation.State.PENDING_RECONCILIATION || revision, INVALID_STATE);
                     require(settlement.charge() == null || settlement.charge().currency().equals(reservation.reserved().currency()), CURRENCY_MISMATCH);
-                    if (settlement.charge() != null && fact.invocation().request().input() instanceof com.arte.ai.pojo.generation.GenerationRequest generation
-                            && generation.vision() != null) {
+                    if (settlement.charge() != null && (fact.invocation().request().kind() == CapabilityDescriptor.Kind.MEDIA
+                            || fact.invocation().request().input() instanceof com.arte.ai.pojo.generation.GenerationRequest generation
+                            && generation.vision() != null)) {
                         com.arte.ai.pojo.execution.ExecutionOptions.SpendLimit limit = fact.invocation().request().options().spendLimit();
                         require(limit != null && settlement.charge().amount().compareTo(limit.maximum().amount()) <= 0
                                 && settlement.charge().amount().compareTo(reservation.reserved().amount()) <= 0, INSUFFICIENT_BUDGET);
                     }
+                    if (revision) {
+                        return reviseMediaSettlement(command, fact, account, reservation, reported, digest);
+                    }
                     return verifyEvidence(command, fact, reservation)
                             .then(Mono.defer(() -> apply(command, fact, runBudget, account, reservation, reported, digest)));
                 }));
+    }
+
+    private Mono<StoreOutcome<BudgetReservation>> reviseMediaSettlement(BudgetCommands.Settle command, ExecutionFact fact,
+                                                                        BudgetCommands.Account account, BudgetReservation previous, String reported, String digest) {
+        BudgetSettlement settlement = command.settlement();
+        return database.sql("""
+                        SELECT 1 FROM arte_ai_settlement WHERE reservation_key = :reservation AND evidence_ref = :evidence
+                        """).bind("reservation", key(previous.reservationId())).bind("evidence", command.evidenceRef()).mapValue(Integer.class)
+                .first().hasElement().doOnNext(seen -> require(!seen, IDEMPOTENCY_CONFLICT))
+                .then(database.sql("""
+                        SELECT workspace_snapshot FROM arte_ai_settlement WHERE reservation_key = :reservation
+                            AND CAST(JSON_UNQUOTE(JSON_EXTRACT(result_snapshot, '$.body.version')) AS SIGNED) = :version FOR UPDATE
+                        """).bind("reservation", key(previous.reservationId())).bind("version", previous.version()).mapValue(String.class).one())
+                .switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE))).map(value -> codec.decode(value, BudgetSettlement.class))
+                .flatMap(prior -> {
+                    require(prior.state() == BudgetSettlement.State.SETTLED && prior.charge() != null, INVALID_STATE);
+                    java.math.BigDecimal revised = account.charged().amount().subtract(prior.charge().amount()).add(settlement.charge().amount());
+                    long version = Math.incrementExact(account.version());
+                    BudgetCommands.Account updated = new BudgetCommands.Account(account.budgetRef(), account.owner(), account.limit(), account.held(),
+                            new Money(revised, account.charged().currency()), account.rateVersion(), version);
+                    BudgetReservation reservation = new BudgetReservation(previous.reservationId(), previous.budgetRef(), previous.invocationId(),
+                            previous.attemptId(), previous.reserved(), previous.rateVersion(), previous.state(), Math.incrementExact(previous.version()),
+                            previous.reservedAt(), previous.expiresAt());
+                    return saveAccount(updated).then(writeOne(database.sql("UPDATE arte_ai_reservation SET workspace_snapshot = :snapshot WHERE id_key = :id")
+                                    .bind("id", key(previous.reservationId())).bind("snapshot", codec.encode(reservation))))
+                            .then(insertSettlement(command, reservation, reported, digest))
+                            .then(appendBudgetEvent(command.owner(), fact, reservation, version, databaseTime()))
+                            .thenReturn(StoreOutcome.applied(reservation));
+                });
     }
 
     private Mono<Void> verifyEvidence(BudgetCommands.Settle command, ExecutionFact fact, BudgetReservation reservation) {

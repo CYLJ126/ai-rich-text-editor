@@ -28,15 +28,17 @@ export function useConversationExecutionState(scope: AiScope, conversationId: st
   const tenantId = scope.tenantId;
   const workspaceId = scope.workspaceId;
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((retainSnapshot = false) => {
     if (currentKey.current !== key) return Promise.resolve(undefined as ConversationExecutionState | undefined);
     if (pending.current?.key === key) return pending.current.promise;
     pending.current?.controller.abort();
     const controller = new AbortController();
     const requestSequence = ++sequence.current;
     const latest = () => !controller.signal.aborted && sequence.current === requestSequence && currentKey.current === key;
-    snapshot.current = undefined;
-    setView({key, loading: true});
+    if (!retainSnapshot) {
+      snapshot.current = undefined;
+      setView({key, loading: true});
+    }
     const promise = recoveryRead(signal => getConversationExecutionState({
       scope: {tenantId, workspaceId}, conversationId
     }, {signal}), controller.signal)
@@ -47,7 +49,10 @@ export function useConversationExecutionState(scope: AiScope, conversationId: st
         setView({key, state: response.body.data, loading: false});
         return response.body.data;
       }, error => {
-        if (latest()) setView({key, loading: false, error});
+        if (latest()) {
+          snapshot.current = undefined;
+          setView({key, loading: false, error});
+        }
         throw error;
       }).finally(() => {
         if (pending.current?.controller === controller) pending.current = undefined;

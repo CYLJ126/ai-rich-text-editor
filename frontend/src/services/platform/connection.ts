@@ -5,7 +5,7 @@ const id = z.string().min(1).max(256);
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const reference = (type: string) => z.object({type: z.literal(type), id, version: id});
 const protocolRef = reference('protocol').refine(value => value.version.toLowerCase() !== 'latest');
-const routeSchema = z.object({providerId: id, protocol: protocolRef, kind: z.literal('GENERATION')});
+const routeSchema = z.object({providerId: id, protocol: protocolRef, kind: z.enum(['GENERATION', 'MEDIA'])});
 
 export function connectionRouteKey(route: { providerId: string; protocol: { id: string; version: string } }): string {
   return JSON.stringify([route.providerId, route.protocol.id, route.protocol.version]);

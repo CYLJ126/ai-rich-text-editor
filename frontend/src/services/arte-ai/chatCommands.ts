@@ -83,7 +83,8 @@ export interface ChatDefaults {
 }
 
 export type VisionChatPart = { type: 'TEXT'; text: string }
-  | { type: 'IMAGE'; source: { kind: 'DRAFT'; draftId: string; version: number } };
+  | { type: 'IMAGE'; source: { kind: 'DRAFT'; draftId: string; version: number } }
+  | { type: 'IMAGE'; source: { kind: 'GENERATED'; artifactId: string; version: number; allowConversion?: boolean } };
 
 export interface ChatCommandIntent {
   conversationId: string;
@@ -106,6 +107,29 @@ export interface ChatCommandIntent {
   historyMode: HistoryMode;
   rewriteSource?: ResultSelection;
   readOnlyTools?: boolean;
+  mode?: undefined;
+}
+
+export interface MediaChatCommandIntent {
+  mode: 'IMAGE_GENERATION';
+  conversationId: string;
+  conversationVersion: number;
+  defaultsVersion: number;
+  binding: DefinitionRef<'binding'>;
+  capability: DefinitionRef<'capability'>;
+  modelBudgetRef: string;
+  prompt: string;
+  size: string;
+  quality: string;
+  outputFormat: string;
+}
+
+export interface RegenerateMediaChatCommandIntent {
+  mode: 'REGENERATE';
+  conversationId: string;
+  conversationVersion: number;
+  defaultsVersion: number;
+  originalInvocationId: string;
 }
 
 interface Fee {
@@ -136,6 +160,7 @@ export interface ChatPreview {
   canRemember: boolean;
   canReuse: boolean;
   requiresImageConfirmation?: boolean;
+  mediaExecutionSeconds?: number;
   historyTurnIds: string[];
   materials: {
     resolved: FixedResourceReference[];
@@ -156,7 +181,7 @@ export type ChatConfirmationMode = 'ONCE' | 'REMEMBER' | 'REUSE';
 
 export interface ChatSendRequest {
   scope: AiScope;
-  intent: ChatCommandIntent;
+  intent: ChatCommandIntent | MediaChatCommandIntent | RegenerateMediaChatCommandIntent;
   confirmation: string;
   mode: ChatConfirmationMode;
 }
@@ -195,7 +220,10 @@ export const getConfirmedChatScope = (query: ChatCommandQuery, options?: AiReque
   nullable<ConfirmedChatScope>('confirmation/get', query, options);
 export const revokeConfirmedChatScope = (query: ChatCommandQuery, version: number, options?: AiRequestOptions) =>
   value<boolean>('confirmation/revoke', {...query, version}, options);
-export const preflightChat = (data: { scope: AiScope; intent: ChatCommandIntent }, options?: AiRequestOptions) =>
+export const preflightChat = (data: {
+  scope: AiScope;
+  intent: ChatSendRequest['intent']
+}, options?: AiRequestOptions) =>
   value<ChatPreview>('preflight', data, options);
 export const sendChatCommand = (data: ChatSendRequest, key: string, options?: AiRequestOptions) =>
   value<ChatSendReceipt>('send', data, options, key);

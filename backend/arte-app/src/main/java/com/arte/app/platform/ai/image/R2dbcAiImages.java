@@ -92,6 +92,73 @@ final class R2dbcAiImages {
                 .switchIfEmpty(Mono.error(AiUploadFailure.notFound()));
     }
 
+    Mono<Image> findPreview(ExecutionOwner owner, String chat, String id) {
+        return read(database.sql("""
+                SELECT * FROM arte_ai_image WHERE artifact_id = :id AND owner_key = :owner AND conversation_key = :chat
+                  AND (purpose = 'UPLOAD' OR purpose = 'GENERATED' AND state = 'BOUND')
+                """).bind("id", id).bind("owner", ownerKey(owner)).bind("chat", key(chat)));
+    }
+
+    Mono<Image> stageGenerated(ExecutionOwner owner, String chat, String id, String backend, long size, String digest,
+                               AiImageDecoder.ImageInfo info, long expiresAt, String derivedId) {
+        return database.sql("""
+                        INSERT INTO arte_ai_image
+                           (artifact_id, owner_key, conversation_key, workspace_key, tenant_id, workspace_id, created_by,
+                            purpose, state, row_version, content_version, backend, object_key, attempt_id, expires_at,
+                            created_at, media_type, byte_size, digest, width, height, frames, derivative_id)
+                        VALUES (:id, :owner, :chat, :workspace, :tenant, :space, :subject, 'GENERATED', 'PROCESSING',
+                            1, 1, :backend, :object, :id, :expires, CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED),
+                            'image/png', :size, :digest, :width, :height, 1, :derived)
+                        ON DUPLICATE KEY UPDATE artifact_id = artifact_id
+                        """).bind("id", id).bind("owner", ownerKey(owner)).bind("chat", key(chat))
+                .bind("workspace", key(owner.tenantId(), owner.workspaceId())).bind("tenant", owner.tenantId())
+                .bind("space", owner.workspaceId()).bind("subject", owner.subjectId()).bind("backend", backend)
+                .bind("object", objectKey(id, id, false)).bind("expires", expiresAt).bind("size", size)
+                .bind("digest", digest).bind("width", info.width()).bind("height", info.height()).bind("derived", derivedId).then()
+                .then(read(database.sql("""
+                        SELECT * FROM arte_ai_image WHERE artifact_id = :id AND owner_key = :owner AND conversation_key = :chat
+                          AND purpose = 'GENERATED' AND state = 'PROCESSING' AND digest = :digest AND byte_size = :size
+                        """).bind("id", id).bind("owner", ownerKey(owner)).bind("chat", key(chat)).bind("digest", digest).bind("size", size)))
+                .switchIfEmpty(Mono.error(AiUploadFailure.conflict()));
+    }
+
+    Mono<Void> generatedDerivative(Image row, AiImageDecoder.ImageInfo info, String digest) {
+        return database.sql("""
+                        INSERT INTO arte_ai_image (artifact_id, owner_key, conversation_key, workspace_key, tenant_id, workspace_id,
+                            created_by, purpose, state, row_version, original_id, original_version, transform_version,
+                            backend, object_key, expires_at, created_at, media_type, byte_size, digest, width, height, frames)
+                        SELECT :derived, owner_key, conversation_key, workspace_key, tenant_id, workspace_id, created_by, 'DERIVED',
+                            'READY', 1, artifact_id, content_version, :transform, backend, :object, expires_at, created_at,
+                            :type, :size, :digest, :width, :height, 1 FROM arte_ai_image WHERE artifact_id = :id AND state = 'PROCESSING'
+                        ON DUPLICATE KEY UPDATE artifact_id = :derived
+                        """).bind("derived", row.derived).bind("id", row.id).bind("transform", AiImageDecoder.TRANSFORM)
+                .bind("object", objectKey(row.id, row.attempt, true)).bind("type", info.derivativeType())
+                .bind("size", info.derivativeSize()).bind("digest", digest).bind("width", info.derivativeWidth())
+                .bind("height", info.derivativeHeight()).then()
+                .then(derivative(row).filter(image -> digest.equals(image.digest)).switchIfEmpty(Mono.error(AiUploadFailure.conflict()))).then();
+    }
+
+    Mono<Image> generated(ExecutionOwner owner, String chat, String id, long version) {
+        return read(database.sql("""
+                SELECT i.* FROM arte_ai_image i WHERE i.artifact_id = :id AND i.owner_key = :owner AND i.conversation_key = :chat
+                  AND i.purpose = 'GENERATED' AND i.state = 'BOUND' AND i.content_version = :version
+                  AND EXISTS (SELECT 1 FROM arte_ai_image_link l WHERE l.artifact_id = i.artifact_id
+                    AND l.content_version = i.content_version AND l.role = 'OUTPUT' AND l.retired_at IS NULL)
+                """).bind("id", id).bind("owner", ownerKey(owner)).bind("chat", key(chat)).bind("version", version));
+    }
+
+    Mono<Void> publishGenerated(ExecutionOwner owner, com.arte.ai.pojo.execution.Invocation.ConversationLink chat,
+                                String candidate, com.arte.core.pojo.reference.ArtifactRef artifact) {
+        return read(database.sql("""
+                        SELECT * FROM arte_ai_image WHERE artifact_id = :id AND owner_key = :owner AND conversation_key = :chat
+                          AND purpose = 'GENERATED' AND state = 'PROCESSING' AND digest = :digest FOR UPDATE
+                        """).bind("id", artifact.artifactId()).bind("owner", ownerKey(owner)).bind("chat", key(chat.conversationId()))
+                .bind("digest", artifact.contentDigest())).switchIfEmpty(Mono.error(AiUploadFailure.notFound()))
+                .flatMap(row -> update("SET state = 'BOUND', row_version = row_version + 1", row, " AND state = 'PROCESSING'", spec -> spec)
+                        .flatMap(won -> won ? link(row, chat.conversationId(), chat.turnId(), candidate, "OUTPUT", 0)
+                                : Mono.error(AiUploadFailure.version())));
+    }
+
     Mono<Image> reserve(Image row, String operation, String digest, long now) {
         String attempt = uuid();
         String object = objectKey(row.id, attempt, false);
@@ -200,7 +267,7 @@ final class R2dbcAiImages {
         return database.sql("""
                 UPDATE arte_ai_image i SET state = 'EXPIRED', row_version = row_version + 1, lease_until = NULL,
                     purge_at = GREATEST(COALESCE(purge_at, :now), :now)
-                WHERE i.purpose = 'UPLOAD' AND i.state IN ('UPLOADING','PROCESSING','READY','FAILED') AND i.expires_at <= :now
+                WHERE i.purpose IN ('UPLOAD','GENERATED') AND i.state IN ('UPLOADING','PROCESSING','READY','FAILED') AND i.expires_at <= :now
                     AND (i.lease_until IS NULL OR i.lease_until <= :now)
                     AND NOT EXISTS (SELECT 1 FROM arte_ai_image_link l WHERE l.artifact_id = i.artifact_id
                         AND l.content_version = i.content_version AND l.retired_at IS NULL)
@@ -210,7 +277,7 @@ final class R2dbcAiImages {
 
     Flux<Image> purgeDue(long now) {
         return database.sql("""
-                SELECT * FROM arte_ai_image WHERE purpose = 'UPLOAD' AND state IN ('EXPIRED','REMOVED','FAILED')
+                SELECT * FROM arte_ai_image WHERE purpose IN ('UPLOAD','GENERATED') AND state IN ('EXPIRED','REMOVED','FAILED')
                     AND purge_at <= :now ORDER BY purge_at LIMIT 16
                 """).bind("now", now).map(R2dbcAiImages::row).all();
     }
@@ -260,8 +327,9 @@ final class R2dbcAiImages {
 
     Mono<Boolean> referenced(String id, long contentVersion) {
         return database.sql("""
-                SELECT 1 FROM arte_ai_image_link WHERE artifact_id = :id
-                    AND content_version = :version AND retired_at IS NULL LIMIT 1
+                SELECT 1 FROM arte_ai_image_link l JOIN arte_ai_image i ON i.artifact_id = l.artifact_id
+                WHERE l.artifact_id = :id AND l.content_version = :version AND l.retired_at IS NULL
+                  AND (i.purpose <> 'GENERATED' OR l.role = 'OUTPUT') LIMIT 1
                 """).bind("id", id).bind("version", contentVersion).mapValue(Integer.class).one().hasElement();
     }
 
@@ -269,14 +337,25 @@ final class R2dbcAiImages {
         return database.sql("""
                         SELECT i.* FROM arte_ai_image i WHERE i.artifact_id IN (:ids)
                             AND i.owner_key = :owner AND i.conversation_key = :chat
-                            AND i.purpose = 'UPLOAD' AND i.state = 'BOUND'
+                        AND i.purpose IN ('UPLOAD','GENERATED') AND i.state = 'BOUND'
                             AND EXISTS (SELECT 1 FROM arte_ai_image_link l WHERE l.artifact_id = i.artifact_id
-                                AND l.content_version = i.content_version AND l.retired_at IS NULL)
+                            AND l.content_version = i.content_version AND l.retired_at IS NULL
+                            AND (i.purpose <> 'GENERATED' OR l.role = 'OUTPUT'))
                         """).bind("ids", artifacts).bind("owner", ownerKey(owner)).bind("chat", key(chat))
                 .map(R2dbcAiImages::row).all();
     }
 
     Mono<Void> bind(Image original, Image derivative, String chat, String turn, String candidate, int position) {
+        if ("BOUND".equals(original.state)) {
+            return database.sql("""
+                            SELECT 1 FROM arte_ai_image i WHERE i.artifact_id = :id AND i.state = 'BOUND' AND i.purpose = 'GENERATED'
+                            AND EXISTS (SELECT 1 FROM arte_ai_image_link l WHERE l.artifact_id = i.artifact_id
+                                AND l.content_version = i.content_version AND l.role = 'OUTPUT' AND l.retired_at IS NULL)
+                            FOR UPDATE
+                            """).bind("id", original.id).mapValue(Integer.class).one().switchIfEmpty(Mono.error(AiUploadFailure.version()))
+                    .then(link(original, chat, turn, candidate, "ORIGINAL", position))
+                    .then(link(derivative, chat, turn, candidate, "INPUT", position));
+        }
         return update("SET state = 'BOUND', row_version = row_version + 1, reserved_bytes = 0", original, """
                 AND state = 'READY' AND expires_at > CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED)
                 """, spec -> spec).flatMap(updated -> updated

@@ -51,9 +51,13 @@ const pending = (operationKey: string, deadline = '2099-01-01T00:00:00Z'): api.C
 async function mount(workArea: string, onAccepted = vi.fn(), initialText = 'first') {
   const h = renderHook(({identity}: { identity: string }) => {
     const draft = useChatComposerDraft(context, conversationId, workArea, [], initialText);
-    const command = useChatCommands(context, conversationId, workArea, true, draft.draft.revision, identity, (receipt, revision, immediate) => {
+    const command = useChatCommands(context, conversationId, workArea, true, draft.draft.revision, identity, (receipt, revision, immediate, media) => {
       if (revision) draft.syncAccepted(revision);
-      onAccepted(receipt, revision, immediate);
+      if (media) {
+        onAccepted(receipt, revision, immediate, media);
+      } else {
+        onAccepted(receipt, revision, immediate);
+      }
     }, vi.fn());
     return {draft, command};
   }, {initialProps: {identity: 'before'}});
@@ -78,6 +82,30 @@ beforeEach(() => {
 });
 
 describe('public chat commands', () => {
+  it('requires a fresh one-time confirmation for regeneration and preserves the text draft', async () => {
+    const panel = await mount('chat', vi.fn(), '待发送的文字');
+    vi.mocked(api.preflightChat).mockResolvedValue({...preview, requiresImageConfirmation: true});
+    vi.mocked(api.sendChatCommand).mockImplementation(async (_, operationKey) => accepted(operationKey));
+    const regenerate = {
+      mode: 'REGENERATE' as const,
+      conversationId,
+      conversationVersion: 1,
+      originalInvocationId: 'original'
+    };
+    await act(async () => {
+      expect(panel.result.current.draft.persist()).toBe(true);
+      const revision = panel.result.current.draft.draft.revision;
+      await panel.result.current.command.start(regenerate, revision, async () => false);
+      expect(api.sendChatCommand).not.toHaveBeenCalled();
+      await panel.result.current.command.start(regenerate, revision, async () => true);
+    });
+    expect(api.sendChatCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      intent: {...regenerate, defaultsVersion: 3}, confirmation: preview.confirmation, mode: 'ONCE',
+    }), expect.any(String), expect.anything());
+    expect(panel.onAccepted).toHaveBeenCalledWith(expect.anything(), undefined, true, true);
+    expect(panel.result.current.draft.draft.text).toBe('待发送的文字');
+  });
+
   it('registers a pure-image message only after the user confirms its fee', async () => {
     const panel = await mount('chat', vi.fn(), '');
     const image = {type: 'IMAGE' as const, source: {kind: 'DRAFT' as const, draftId: 'draft', version: 1}};

@@ -81,8 +81,8 @@ public final class ModelDraftPayload {
      * @param maxOutputTokens     小于上下文的输出上限
      */
     public record DraftSettings(@NotNull DefinitionRef planRef,
-                                @NotNull @Min(2) @Max(10000000) Long contextWindowTokens,
-                                @NotNull @Min(1) Integer maxOutputTokens) implements StrictPlatformRequest {
+                                @NotNull @Min(0) @Max(10000000) Long contextWindowTokens,
+                                @NotNull @Min(0) Integer maxOutputTokens) implements StrictPlatformRequest {
         public Settings value() {
             return new Settings(planRef, contextWindowTokens, maxOutputTokens);
         }

@@ -29,7 +29,16 @@ import java.util.Objects;
 public record ReviewedModelSettings(String id, DefinitionRef connection, String remoteModel,
                                     long contextWindowTokens, String currency, String inputPerMillion,
                                     String outputPerMillion, boolean usageReporting, boolean toolCalls,
-                                    boolean thinking) {
+                                    boolean thinking,
+                                    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                    com.arte.ai.pojo.media.ImageRate imageRate) {
+
+    public ReviewedModelSettings(String id, DefinitionRef connection, String remoteModel, long contextWindowTokens,
+                                 String currency, String inputPerMillion, String outputPerMillion,
+                                 boolean usageReporting, boolean toolCalls, boolean thinking) {
+        this(id, connection, remoteModel, contextWindowTokens, currency, inputPerMillion, outputPerMillion,
+                usageReporting, toolCalls, thinking, null);
+    }
 
     /**
      * 受信内部调用可省略工具能力，默认不声明支持。
@@ -55,12 +64,19 @@ public record ReviewedModelSettings(String id, DefinitionRef connection, String 
             throw new IllegalArgumentException("Connection requires a fixed version");
         }
         PlatformChecks.id(remoteModel, "remoteModel");
-        if (contextWindowTokens < 2 || contextWindowTokens > 10_000_000) {
-            throw new IllegalArgumentException("Invalid model context capacity");
+        if (imageRate != null) {
+            if (contextWindowTokens != 0 || usageReporting || toolCalls || thinking || inputPerMillion != null
+                    || outputPerMillion != null || !imageRate.maximum().currency().getCurrencyCode().equals(currency)) {
+                throw new IllegalArgumentException("Invalid image generation plan");
+            }
+        } else {
+            if (contextWindowTokens < 2 || contextWindowTokens > 10_000_000) {
+                throw new IllegalArgumentException("Invalid model context capacity");
+            }
+            Currency unit = Currency.getInstance(Objects.requireNonNull(currency));
+            inputPerMillion = price(inputPerMillion, unit);
+            outputPerMillion = price(outputPerMillion, unit);
         }
-        Currency unit = Currency.getInstance(Objects.requireNonNull(currency));
-        inputPerMillion = price(inputPerMillion, unit);
-        outputPerMillion = price(outputPerMillion, unit);
     }
 
     private static String price(String value, Currency currency) {

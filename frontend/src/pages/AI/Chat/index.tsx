@@ -959,7 +959,8 @@ function WorkspaceChat({
                 conversationId: target.conversationId,
                 entryKey: target.entryKey
               })}
-              options={options} dirty={dirty} conversation={conversations.selected}
+              options={options} mediaOptions={discovery.mediaOptions} dirty={dirty}
+              conversation={conversations.selected}
               onUpdated={conversations.updateConversation}
               onTitleUpdated={conversations.onTitleUpdated}
               t={t}

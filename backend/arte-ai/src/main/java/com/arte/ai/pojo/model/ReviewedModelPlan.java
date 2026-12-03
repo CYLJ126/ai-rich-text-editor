@@ -29,7 +29,16 @@ import java.util.Set;
 public record ReviewedModelPlan(DefinitionRef planRef, String displayName, DefinitionRef connection,
                                 String remoteModel, Set<CapabilityDescriptor.Feature> features,
                                 long contextWindowTokens, DefinitionRef rate, Instant publishedAt,
-                                String publishedBy, long catalogRevision) {
+                                String publishedBy, long catalogRevision,
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                com.arte.ai.pojo.media.MediaRequest.ImageOptions image) {
+
+    public ReviewedModelPlan(DefinitionRef planRef, String displayName, DefinitionRef connection, String remoteModel,
+                             Set<CapabilityDescriptor.Feature> features, long contextWindowTokens, DefinitionRef rate,
+                             Instant publishedAt, String publishedBy, long catalogRevision) {
+        this(planRef, displayName, connection, remoteModel, features, contextWindowTokens, rate, publishedAt, publishedBy,
+                catalogRevision, null);
+    }
 
     public ReviewedModelPlan {
         fixed(planRef, "model-plan");
@@ -39,11 +48,18 @@ public record ReviewedModelPlan(DefinitionRef planRef, String displayName, Defin
         PlatformChecks.id(remoteModel, "remoteModel");
         PlatformChecks.require(remoteModel.length() <= 256 && remoteModel.chars().noneMatch(Character::isISOControl), "Invalid remote model");
         features = Set.copyOf(features);
-        Set<CapabilityDescriptor.Feature> supported = Set.of(CapabilityDescriptor.Feature.TEXT_INPUT,
-                CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.USAGE_REPORTING, CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING);
-        PlatformChecks.require(features.containsAll(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING))
-                && supported.containsAll(features), "Unsupported reviewed features");
-        PlatformChecks.require(contextWindowTokens >= 2 && contextWindowTokens <= 10_000_000 && catalogRevision > 0, "Invalid reviewed plan bounds");
+        if (image != null) {
+            PlatformChecks.require(contextWindowTokens == 0 && features.equals(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT,
+                    CapabilityDescriptor.Feature.IMAGE_OUTPUT)), "Invalid reviewed image capability");
+        } else {
+            Set<CapabilityDescriptor.Feature> supported = Set.of(CapabilityDescriptor.Feature.TEXT_INPUT,
+                    CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.USAGE_REPORTING,
+                    CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING, CapabilityDescriptor.Feature.IMAGE_INPUT);
+            PlatformChecks.require(features.containsAll(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING))
+                    && supported.containsAll(features), "Unsupported reviewed features");
+            PlatformChecks.require(contextWindowTokens >= 2 && contextWindowTokens <= 10_000_000, "Invalid reviewed plan bounds");
+        }
+        PlatformChecks.require(catalogRevision > 0, "Invalid reviewed plan revision");
         Objects.requireNonNull(publishedAt);
         PlatformChecks.id(publishedBy, "publishedBy");
     }

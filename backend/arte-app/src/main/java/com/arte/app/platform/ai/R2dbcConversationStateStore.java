@@ -4,26 +4,10 @@ import com.arte.ai.application.entry.ChatCommandService.ReactiveChatStore;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionContext;
-import com.arte.ai.pojo.entry.ChatCommands.ApplyDefaults;
-import com.arte.ai.pojo.entry.ChatCommands.CommandRecord;
-import com.arte.ai.pojo.entry.ChatCommands.Confirmation;
-import com.arte.ai.pojo.entry.ChatCommands.ConfirmedScope;
-import com.arte.ai.pojo.entry.ChatCommands.Defaults;
-import com.arte.ai.pojo.entry.ChatCommands.Plan;
-import com.arte.ai.pojo.entry.ChatCommands.Registered;
-import com.arte.ai.pojo.entry.ChatCommands.RegistrationIds;
-import com.arte.ai.pojo.entry.ChatCommands.Settings;
-import com.arte.ai.pojo.entry.ChatCommands.State;
-import com.arte.ai.pojo.entry.ChatCommands.Status;
-import com.arte.ai.pojo.entry.ChatCommands.Ticket;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
-import com.arte.ai.pojo.conversation.AnswerCandidate;
-import com.arte.ai.pojo.conversation.Conversation;
-import com.arte.ai.pojo.conversation.ConversationExecutionState;
-import com.arte.ai.pojo.conversation.ConversationList;
-import com.arte.ai.pojo.conversation.ConversationPage;
-import com.arte.ai.pojo.conversation.Turn;
+import com.arte.ai.pojo.conversation.*;
+import com.arte.ai.pojo.entry.ChatCommands.*;
 import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.pojo.tool.ToolChatRun;
@@ -49,16 +33,8 @@ import java.util.function.Supplier;
 
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
-import static com.arte.core.enums.ResultCodeEnum.AI_CONVERSATION_NOT_ACTIVE;
-import static com.arte.core.enums.ResultCodeEnum.AI_CONVERSATION_NOT_FOUND;
-import static com.arte.core.enums.ResultCodeEnum.AI_CONVERSATION_BUSY;
-import static com.arte.core.enums.ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED;
-import static com.arte.core.enums.ResultCodeEnum.AI_DEADLINE_EXCEEDED;
-import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
-import static com.arte.core.enums.ResultCodeEnum.AI_VERSION_CONFLICT;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
+import static com.arte.core.enums.ResultCodeEnum.*;
 
 /**
  * 响应式会话创建、执行状态和轮次快照读取。
@@ -285,7 +261,9 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                 if (conversation.version() != intent.conversationVersion() || defaults.version() != intent.defaultsVersion()) {
                     return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
                 }
-                if (gate.active() != null) return Mono.error(new AdmissionException(AI_CONVERSATION_BUSY));
+                if ((intent.imageGeneration() ? gate.activeMedia() : gate.active()) != null) {
+                    return Mono.error(new AdmissionException(AI_CONVERSATION_BUSY));
+                }
                 return database.sql("SELECT command_key FROM arte_ai_chat_command WHERE active_key = :id FOR UPDATE")
                         .bind("id", conversationKey).mapValue(String.class).one().hasElement().flatMap(pending -> {
                             if (pending) return Mono.error(new AdmissionException(AI_CONVERSATION_BUSY));
@@ -328,6 +306,9 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     }
 
     private static Instant registrationDeadline(Plan plan, Instant now, Instant maximum) {
+        if (plan.intent().imageGeneration()) {
+            return maximum;
+        }
         var deadline = now.plusSeconds(plan.intent().timeoutSeconds());
         if (maximum.isBefore(deadline)) deadline = maximum;
         if (plan.kind() == AcceptedExecution.Kind.RUN) {
@@ -506,22 +487,70 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
 
     @Override
     public Mono<ConversationExecutionState> conversationExecutionState(ExecutionOwner owner, String id) {
-        return read(() -> gate(owner, id, false).flatMap(gate -> gate.active() == null
-                ? execution.databaseTime().map(now -> new ConversationExecutionState(id, gate.conversation().version(), null, now))
-                : activeExecution(gate).flatMap(active -> execution.databaseTime()
-                        .map(now -> new ConversationExecutionState(id, gate.conversation().version(), active, now)))));
+        return read(() -> gate(owner, id, false).flatMap(gate -> {
+            Mono<java.util.Optional<ConversationExecutionState.ActiveExecution>> chat = gate.active() == null
+                    ? Mono.just(java.util.Optional.empty()) : activeExecution(gate).singleOptional();
+            Mono<MediaDisplay> media = gate.activeMedia() == null ? Mono.empty() : database.sql("""
+                    SELECT i.workspace_snapshot, t.phase, t.observe_until FROM arte_ai_invocation i
+                    LEFT JOIN arte_ai_media_remote_task t ON t.invocation_key = i.id_key
+                    WHERE i.id_key = :id AND i.owner_key = :owner
+                    """).bind("id", gate.activeMedia()).bind("owner", ownerKey(owner)).map((row, metadata) -> {
+                Invocation invocation = codec.decode(row.get("workspace_snapshot", String.class), Invocation.class);
+                if (invocation.request().kind() != com.arte.ai.pojo.control.CapabilityDescriptor.Kind.MEDIA
+                        || invocation.conversation() == null || !id.equals(invocation.conversation().conversationId())) {
+                    throw new IllegalStateException("Media invocation scope mismatch");
+                }
+                return new MediaDisplay(invocation.request().context().executionId(), invocation.state(), row.get("phase", String.class),
+                        row.get("observe_until", Long.class));
+            }).one();
+            return chat.flatMap(active -> media.singleOptional().flatMap(image -> execution.databaseTime()
+                    .map(now -> new ConversationExecutionState(id, gate.conversation().version(), active.orElse(null), now,
+                            image.map(MediaDisplay::id).orElse(null), image.map(value -> value.label(now)).orElse(null)))));
+        }));
+    }
+
+    private record MediaDisplay(String id, Invocation.State state, String phase, Long observeUntil) {
+        private String label(Instant now) {
+            if ("SUCCEEDED".equals(phase)) {
+                return "SAVING";
+            }
+            if (observeUntil != null && now.toEpochMilli() >= observeUntil) {
+                return "REMOTE_RECONCILING";
+            }
+            return switch (phase == null ? "" : phase) {
+                case "PENDING" -> "REMOTE_PENDING";
+                case "RUNNING" -> "REMOTE_RUNNING";
+                case "UNKNOWN" -> "REMOTE_RECONCILING";
+                default -> state == Invocation.State.RUNNING ? "GENERATING" : "QUEUED";
+            };
+        }
+    }
+
+    @Override
+    public Mono<List<Turn>> recentChatTurns(ExecutionOwner owner, String id, long version, int limit) {
+        return read(() -> gate(owner, id, false).flatMap(gate -> {
+            if (version != gate.conversation().version()) {
+                return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
+            }
+            return database.sql("""
+                            SELECT workspace_snapshot FROM arte_ai_turn WHERE conversation_key = :id AND turn_kind = 'CHAT'
+                            ORDER BY sequence_no DESC LIMIT :limit
+                            """).bind("id", key(id)).bind("limit", limit).mapValue(String.class).all()
+                    .map(payload -> codec.decode(payload, Turn.class)).collectList();
+        }));
     }
 
     private Mono<Gate> gate(ExecutionOwner owner, String id, boolean lock) {
         ContractChecks.id(id, "conversationId");
         return database.sql("""
-                        SELECT version_no, active_invocation, active_kind, workspace_snapshot
+                SELECT version_no, active_invocation, active_kind, active_media_invocation, workspace_snapshot
                         FROM arte_ai_conversation WHERE id_key = :id AND owner_key = :owner
                         """ + (lock ? " FOR UPDATE" : "")).bind("id", key(id)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
                     var conversation = ownedConversation(owner, row.get("workspace_snapshot", String.class));
                     if (!id.equals(conversation.conversationId()) || conversation.version() != row.get("version_no", Long.class))
                         throw new IllegalStateException("Conversation execution version or identity mismatch");
-                    return new Gate(conversation, row.get("active_invocation", String.class), row.get("active_kind", String.class));
+            return new Gate(conversation, row.get("active_invocation", String.class), row.get("active_kind", String.class),
+                    row.get("active_media_invocation", String.class));
                 }).one();
     }
 
@@ -654,7 +683,8 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/20 00:28 ✾
      */
-    private record Gate(Conversation conversation, String active, String kind) {}
+    private record Gate(Conversation conversation, String active, String kind, String activeMedia) {
+    }
 
     /**
      * 从活动执行记录解析的候选及关联轮次。

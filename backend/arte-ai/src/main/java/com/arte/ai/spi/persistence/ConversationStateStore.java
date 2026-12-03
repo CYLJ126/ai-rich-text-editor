@@ -1,10 +1,6 @@
 package com.arte.ai.spi.persistence;
 
-import com.arte.ai.pojo.conversation.Conversation;
-import com.arte.ai.pojo.conversation.ConversationExecutionState;
-import com.arte.ai.pojo.conversation.ConversationList;
-import com.arte.ai.pojo.conversation.ConversationPage;
-import com.arte.ai.pojo.conversation.Turn;
+import com.arte.ai.pojo.conversation.*;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
@@ -108,6 +104,10 @@ public interface ConversationStateStore {
      * @return 下一轮次的候选序号；会话不存在或归属不匹配时返回空 Mono
      */
     Mono<Long> nextTurnSequence(ExecutionOwner owner, String conversationId);
+
+    default Mono<java.util.List<Turn>> recentChatTurns(ExecutionOwner owner, String conversationId, long version, int limit) {
+        return Mono.empty();
+    }
 
     /**
      * 读取指定会话中的轮次快照，同时检查会话归属和轮次所属会话。

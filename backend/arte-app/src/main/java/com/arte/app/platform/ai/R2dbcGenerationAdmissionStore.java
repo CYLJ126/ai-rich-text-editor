@@ -8,6 +8,7 @@ import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.ExecutionCommands.Accept;
 import com.arte.ai.pojo.execution.ExecutionPayload;
 import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
@@ -26,6 +27,7 @@ import org.springframework.transaction.reactive.TransactionSynchronization;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -89,6 +91,10 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
         return accept(command, snapshot, authorization, null);
     }
 
+    Mono<StoreOutcome<Invocation>> acceptMedia(Accept command, Supplier<Mono<Void>> authorization) {
+        return accept(command, null, authorization, null);
+    }
+
     @Override
     public Mono<StoreOutcome<Invocation>> acceptPrepared(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization,
                                                          Supplier<Mono<Void>> claim) {
@@ -105,6 +111,18 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
         String scope = key(ownerKey(owner), request.capability().id());
         String idempotency = key(context.idempotencyKey());
         return transactions.required(() -> Mono.defer(() -> {
+            if (request.input() instanceof com.arte.ai.pojo.media.MediaRequest media) {
+                require(candidate.conversation() != null && media.image() != null && snapshot == null && claim == null
+                        && context.parentExecutionId() == null && request.options().spendLimit() != null
+                        && command.dispatchPlan() != null && command.dispatchPlan().workClass() == OutboxMessage.WorkClass.MEDIA
+                        && com.arte.ai.application.conversation.ConversationText.question(command.turn().userMessage()).equals(media.prompt()), INVALID_STATE);
+                return Mono.defer(authorization).then(outbox.lockKey(key("acceptance", scope, idempotency)))
+                        .then(accepted(owner, request.capability().id(), context.idempotencyKey(), true)
+                                .map(found -> {
+                                    require(candidate.requestDigest().equals(found.requestDigest()), IDEMPOTENCY_CONFLICT);
+                                    return StoreOutcome.replayed(found);
+                                }).switchIfEmpty(Mono.defer(() -> insert(command, null, owner, scope, idempotency))));
+            }
             require(request.kind() == CapabilityDescriptor.Kind.GENERATION && request.input() instanceof GenerationRequest
                     && (candidate.conversation() != null || candidate.replacesInvocationId() == null),
                     INVALID_STATE);
@@ -139,11 +157,13 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
                 .then(database.sql("SELECT id_key FROM arte_ai_invocation WHERE id_key = :id FOR UPDATE").bind("id", id).mapValue(String.class).one().hasElement())
                 .doOnNext(exists -> require(!exists, IDEMPOTENCY_CONFLICT))
                 .then(candidate.conversation() == null ? execution.databaseTime() : conversations.claim(command, owner))
-                .flatMap(acceptedAt -> bindImages(command).then(snapshots.putInCurrentTransaction(owner, snapshot))
+                .flatMap(acceptedAt -> (snapshot == null ? Mono.empty() : bindImages(command).then(snapshots.putInCurrentTransaction(owner, snapshot))
                         .doOnNext(saved -> require(saved.successful(), saved.code()))
+                )
                         .then(execution.databaseTime()).flatMap(now -> {
-                            require(candidate.request().options().deadline().isAfter(now) && snapshot.expiresAt().isAfter(now), INVALID_STATE);
-                            var invocation = new Invocation(candidate.request(), candidate.requestDigest(), candidate.conversation(), candidate.contextSnapshotId(),
+                            require(snapshot == null || candidate.request().options().deadline().isAfter(now) && snapshot.expiresAt().isAfter(now), INVALID_STATE);
+                            Invocation invocation = new Invocation(snapshot == null ? mediaDeadline(candidate, acceptedAt) : candidate.request(),
+                                    candidate.requestDigest(), candidate.conversation(), candidate.contextSnapshotId(),
                                     candidate.replacesInvocationId(), Invocation.State.ACCEPTED, 0, null, null, null, acceptedAt, acceptedAt);
                             return writeOne(database.sql("""
                                             INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
@@ -159,6 +179,18 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
                                     .then(outbox.insertGenerationDispatch(invocation, command.dispatchPlan()))
                                     .then(notifyDispatch()).thenReturn(StoreOutcome.applied(invocation));
                         }));
+    }
+
+    private static com.arte.ai.pojo.execution.InvocationRequest<?> mediaDeadline(Invocation candidate, Instant acceptedAt) {
+        com.arte.ai.pojo.execution.InvocationRequest<?> request = candidate.request();
+        com.arte.ai.common.execution.ExecutionContext original = request.context();
+        java.time.Duration lifetime = java.time.Duration.ofHours(1);
+        Instant deadline = acceptedAt.plus(lifetime);
+        com.arte.ai.common.execution.ExecutionContext fixed = new com.arte.ai.common.execution.ExecutionContext(original.executionId(),
+                original.traceId(), original.authorization(), deadline, null, original.budgetRef(), original.releaseRef(), original.idempotencyKey());
+        com.arte.ai.pojo.execution.ExecutionOptions options = new com.arte.ai.pojo.execution.ExecutionOptions(deadline, 1,
+                request.options().maxOutputBytes(), 0, 0, lifetime, request.options().spendLimit());
+        return new com.arte.ai.pojo.execution.InvocationRequest<>(request.capability(), request.binding(), request.kind(), request.input(), options, fixed);
     }
 
     private Mono<Void> bindImages(Accept command) {

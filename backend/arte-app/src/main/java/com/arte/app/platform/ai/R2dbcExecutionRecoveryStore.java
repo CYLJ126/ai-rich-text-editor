@@ -60,6 +60,7 @@ public final class R2dbcExecutionRecoveryStore implements ExecutionRecoveryStore
     private Mono<StoreOutcome<Invocation>> stopExpired(ExecutionCommands.Version target, R2dbcBudgetSettlementService.ExecutionFact fact) {
         var invocation = fact.invocation();
         require(invocation.version() == target.expectedVersion(), VERSION_CONFLICT);
+        require(invocation.request().kind() != CapabilityDescriptor.Kind.MEDIA, INVALID_STATE);
         require(!invocation.state().terminal() && invocation.activeAttemptId() != null, INVALID_STATE);
         return executions.lockAttempt(invocation.activeAttemptId())
                 .filter(attempt -> fact.executionId().equals(attempt.invocationId()) && invocation.activeAttemptId().equals(attempt.attemptId()))

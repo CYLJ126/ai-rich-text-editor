@@ -7,18 +7,28 @@ const reference = (type: string) => z.object({type: z.literal(type), id, version
 const price = z.string().regex(/^[0-9]{1,18}(\.[0-9]{1,18})?$/);
 // 历史 Money 支持更大的整数位；读取不能因新页面的输入限制而拒绝已有目录。
 const publishedPrice = z.string().max(76).regex(/^[0-9]+(\.[0-9]+)?$/);
+const money = z.object({currency: z.string().regex(/^[A-Z]{3}$/), amount: z.union([price, z.number().nonnegative()])});
+const imageRate = z.object({
+  perImage: money.nullish(), inputPerMillion: money.nullish(), outputPerMillion: money.nullish(),
+  inputBound: z.number().int().positive().nullish(), outputBound: z.number().int().positive().nullish(), evidence: id
+})
+  .refine(value => value.perImage ? !value.inputPerMillion && !value.outputPerMillion && !value.inputBound && !value.outputBound
+    : !!value.inputPerMillion && !!value.outputPerMillion && !!value.inputBound && !!value.outputBound);
 export const modelPlanSettingsSchema = z.object({
   id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/),
   connection: reference('connection').refine(ref => ref.version.toLowerCase() !== 'latest'),
   remoteModel: id.refine(value => value.trim() === value && Array.from(value).every(c => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127)),
-  contextWindowTokens: z.number().int().min(2).max(10_000_000),
+  contextWindowTokens: z.number().int().nonnegative().max(10_000_000),
   currency: z.string().regex(/^[A-Z]{3}$/),
-  inputPerMillion: price,
-  outputPerMillion: price,
+  inputPerMillion: price.optional(),
+  outputPerMillion: price.optional(),
   usageReporting: z.boolean(),
   toolCalls: z.boolean(),
   thinking: z.boolean().optional(),
-}).strict();
+  imageRate: imageRate.optional(),
+}).strict().refine(value => value.imageRate
+  ? value.contextWindowTokens === 0 && !value.inputPerMillion && !value.outputPerMillion
+  : value.contextWindowTokens >= 2 && !!value.inputPerMillion && !!value.outputPerMillion);
 export const modelPlanCommandSchema = z.object({
   expectedVersion: version, settings: modelPlanSettingsSchema, retireOtherVersions: z.boolean().optional(),
 }).strict();
@@ -31,10 +41,11 @@ const planSchema = z.object({
   connection: reference('connection'),
   rate: reference('rate'),
   remoteModel: id,
-  contextWindowTokens: z.number().int().min(2).max(10_000_000),
+  contextWindowTokens: z.number().int().nonnegative().max(10_000_000),
   currency: z.string().regex(/^[A-Z]{3}$/),
-  inputPerMillion: publishedPrice,
-  outputPerMillion: publishedPrice,
+  inputPerMillion: publishedPrice.nullish(),
+  outputPerMillion: publishedPrice.nullish(),
+  imageRate: imageRate.optional(),
   usageReporting: z.boolean(), toolCalls: z.boolean(), thinking: z.boolean().optional(),
   enabled: z.boolean(), publishedAt: id, publishedBy: id, catalogRevision: version.refine(value => value > 0)
 });
@@ -73,8 +84,22 @@ export async function publishModelPlan(command: ModelPlanCommand, key: string): 
     || plan.connection.id !== settings.connection.id || plan.connection.version !== settings.connection.version
     || plan.currency !== settings.currency || plan.usageReporting !== settings.usageReporting || plan.toolCalls !== settings.toolCalls
     || (plan.thinking ?? false) !== (settings.thinking ?? false)
-    || decimal(plan.inputPerMillion) !== decimal(settings.inputPerMillion) || decimal(plan.outputPerMillion) !== decimal(settings.outputPerMillion))
+    || (settings.imageRate ? !matchesImageRate(plan.imageRate, settings.imageRate) : !!plan.imageRate
+      || decimal(plan.inputPerMillion ?? '') !== decimal(settings.inputPerMillion ?? '')
+      || decimal(plan.outputPerMillion ?? '') !== decimal(settings.outputPerMillion ?? '')))
     throw invalid(httpStatus);
+}
+
+function matchesImageRate(a: z.infer<typeof imageRate> | undefined, b: z.infer<typeof imageRate>) {
+  if (!a || a.evidence !== b.evidence || (a.inputBound ?? null) !== (b.inputBound ?? null)
+    || (a.outputBound ?? null) !== (b.outputBound ?? null)) {
+    return false;
+  }
+  return (['perImage', 'inputPerMillion', 'outputPerMillion'] as const).every(unit => {
+    const left = a[unit], right = b[unit];
+    return !left && !right || !!left && !!right && left.currency === right.currency
+      && decimal(String(left.amount)) === decimal(String(right.amount));
+  });
 }
 
 export async function setModelPlanEnabled(command: ModelPlanStateCommand, key: string): Promise<void> {

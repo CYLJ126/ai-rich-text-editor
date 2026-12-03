@@ -125,7 +125,8 @@ public class AiChatCommandController {
     public Mono<ResultContext<Status>> send(@Valid @RequestBody Send request, @RequestHeader("Idempotency-Key") String key,
                                             Authentication authentication, Locale locale) {
         var session = capture(authentication);
-        var timeout = shorter(Duration.ofSeconds(request.intent().timeoutSeconds()), maximumTimeout);
+        Duration timeout = request.intent().imageGeneration() ? maximumTimeout
+                : shorter(Duration.ofSeconds(request.intent().timeoutSeconds()), maximumTimeout);
         var write = contexts.prepare(authentication, request.scope(), SEND, timeout, null, key,
                 current -> commands.send(request.intent(), request.confirmation(), request.mode(), key, session, current));
         return contexts.read(authentication, request.scope(), READ, controlTimeout, false,

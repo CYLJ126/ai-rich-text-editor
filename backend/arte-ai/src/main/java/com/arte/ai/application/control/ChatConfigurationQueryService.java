@@ -35,6 +35,12 @@ public final class ChatConfigurationQueryService {
     private final BudgetDefinitionProvider definitions;
     private final AiExecutionPolicyProvider policies;
     private Supplier<ToolChatService> tools = () -> null;
+    private Supplier<com.arte.ai.spi.gateway.ChatMedia> media = () -> null;
+
+    public ChatConfigurationQueryService media(Supplier<com.arte.ai.spi.gateway.ChatMedia> access) {
+        this.media = access;
+        return this;
+    }
 
     public ChatConfigurationQueryService toolChat(Supplier<ToolChatService> tools) {
         this.tools = tools;
@@ -107,8 +113,27 @@ public final class ChatConfigurationQueryService {
                                         modelGateway.supportsImageChat(binding, value.connection()));
                     })
                             .filter(option -> includeUnpreparedModels || !option.budgetRefs().isEmpty())
-                            .collectList().map(ChatConfigurationOptions::new));
+                            .collectList().flatMap(text -> mediaOptions(current, available)
+                                    .map(images -> new ChatConfigurationOptions(text, images))));
             }));
         });
+    }
+
+    private Mono<List<ChatConfigurationOptions.MediaOption>> mediaOptions(ExecutionContext context, List<BudgetDefinition> available) {
+        com.arte.ai.spi.gateway.ChatMedia locally = media.get();
+        if (locally == null) {
+            return Mono.just(List.of());
+        }
+        return entitlements.discover(CapabilityDescriptor.Kind.MEDIA, 256, context)
+                .filter(value -> locally.supports(value.binding(), value.connection()))
+                .map(value -> {
+                    ResolvedBinding binding = value.binding();
+                    List<String> accounts = available.stream().filter(budget -> budget.rate().equals(binding.rate()))
+                            .map(BudgetDefinition::budgetRef).sorted().toList();
+                    String name = value.modelAccess() == null || value.modelAccess().displayName() == null
+                            ? binding.remoteOperation() : value.modelAccess().displayName();
+                    return new ChatConfigurationOptions.MediaOption(name, binding.definition(), binding.capability().definition(),
+                            accounts, new com.arte.ai.pojo.media.MediaRequest.ImageOptions("1024x1024", "standard", "png"));
+                }).filter(option -> !option.budgetRefs().isEmpty()).collectList();
     }
 }

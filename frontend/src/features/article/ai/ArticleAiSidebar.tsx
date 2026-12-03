@@ -12,7 +12,7 @@ import {type BrowserContext, readValue, removeValue, storageKey, writeValue} fro
 import {useConversationDirectory} from '@/features/ai/useConversationDirectory';
 import {useConversationExecutionState} from '@/features/ai/useConversationExecutionState';
 import messages from '@/locales/zh-CN/aiChat';
-import {type ChatModelOption, discoverChatOptions, getConversation} from '@/services/arte-ai';
+import {type ChatMediaOption, type ChatModelOption, discoverChatOptions, getConversation} from '@/services/arte-ai';
 import type {ChatDefaultSettings, ChatResultEvidence} from '@/services/arte-ai/chatCommands';
 import {
   articleChatPage,
@@ -105,6 +105,7 @@ export default function ArticleAiSidebar(props: Props) {
     timeoutSeconds: String(applied.timeoutSeconds),
   });
   const [options, setOptions] = useState<ChatModelOption[]>([]);
+  const [mediaOptions, setMediaOptions] = useState<ChatMediaOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [directoryRestricted, setDirectoryRestricted] = useState(false);
   const [preferenceError, setPreferenceError] = useState('');
@@ -183,7 +184,10 @@ export default function ArticleAiSidebar(props: Props) {
     setLoading(true);
     setModelError('');
     void discoverChatOptions({scope: context.scope, includeUnpreparedModels: true}, {signal}).then(({body}) => {
-      if (!signal.aborted) setOptions(body.data.modelOptions);
+      if (!signal.aborted) {
+        setOptions(body.data.modelOptions);
+        setMediaOptions(body.data.mediaOptions ?? []);
+      }
     }).catch(() => {
       if (!signal.aborted) setModelError('暂时无法读取文章所属空间的模型。');
     }).finally(() => {
@@ -465,7 +469,8 @@ export default function ArticleAiSidebar(props: Props) {
                                context={context}
                                initialImageFiles={newImageFiles.conversationId === conversation.conversationId ? newImageFiles.files : undefined}
                                onInitialImagesConsumed={() => setNewImageFiles({files: []})}
-                               options={options} dirty={!!dirty} t={t} onUpdated={directory.updateConversation}
+                               options={options} mediaOptions={mediaOptions} dirty={!!dirty} t={t}
+                               onUpdated={directory.updateConversation}
                                onTitleUpdated={directory.onTitleUpdated}
                                onConfigurationRejected={() => setModelRevision(n => n + 1)} onChooseModel={chooseModel}
                                onOpenToolSettings={() => undefined}

@@ -275,6 +275,12 @@ public final class ChatCommandService {
     }
 
     private com.arte.ai.spi.vision.ChatImages images;
+    private com.arte.ai.spi.gateway.ChatMedia media;
+
+    public ChatCommandService media(com.arte.ai.spi.gateway.ChatMedia access) {
+        this.media = access;
+        return this;
+    }
 
     public ChatCommandService images(com.arte.ai.spi.vision.ChatImages access) {
         this.images = access;
@@ -293,7 +299,7 @@ public final class ChatCommandService {
                 return Mono.error(new AdmissionException(AI_UNSUPPORTED_CAPABILITY));
             }
             return images.draft(context, intent.conversationId(), new com.arte.ai.spi.vision.ChatImages.Draft(
-                            part.source().draftId(), part.source().version()))
+                            part.source().imageId(), part.source().version(), "GENERATED".equals(part.source().kind()), part.source().allowConversion()))
                     .map(ref -> (ChatMessage.ContentPart) new ChatMessage.Artifact(ChatMessage.Modality.IMAGE, ref));
         }).collectList();
     }
@@ -309,7 +315,8 @@ public final class ChatCommandService {
                     var previewContext = new ExecutionContext(trusted.executionId(), trusted.traceId(), trusted.authorization(),
                             trusted.deadline(), null, null, trusted.releaseRef(), CanonicalJson.key("public-chat-preview-v1", confirmation));
                     return authorization.prepare(previewContext, SEND_SCOPES, true, preview ->
-                                    prepare(intent, d.settings().apply(intent.assistant(), intent.tools()), session, preview, confirmation))
+                                    prepare(intent, intent.imageGeneration() ? new Settings(null, List.of())
+                                            : d.settings().apply(intent.assistant(), intent.tools()), session, preview, confirmation))
                             .flatMap(prepared -> saveTicket(c, confirmation, prepared.plan(), prepared.snapshotExpiry())
                                     .flatMap(ticket -> confirmedScope(c).map(java.util.Optional::of)
                                             .defaultIfEmpty(java.util.Optional.empty()).map(scope -> {
@@ -317,9 +324,11 @@ public final class ChatCommandService {
                                                 boolean canReuse = scope.filter(value -> value.version() == ticket.scopeVersion()
                                                         && value.matches(plan)).isPresent();
                                                 return new Preview(confirmation, plan.settings(), plan.kind(), plan.fees(), plan.accountRefs(),
-                                                        plan.inputTokens(), intent.maxInputTokens(), intent.generation().maxOutputTokens(),
+                                                        plan.inputTokens(), intent.maxInputTokens(),
+                                                        intent.imageGeneration() ? 0 : intent.generation().maxOutputTokens(),
                                                         ticket.expiresAt(), plan.reusableScopeDigest() != null, canReuse, plan.historyTurnIds(),
-                                                        prepared.previewMaterials(), prepared.requiresImageConfirmation());
+                                                        prepared.previewMaterials(), prepared.requiresImageConfirmation(),
+                                                        intent.imageGeneration() ? 3600 : null);
                                             })));
                 })));
     }
@@ -353,13 +362,15 @@ public final class ChatCommandService {
                                         prepare(intent, ticket.plan().settings(), session, checked, ids.turnId()))
                                 .flatMap(prepared -> {
                                     require(ticket.plan().equals(prepared.plan()), AI_VERSION_CONFLICT);
+                                    RegistrationIds registrationIds = prepared.originalTurnId() == null ? ids
+                                            : new RegistrationIds(ids.executionId(), prepared.originalTurnId(), ids.downstreamKey());
                                     var registration = reactiveChatStore == null
-                                            ? store.register(c, key, digest, confirmation, ticket, mode, trusted, ids, () -> requireWriteInTransaction(trusted))
-                                            : reactiveChatStore.register(c, key, digest, confirmation, ticket, mode, trusted, ids, () -> requireWriteInReactiveTransaction(trusted));
+                                            ? store.register(c, key, digest, confirmation, ticket, mode, trusted, registrationIds, () -> requireWriteInTransaction(trusted))
+                                            : reactiveChatStore.register(c, key, digest, confirmation, ticket, mode, trusted, registrationIds, () -> requireWriteInReactiveTransaction(trusted));
                                     return registration.flatMap(record -> {
                                         original(record, digest);
                                         return continueCommand(c, record, session, trusted,
-                                                reusablePreparation(record.command(), prepared, ids, validation) ? prepared : null);
+                                                reusablePreparation(record.command(), prepared, registrationIds, validation) ? prepared : null);
                                     });
                                 });
                     }));
@@ -492,11 +503,18 @@ public final class ChatCommandService {
 
     private record Prepared(Plan plan, Materials previewMaterials, java.time.Instant snapshotExpiry,
                             boolean requiresImageConfirmation,
-                            Supplier<Mono<AcceptedExecution>> submit) {
+                            Supplier<Mono<AcceptedExecution>> submit, String originalTurnId) {
+        private Prepared(Plan plan, Materials previewMaterials, Instant snapshotExpiry, boolean requiresImageConfirmation,
+                         Supplier<Mono<AcceptedExecution>> submit) {
+            this(plan, previewMaterials, snapshotExpiry, requiresImageConfirmation, submit, null);
+        }
     }
 
     private Mono<Prepared> prepare(Intent intent, Settings settings, ToolManagementAccess.Session session,
                                    ExecutionContext current, String turnId) {
+        if (intent.imageGeneration()) {
+            return imageGeneration(intent, settings, current, turnId);
+        }
         return policies.current(current).map(policy -> policy.intersect(ExecutionPolicies.from(limits))).flatMap(policy ->
                 entitlements.resolve(intent.binding(), intent.capability(), current).flatMap(entitlement ->
                         catalog.rate(entitlement.binding().rate(), current).zipWith(egressRevision(entitlement.connection())).flatMap(quote -> {
@@ -530,6 +548,47 @@ public final class ChatCommandService {
                                     && intent.toolLimits().timeout().compareTo(policy.maximumTimeout()) <= 0, AI_EXECUTION_LIMIT_EXCEEDED);
                             return run(intent, settings, session, current, turnId, limit, scope, policy.maxOutputBytes());
                         }))).switchIfEmpty(Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE)));
+    }
+
+    private Mono<Prepared> imageGeneration(Intent intent, Settings settings, ExecutionContext current, String turnId) {
+        require(media != null, AI_UNSUPPORTED_CAPABILITY);
+        if (intent.regeneratesImage()) {
+            return media.original(intent, current).switchIfEmpty(Mono.error(new AdmissionException(AI_CHAT_SELECTION_NOT_SUPPORTED)))
+                    .flatMap(original -> quoteImage(intent, settings, current, original.conversation().turnId(), original));
+        }
+        return quoteImage(intent, settings, current, turnId, null);
+    }
+
+    private Mono<Prepared> quoteImage(Intent intent, Settings settings, ExecutionContext current, String turnId,
+                                      com.arte.ai.pojo.execution.Invocation original) {
+        String accountRef = original == null ? intent.modelBudgetRef() : original.request().context().budgetRef();
+        return entitlements.resolve(original == null ? intent.binding() : original.request().binding(),
+                original == null ? intent.capability() : original.request().capability(), current).flatMap(entitlement -> {
+            require(media.supports(entitlement.binding(), entitlement.connection()), AI_UNSUPPORTED_CAPABILITY);
+            return catalog.rate(entitlement.binding().rate(), current).flatMap(rate -> {
+                require(rate.image() != null && ((rate.image().perImage() != null) == "qwen".equals(entitlement.connection().providerId())),
+                        AI_RATE_MISMATCH);
+                Money maximum = rate.image().maximum();
+                return egressRevision(entitlement.connection()).flatMap(revision ->
+                        budgets.account(ExecutionOwners.from(current), accountRef)
+                                .switchIfEmpty(Mono.error(new AdmissionException(AI_BUDGET_NOT_AVAILABLE))).map(account -> {
+                                    require(account.rateVersion().equals(rate.definition()) && account.limit().currency().equals(maximum.currency()), AI_RATE_MISMATCH);
+                                    require(account.available().compareTo(maximum.amount()) >= 0, AI_INSUFFICIENT_BUDGET);
+                                    String policy = CanonicalJson.digest(CanonicalJson.fields("media", "image-v1", "executionSeconds", 3600));
+                                    ExecutionOptions.SpendLimit spend = new ExecutionOptions.SpendLimit(
+                                            ExecutionOptions.SpendLimit.destination(entitlement.binding(), entitlement.connection()),
+                                            policy, revision, rate.definition(), maximum);
+                                    Plan plan = new Plan(intent, settings, AcceptedExecution.Kind.INVOCATION,
+                                            original == null ? CanonicalJson.digest(intent.mediaRequest()) : CanonicalJson.digest(CanonicalJson.fields(
+                                                    "input", original.request().input(), "id", intent.originalInvocationId(), "version", original.version())),
+                                            CanonicalJson.digest(CanonicalJson.fields("spend", spend, "rate", rate)),
+                                            List.of(maximum), List.of(accountRef), 0, null, List.of(), null);
+                                    return new Prepared(plan, null, current.deadline(), true,
+                                            () -> media.accept(intent, turnId, current, entitlement.connection().providerId(), spend, original),
+                                            original == null ? null : turnId);
+                                }));
+            });
+        });
     }
 
     private Mono<Long> egressRevision(com.arte.ai.pojo.control.ConnectionDefinition connection) {

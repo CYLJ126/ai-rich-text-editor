@@ -4,7 +4,6 @@ import com.arte.ai.application.model.ModelDraftChecks;
 import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.application.model.ReviewedModelPlanChecks;
 import com.arte.ai.config.AiProperties;
-import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
 import com.arte.ai.pojo.control.*;
 import com.arte.ai.pojo.model.ModelDrafts.Credential;
 import com.arte.ai.pojo.model.ModelDrafts.CredentialKind;
@@ -31,7 +30,6 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.serialize.CanonicalJson;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -188,7 +186,7 @@ public final class R2dbcModelPublicationCommands {
                         .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
                 var tariff = catalog.rates().stream().filter(item -> item.definition().equals(plan.rate()) && item.toolPerCall() == null)
                         .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
-                var rate = new RateDefinition(tariff.definition(), tariff.inputPerMillion(), tariff.outputPerMillion(), null);
+                RateDefinition rate = new RateDefinition(tariff.definition(), tariff.inputPerMillion(), tariff.outputPerMillion(), null, tariff.image());
                 return save(command, identity, digest, locked, draft, credential, plan, template, templateDigest, rate, catalog, now);
             });
         });
@@ -214,10 +212,9 @@ public final class R2dbcModelPublicationCommands {
         String family = ModelPublicationRules.family(ref);
         var binding = ModelPublicationRules.binding(ref, modelVersion);
         var connectionRef = new DefinitionRef("connection", family, binding.version());
-        var capability = new CapabilityDescriptor(new DefinitionRef("capability", family, binding.version()), CapabilityDescriptor.Kind.GENERATION,
-                ControlDefinitionChecks.INPUT_SCHEMA, ControlDefinitionChecks.OUTPUT_SCHEMA, plan.features(), CapabilityDescriptor.SideEffect.READ_ONLY,
-                CapabilityDescriptor.Availability.EXECUTABLE);
-        var resolved = new ResolvedBinding(binding, capability, connectionRef, draft.plan().remoteModel(), draft.settings().contextWindowTokens(), rate.definition());
+        CapabilityDescriptor capability = ReviewedModelPlanChecks.capability(plan, new DefinitionRef("capability", family, binding.version()));
+        ResolvedBinding resolved = new ResolvedBinding(binding, capability, connectionRef, draft.plan().remoteModel(),
+                plan.image() == null ? draft.settings().contextWindowTokens() : null, rate.definition());
         var secret = new DefinitionRef("secret", credential.secret().id(), "v" + credential.version());
         String endpoint = template.endpoint().toASCIIString().replaceAll("/+$", "");
         if (endpoint.endsWith("/chat/completions")) {

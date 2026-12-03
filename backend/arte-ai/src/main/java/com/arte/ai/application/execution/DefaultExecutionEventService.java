@@ -238,7 +238,8 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     }
 
     private Mono<Void> requireImageVisibility(Invocation invocation, ExecutionContext current) {
-        if (!(invocation.request().input() instanceof GenerationRequest input) || input.vision() == null) {
+        if (invocation.request().kind() != com.arte.ai.pojo.control.CapabilityDescriptor.Kind.MEDIA
+                && (!(invocation.request().input() instanceof GenerationRequest input) || input.vision() == null)) {
             return Mono.empty();
         }
         if (contentVisibility == null) {

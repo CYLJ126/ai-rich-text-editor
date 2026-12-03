@@ -92,18 +92,28 @@ public record ControlConfiguration(boolean enabled, String releaseRef, AiPropert
      * @param toolPerCall      工具每次调用的价格及币种；非空时输入／输出 Token 价格必须为空，模型费率中此字段为空
      */
     public record Rate(DefinitionRef definition, Money inputPerMillion, Money outputPerMillion,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) Money toolPerCall) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Money toolPerCall,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) com.arte.ai.pojo.media.ImageRate image) {
+        public Rate(DefinitionRef definition, Money inputPerMillion, Money outputPerMillion, Money toolPerCall) {
+            this(definition, inputPerMillion, outputPerMillion, toolPerCall, null);
+        }
         public Rate(DefinitionRef definition, Money inputPerMillion, Money outputPerMillion) {
             this(definition, inputPerMillion, outputPerMillion, null);
         }
 
         public java.util.Currency currency() {
+            if (image != null) {
+                return image.maximum().currency();
+            }
             return toolPerCall == null ? inputPerMillion.currency() : toolPerCall.currency();
         }
 
         public Rate {
             Objects.requireNonNull(definition).requireType("rate");
-            if (toolPerCall == null) {
+            if (image != null) {
+                ContractChecks.require(inputPerMillion == null && outputPerMillion == null && toolPerCall == null,
+                        "Image rate requires image pricing");
+            } else if (toolPerCall == null) {
                 Objects.requireNonNull(inputPerMillion);
                 Objects.requireNonNull(outputPerMillion);
                 ContractChecks.require(inputPerMillion.currency().equals(outputPerMillion.currency()), "Rate currency mismatch");

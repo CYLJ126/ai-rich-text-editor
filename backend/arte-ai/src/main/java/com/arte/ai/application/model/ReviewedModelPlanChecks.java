@@ -24,6 +24,9 @@ public final class ReviewedModelPlanChecks {
      * 完整审核方案摘要绑定精确引用、能力、费率、容量和发布证据。
      */
     public static String digest(ReviewedModelPlan plan) {
+        if (plan.image() != null) {
+            return CanonicalJson.digest(CanonicalJson.fields("type", "image-generation-v1", "plan", plan));
+        }
         return CanonicalJson.digest(CanonicalJson.fields(
                 "plan", plan.planRef(), "name", plan.displayName(), "connection", plan.connection(), "remoteModel", plan.remoteModel(),
                 "features", plan.features().stream().map(Enum::name).sorted().toList(), "window", plan.contextWindowTokens(),
@@ -34,10 +37,16 @@ public final class ReviewedModelPlanChecks {
      * 返回仅供本地能力判断的临时结构，不作为实际模型绑定或授权使用。
      */
     public static ResolvedBinding metadata(ReviewedModelPlan plan) {
-        CapabilityDescriptor capability = new CapabilityDescriptor(new DefinitionRef("capability", "plan-check-" + plan.planRef().id(), plan.planRef().version()),
-                CapabilityDescriptor.Kind.GENERATION, ControlDefinitionChecks.INPUT_SCHEMA, ControlDefinitionChecks.OUTPUT_SCHEMA,
-                plan.features(), CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
+        CapabilityDescriptor capability = capability(plan, new DefinitionRef("capability", "plan-check-" + plan.planRef().id(), plan.planRef().version()));
         return new ResolvedBinding(new DefinitionRef("binding", "plan-check-" + plan.planRef().id(), plan.planRef().version()),
-                capability, plan.connection(), plan.remoteModel(), plan.contextWindowTokens(), plan.rate());
+                capability, plan.connection(), plan.remoteModel(), plan.image() == null ? plan.contextWindowTokens() : null, plan.rate());
+    }
+
+    public static CapabilityDescriptor capability(ReviewedModelPlan plan, DefinitionRef reference) {
+        boolean image = plan.image() != null;
+        return new CapabilityDescriptor(reference, image ? CapabilityDescriptor.Kind.MEDIA : CapabilityDescriptor.Kind.GENERATION,
+                image ? ControlDefinitionChecks.MEDIA_INPUT : ControlDefinitionChecks.INPUT_SCHEMA,
+                image ? ControlDefinitionChecks.MEDIA_OUTPUT : ControlDefinitionChecks.OUTPUT_SCHEMA, plan.features(),
+                CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
     }
 }

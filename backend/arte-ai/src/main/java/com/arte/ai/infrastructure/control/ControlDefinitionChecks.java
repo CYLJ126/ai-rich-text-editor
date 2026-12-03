@@ -22,6 +22,8 @@ public final class ControlDefinitionChecks {
 
     public static final DefinitionRef INPUT_SCHEMA = new DefinitionRef("schema", "generation-request", "v1");
     public static final DefinitionRef OUTPUT_SCHEMA = new DefinitionRef("schema", "model-result", "v1");
+    public static final DefinitionRef MEDIA_INPUT = new DefinitionRef("schema", "media-request", "v1");
+    public static final DefinitionRef MEDIA_OUTPUT = new DefinitionRef("schema", "media-result", "v1");
 
     private ControlDefinitionChecks() {
     }
@@ -35,6 +37,12 @@ public final class ControlDefinitionChecks {
         var rates = index(properties.rates(), ControlConfiguration.Rate::definition);
         var budgets = index(properties.budgets(), ControlConfiguration.Budget::budgetRef);
         for (var capability : capabilities.values()) {
+            if (capability.kind() == CapabilityDescriptor.Kind.MEDIA) {
+                ContractChecks.require(MEDIA_INPUT.equals(capability.inputSchema()) && MEDIA_OUTPUT.equals(capability.outputSchema())
+                        && capability.features().equals(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT,
+                        CapabilityDescriptor.Feature.IMAGE_OUTPUT)), "Invalid image generation capability");
+                continue;
+            }
             ContractChecks.require(capability.kind() == CapabilityDescriptor.Kind.GENERATION
                             && INPUT_SCHEMA.equals(capability.inputSchema()) && OUTPUT_SCHEMA.equals(capability.outputSchema()),
                     "Only registered text generation schemas are supported");
@@ -47,6 +55,8 @@ public final class ControlDefinitionChecks {
                     "Fixed generation catalog requires remote bindings");
             ContractChecks.require(binding.capability().equals(capabilities.get(binding.capability().definition()))
                     && connections.containsKey(binding.connection()) && binding.rate() != null && rates.containsKey(binding.rate()) && rates.get(binding.rate()).toolPerCall() == null, "Unresolved binding dependency");
+            ContractChecks.require((binding.capability().kind() == CapabilityDescriptor.Kind.MEDIA) == (rates.get(binding.rate()).image() != null),
+                    "Rate and capability units must match");
         }
         for (var budget : budgets.values()) {
             ContractChecks.require(rates.containsKey(budget.rate())

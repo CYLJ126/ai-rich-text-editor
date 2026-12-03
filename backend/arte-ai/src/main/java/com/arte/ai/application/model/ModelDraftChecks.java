@@ -56,8 +56,9 @@ public final class ModelDraftChecks {
     }
 
     public static boolean supportsPlan(ModelGateway gateway, ReviewedModelPlan plan, ConnectionDefinition connection) {
-        var metadata = ReviewedModelPlanChecks.metadata(plan);
-        return gateway != null && gateway.supportsModel(metadata, connection);
+        com.arte.ai.pojo.control.ResolvedBinding metadata = ReviewedModelPlanChecks.metadata(plan);
+        return plan.image() != null ? com.arte.ai.infrastructure.provider.ImageGenerationRoute.supports(metadata, connection)
+                : gateway != null && gateway.supportsModel(metadata, connection);
     }
 
     public static ReviewedPlanList reviewedPlanPage(List<ReviewedModelPlan> plans, long revision, ModelCredentialCipher cipher,

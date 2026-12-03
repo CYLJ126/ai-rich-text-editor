@@ -78,7 +78,8 @@ public final class ModelPublicationRules {
                 || !Objects.equals(version.publication().planRef(), release.planRef()) || version.publication().credentialKind() != release.credentialKind()
                 || !Objects.equals(version.publication().connection().credential(), release.secret())
                 || !Objects.equals(version.publication().catalogRevision(), release.catalogRevision())
-                || (version.publication().binding().contextWindowTokens() == null || version.publication().binding().contextWindowTokens() <= release.maxOutputTokens())
+                || (version.publication().binding().contextWindowTokens() == null ? release.maxOutputTokens() != 0
+                : release.maxOutputTokens() < 1 || version.publication().binding().contextWindowTokens() <= release.maxOutputTokens())
                 || !version.linkedBy().equals(release.publishedBy()) || !version.linkedAt().equals(release.publishedAt())
                 || !release.binding().id().equals(family(release.resource()))) {
             throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);

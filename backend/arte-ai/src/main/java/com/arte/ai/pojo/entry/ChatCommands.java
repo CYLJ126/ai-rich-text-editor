@@ -9,6 +9,7 @@ import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.ai.pojo.context.ResultSelection;
 import com.arte.ai.pojo.generation.GenerationOptions;
+import com.arte.ai.pojo.media.MediaRequest;
 import com.arte.ai.pojo.tool.ToolChatRunSnapshot;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -102,10 +103,25 @@ public final class ChatCommands {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/12/3 13:00 ✾
      */
-    public record ImageSource(String kind, String draftId, long version) {
+    public record ImageSource(String kind, @JsonInclude(JsonInclude.Include.NON_NULL) String draftId, long version,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) String artifactId,
+                              @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean allowConversion) {
+        public ImageSource(String kind, String draftId, long version) {
+            this(kind, draftId, version, null, false);
+        }
+
+        public String imageId() {
+            return artifactId == null ? draftId : artifactId;
+        }
+
         public ImageSource {
-            ContractChecks.require("DRAFT".equals(kind), "Unsupported image source");
-            ContractChecks.id(draftId, "draftId");
+            if ("DRAFT".equals(kind)) {
+                ContractChecks.require(artifactId == null && !allowConversion, "Draft cannot name a generated image");
+                ContractChecks.id(draftId, "draftId");
+            } else {
+                ContractChecks.require("GENERATED".equals(kind) && draftId == null, "Invalid generated image source");
+                ContractChecks.id(artifactId, "artifactId");
+            }
             ContractChecks.range(version, "version", 1, Long.MAX_VALUE);
         }
     }
@@ -119,7 +135,34 @@ public final class ChatCommands {
                          @JsonInclude(JsonInclude.Include.NON_NULL) HistoryMode historyMode,
                          @JsonInclude(JsonInclude.Include.NON_NULL) ResultSelection rewriteSource,
                          @JsonInclude(JsonInclude.Include.NON_NULL) Boolean readOnlyTools,
-                         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Content> content) {
+                         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Content> content,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String mode,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String prompt,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String size,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String quality,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String outputFormat,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String originalInvocationId) {
+        public Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
+                      DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
+                      GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
+                      ToolChatRunSnapshot.Limits toolLimits, List<Money> runBudgets, Map<String, String> toolBudgetRefs,
+                      List<ResourceSelection> resources, HistoryMode historyMode, ResultSelection rewriteSource, Boolean readOnlyTools,
+                      List<Content> content, String mode, String prompt, String size, String quality, String outputFormat) {
+            this(conversationId, conversationVersion, defaultsVersion, text, binding, capability, modelBudgetRef, maxInputTokens,
+                    generation, timeoutSeconds, assistant, tools, toolLimits, runBudgets, toolBudgetRefs, resources, historyMode,
+                    rewriteSource, readOnlyTools, content, mode, prompt, size, quality, outputFormat, null);
+        }
+
+        public Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
+                      DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
+                      GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
+                      ToolChatRunSnapshot.Limits toolLimits, List<Money> runBudgets, Map<String, String> toolBudgetRefs,
+                      List<ResourceSelection> resources, HistoryMode historyMode, ResultSelection rewriteSource, Boolean readOnlyTools,
+                      List<Content> content) {
+            this(conversationId, conversationVersion, defaultsVersion, text, binding, capability, modelBudgetRef, maxInputTokens,
+                    generation, timeoutSeconds, assistant, tools, toolLimits, runBudgets, toolBudgetRefs, resources, historyMode,
+                    rewriteSource, readOnlyTools, content, null, null, null, null, null);
+        }
         public Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
                       DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
                       GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
@@ -152,25 +195,59 @@ public final class ChatCommands {
             return content.stream().anyMatch(part -> part.source() != null);
         }
 
+        public boolean imageGeneration() {
+            return "IMAGE_GENERATION".equals(mode) || regeneratesImage();
+        }
+
+        public boolean regeneratesImage() {
+            return "REGENERATE".equals(mode);
+        }
+
+        public MediaRequest mediaRequest() {
+            return new MediaRequest(MediaRequest.MediaKind.IMAGE, prompt, List.of(), new MediaRequest.ImageOptions(size, quality, outputFormat));
+        }
+
         public Intent {
             ContractChecks.id(conversationId, "conversationId");
             ContractChecks.range(conversationVersion, "conversation version", 0, Long.MAX_VALUE - 1);
             ContractChecks.range(defaultsVersion, "defaults version", 0, Long.MAX_VALUE - 1);
             content = ContractChecks.list(content == null ? List.of() : content, "content", 0, ContractChecks.MAX_PARTS);
-            if (content.isEmpty()) {
+            boolean regenerate = "REGENERATE".equals(mode);
+            boolean media = "IMAGE_GENERATION".equals(mode) || regenerate;
+            if (media) {
+                if (regenerate) {
+                    ContractChecks.id(originalInvocationId, "originalInvocationId");
+                    ContractChecks.require(prompt == null && size == null && quality == null && outputFormat == null
+                            && binding == null && capability == null && modelBudgetRef == null, "Regeneration uses the fixed original image request");
+                } else {
+                    ContractChecks.require(originalInvocationId == null, "Only regeneration accepts an original invocation");
+                    new MediaRequest(MediaRequest.MediaKind.IMAGE, prompt, List.of(), new MediaRequest.ImageOptions(size, quality, outputFormat));
+                }
+                ContractChecks.require(text == null && content.isEmpty() && generation == null && maxInputTokens == 0 && timeoutSeconds == 0
+                                && assistant == null && tools == null && toolLimits == null && historyMode == null && rewriteSource == null
+                                && readOnlyTools == null && (resources == null || resources.isEmpty())
+                                && (runBudgets == null || runBudgets.isEmpty()) && (toolBudgetRefs == null || toolBudgetRefs.isEmpty()),
+                        "Image generation accepts only a prompt and approved image parameters");
+            } else if (content.isEmpty()) {
                 ContractChecks.text(text, "text", ContractChecks.MAX_TEXT_CHARS);
             } else {
                 ContractChecks.require(text == null, "Specify either text or content");
-                List<String> drafts = content.stream().filter(part -> part.source() != null).map(part -> part.source().draftId()).toList();
+                List<String> drafts = content.stream().filter(part -> part.source() != null).map(part -> part.source().imageId()).toList();
                 ContractChecks.require(drafts.size() <= 4, "Too many uploaded images");
                 ContractChecks.unique(drafts, "draftIds");
             }
-            Objects.requireNonNull(binding, "binding").requireType("binding");
-            Objects.requireNonNull(capability, "capability").requireType("capability");
-            ContractChecks.id(modelBudgetRef, "modelBudgetRef");
-            ContractChecks.range(maxInputTokens, "maxInputTokens", 1, 10_000_000);
-            ContractChecks.range(timeoutSeconds, "timeoutSeconds", 1, 3600);
-            Objects.requireNonNull(generation, "generation");
+            if (!regenerate) {
+                Objects.requireNonNull(binding, "binding").requireType("binding");
+                Objects.requireNonNull(capability, "capability").requireType("capability");
+                ContractChecks.id(modelBudgetRef, "modelBudgetRef");
+            }
+            if (!media) {
+                ContractChecks.require(mode == null && prompt == null && size == null && quality == null && outputFormat == null && originalInvocationId == null,
+                        "Unknown image generation mode");
+                ContractChecks.range(maxInputTokens, "maxInputTokens", 1, 10_000_000);
+                ContractChecks.range(timeoutSeconds, "timeoutSeconds", 1, 3600);
+                Objects.requireNonNull(generation, "generation");
+            }
             readOnlyTools = Boolean.TRUE.equals(readOnlyTools) ? Boolean.TRUE : null;
             runBudgets = ContractChecks.list(runBudgets == null ? List.of() : runBudgets, "runBudgets", 0, 8);
             ContractChecks.require(rewriteSource == null || rewriteSource.query().conversationId().equals(conversationId),
@@ -219,7 +296,8 @@ public final class ChatCommands {
     public record Preview(String confirmation, Settings effective, AcceptedExecution.Kind kind, List<Money> fees,
                           List<String> accountRefs, long inputTokens, long maxInputTokens, int maxOutputTokens,
                           Instant expiresAt, boolean canRemember, boolean canReuse, List<String> historyTurnIds,
-                          Materials materials, boolean requiresImageConfirmation) {
+                          Materials materials, boolean requiresImageConfirmation,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Integer mediaExecutionSeconds) {
     }
 
     /** 服务端在准备输入前分配，只有发送登记成功后才作为耐久调用的身份。 */

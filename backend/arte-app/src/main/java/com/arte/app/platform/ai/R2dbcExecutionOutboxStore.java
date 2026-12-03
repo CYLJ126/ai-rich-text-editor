@@ -79,13 +79,14 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 .then(databaseTime()).flatMap(now -> {
                     long expiry = Math.addExact(now, lease.toMillis());
                     return database.sql("""
-                                    SELECT message_key, invocation_id, owner_tenant, owner_workspace, owner_subject, sequence_no, token
+                                    SELECT message_key, invocation_id, owner_tenant, owner_workspace, owner_subject, sequence_no, token, work_class
                                     FROM arte_ai_outbox WHERE kind = :kind AND delivered = 0 AND lease_until <= :now
                                     ORDER BY lease_until, message_key LIMIT :limit FOR UPDATE
                                     """).bind("kind", kind.name()).bind("now", now).bind("limit", limit)
                             .map((row, metadata) -> new OutboxMessage(row.get("message_key", String.class),
                                     row.get("invocation_id", String.class), owner(row), kind, row.get("sequence_no", Long.class),
-                                    workerId, Math.incrementExact(row.get("token", Long.class)), Instant.ofEpochMilli(expiry)))
+                                    workerId, Math.incrementExact(row.get("token", Long.class)), Instant.ofEpochMilli(expiry),
+                                    WorkClass.valueOf(row.get("work_class", String.class))))
                             .all().collectList()
                             .flatMap(messages -> Flux.fromIterable(messages)
                                     .concatMap(message -> saveClaim(message, workerId, expiry))
@@ -163,7 +164,11 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
 
     Mono<Void> reserveGenerationQueue(Invocation invocation, DispatchPlan plan) {
         if (!scheduling.enabled()) return Mono.empty();
-        if (plan == null || plan.workClass() != WorkClass.GENERATION) return Mono.error(new DispatchSchedulingException(PLAN_REQUIRED));
+        WorkClass expected = invocation.request().kind() == com.arte.ai.pojo.control.CapabilityDescriptor.Kind.MEDIA
+                ? WorkClass.MEDIA : WorkClass.GENERATION;
+        if (plan == null || plan.workClass() != expected) {
+            return Mono.error(new DispatchSchedulingException(PLAN_REQUIRED));
+        }
         return reserveQueue(invocation, plan);
     }
 
@@ -210,7 +215,11 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     }
 
     Mono<Void> insertGenerationDispatch(Invocation invocation, DispatchPlan plan) {
-        return insertDispatch(invocation, plan, invocation.acceptedAt(), invocation.request().options().deadline().toEpochMilli());
+        long deadline = invocation.request().options().deadline().toEpochMilli();
+        if (plan != null && plan.workClass() == WorkClass.MEDIA) {
+            deadline = Math.min(deadline, invocation.acceptedAt().plus(Duration.ofMinutes(10)).toEpochMilli());
+        }
+        return insertDispatch(invocation, plan, invocation.acceptedAt(), deadline);
     }
 
     Mono<Void> insertToolDispatch(Invocation invocation, DispatchPlan plan, Instant queuedAt) {
@@ -230,7 +239,14 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 VALUES (:key, :invocation, :execution, :tenant, :workspace, :subject, 'DISPATCH', 0, NULL, 0, 0, 0)
                 """).bind("key", message).bind("invocation", key(execution)).bind("execution", execution)
                 .bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId()).bind("subject", owner.subjectId()));
-        if (!scheduling.enabled()) return insert;
+        if (!scheduling.enabled()) {
+            return plan != null && plan.workClass() == WorkClass.MEDIA
+                    ? insert.then(R2dbcBudgetSettlementService.writeOne(database.sql("""
+                    UPDATE arte_ai_outbox SET work_class = 'MEDIA', queued_at = :queued, queue_deadline = :deadline
+                    WHERE message_key = :id
+                    """).bind("id", message).bind("queued", queuedAt.toEpochMilli()).bind("deadline", deadline)))
+                    : insert;
+        }
         return insert.then(R2dbcBudgetSettlementService.writeOne(database.sql("""
                 UPDATE arte_ai_outbox SET work_class = :class, provider_key = :provider, space_key = :space, subject_key = :subject,
                     queued_at = :queued, queue_deadline = :deadline, queue_pending = 1, queue_reserved = 1 WHERE message_key = :id
@@ -318,7 +334,10 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                     .mapValue(Long.class).one().flatMap(deadline -> executions.databaseTime()
                             .filter(now -> deadline <= now.toEpochMilli()).flatMap(now -> {
                                 if (invocation.activeAttemptId() == null) return timeOut(candidate.owner(), fact, null, now);
-                                if (invocation.state() != Invocation.State.QUEUED) return Mono.empty();
+                                boolean media = invocation.request().kind() == com.arte.ai.pojo.control.CapabilityDescriptor.Kind.MEDIA;
+                                if (invocation.state() != Invocation.State.QUEUED && !media) {
+                                    return Mono.empty();
+                                }
                                 return executions.lockAttempt(invocation.activeAttemptId())
                                         .filter(attempt -> attempt.invocationId().equals(candidate.executionId())
                                                 && (attempt.dispatch() == Attempt.Dispatch.NOT_STARTED || safelyRejected(attempt)))
@@ -343,7 +362,8 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 .then(updateQueue(fact.executionId(), true))
                 .then(executions.appendEvent(owner, fact, invocation.activeAttemptId(),
                         new ExecutionPayload.Terminal(Invocation.State.TIMED_OUT, null, error), "terminal", Mono.just(now)))
-                .then(executions.releaseConversationOccupancy(completed));
+                .then(executions.releaseUnblockedConversation(completed))
+                .then(executions.releaseUnsentMedia(owner, completed, attempt, now));
     }
 
     static boolean safelyRejected(Attempt attempt) {
@@ -513,6 +533,16 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     Mono<Void> lockKey(String key) {
         return database.sql("INSERT INTO arte_ai_lock(lock_key) VALUES (:key) ON DUPLICATE KEY UPDATE lock_key = lock_key")
                 .bind("key", key).then();
+    }
+
+    Mono<Void> requireClaim(OutboxMessage message) {
+        return lockClaim(message.messageId()).flatMap(claim -> databaseTime().flatMap(now -> {
+                    if (!claim.matches(message) || claim.delivered() || claim.expiresAt() <= now) {
+                        return Mono.just(false);
+                    }
+                    return validClassified(message, claim, now);
+                })).filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(() -> AdmissionException.fromStoreRejection(LEASE_LOST))).then();
     }
 
     private Mono<StoreOutcome<OutboxMessage>> withClaim(OutboxMessage message, boolean replayAcknowledged,

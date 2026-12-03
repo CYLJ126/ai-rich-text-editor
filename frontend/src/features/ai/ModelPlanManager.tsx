@@ -33,7 +33,10 @@ import {type Operation, readOperation, saveOperation} from './storage';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 import './configurationStateToggle.css';
 
-type Fields = Omit<ModelPlanSettings, 'connection'> & { connectionKey: string; retireOtherVersions: boolean };
+type Fields = Omit<ModelPlanSettings, 'connection'> & {
+  connectionKey: string; retireOtherVersions: boolean;
+  imagePrice?: string; inputBound?: number; outputBound?: number; priceEvidence?: string
+};
 type CatalogCommand = ModelPlanCommand | ModelPlanStateCommand;
 type Saved = { scope: { tenantId: string; workspaceId: string }; command: CatalogCommand };
 const planVersionLabel = (plan: ManagedModelPlan) => `${plan.planRef.id}@${plan.planRef.version}`;
@@ -95,6 +98,9 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
   const routeKeys = new Set(connections?.routes.map(connectionRouteKey));
   const enabled = connections?.connections.filter(c => c.state === 'ENABLED' && routeKeys.has(connectionRouteKey(c))) ?? [];
   const selectedConnection = connections?.connections.find(c => refKey(c.reference) === selectedConnectionKey);
+  const openAiImage = selectedConnection?.protocol.id === 'openai-image-http';
+  const qwenImage = selectedConnection?.protocol.id === 'dashscope-image-http';
+  const imagePlan = openAiImage || qwenImage;
   const selectedConnectionUnavailable = !!selectedConnectionKey && !!connections && !enabled.some(c => refKey(c.reference) === selectedConnectionKey);
   const unavailableConnectionMessage = selectedConnection?.state === 'DISABLED'
     ? `连接 ${selectedConnection.reference.id}@${selectedConnection.reference.version} ${selectedConnection.connectionEnabled === false ? '所属连接已整体停用' : '已停用'}，请重新选择或联系平台配置管理员。`
@@ -245,8 +251,12 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
       remoteModel: plan.remoteModel,
       contextWindowTokens: plan.contextWindowTokens,
       currency: plan.currency,
-      inputPerMillion: plan.inputPerMillion,
-      outputPerMillion: plan.outputPerMillion,
+      inputPerMillion: plan.imageRate?.inputPerMillion ? String(plan.imageRate.inputPerMillion.amount) : plan.inputPerMillion ?? undefined,
+      outputPerMillion: plan.imageRate?.outputPerMillion ? String(plan.imageRate.outputPerMillion.amount) : plan.outputPerMillion ?? undefined,
+      imagePrice: plan.imageRate?.perImage ? String(plan.imageRate.perImage.amount) : undefined,
+      inputBound: plan.imageRate?.inputBound ?? undefined,
+      outputBound: plan.imageRate?.outputBound ?? undefined,
+      priceEvidence: plan.imageRate?.evidence,
       usageReporting: plan.usageReporting,
       toolCalls: plan.toolCalls,
       thinking: plan.thinking,
@@ -326,10 +336,12 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
                                  <Typography.Text
                                    strong>{plan.remoteModel} · {plan.planRef.id}@{plan.planRef.version}</Typography.Text>
                                  <Typography.Text>{plan.connection.id}@{plan.connection.version} ·
-                                   上下文 {plan.contextWindowTokens} Token</Typography.Text>
-                                 <Typography.Text>输入 {plan.inputPerMillion} /
+                                   {plan.imageRate ? ' 单张生图' : ` 上下文 ${plan.contextWindowTokens} Token`}</Typography.Text>
+                                 {plan.imageRate ? <Typography.Text>费率 {plan.rate.id}@{plan.rate.version} ·
+                                     审核证据 {plan.imageRate.evidence}</Typography.Text>
+                                   : <Typography.Text>输入 {plan.inputPerMillion} /
                                    输出 {plan.outputPerMillion} {plan.currency}／百万 Token ·
-                                   费率 {plan.rate.id}@{plan.rate.version}</Typography.Text>
+                                     费率 {plan.rate.id}@{plan.rate.version}</Typography.Text>}
                                </Flex>
                              })) ?? []}>
     <Typography.Paragraph>
@@ -368,7 +380,19 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
             return;
           }
           const {connectionKey: _key, retireOtherVersions, ...fields} = values;
-          const settings = modelPlanSettingsSchema.safeParse({...fields, connection});
+          const {imagePrice, inputBound, outputBound, priceEvidence, imageRate: _oldImageRate, ...pricing} = fields;
+          const settings = modelPlanSettingsSchema.safeParse(imagePlan ? {
+            id: pricing.id, remoteModel: pricing.remoteModel, connection, currency: pricing.currency,
+            contextWindowTokens: 0, usageReporting: false, toolCalls: false,
+            imageRate: qwenImage ? {
+              perImage: {amount: imagePrice, currency: pricing.currency},
+              evidence: priceEvidence
+            } : {
+              inputPerMillion: {amount: pricing.inputPerMillion, currency: pricing.currency},
+              outputPerMillion: {amount: pricing.outputPerMillion, currency: pricing.currency}, inputBound, outputBound,
+              evidence: priceEvidence,
+            },
+          } : {...pricing, connection});
           if (!settings.success) {
             setError('请填写方案标识、有效连接、远端模型、容量及精确十进制价格。');
             return;
@@ -403,18 +427,28 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
           <Form.Item name="remoteModel" label="远端模型名" rules={[{required: true, whitespace: true, max: 256}]}>
             <Input aria-label="方案远端模型名" maxLength={256}/>
           </Form.Item>
-          <Form.Item name="contextWindowTokens" label="审核上下文容量（Token）" rules={[{required: true}]}>
+          {!imagePlan && <Form.Item name="contextWindowTokens" label="审核上下文容量（Token）" rules={[{required: true}]}>
             <InputNumber aria-label="审核上下文容量" min={2} max={10_000_000} precision={0}/>
-          </Form.Item>
+          </Form.Item>}
           <Form.Item name="currency" label="币种" rules={[{required: true}]}>
             <Select aria-label="费率币种" options={['CNY', 'USD', 'EUR'].map(value => ({value}))}/>
           </Form.Item>
-          <Form.Item name="inputPerMillion" label="每百万输入 Token 价格" rules={[{required: true}]}>
+          {!qwenImage && <><Form.Item name="inputPerMillion" label="每百万输入 Token 价格" rules={[{required: true}]}>
             <InputNumber aria-label="输入单价" stringMode min="0"/>
           </Form.Item>
           <Form.Item name="outputPerMillion" label="每百万输出 Token 价格" rules={[{required: true}]}>
             <InputNumber aria-label="输出单价" stringMode min="0"/>
-          </Form.Item>
+          </Form.Item></>}
+          {qwenImage && <Form.Item name="imagePrice" label="每张图片价格" rules={[{required: true}]}>
+            <InputNumber stringMode min="0"/>
+          </Form.Item>}
+          {openAiImage && <><Form.Item name="inputBound" label="审核输入 Token 上界" rules={[{required: true}]}>
+            <InputNumber min={1} precision={0}/>
+          </Form.Item><Form.Item name="outputBound" label="审核图片输出 Token 上界" rules={[{required: true}]}>
+            <InputNumber min={1} precision={0}/>
+          </Form.Item></>}
+          {imagePlan ?
+            <Form.Item name="priceEvidence" label="审核证据编号" rules={[{required: true}]}><Input/></Form.Item> : <>
           <Form.Item name="usageReporting" label="声明支持用量报告" valuePropName="checked">
             <Switch aria-label="声明支持用量报告"/>
           </Form.Item>
@@ -423,7 +457,7 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
           </Form.Item>
           <Form.Item name="thinking" label="声明支持思考" valuePropName="checked">
             <Switch aria-label="声明支持思考"/>
-          </Form.Item>
+          </Form.Item></>}
 
           <Typography.Paragraph type="secondary">
             能力声明需要审核者核实；工具调用和思考能力还须通过对应适配器的核验。

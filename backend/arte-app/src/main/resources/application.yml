@@ -61,6 +61,8 @@ arte:
   ai:
     vision:
       enabled: ${ARTE_AI_VISION_ENABLED:false}
+    image-generation:
+      enabled: ${ARTE_AI_IMAGE_GENERATION_ENABLED:false}
     images:
       storage: ${ARTE_AI_IMAGES_STORAGE:local}
       local-root: ${ARTE_AI_IMAGES_LOCAL_ROOT:./data/ai-images}

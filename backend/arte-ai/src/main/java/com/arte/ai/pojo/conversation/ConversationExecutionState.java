@@ -18,7 +18,11 @@ import java.util.Objects;
  * @since 2026/11/08 11:30 ✾
  */
 public record ConversationExecutionState(String conversationId, long version, ActiveExecution activeExecution,
-                                         Instant observedAt) {
+                                         Instant observedAt, String activeMediaInvocationId, String activeMediaStage) {
+
+    public ConversationExecutionState(String conversationId, long version, ActiveExecution activeExecution, Instant observedAt) {
+        this(conversationId, version, activeExecution, observedAt, null, null);
+    }
 
     public enum Kind {INVOCATION, RUN}
 

@@ -18,10 +18,18 @@ import java.util.Objects;
  * @since 2026/10/4 22:01 ✾
  */
 public sealed interface MediaResult extends Serializable permits MediaResult.Completed, MediaResult.Pending {
-    record Completed(List<ArtifactRef> artifacts, Usage usage) implements MediaResult {
+    record Completed(List<ArtifactRef> artifacts, Usage usage,
+                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                     Integer reportedImages) implements MediaResult {
+        public Completed(List<ArtifactRef> artifacts, Usage usage) {
+            this(artifacts, usage, null);
+        }
         public Completed {
             artifacts = ContractChecks.list(artifacts, "artifacts", 1, ContractChecks.MAX_PARTS);
             Objects.requireNonNull(usage, "usage");
+            if (reportedImages != null) {
+                ContractChecks.range(reportedImages, "reportedImages", 1, ContractChecks.MAX_PARTS);
+            }
         }
     }
 

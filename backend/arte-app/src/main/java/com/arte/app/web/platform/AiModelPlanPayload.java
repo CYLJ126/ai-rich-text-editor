@@ -24,7 +24,9 @@ public final class AiModelPlanPayload {
     public record Plan(DefinitionRef planRef, String displayName, DefinitionRef connection, DefinitionRef rate,
                        String remoteModel, long contextWindowTokens, String currency, String inputPerMillion,
                        String outputPerMillion, boolean usageReporting, boolean toolCalls, boolean thinking,
-                       Instant publishedAt, String publishedBy, long catalogRevision, boolean enabled) {
+                       Instant publishedAt, String publishedBy, long catalogRevision, boolean enabled,
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                       com.arte.ai.pojo.media.ImageRate imageRate) {
     }
 
     public record View(long version, boolean initialized, List<Plan> plans) {
@@ -40,10 +42,12 @@ public final class AiModelPlanPayload {
 
         private static Plan plan(ReviewedModelPlan plan, ControlConfiguration.Rate rate, boolean enabled) {
             return new Plan(plan.planRef(), plan.displayName(), plan.connection(), plan.rate(), plan.remoteModel(),
-                    plan.contextWindowTokens(), rate.currency().getCurrencyCode(), rate.inputPerMillion().amount().toPlainString(),
-                    rate.outputPerMillion().amount().toPlainString(), plan.features().contains(CapabilityDescriptor.Feature.USAGE_REPORTING),
+                    plan.contextWindowTokens(), rate.currency().getCurrencyCode(),
+                    rate.image() != null ? null : rate.inputPerMillion().amount().toPlainString(),
+                    rate.image() != null ? null : rate.outputPerMillion().amount().toPlainString(),
+                    plan.features().contains(CapabilityDescriptor.Feature.USAGE_REPORTING),
                     plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS), plan.features().contains(CapabilityDescriptor.Feature.THINKING),
-                    plan.publishedAt(), plan.publishedBy(), plan.catalogRevision(), enabled);
+                    plan.publishedAt(), plan.publishedBy(), plan.catalogRevision(), enabled, rate.image());
         }
 
         public static CommandReceipt<View> receipt(CommandReceipt<CatalogView> receipt) {

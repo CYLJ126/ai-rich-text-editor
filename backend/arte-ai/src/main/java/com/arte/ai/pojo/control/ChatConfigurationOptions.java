@@ -14,10 +14,27 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/8 05:52 ✾
  */
-public record ChatConfigurationOptions(List<ModelOption> options) {
+public record ChatConfigurationOptions(List<ModelOption> options,
+                                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<MediaOption> mediaOptions) {
+
+    public ChatConfigurationOptions(List<ModelOption> options) {
+        this(options, List.of());
+    }
 
     public ChatConfigurationOptions {
         options = List.copyOf(options);
+        mediaOptions = mediaOptions == null ? List.of() : List.copyOf(mediaOptions);
+    }
+
+    /**
+     * 已发布并具备当前预算资格的聊天生图模型及固定规格。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 13:25 ✾
+     */
+    public record MediaOption(String displayName, DefinitionRef binding, DefinitionRef capability,
+                              List<String> budgetRefs,
+                              com.arte.ai.pojo.media.MediaRequest.ImageOptions image) {
     }
 
     /**

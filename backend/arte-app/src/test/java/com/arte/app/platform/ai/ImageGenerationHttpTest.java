@@ -1,0 +1,49 @@
+package com.arte.app.platform.ai;
+
+import com.arte.ai.infrastructure.http.GenerationJson;
+import com.arte.ai.pojo.execution.Usage;
+import org.junit.jupiter.api.Test;
+
+import java.net.URI;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * 使用固定供应商协议样例验证图片、用量、原任务关联和下载目标约束。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/12/3 13:25 ✾
+ */
+class ImageGenerationHttpTest {
+    @Test
+    void openAiPreservesUsageEvenWhenTheImageCannotBeDecoded() {
+        ImageGenerationHttp.Reply reply = ImageGenerationHttp.openAiReply(GenerationJson.mapper(4096).readTree("""
+                {"data":[{"b64_json":"aW1hZ2U="}],"usage":{"input_tokens":12,"output_tokens":33}}
+                """));
+        assertEquals("SUCCEEDED", reply.phase());
+        assertEquals(new Usage(Usage.Basis.PROVIDER_REPORTED, 12L, 33L, null), reply.usage());
+        assertArrayEquals("image".getBytes(java.nio.charset.StandardCharsets.US_ASCII), reply.bytes());
+        ImageGenerationHttp.Reply broken = ImageGenerationHttp.openAiReply(GenerationJson.mapper(4096).readTree("""
+                {"data":[{"b64_json":"invalid!"}],"usage":{"input_tokens":12,"output_tokens":33}}
+                """));
+        assertNull(broken.bytes());
+        assertEquals(reply.usage(), broken.usage());
+    }
+
+    @Test
+    void qwenAcceptsOnlyTheFixedTaskAndAnAuthorizedPrivateDownloadForm() {
+        ImageGenerationHttp.Reply reply = ImageGenerationHttp.qwenReply(GenerationJson.mapper(4096).readTree("""
+                {"output":{"task_id":"original","task_status":"SUCCEEDED","choices":[{"message":{"content":[
+                  {"image":"https://dashscope-result-sz.oss-cn-shenzhen.aliyuncs.com/output.png?signature=hidden"}
+                ]}}]},"usage":{"output_image_count":1}}
+                """), "original");
+        assertEquals(1, reply.images());
+        assertTrue(ImageGenerationHttp.allowedImage(reply.url()));
+        assertFalse(reply.toString().contains("signature"));
+        assertFalse(ImageGenerationHttp.allowedImage(URI.create("https://dashscope-result.oss-cn-shenzhen.aliyuncs.com.other.example/file")));
+        assertFalse(ImageGenerationHttp.allowedImage(URI.create("http://dashscope-result.oss-cn-shenzhen.aliyuncs.com/file")));
+        assertThrows(ImageGenerationHttp.Rejected.class, () -> ImageGenerationHttp.qwenReply(GenerationJson.mapper(4096).readTree("""
+                {"output":{"task_id":"different","task_status":"RUNNING"}}
+                """), "original"));
+    }
+}

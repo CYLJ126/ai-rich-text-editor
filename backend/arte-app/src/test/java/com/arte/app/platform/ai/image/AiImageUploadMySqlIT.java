@@ -7,8 +7,12 @@ import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.pojo.conversation.Conversation;
+import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.InvocationRequest;
 import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.generation.VisionInput;
+import com.arte.ai.pojo.media.MediaRequest;
 import com.arte.ai.web.AiHttpContext;
 import com.arte.ai.web.request.ConversationRequests.Scope;
 import com.arte.app.platform.ai.image.R2dbcAiImages.Image;
@@ -18,6 +22,7 @@ import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.ArtifactRef;
+import com.arte.core.pojo.reference.DefinitionRef;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
@@ -84,6 +89,46 @@ class AiImageUploadMySqlIT {
         R2dbcTransactionManager manager = new R2dbcTransactionManager(factory);
         store = new R2dbcAiImages(db, manager);
         transaction = TransactionalOperator.create(manager);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void generatedImageIsOnlyReadableAfterPublicationAndCanBeUsedAsInput() throws Exception {
+        Clock clock = Clock.systemUTC();
+        AiImageUploads uploads = service("local", clock.instant(), mock(AiQiniuImages.class));
+        AiGeneratedImages generated = new AiGeneratedImages(uploads, store);
+        AiChatImageAccess access = new AiChatImageAccess(store, uploads, mock(ObjectProvider.class), db, clock, true);
+        ExecutionAuthorization authorization = new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), "test",
+                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of(AdmissionAuthorization.CONVERSATION), "grant");
+        ExecutionContext context = new ExecutionContext("output-" + UUID.randomUUID(), "trace", authorization, clock.instant().plusSeconds(60),
+                null, null, "release", "generated-output");
+        MediaRequest input = new MediaRequest(MediaRequest.MediaKind.IMAGE, "一张测试图片", List.of(),
+                new MediaRequest.ImageOptions("1024x1024", "standard", "png"));
+        InvocationRequest<MediaRequest> request = new InvocationRequest<>(new DefinitionRef("capability", "image", "1"),
+                new DefinitionRef("binding", "image", "1"), input.kind(), input,
+                new ExecutionOptions(context.deadline(), 1, 16_384, 0, 0, Duration.ofSeconds(60)), context);
+        Invocation invocation = new Invocation(request, "a".repeat(64), new Invocation.ConversationLink(chat, 0, "media-turn"),
+                null, null, Invocation.State.ACCEPTED, 0, null, null, null, clock.instant(), clock.instant());
+        ByteArrayOutputStream encoded = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(1024, 1024, BufferedImage.TYPE_INT_RGB), "png", encoded));
+        byte[] png = encoded.toByteArray();
+        ArtifactRef ref = generated.stage(owner, invocation, png).block(WAIT);
+        assertNotNull(ref);
+        assertThrows(AiUploadFailure.class, () -> uploads.preview(owner, chat, ref.artifactId(), 1).block(WAIT));
+        transaction.transactional(generated.publish(owner, invocation, ref)).block(WAIT);
+        Image view = uploads.preview(owner, chat, ref.artifactId(), 1).block(WAIT);
+        ByteArrayOutputStream received = new ByteArrayOutputStream();
+        for (byte[] chunk : uploads.previewBytes(view, Mono::empty).collectList().block(WAIT)) {
+            received.writeBytes(chunk);
+        }
+        assertArrayEquals(png, received.toByteArray());
+        assertThrows(AiUploadFailure.class, () -> uploads.preview(owner, "another-chat", ref.artifactId(), 1).block(WAIT));
+        assertEquals(ref, access.draft(context, chat, new com.arte.ai.spi.vision.ChatImages.Draft(ref.artifactId(), 1, true, false)).block(WAIT));
+        VisionInput vision = access.resolve(context, chat, List.of(ref), List.of(), "qwen4-max").block(WAIT);
+        ChatMessage question = new ChatMessage("vision-turn", ChatMessage.Role.USER,
+                List.of(new ChatMessage.Artifact(ChatMessage.Modality.IMAGE, ref)), List.of(), null);
+        transaction.transactional(access.bind(context, vision, "vision-turn", "vision-candidate", question)).block(WAIT);
+        assertTrue(access.payload(context, vision).block(WAIT).get(ref).startsWith("data:image/png;base64,"));
     }
 
     @Test

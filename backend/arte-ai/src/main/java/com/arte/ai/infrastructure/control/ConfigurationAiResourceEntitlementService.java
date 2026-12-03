@@ -63,7 +63,9 @@ public abstract class ConfigurationAiResourceEntitlementService implements AiRes
             }
             return inSnapshot(context, configuration -> {
                 // 模型候选
-                List<ModelAccessCandidate> values = candidates(configuration, CapabilityDescriptor.Kind.GENERATION, true);
+                CapabilityDescriptor.Kind kind = configuration.capabilities().stream().filter(value -> value.definition().equals(capability))
+                        .map(CapabilityDescriptor::kind).findFirst().orElseThrow(ConfigurationAiResourceEntitlementService::unavailable);
+                List<ModelAccessCandidate> values = candidates(configuration, kind, true);
                 return decision(context, values).map(checked -> {
                     // 确定模型
                     ModelAccessCandidate candidate = values.stream().filter(value -> value.binding().definition().equals(binding)
@@ -100,7 +102,7 @@ public abstract class ConfigurationAiResourceEntitlementService implements AiRes
             authorization.requireConfigurationScope(configuration, context, AdmissionAuthorization.INVOKE);
             // 校验配置定义及依赖，并查找与预检一致的可执行模型。
             ControlDefinitionChecks.validate(configuration);
-            ModelAccessCandidate candidate = candidates(configuration, CapabilityDescriptor.Kind.GENERATION).stream()
+            ModelAccessCandidate candidate = candidates(configuration, expected.binding().capability().kind()).stream()
                     .filter(value -> value.binding().equals(expected.binding())).findFirst()
                     .orElseThrow(ConfigurationAiResourceEntitlementService::unavailable);
             // 在原事务内重新取得当前模型 ACL 判定，未接入时沿用兼容模式。
@@ -184,7 +186,7 @@ public abstract class ConfigurationAiResourceEntitlementService implements AiRes
                             .findFirst().orElseThrow(ConfigurationAiResourceEntitlementService::unavailable);
                     ControlConfiguration.Rate rate = configuration.rates().stream().filter(value -> value.definition().equals(binding.rate()))
                             .findFirst().orElseThrow(ConfigurationAiResourceEntitlementService::unavailable);
-                    return new ModelAccessCandidate(binding, connection, new RateDefinition(rate.definition(), rate.inputPerMillion(), rate.outputPerMillion(), rate.toolPerCall()), configuration.releaseRef());
+                    return new ModelAccessCandidate(binding, connection, new RateDefinition(rate.definition(), rate.inputPerMillion(), rate.outputPerMillion(), rate.toolPerCall(), rate.image()), configuration.releaseRef());
                 }).filter(value -> includeDisabled || value.connection().state() == ConnectionDefinition.State.ENABLED).toList();
     }
 

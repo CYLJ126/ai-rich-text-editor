@@ -62,7 +62,7 @@ public final class ModelPublications {
             }
             secret.requireType("secret");
             if (!resource.tenantId().equals(scope.tenantId()) || catalogRevision < 1 || draftVersion < 1 || credentialVersion < 1
-                    || maxOutputTokens < 1 || templateDigest == null || !templateDigest.matches("[a-f0-9]{64}")) {
+                    || maxOutputTokens < 0 || templateDigest == null || !templateDigest.matches("[a-f0-9]{64}")) {
                 throw new IllegalArgumentException("Invalid resource publication evidence");
             }
             Objects.requireNonNull(validationId);

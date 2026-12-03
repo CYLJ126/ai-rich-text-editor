@@ -62,6 +62,16 @@ public final class AiChatImageAccess implements ChatImages {
     @Override
     public Mono<ArtifactRef> draft(ExecutionContext context, String conversationId, Draft source) {
         ExecutionOwner owner = ExecutionOwners.from(context);
+        if (source.generated()) {
+            return articleAccess(owner, conversationId).then(images.generated(owner, conversationId, source.id(), source.version()))
+                    .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND))).flatMap(row -> {
+                        if (row.size() > AiImageFiles.MAX_UPLOAD && !source.allowConversion()) {
+                            return Mono.error(new AdmissionException(ResultCodeEnum.AI_INPUT_LIMIT_EXCEEDED));
+                        }
+                        return derivative(row).filter(part -> part.size() <= AiImageFiles.MAX_UPLOAD)
+                                .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_INPUT_LIMIT_EXCEEDED))).thenReturn(ref(row));
+                    });
+        }
         return articleAccess(owner, conversationId).then(images.find(owner, conversationId, source.id())
                         .filter(row -> row.state().equals("READY") && row.expires() > clock.millis()
                                 && row.contentVersion() == source.version())
@@ -85,10 +95,9 @@ public final class AiChatImageAccess implements ChatImages {
                         original(owner, conversationId, original, true).flatMap(this::derivative).doOnNext(image -> checkShape(model, image))
                                 .map(normalized -> new VisionInput.Image(original, ref(normalized))), 1))
                 .collectList().map(resolved -> {
-                    long originalBytes = direct.stream().mapToLong(ArtifactRef::byteSize).sum();
                     long outbound = direct.stream().mapToLong(original -> resolved.stream()
                             .filter(image -> image.original().equals(original)).findFirst().orElseThrow().derivative().byteSize()).sum();
-                    if (originalBytes > 32L * AiImageFiles.MIB || outbound > 32L * AiImageFiles.MIB) {
+                    if (outbound > 32L * AiImageFiles.MIB) {
                         throw new AdmissionException(ResultCodeEnum.AI_INPUT_LIMIT_EXCEEDED);
                     }
                     return new VisionInput(conversationId, resolved, required, (long) direct.size() * limit);
@@ -126,6 +135,10 @@ public final class AiChatImageAccess implements ChatImages {
                 .then(requireBound(owner, input.conversationId(), input.dependencies()));
     }
 
+    public Mono<Void> requireConversationRead(ExecutionContext context, String conversationId) {
+        return articleAccess(ExecutionOwners.from(context), conversationId);
+    }
+
     private Mono<Void> requireBound(ExecutionOwner owner, String chat, List<ArtifactRef> refs) {
         return Flux.fromIterable(refs).buffer(256).concatMap(batch ->
                         images.bound(owner, chat, batch.stream().map(ArtifactRef::artifactId).distinct().toList())
@@ -154,7 +167,7 @@ public final class AiChatImageAccess implements ChatImages {
     }
 
     private Mono<Image> original(ExecutionOwner owner, String chat, ArtifactRef ref, boolean allowDraft) {
-        return images.find(owner, chat, ref.artifactId()).filter(row -> row.digest() != null && ref(row).equals(ref))
+        return images.findPreview(owner, chat, ref.artifactId()).filter(row -> row.digest() != null && ref(row).equals(ref))
                 .filterWhen(row -> row.state().equals("BOUND") ? images.referenced(row.id(), row.contentVersion())
                         : Mono.just(allowDraft && row.state().equals("READY") && row.expires() > clock.millis()))
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))

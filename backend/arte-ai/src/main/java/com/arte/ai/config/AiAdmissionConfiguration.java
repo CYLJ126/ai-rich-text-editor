@@ -194,9 +194,10 @@ public class AiAdmissionConfiguration {
     ChatConfigurationQueryService chatConfigurationQueryService(AiProperties properties, AdmissionAuthorization authorization,
                                                                 AiResourceEntitlementService entitlements, PublishedAiCatalog published,
                                                                 BudgetDefinitionProvider definitions, ObjectProvider<ModelGateway> gateway, AiExecutionPolicyProvider policies,
-                                                                ObjectProvider<com.arte.ai.application.tool.chat.ToolChatService> toolChat) {
+                                                                ObjectProvider<com.arte.ai.application.tool.chat.ToolChatService> toolChat,
+                                                                ObjectProvider<com.arte.ai.spi.gateway.ChatMedia> media) {
         return new ChatConfigurationQueryService(properties, authorization, entitlements, published, definitions, gateway::getIfAvailable, policies)
-                .toolChat(toolChat::getIfAvailable);
+                .toolChat(toolChat::getIfAvailable).media(media::getIfAvailable);
     }
 
     @Bean("aiPublishedCatalog")
@@ -292,10 +293,10 @@ public class AiAdmissionConfiguration {
                                       ObjectProvider<GenerationAdmissionStore> admissions,
                                       ObjectProvider<ToolChatRunStore> runs, AiExecutionPolicyProvider policies,
                                       ObjectProvider<com.arte.ai.spi.assistant.AssistantContextAccess> assistants,
-                                      com.arte.ai.api.entry.ChatResultEvidenceService chatResults) {
+                                      com.arte.ai.api.entry.ChatResultEvidenceService chatResults, ConversationStateStore states) {
         var admission = admissions.getIfAvailable();
         var history = new ChatHistoryLoader(conversations, authorization, admission == null ? executions.getObject() : null,
-                snapshots, results, runs.getIfAvailable()).executionReads(lookups, admission);
+                snapshots, results, runs.getIfAvailable()).executionReads(lookups, admission).conversationStates(states);
         return new TextContextService(authorization, bindings, snapshots, properties.limits(), clock, history, policies)
                 .assistants(assistants.getIfAvailable()).chatResults(chatResults);
     }
@@ -375,11 +376,12 @@ public class AiAdmissionConfiguration {
                                           @Qualifier("aiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
                                           @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
                                           @Qualifier("aiClock") Clock clock, AiProperties properties,
-                                          ObjectProvider<com.arte.ai.spi.vision.ChatImages> images) {
+                                          ObjectProvider<com.arte.ai.spi.vision.ChatImages> images,
+                                          ObjectProvider<com.arte.ai.spi.gateway.ChatMedia> media) {
         var reactive = reactiveChatStore.getIfAvailable();
         return new ChatCommandService(reactive == null ? commands.getObject() : null, reactive, conversations, chat, coordinator,
                 tools, toolSets, assistants, authorization, guard, entitlements, catalog, policies, gateways, egress.getIfAvailable(),
-                scheduler, budgets, clock, properties.limits(), true).images(images.getIfAvailable());
+                scheduler, budgets, clock, properties.limits(), true).images(images.getIfAvailable()).media(media.getIfAvailable());
     }
 
     @Bean

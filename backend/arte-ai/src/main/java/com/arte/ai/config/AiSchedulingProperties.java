@@ -80,6 +80,7 @@ public record AiSchedulingProperties(boolean enabled, Slots slots, int generatio
     public int cluster(WorkClass type) {
         return switch (type) {
             case GENERATION -> generationConcurrency;
+            case MEDIA -> 1;
             case TOOL_SHORT -> shortConcurrency;
             case TOOL_LONG -> longConcurrency;
             case OUTCOME_CHECK -> outcomeConcurrency;
@@ -89,6 +90,7 @@ public record AiSchedulingProperties(boolean enabled, Slots slots, int generatio
     public int queue(WorkClass type) {
         return switch (type) {
             case GENERATION -> generationQueued;
+            case MEDIA -> Math.min(generationQueued, 16);
             case TOOL_SHORT -> shortQueued;
             case TOOL_LONG -> longQueued;
             case OUTCOME_CHECK -> outcomeQueued;
@@ -114,6 +116,7 @@ public record AiSchedulingProperties(boolean enabled, Slots slots, int generatio
         public int capacity(WorkClass type) {
             return switch (type) {
                 case GENERATION -> generation;
+                case MEDIA -> 1;
                 case TOOL_SHORT -> toolShort;
                 case TOOL_LONG -> toolLong;
                 case OUTCOME_CHECK -> outcomeCheck;

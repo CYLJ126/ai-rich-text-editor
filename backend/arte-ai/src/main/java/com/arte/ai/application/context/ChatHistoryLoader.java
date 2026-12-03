@@ -106,6 +106,12 @@ public final class ChatHistoryLoader {
     private final ExecutionResultStore executionResultStore;
 
     private final ToolChatRunStore runs;
+    private com.arte.ai.spi.persistence.ConversationStateStore states;
+
+    public ChatHistoryLoader conversationStates(com.arte.ai.spi.persistence.ConversationStateStore store) {
+        this.states = store;
+        return this;
+    }
 
     public ChatHistoryLoader(ConversationService conversationService, AdmissionAuthorization admissionAuthorization,
                              ExecutionStore executionStore, ContextSnapshotReader contextSnapshotStore, ExecutionResultStore executionResultStore) {
@@ -222,7 +228,7 @@ public final class ChatHistoryLoader {
                         PageParam firstPage = new PageParam();
                         firstPage.setCurrent(1L);
                         firstPage.setSize((long) selection.maxTurns());
-                        return conversationService.turns(conversation.conversationId(), conversation.version(), firstPage, currentContext)
+                        Mono<List<Turn>> legacy = Mono.defer(() -> conversationService.turns(conversation.conversationId(), conversation.version(), firstPage, currentContext)
                                 .flatMapMany(first -> {
                                     long last = Math.max(1, (first.total() + selection.maxTurns() - 1) / selection.maxTurns());
                                     List<Long> pages = last == 1 ? List.of(1L) : List.of(last - 1, last);
@@ -235,7 +241,11 @@ public final class ChatHistoryLoader {
                                         pagination.setSize((long) selection.maxTurns());
                                         return conversationService.turns(conversation.conversationId(), conversation.version(), pagination, currentContext);
                                     });
-                                }).flatMapIterable(ConversationPage::records).collectList().flatMap(turns -> {
+                                }).flatMapIterable(ConversationPage::records).collectList());
+                        Mono<List<Turn>> currentTurns = states == null ? legacy : states.recentChatTurns(
+                                        ExecutionOwners.from(currentContext), conversation.conversationId(), conversation.version(), selection.maxTurns())
+                                .switchIfEmpty(legacy);
+                        return currentTurns.flatMap(turns -> {
                                     List<Turn> recent = turns.stream().sorted(Comparator.comparingLong(Turn::sequence))
                                             .skip(Math.max(0, turns.size() - selection.maxTurns())).toList();
                                     // 按历史顺序逐轮读取权威执行状态和已提交结果；concatMap 保留顺序。

@@ -80,7 +80,9 @@ public final class HttpModelConnectionValidator implements ModelConnectionValida
         var endpoint = probe.connection().endpoint();
         var protocol = probe.connection().protocol();
         boolean openAi = OpenAiResponsesProtocolAdapter.DEFINITION.equals(protocol);
-        if ((!openAi && !ChatCompletionsSseProtocolAdapter.DEFINITION.equals(protocol))
+        boolean image = com.arte.ai.infrastructure.provider.ImageGenerationRoute.mediaProtocol(protocol);
+        if ((!image && !openAi && !ChatCompletionsSseProtocolAdapter.DEFINITION.equals(protocol))
+                || image && !com.arte.ai.infrastructure.provider.ImageGenerationRoute.supports(probe.connection(), probe.remoteModel())
                 || (openAi && !OpenAiResponsesProviderAdapter.supportsProbe(probe.connection(), probe.remoteModel()))) {
             return Mono.just(new ProbeResult(false, "REMOTE_UNAVAILABLE"));
         }
@@ -101,6 +103,10 @@ public final class HttpModelConnectionValidator implements ModelConnectionValida
         WebClient client = WebClient.builder().clientConnector(new ReactorClientHttpConnector(http))
                 .codecs(c -> c.defaultCodecs().maxInMemorySize(max)).build();
         String path = endpoint.toASCIIString();
+        boolean qwenImage = com.arte.ai.infrastructure.provider.ImageGenerationRoute.QWEN_PROTOCOL.equals(connection.protocol());
+        if (qwenImage) {
+            path = path.substring(0, path.length() - "/api/v1".length()) + "/compatible-mode/v1";
+        }
         if (path.endsWith("/chat/completions")) {
             path = path.substring(0, path.length() - "/chat/completions".length());
         }
@@ -129,7 +135,7 @@ public final class HttpModelConnectionValidator implements ModelConnectionValida
                                         return new ProbeResult(false, "INVALID_RESPONSE");
                                     }
                                     for (JsonNode model : data) {
-                                        if (model.path("id").isString() && model.path("id").asString().equals(probe.remoteModel())) {
+                                        if (model.path("id").isString() && (qwenImage || model.path("id").asString().equals(probe.remoteModel()))) {
                                             return new ProbeResult(true, "MODEL_FOUND");
                                         }
                                     }

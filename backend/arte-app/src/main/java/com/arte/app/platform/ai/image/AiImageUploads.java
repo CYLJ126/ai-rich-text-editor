@@ -150,7 +150,7 @@ final class AiImageUploads {
     }
 
     Mono<Image> preview(ExecutionOwner owner, String chat, String id, long version) {
-        return images.find(owner, chat, id)
+        return images.findPreview(owner, chat, id)
                 .filter(row -> row.contentVersion() == version)
                 .filterWhen(row -> row.state().equals("BOUND") ? images.referenced(row.id(), row.contentVersion())
                         : Mono.just(row.state().equals("READY") && row.expires() > now()))
@@ -250,7 +250,11 @@ final class AiImageUploads {
         });
     }
 
-    private Mono<Void> writeObject(String storage, String key, Path file, long size) {
+    String backend() {
+        return backend;
+    }
+
+    Mono<Void> writeObject(String storage, String key, Path file, long size) {
         return blocking(() -> {
             if (!objectWrites.tryAcquire(30, TimeUnit.SECONDS)) {
                 throw AiUploadFailure.busy();

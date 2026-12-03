@@ -1,15 +1,10 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.common.execution.ExecutionError;
-import com.arte.ai.pojo.execution.Attempt;
-import com.arte.ai.pojo.execution.ControlReceipt;
-import com.arte.ai.pojo.execution.ExecutionControlRequest;
-import com.arte.ai.pojo.execution.ExecutionPayload;
-import com.arte.ai.pojo.execution.Invocation;
-import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.execution.*;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.InvocationControlStore;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -17,14 +12,12 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 
 /**
  * 使用同源 R2DBC 事务持久化控制回执、取消标记、未外发终态及执行事件。
@@ -123,7 +116,8 @@ public final class R2dbcInvocationControlStore implements InvocationControlStore
                         .then(executions.saveInvocation(cancelled, fence))
                         .then(outbox.updateQueue(fact.executionId(), true))
                         .then(executions.appendEvent(owner, afterControl, cancelled.activeAttemptId(), terminal, "terminal", Mono.just(now)))
-                        .then(executions.releaseConversationOccupancy(cancelled));
+                        .then(executions.releaseUnblockedConversation(cancelled))
+                        .then(executions.releaseUnsentMedia(owner, cancelled, previous, now));
             });
         });
     }

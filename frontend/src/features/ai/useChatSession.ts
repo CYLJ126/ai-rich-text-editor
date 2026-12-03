@@ -44,7 +44,7 @@ export function isActive(status: InvocationStatusResponse) {
 }
 
 function needsObservation(status: InvocationStatusResponse) {
-  return isActive(status) || status.budgetState === 'RESERVED';
+  return status.kind !== 'MEDIA' && (isActive(status) || status.budgetState === 'RESERVED');
 }
 
 export function isUserStoppedGeneration(status?: InvocationStatusResponse) {
@@ -1313,6 +1313,7 @@ export function useChatSession(
         setStorageWarning('本页已临时隔离；浏览器保存失败，刷新后仍需确认。请复制保存草稿。');
     },
     executionState: execution.state,
+    refreshExecutionState: execution.refresh,
     executionLoading: execution.loading,
     executionError: execution.error,
     draft,

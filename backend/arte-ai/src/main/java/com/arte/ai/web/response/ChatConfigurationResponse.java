@@ -13,13 +13,19 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/8 05:52 ✾
  */
-public record ChatConfigurationResponse(List<ChatConfigurationOptions.ModelOption> modelOptions) {
+public record ChatConfigurationResponse(List<ChatConfigurationOptions.ModelOption> modelOptions,
+                                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+                                        List<ChatConfigurationOptions.MediaOption> mediaOptions) {
+
+    public ChatConfigurationResponse(List<ChatConfigurationOptions.ModelOption> modelOptions) {
+        this(modelOptions, List.of());
+    }
 
     public ChatConfigurationResponse {
         modelOptions = List.copyOf(modelOptions);
     }
 
     public static ChatConfigurationResponse from(ChatConfigurationOptions configuration) {
-        return new ChatConfigurationResponse(configuration.options());
+        return new ChatConfigurationResponse(configuration.options(), configuration.mediaOptions());
     }
 }

@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import {
   type AiScope,
   type BudgetAccountResponse,
+  type ChatMediaOption,
   type ChatModelOption,
   discoverChatOptions,
   getBudget,
@@ -13,21 +14,22 @@ export function useConfigurationDiscovery(includeUnpreparedModels = false) {
   const [state, setState] = useState<{
     scope: AiScope | null;
     options: ChatModelOption[];
+    mediaOptions: ChatMediaOption[];
     loading: boolean;
     error: unknown;
-  }>({scope: null, options: [], loading: false, error: null});
+  }>({scope: null, options: [], mediaOptions: [], loading: false, error: null});
 
   function clear() {
     request.current?.abort();
     request.current = null;
-    setState({scope: null, options: [], loading: false, error: null});
+    setState({scope: null, options: [], mediaOptions: [], loading: false, error: null});
   }
 
   async function load(scope: AiScope): Promise<ChatModelOption[] | null> {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setState({scope, options: [], loading: true, error: null});
+    setState({scope, options: [], mediaOptions: [], loading: true, error: null});
     try {
       const {body} = await discoverChatOptions(
         {scope, ...(includeUnpreparedModels && {includeUnpreparedModels: true})},
@@ -38,13 +40,14 @@ export function useConfigurationDiscovery(includeUnpreparedModels = false) {
       setState({
         scope,
         options: body.data.modelOptions,
+        mediaOptions: body.data.mediaOptions ?? [],
         loading: false,
         error: null,
       });
       return body.data.modelOptions;
     } catch (error) {
       if (!controller.signal.aborted && request.current === controller) {
-        setState({scope, options: [], loading: false, error});
+        setState({scope, options: [], mediaOptions: [], loading: false, error});
       }
       return null;
     }

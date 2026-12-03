@@ -36,7 +36,7 @@ public abstract class ControlReadAdapter implements PublishedAiCatalog, BudgetDe
     }
 
     static RateDefinition rate(ControlConfiguration.Rate rate) {
-        return new RateDefinition(rate.definition(), rate.inputPerMillion(), rate.outputPerMillion(), rate.toolPerCall());
+        return new RateDefinition(rate.definition(), rate.inputPerMillion(), rate.outputPerMillion(), rate.toolPerCall(), rate.image());
     }
 
     @Override

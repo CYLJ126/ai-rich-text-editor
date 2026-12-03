@@ -11,7 +11,9 @@ import {
   getChatCommandStatus,
   getChatDefaults,
   getRecentChatCommands,
+  type MediaChatCommandIntent,
   preflightChat,
+  type RegenerateMediaChatCommandIntent,
   sendChatCommand,
 } from '@/services/arte-ai/chatCommands';
 import {clearAcceptedDraft} from './chatComposerDraft';
@@ -45,7 +47,7 @@ export function useChatCommands(
   configurationIdentity: string,
   onAccepted: (receipt: Extract<ChatSendReceipt, {
     state: 'ACCEPTED'
-  }>, draftRevision: string | undefined, observeImmediately: boolean) => void,
+  }>, draftRevision: string | undefined, observeImmediately: boolean, media?: boolean) => void,
   onVersionChanged: () => void,
   onConfigurationUnavailable?: () => void,
 ) {
@@ -86,12 +88,16 @@ export function useChatCommands(
   function accept(value: ChatSendReceipt, observeImmediately = true) {
     if (value.state !== 'ACCEPTED' || observed.current.has(value.operationKey)) return true;
     const saved = local.current?.key === value.operationKey ? local.current : null;
-    if (saved && !clearAcceptedDraft(context, conversationId, saved.workArea, saved.draftRevision)) {
+    if (saved && saved.request.intent.mode !== 'REGENERATE' && !clearAcceptedDraft(context, conversationId, saved.workArea, saved.draftRevision)) {
       setStorageError(true);
       return false;
     }
-    const matchingDraft = saved?.workArea === workArea ? saved.draftRevision : undefined;
-    callbacks.current.onAccepted(value, matchingDraft, observeImmediately);
+    const matchingDraft = saved?.workArea === workArea && saved.request.intent.mode !== 'REGENERATE' ? saved.draftRevision : undefined;
+    if (saved?.request.intent.mode) {
+      callbacks.current.onAccepted(value, matchingDraft, observeImmediately, true);
+    } else {
+      callbacks.current.onAccepted(value, matchingDraft, observeImmediately);
+    }
     observed.current.add(value.operationKey);
     return true;
   }
@@ -279,7 +285,8 @@ export function useChatCommands(
     }
   }
 
-  function start(intent: Omit<ChatCommandIntent, 'defaultsVersion'>, revision: string,
+  function start(intent: Omit<ChatCommandIntent, 'defaultsVersion'> | Omit<MediaChatCommandIntent, 'defaultsVersion'>
+                   | Omit<RegenerateMediaChatCommandIntent, 'defaultsVersion'>, revision: string,
                  confirmImageFee?: (plan: ChatPreview) => Promise<boolean>) {
     if (!enabled || !ready || local.current || pending || storageError) return;
     const identity = callbacks.current.configurationIdentity;

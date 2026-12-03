@@ -17,7 +17,7 @@ import com.arte.ai.pojo.tool.ToolApproval;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.persistence.ExecutionCompletionStore;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
@@ -33,9 +33,6 @@ import java.util.function.Function;
 
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
  * 用 R2DBC 原子提交模型与工具终态、耐久事件、回执和会话占用变更。
@@ -163,7 +160,8 @@ public final class R2dbcExecutionCompletionStore implements ExecutionCompletionS
     private Mono<StoreOutcome<Invocation>> complete(Version target, Function<ExecutionFact, Mono<StoreOutcome<Invocation>>> work) {
         return transactions.required(() -> executions.lockInvocation(target.owner(), target.invocationId()).flatMap(fact -> {
                     var kind = fact.invocation().request().kind();
-                    require(kind == CapabilityDescriptor.Kind.GENERATION || kind == CapabilityDescriptor.Kind.TOOL, INVALID_STATE);
+            require(kind == CapabilityDescriptor.Kind.GENERATION || kind == CapabilityDescriptor.Kind.TOOL
+                    || kind == CapabilityDescriptor.Kind.MEDIA, INVALID_STATE);
                     return work.apply(fact);
                 })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
@@ -199,6 +197,18 @@ public final class R2dbcExecutionCompletionStore implements ExecutionCompletionS
 
     private Mono<Void> verifyResult(Complete command, ExecutionFact fact, Attempt attempt) {
         var terminal = command.terminal();
+        if (fact.invocation().request().kind() == CapabilityDescriptor.Kind.MEDIA) {
+            if (terminal.state() == Invocation.State.SUCCEEDED) {
+                require(terminal.result() != null && "media-result".equals(terminal.result().resultType()), INVALID_STATE);
+                return results.find(command.guard().invocation().owner(), fact.executionId(), terminal.result())
+                        .filter(payload -> payload instanceof InvocationResult.Media media && media.value().artifacts().size() == 1)
+                        .switchIfEmpty(Mono.error(() -> rejected(RECONCILIATION_REQUIRED))).then();
+            }
+            if (terminal.error() != null && terminal.error().sideEffect() == ExecutionError.SideEffect.CONFIRMED) {
+                require(("media-outcome:" + attempt.attemptId()).equals(command.evidenceRef()), RECONCILIATION_REQUIRED);
+                return Mono.empty();
+            }
+        }
         if (attempt.dispatch() == Attempt.Dispatch.NOT_STARTED || terminal.state() == Invocation.State.SUCCEEDED
                 || terminal.state() == Invocation.State.UNKNOWN || terminal.error() != null && terminal.error().sideEffect() == ExecutionError.SideEffect.NONE) {
             return Mono.empty();
@@ -258,6 +268,9 @@ public final class R2dbcExecutionCompletionStore implements ExecutionCompletionS
     }
 
     private Mono<Void> selectCandidate(Invocation completed, Instant now) {
+        if (completed.request().kind() == CapabilityDescriptor.Kind.MEDIA) {
+            return Mono.empty();
+        }
         if (completed.state() != Invocation.State.SUCCEEDED || completed.replacesInvocationId() == null) return Mono.empty();
         var link = completed.conversation();
         require(link != null, INVALID_STATE);

@@ -80,9 +80,11 @@ public record ModelPublication(Source source, Long catalogRevision, String relea
         Objects.requireNonNull(rate);
         PlatformChecks.id(releaseRef, "releaseRef");
         PlatformChecks.require((source == Source.DATABASE || source == Source.RESOURCE) ? catalogRevision != null && catalogRevision > 0 : catalogRevision == null, "Exact source revision required");
-        PlatformChecks.require(binding.capability().kind() == CapabilityDescriptor.Kind.GENERATION
+        PlatformChecks.require((binding.capability().kind() == CapabilityDescriptor.Kind.GENERATION
+                        || binding.capability().kind() == CapabilityDescriptor.Kind.MEDIA)
                 && binding.connection().equals(connection.definition()) && Objects.equals(binding.rate(), rate.definition())
-                && rate.toolPerCall() == null, "Not a complete published model");
+                        && rate.toolPerCall() == null && (binding.capability().kind() == CapabilityDescriptor.Kind.MEDIA) == (rate.image() != null),
+                "Not a complete published model");
     }
 
     /**

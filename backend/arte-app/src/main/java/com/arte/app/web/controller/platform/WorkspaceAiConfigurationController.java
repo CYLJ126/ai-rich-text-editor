@@ -305,14 +305,22 @@ public class WorkspaceAiConfigurationController {
                                   @NotBlank String remoteModel,
                                   @NotNull Long contextWindowTokens,
                                   @NotBlank String currency,
-                                  @NotBlank String inputPerMillion,
-                                  @NotBlank String outputPerMillion,
+                                  String inputPerMillion,
+                                  String outputPerMillion,
                                   @NotNull Boolean usageReporting,
                                   @NotNull Boolean toolCalls,
-                                  Boolean thinking) implements StrictPlatformRequest {
+                                  Boolean thinking,
+                                  com.arte.ai.pojo.media.ImageRate imageRate) implements StrictPlatformRequest {
+        public ModelPlanFields(String id, DefinitionRef connection, String remoteModel, Long contextWindowTokens,
+                               String currency, String inputPerMillion, String outputPerMillion,
+                               Boolean usageReporting, Boolean toolCalls, Boolean thinking) {
+            this(id, connection, remoteModel, contextWindowTokens, currency, inputPerMillion, outputPerMillion,
+                    usageReporting, toolCalls, thinking, null);
+        }
+
         ReviewedModelSettings settings() {
             return new ReviewedModelSettings(id, connection, remoteModel, contextWindowTokens, currency, inputPerMillion,
-                    outputPerMillion, usageReporting, toolCalls, Boolean.TRUE.equals(thinking));
+                    outputPerMillion, usageReporting, toolCalls, Boolean.TRUE.equals(thinking), imageRate);
         }
     }
 

@@ -1,25 +1,16 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ai.config.AiExecutionProperties;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.config.AiExecutionProperties;
 import com.arte.ai.pojo.budget.BudgetReservation;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
-import com.arte.ai.pojo.execution.Attempt;
-import com.arte.ai.pojo.execution.ExecutionCommands.CreateAttempt;
-import com.arte.ai.pojo.execution.ExecutionCommands.Dispatch;
-import com.arte.ai.pojo.execution.ExecutionCommands.Guard;
-import com.arte.ai.pojo.execution.ExecutionCommands.FailAttempt;
-import com.arte.ai.pojo.execution.ExecutionCommands.Version;
-import com.arte.ai.pojo.execution.ExecutionPayload;
-import com.arte.ai.pojo.execution.Invocation;
-import com.arte.ai.pojo.execution.RetrySchedule;
-import com.arte.ai.pojo.execution.StoreOutcome;
-import com.arte.ai.pojo.execution.Usage;
+import com.arte.ai.pojo.execution.*;
+import com.arte.ai.pojo.execution.ExecutionCommands.*;
 import com.arte.ai.spi.persistence.ExecutionAttemptStore;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -29,17 +20,13 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-import java.time.Instant;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.function.Supplier;
 
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ai.pojo.execution.ExecutionCommands.validLease;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
  * 模型和工具共享的尝试分配、序号、fencing 及耐久运行状态写入。
@@ -92,7 +79,7 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
         return transactions.required(() -> Mono.defer(authorization)
                         .then(budgets.lockInvocation(target.owner(), target.invocationId()).flatMap(fact -> {
                             var request = fact.invocation().request();
-                            require(request.kind() == CapabilityDescriptor.Kind.GENERATION
+                            require((request.kind() == CapabilityDescriptor.Kind.GENERATION || request.kind() == CapabilityDescriptor.Kind.MEDIA)
                                     && request.context().parentExecutionId() == null, INVALID_STATE);
                             return guardedAttempt(fact, guard).flatMap(attempt ->
                                     markGenerationDispatchLocked(command, fact, attempt));
@@ -112,7 +99,8 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
                 ? Mono.<BudgetReservation>empty() : database.sql("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id FOR UPDATE")
                         .bind("id", key(attempt.budgetReservationId())).mapValue(String.class).one()
                         .map(data -> codec.decode(data, BudgetReservation.class));
-        return cancelled.flatMap(cancelRequested -> purpose.flatMap(leasePurpose ->
+        Mono<Void> queueCheck = request.kind() == CapabilityDescriptor.Kind.MEDIA ? requireMediaQueueDeadline(fact) : Mono.empty();
+        return queueCheck.then(cancelled.flatMap(cancelRequested -> purpose.flatMap(leasePurpose ->
                 reservation.singleOptional().flatMap(held -> budgets.databaseTime().flatMap(now -> {
                     require(attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
                     require(!cancelRequested && !fact.invocation().state().terminal() && request.options().deadline().isAfter(now), INVALID_STATE);
@@ -129,7 +117,7 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
                             Attempt.Dispatch.MAY_HAVE_EXECUTED, command.remoteRequestId(), attempt.budgetReservationId(),
                             attempt.usage(), null, attempt.createdAt(), now);
                     return budgets.saveAttempt(dispatched).thenReturn(dispatched);
-                }))));
+                })))));
     }
 
     @Override
@@ -287,10 +275,11 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
 
     Mono<Instant> verifyGeneration(CreateAttempt command, ExecutionFact fact) {
         var invocation = fact.invocation();
-        require(invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION
+        boolean media = invocation.request().kind() == CapabilityDescriptor.Kind.MEDIA;
+        require((invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION || media)
                 && !invocation.state().terminal() && invocation.state() != Invocation.State.WAITING_APPROVAL, INVALID_STATE);
         require(invocation.version() == command.invocation().expectedVersion(), VERSION_CONFLICT);
-        return requireQueueDeadline(fact).then(cancelled(fact))
+        return (media ? requireMediaQueueDeadline(fact) : requireQueueDeadline(fact)).then(cancelled(fact))
                 .flatMap(cancelled -> {
                     require(!cancelled, INVALID_STATE);
                     return verifyPrevious(fact).then(budgets.databaseTime());
@@ -299,10 +288,30 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
 
     Mono<Void> requireQueueDeadline(ExecutionFact fact) {
         if (!properties.scheduling().enabled()) return Mono.empty();
+        return requireMediaQueueDeadline(fact);
+    }
+
+    private Mono<Void> requireMediaQueueDeadline(ExecutionFact fact) {
         return database.sql("SELECT queue_deadline FROM arte_ai_outbox WHERE message_key = :id")
                 .bind("id", key(fact.executionId(), "DISPATCH", "0")).mapValue(Long.class).one()
                 .switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
                 .flatMap(deadline -> budgets.databaseTime().doOnNext(now -> require(deadline > now.toEpochMilli(), INVALID_STATE))).then();
+    }
+
+    Mono<Attempt> resumeMedia(com.arte.ai.pojo.execution.OutboxMessage work, Duration lease) {
+        return transactions.required(() -> outbox.requireClaim(work).then(budgets.lockInvocation(work.owner(), work.invocationId()))
+                .flatMap(fact -> {
+                    Invocation invocation = fact.invocation();
+                    require(invocation.request().kind() == CapabilityDescriptor.Kind.MEDIA
+                            && invocation.state() == Invocation.State.RUNNING && invocation.activeAttemptId() != null, INVALID_STATE);
+                    return budgets.lockAttempt(invocation.activeAttemptId()).flatMap(old -> budgets.databaseTime().flatMap(now -> {
+                        long fence = Math.incrementExact(fact.nextFence());
+                        Attempt fresh = new Attempt(old.attemptId(), old.invocationId(), old.attemptNumber(), work.workerId(), fence,
+                                now.plus(lease), Math.incrementExact(old.version()), old.state(), old.dispatch(), old.remoteRequestId(),
+                                old.budgetReservationId(), old.usage(), old.error(), old.createdAt(), now);
+                        return budgets.saveInvocation(invocation, fence).then(budgets.saveAttempt(fresh)).thenReturn(fresh);
+                    }));
+                }));
     }
 
     private Mono<Void> verifyPrevious(ExecutionFact fact) {

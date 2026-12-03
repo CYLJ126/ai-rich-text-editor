@@ -43,7 +43,7 @@ public final class ModelDrafts {
         public Settings {
             Objects.requireNonNull(planRef).requireType("model-plan");
             PlatformChecks.require(!"latest".equalsIgnoreCase(planRef.version()), "Fixed plan required");
-            PlatformChecks.require(contextWindowTokens >= 2 && contextWindowTokens <= 10_000_000
+            PlatformChecks.require(contextWindowTokens == 0 && maxOutputTokens == 0 || contextWindowTokens >= 2 && contextWindowTokens <= 10_000_000
                     && maxOutputTokens >= 1 && maxOutputTokens < contextWindowTokens, "Invalid token limits");
         }
     }
@@ -68,7 +68,8 @@ public final class ModelDrafts {
             Objects.requireNonNull(scope);
             Objects.requireNonNull(settings);
             PlatformChecks.require(settings.planRef().equals(Objects.requireNonNull(plan).planRef())
-                    && settings.contextWindowTokens() <= plan.contextWindowTokens(), "Draft plan mismatch");
+                    && settings.contextWindowTokens() <= plan.contextWindowTokens()
+                    && (settings.contextWindowTokens() == 0) == (plan.image() != null), "Draft plan mismatch");
             name = PlatformChecks.name(name);
             PlatformChecks.version(version, "version");
             Objects.requireNonNull(updatedAt);

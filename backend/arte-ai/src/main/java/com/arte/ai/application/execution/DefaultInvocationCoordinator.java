@@ -28,6 +28,12 @@ public final class DefaultInvocationCoordinator implements InvocationCoordinator
     private final GenerationDispatcher generationDispatcher;
     private final ExecutionLookupStore executionStore;
     private final ToolDispatcher toolDispatcher;
+    private com.arte.ai.spi.gateway.ChatMedia media;
+
+    public DefaultInvocationCoordinator media(com.arte.ai.spi.gateway.ChatMedia access) {
+        this.media = access;
+        return this;
+    }
 
     /**
      * 执行存储始终必填，派发按权威 Invocation.kind 路由；至少提供生成或 TOOL 派发器之一。
@@ -76,6 +82,7 @@ public final class DefaultInvocationCoordinator implements InvocationCoordinator
                     case GENERATION ->
                             generationDispatcher == null ? unavailable() : generationDispatcher.dispatch(message, runtime);
                     case TOOL -> toolDispatcher == null ? unavailable() : toolDispatcher.dispatch(message, runtime);
+                    case MEDIA -> media == null ? unavailable() : media.dispatch(message, runtime);
                     default -> unavailable();
                 });
     }

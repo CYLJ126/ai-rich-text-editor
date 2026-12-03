@@ -68,7 +68,8 @@ public record CapabilityDescriptor(DefinitionRef definition, Kind kind, Definiti
         // 支持查询任务状态或结果。
         TASK_QUERY,
         // 支持请求取消任务，不表示能够撤回已经产生的副作用。
-        CANCEL
+        CANCEL,
+        IMAGE_OUTPUT
     }
 
     /**

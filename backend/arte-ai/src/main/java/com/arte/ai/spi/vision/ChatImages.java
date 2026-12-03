@@ -23,7 +23,10 @@ public interface ChatImages {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/12/3 13:00 ✾
      */
-    record Draft(String id, long version) {
+    record Draft(String id, long version, boolean generated, boolean allowConversion) {
+        public Draft(String id, long version) {
+            this(id, version, false, false);
+        }
     }
 
     Mono<ArtifactRef> draft(ExecutionContext context, String conversationId, Draft source);

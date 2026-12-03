@@ -51,6 +51,15 @@ export interface ThinkingCapability {
 
 export interface ChatConfigurationResponse {
   modelOptions: ChatModelOption[];
+  mediaOptions?: ChatMediaOption[];
+}
+
+export interface ChatMediaOption {
+  displayName: string;
+  binding: DefinitionRef<'binding'>;
+  capability: DefinitionRef<'capability'>;
+  budgetRefs: string[];
+  image: { size: string; quality: string; outputFormat: string };
 }
 
 export interface DefinitionRef<T extends string = string> {
@@ -136,6 +145,8 @@ export interface ConversationExecutionState {
   activeExecution: { kind: 'INVOCATION' | 'RUN'; executionId: string } | null;
   /** 仅供展示，不用作读取响应排序。 */
   observedAt: string;
+  activeMediaInvocationId?: string | null;
+  activeMediaStage?: string | null;
 }
 
 export interface ConversationResponse {
@@ -402,8 +413,17 @@ export interface ModelResult {
 export type InvocationResultResponse =
   | { invocationId: string; kind: 'GENERATION'; result: { value: ModelResult } }
   | {
+  invocationId: string; kind: 'MEDIA'; result: {
+    value: {
+      artifacts: {
+        artifactId: string; version: string; mediaType: string; byteSize: number;
+      }[]; usage: Usage; reportedImages?: number
+    }
+  }
+}
+  | {
   invocationId: string;
-  kind: Exclude<CapabilityKind, 'GENERATION'>;
+  kind: Exclude<CapabilityKind, 'GENERATION' | 'MEDIA'>;
   result: { value: unknown };
   /** TOOL 标准 JSON 原文，保留大整数与精确小数；不要转为 JS number。 */
   outputJson?: string | null;

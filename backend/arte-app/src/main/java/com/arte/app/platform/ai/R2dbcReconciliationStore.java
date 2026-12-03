@@ -5,15 +5,15 @@ import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
-import com.arte.ai.pojo.budget.BudgetReservation;
 import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.budget.BudgetReservation;
 import com.arte.ai.pojo.budget.BudgetSettlement;
 import com.arte.ai.pojo.budget.Reconciliation;
-import com.arte.ai.pojo.conversation.ConversationPage;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.conversation.ConversationPage;
 import com.arte.ai.pojo.execution.Attempt;
-import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.execution.ExecutionPayload;
+import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.spi.auth.BudgetReconciliationAccess;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
@@ -29,18 +29,12 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 import java.util.function.Supplier;
 
-import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
+import static com.arte.ai.serialization.CanonicalJson.key;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 
 /**
  * 使用 R2DBC 读取待核对调用、核验原账单及原子保存结算和审计。
@@ -57,7 +51,7 @@ public final class R2dbcReconciliationStore implements ReconciliationStore {
             JOIN arte_ai_invocation i ON i.id_key = r.invocation_key
             WHERE r.account_key = :account AND a.owner_key = :owner AND i.owner_key = :owner
               AND JSON_UNQUOTE(JSON_EXTRACT(r.workspace_snapshot, '$.body.state')) IN ('RESERVED', 'PENDING_RECONCILIATION')
-              AND JSON_UNQUOTE(JSON_EXTRACT(i.workspace_snapshot, '$.body.request.kind')) IN ('GENERATION', 'TOOL')
+              AND JSON_UNQUOTE(JSON_EXTRACT(i.workspace_snapshot, '$.body.request.kind')) IN ('GENERATION', 'TOOL', 'MEDIA')
               AND JSON_UNQUOTE(JSON_EXTRACT(i.workspace_snapshot, '$.body.state'))
                 IN ('UNKNOWN', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'INTERRUPTED')
             """;
@@ -212,7 +206,8 @@ public final class R2dbcReconciliationStore implements ReconciliationStore {
                 }).one().switchIfEmpty(Mono.defer(() -> {
                     require(invocation.version() == command.invocationVersion(), VERSION_CONFLICT);
                     require((invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION
-                            || invocation.request().kind() == CapabilityDescriptor.Kind.TOOL)
+                            || invocation.request().kind() == CapabilityDescriptor.Kind.TOOL
+                            || invocation.request().kind() == CapabilityDescriptor.Kind.MEDIA)
                             && invocation.state().terminal() && invocation.activeAttemptId() != null, INVALID_STATE);
                     return budgets.reservation(command.owner(), command.reservationId())
                             .filter(reservation -> reservation.invocationId().equals(command.invocationId())
@@ -224,23 +219,29 @@ public final class R2dbcReconciliationStore implements ReconciliationStore {
                                 var attempt = active.orElseThrow(() -> rejected(INVALID_STATE));
                                 require(reservation.reservationId().equals(attempt.budgetReservationId())
                                         && fact.executionId().equals(attempt.invocationId()) && invocation.activeAttemptId().equals(attempt.attemptId()), INVALID_STATE);
-                                return settleAndRecord(command, fact, attempt, authority, operation, digest);
+                                return settleAndRecord(command, fact, attempt, reservation, authority, operation, digest);
                             });
                 }));
     }
 
     private Mono<StoreOutcome<Reconciliation.Receipt>> settleAndRecord(Reconciliation.Confirm command,
-            R2dbcBudgetSettlementService.ExecutionFact fact, Attempt attempt, String authority, String operation, String digest) {
+                                                                       R2dbcBudgetSettlementService.ExecutionFact fact, Attempt attempt, BudgetReservation reservation,
+                                                                       String authority, String operation, String digest) {
         return budgets.databaseTime().flatMap(now -> {
-            var bill = new BudgetSettlement("manual-" + key(command.key()), command.reservationId(), BudgetSettlement.State.SETTLED,
-                    attempt.usage(), command.charge(), now);
+            boolean media = fact.invocation().request().kind() == CapabilityDescriptor.Kind.MEDIA;
+            com.arte.ai.pojo.budget.Money provider = media ? command.charge() : null;
+            com.arte.ai.pojo.budget.Money charge = media ? new com.arte.ai.pojo.budget.Money(
+                    command.charge().amount().min(reservation.reserved().amount())
+                            .min(fact.invocation().request().options().spendLimit().maximum().amount()), command.charge().currency()) : command.charge();
+            BudgetSettlement bill = new BudgetSettlement("manual-" + key(command.key()), command.reservationId(), BudgetSettlement.State.SETTLED,
+                    attempt.usage(), charge, now, provider);
             return budgets.settle(new BudgetCommands.Settle(command.owner(), command.reservationVersion(), bill,
                             BudgetCommands.Evidence.MANUAL_PROVIDER_BILL, command.evidenceRef())).flatMap(settled -> {
                         require(settled.successful(), settled.code());
                         require(settled.code() == APPLIED, INVALID_STATE);
                         return resolveGeneration(command, fact, attempt).flatMap(confirmed -> budgets.databaseTime().flatMap(at -> {
                             var receipt = new Reconciliation.Receipt(command.key(), command.invocationId(), command.reservationId(),
-                                    command.budgetRef(), command.charge(), command.evidenceRef(), command.note(), command.reviewer(), command.traceId(),
+                                    command.budgetRef(), charge, command.evidenceRef(), command.note(), command.reviewer(), command.traceId(),
                                     confirmed.state(), confirmed.version(), settled.value().version(), at, command.owner(), authority);
                             int eventCount = confirmed.version() == fact.invocation().version() ? 1 : 2;
                             return writeOne(database.sql("""

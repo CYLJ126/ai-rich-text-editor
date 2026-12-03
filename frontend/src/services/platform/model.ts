@@ -21,25 +21,27 @@ export const modelResourceSchema = z.object({
 });
 const writableSettingsSchema = z.object({
   planRef: ref('model-plan'),
-  contextWindowTokens: positive.min(2).max(10_000_000),
-  maxOutputTokens: positive.max(1_000_000)
-}).strict().refine(value => value.maxOutputTokens < value.contextWindowTokens);
+  contextWindowTokens: version.max(10_000_000),
+  maxOutputTokens: version.max(1_000_000)
+}).strict().refine(value => value.contextWindowTokens === 0 ? value.maxOutputTokens === 0
+  : value.contextWindowTokens >= 2 && value.maxOutputTokens > 0 && value.maxOutputTokens < value.contextWindowTokens);
 export const modelFieldsSchema = z.object({
   name: z.string().trim().min(1).max(100), planRef: ref('model-plan'),
-  contextWindowTokens: positive.max(10_000_000), maxOutputTokens: positive.max(1_000_000),
-}).refine(value => value.maxOutputTokens < value.contextWindowTokens, '输出上限须小于上下文窗口');
+  contextWindowTokens: version.max(10_000_000), maxOutputTokens: version.max(1_000_000),
+}).refine(value => value.contextWindowTokens === 0 ? value.maxOutputTokens === 0
+  : value.contextWindowTokens >= 2 && value.maxOutputTokens > 0 && value.maxOutputTokens < value.contextWindowTokens, '输出上限须小于上下文窗口');
 const draftSchema = z.object({
   resource: z.object({tenantId: id, type: z.literal('model'), resourceId: id}), scope: workspaceScopeSchema,
   name: z.string(), settings: z.object({
     planRef: ref('model-plan'),
-    contextWindowTokens: positive.max(10_000_000), maxOutputTokens: positive
+    contextWindowTokens: version.max(10_000_000), maxOutputTokens: version
   }), plan: z.object({
     planRef: ref('model-plan'),
     displayName: id,
     connection: connectionRefSchema,
     remoteModel: id,
     features: z.array(id),
-    contextWindowTokens: positive,
+    contextWindowTokens: version,
     rate: ref('rate'),
     publishedAt: id,
     publishedBy: id,
@@ -64,7 +66,7 @@ export const modelValidationSchema = z.object({
 });
 export const modelVersionSchema = z.object({
   resourceId: id, binding: modelRefSchema, capability: ref('capability'), connection: connectionRefSchema,
-  providerId: id, remoteOperation: id, contextWindowTokens: positive, rate: ref('rate'),
+  providerId: id, remoteOperation: id, contextWindowTokens: positive.nullable(), rate: ref('rate'),
   source: z.enum(['RESOURCE', 'FIXED', 'DATABASE', 'PERSONAL']),
   catalogRevision: positive.nullable(),
   releaseRef: id,
@@ -79,7 +81,7 @@ const optionSchema = z.object({
   planRef: ref('model-plan'),
   rate: ref('rate'),
   catalogRevision: positive,
-  contextWindowTokens: positive,
+  contextWindowTokens: version,
   displayName: id,
   connection: connectionRefSchema,
   remoteModel: id,
@@ -89,7 +91,7 @@ const statusSchema = z.object({
   binding: modelRefSchema,
   valid: z.boolean(),
   reason: z.string().max(96),
-  maxOutputTokens: positive
+  maxOutputTokens: version
 });
 const receipt = <T extends z.ZodType>(value: T) => z.object({
   operationId: id, status: z.literal(1), delivery: z.union([z.literal(0), z.literal(1)]), value,
@@ -296,12 +298,7 @@ export const modelCommandSchema = z.discriminatedUnion('kind', [
     key: id,
     request: z.object({
       ...located, expectedVersion: version, name: modelFieldsSchema.shape.name,
-      settings: z.object({
-        planRef: ref('model-plan'),
-        contextWindowTokens: positive,
-        maxOutputTokens: positive
-      }).strict()
-        .refine(value => value.maxOutputTokens < value.contextWindowTokens)
+      settings: writableSettingsSchema
     }).strict()
   }).strict(),
   z.object({

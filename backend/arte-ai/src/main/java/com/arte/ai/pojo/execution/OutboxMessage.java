@@ -30,7 +30,7 @@ public record OutboxMessage(String messageId, String executionId, ExecutionOwner
         return kind == Kind.RUN_EVENT ? AnswerCandidate.run(executionId) : AnswerCandidate.invocation(executionId);
     }
 
-    public enum WorkClass {GENERATION, TOOL_SHORT, TOOL_LONG, OUTCOME_CHECK}
+    public enum WorkClass {GENERATION, TOOL_SHORT, TOOL_LONG, OUTCOME_CHECK, MEDIA}
 
     public OutboxMessage(String messageId, String invocationId, ExecutionOwner owner, Kind kind, long eventSequence,
                          String workerId, long fencingToken, Instant leaseExpiresAt) {

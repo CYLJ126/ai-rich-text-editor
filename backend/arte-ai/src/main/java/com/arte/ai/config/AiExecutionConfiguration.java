@@ -99,13 +99,14 @@ public class AiExecutionConfiguration {
                                       AiProperties properties, @Qualifier("aiClock") Clock clock,
                                       AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
                                       PublishedAiCatalog published, BudgetDefinitionProvider definitions,
-                                      ObjectProvider<GenerationAdmissionStore> reactiveAdmission, ObjectProvider<InvocationControlStore> reactiveControl) {
+                                      ObjectProvider<GenerationAdmissionStore> reactiveAdmission, ObjectProvider<InvocationControlStore> reactiveControl,
+                                      ObjectProvider<com.arte.ai.spi.gateway.ChatMedia> media) {
         var store = reactiveAdmission.getIfAvailable();
         var admission = new AdmissionInvocationCoordinator(authorization, capabilities, bindings, budgets,
                 store == null ? payloads.getObject() : null, store == null ? executions.getObject() : null,
                 properties, clock, policies, guard, published, definitions)
                 .reactiveAdmission(store).reactiveControl(lookups, store == null ? reactiveControl.getIfAvailable() : reactiveControl.getObject());
-        return new DefaultInvocationCoordinator(admission, dispatcher.getIfAvailable(), lookups, tools.getIfAvailable());
+        return new DefaultInvocationCoordinator(admission, dispatcher.getIfAvailable(), lookups, tools.getIfAvailable()).media(media.getIfAvailable());
     }
 
     @Bean("aiExecutionControl")

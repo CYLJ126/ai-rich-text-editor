@@ -65,11 +65,13 @@ final class R2dbcConversationAdmission {
         var candidate = command.invocation();
         var link = candidate.conversation();
         var actor = candidate.request().context();
-        return lockConversation(link.conversationId(), owner, link.conversationVersion(), OWNER_MISMATCH)
+        boolean media = candidate.request().kind() == CapabilityDescriptor.Kind.MEDIA;
+        return lockConversation(link.conversationId(), owner, link.conversationVersion(), OWNER_MISMATCH, media)
                 .flatMap(conversation -> execution.databaseTime().flatMap(acceptedAt ->
                         confirmCommand(actor, command.turn().turnId(), AcceptedExecution.Kind.INVOCATION, conversation, acceptedAt)
                                 .then(saveTurn(command, conversation))
-                                .flatMap(title -> setExecution(conversation, title, actor.executionId(), "INVOCATION")).thenReturn(acceptedAt)));
+                                .flatMap(title -> setExecution(conversation, title, actor.executionId(),
+                                        media ? "MEDIA" : "INVOCATION")).thenReturn(acceptedAt)));
     }
 
     Mono<Void> claimRun(ToolChatRunSnapshot snapshot, ToolChatRun run, Turn turn, long version) {
@@ -88,8 +90,13 @@ final class R2dbcConversationAdmission {
     }
 
     private Mono<Conversation> lockConversation(String conversationId, ExecutionOwner owner, long version, StoreOutcome.Code scopeMismatch) {
+        return lockConversation(conversationId, owner, version, scopeMismatch, false);
+    }
+
+    private Mono<Conversation> lockConversation(String conversationId, ExecutionOwner owner, long version,
+                                                StoreOutcome.Code scopeMismatch, boolean media) {
         return database.sql("""
-                SELECT owner_key, version_no, active_invocation, workspace_snapshot
+                SELECT owner_key, version_no, active_invocation, active_media_invocation, workspace_snapshot
                 FROM arte_ai_conversation WHERE id_key = :id FOR UPDATE
                 """).bind("id", key(conversationId)).map((row, metadata) -> {
                     var conversation = codec.decode(row.get("workspace_snapshot", String.class), Conversation.class);
@@ -97,7 +104,7 @@ final class R2dbcConversationAdmission {
                             && owner.equals(conversation.owner()) && ownerKey(owner).equals(row.get("owner_key", String.class)), scopeMismatch);
                     require(conversation.state() == Conversation.State.ACTIVE, INVALID_STATE);
                     require(conversation.version() == version && row.get("version_no", Long.class) == version, VERSION_CONFLICT);
-                    require(row.get("active_invocation", String.class) == null, CONVERSATION_BUSY);
+            require(row.get(media ? "active_media_invocation" : "active_invocation", String.class) == null, CONVERSATION_BUSY);
                     return conversation;
                 }).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)));
     }
@@ -108,6 +115,13 @@ final class R2dbcConversationAdmission {
                     Math.incrementExact(conversation.version()), conversation.chatProfile(), conversation.resources(),
                     conversation.state(), conversation.createdAt(),
                     now.isBefore(conversation.updatedAt()) ? conversation.updatedAt() : now);
+            if ("MEDIA".equals(kind)) {
+                return writeOne(database.sql("""
+                                UPDATE arte_ai_conversation SET version_no = :version, active_media_invocation = :active,
+                                  workspace_snapshot = :snapshot WHERE id_key = :id
+                                """).bind("id", key(conversation.conversationId())).bind("version", advanced.version())
+                        .bind("active", key(executionId)).bind("snapshot", codec.encode(advanced)));
+            }
             var update = database.sql("""
                     UPDATE arte_ai_conversation SET version_no = :version, active_invocation = :active,
                         active_kind = :kind, workspace_snapshot = :snapshot WHERE id_key = :id
@@ -258,7 +272,8 @@ final class R2dbcConversationAdmission {
                             require(invocation.replacesInvocationId() == null, INVALID_STATE);
                             require(turn.version() == 0 && turn.selectedCandidate() == null && turn.candidates().equals(List.of(answer))
                                     && turn.sequence() == Math.incrementExact(latest), VERSION_CONFLICT);
-                            return insertTurn(conversation, turn, conversationKey, turnKey);
+                            return insertTurn(conversation, turn, conversationKey, turnKey,
+                                    invocation.request().kind() == CapabilityDescriptor.Kind.MEDIA ? "MEDIA" : "CHAT");
                         })));
     }
 
@@ -302,11 +317,15 @@ final class R2dbcConversationAdmission {
     }
 
     private Mono<String> insertTurn(Conversation conversation, Turn turn, String conversationKey, String turnKey) {
+        return insertTurn(conversation, turn, conversationKey, turnKey, "CHAT");
+    }
+
+    private Mono<String> insertTurn(Conversation conversation, Turn turn, String conversationKey, String turnKey, String kind) {
         return writeOne(database.sql("""
-                INSERT INTO arte_ai_turn (id_key, conversation_key, sequence_no, workspace_snapshot)
-                VALUES (:id, :conversation, :sequence, :snapshot)
+                        INSERT INTO arte_ai_turn (id_key, conversation_key, sequence_no, workspace_snapshot, turn_kind)
+                        VALUES (:id, :conversation, :sequence, :snapshot, :kind)
                 """).bind("id", turnKey).bind("conversation", conversationKey).bind("sequence", turn.sequence())
-                .bind("snapshot", codec.encode(turn))).then(userMessage(conversation, turn, conversationKey));
+                .bind("snapshot", codec.encode(turn)).bind("kind", kind)).then(userMessage(conversation, turn, conversationKey));
     }
 
     private Mono<Void> replaceTurn(Invocation candidate, Conversation conversation, Turn next, Turn previous, long latest, AnswerCandidate answer) {
@@ -320,6 +339,7 @@ final class R2dbcConversationAdmission {
                     require(link != null && link.turnId().equals(previous.turnId()) && link.conversationId().equals(conversation.conversationId())
                             && conversation.owner().equals(ExecutionOwners.from(source.request().context()))
                             && source.state().terminal() && (source.state() != Invocation.State.UNKNOWN
+                                    || source.request().kind() == CapabilityDescriptor.Kind.MEDIA && candidate.request().kind() == CapabilityDescriptor.Kind.MEDIA
                             || ConversationExecutionPolicy.ordinaryText(source, conversation, previous) && candidate.ordinaryTextRequest()),
                             RECONCILIATION_REQUIRED);
                     var input = source.request();

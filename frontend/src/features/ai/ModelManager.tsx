@@ -147,6 +147,7 @@ function ModelManager({
   const [sharingUnsafe, setSharingUnsafe] = useState(false);
   const [usageRevision, setUsageRevision] = useState(0);
   const [form] = Form.useForm<Fields>();
+  const draftTemplateKey = Form.useWatch('template', form);
   const [dirty, setDirty] = useState(false);
   const formRevision = useRef(0);
   const submittedDraftRevision = useRef<number | undefined>(undefined);
@@ -261,6 +262,8 @@ function ModelManager({
   const planDisabled = !creating && detail?.draft.planDisabled === true;
   const savedPlanLabel = draft && planOptionLabel(draft.plan);
   const planOptions = creating ? creationPlans : detail?.options.filter(item => !planDisabled || refKey(item.planRef) !== plan) ?? [];
+  const draftIsMedia = planOptions.find(item => refKey(item.planRef) === draftTemplateKey)?.contextWindowTokens === 0
+    || (!!draft && draftTemplateKey === plan && draft.plan.contextWindowTokens === 0);
   const planOptionsLoading = creating ? creationPlansLoading : vm.optionsLoading;
   const canEditDraft = creating ? vm.creationKinds.includes(modelKind) : !!detail?.actions.has('model:edit');
   const savingDraft = vm.saving && vm.pending?.kind === 'save';
@@ -377,7 +380,10 @@ function ModelManager({
   async function save(values: Fields) {
     if (disabled || planOptionsLoading || creating && !vm.creationKinds.includes(modelKind)) return false;
     const template = planOptions.find(item => refKey(item.planRef) === values.template);
-    const parsed = modelFieldsSchema.safeParse({...values, planRef: template?.planRef});
+    const parsed = modelFieldsSchema.safeParse({
+      ...values, planRef: template?.planRef,
+      ...(template?.contextWindowTokens === 0 ? {contextWindowTokens: 0, maxOutputTokens: 0} : {}),
+    });
     if (!parsed.success) {
       setFormError('请填写名称、有效审核方案和正确的容量；输出上限须小于上下文窗口。');
       return false;
@@ -623,10 +629,11 @@ function ModelManager({
                   方案模型 {draft.plan.remoteModel} ·
                   费率 {draft.plan.rate.id}@{draft.plan.rate.version}</Typography.Text>
               </details>}
+              {draftIsMedia ? <Typography.Text type="secondary">单张生图 · 1024 × 1024 · PNG</Typography.Text> : <>
               <Form.Item name="contextWindowTokens" label="上下文窗口（Token）" rules={[{required: true}]}><InputNumber
                 aria-label="上下文窗口" min={2} max={10_000_000} precision={0}/></Form.Item>
               <Form.Item name="maxOutputTokens" label="输出上限（Token）" rules={[{required: true}]}><InputNumber
-                aria-label="输出上限" min={1} max={1_000_000} precision={0}/></Form.Item>
+                aria-label="输出上限" min={1} max={1_000_000} precision={0}/></Form.Item></>}
 
               <Flex gap={8} wrap>
                 <Button htmlType="submit" aria-label="保存模型草稿"
@@ -831,7 +838,8 @@ function ModelManager({
                   <summary>所选版本技术详情</summary>
                   <Typography.Paragraph type="secondary">
                     {vm.selectedVersion.source} · {vm.selectedVersion.binding.id}@{vm.selectedVersion.binding.version}<br/>
-                    {vm.selectedVersion.remoteOperation} · 上下文 {vm.selectedVersion.contextWindowTokens}
+                    {vm.selectedVersion.remoteOperation} · {vm.selectedVersion.contextWindowTokens === null
+                    ? '单张生图' : `上下文 ${vm.selectedVersion.contextWindowTokens}`}
                   </Typography.Paragraph>
                 </details>}
 

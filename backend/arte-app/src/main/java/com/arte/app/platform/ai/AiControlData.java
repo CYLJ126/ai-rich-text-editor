@@ -51,8 +51,9 @@ public final class AiControlData {
         }
 
         ConnectionDefinition define(long expected, List<ModelRouteKey> routes) {
-            var matches = routes.stream().filter(route -> route.providerId().equals(providerId)
-                    && (protocol == null || route.protocol().equals(protocol))).toList();
+            List<ModelRouteKey> matches = routes.stream().filter(route -> route.providerId().equals(providerId)
+                    && (protocol == null ? route.kind() == com.arte.ai.pojo.control.CapabilityDescriptor.Kind.GENERATION
+                    : route.protocol().equals(protocol))).toList();
             if (matches.size() != 1)
                 throw new IllegalArgumentException("Connection requires one registered generation protocol");
             return new ConnectionDefinition(new DefinitionRef("connection", id, "db-v" + Math.incrementExact(expected)),
