@@ -58,6 +58,24 @@ export default function ArticleQuickAiCard({
   const generating = busy && !result;
   const editorScroll = container?.closest<HTMLElement>('.tiptap-editor-content');
   const floating = !container && !!entry;
+  const canInsertShortcut = entry?.task === 'WRITE_AT_CURSOR' && !entry.translationMode &&
+    (result?.proposal?.task === 'WRITE_AT_CURSOR' || result?.proposal?.task === 'CONTINUE');
+  useEffect(() => {
+    if (!canInsertShortcut || busy || !(edited ?? result?.text ?? '').trim()) return;
+    const insertOnShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) ||
+        !event.shiftKey || event.altKey || event.isComposing || event.repeat) return;
+      const focused = document.activeElement;
+      const articleEditor = focused instanceof Element ? focused.closest('.tiptap[contenteditable="true"]') : null;
+      if (focused !== document.body && !card.current?.contains(focused) &&
+        !(articleEditor && articlePage?.contains(articleEditor))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void ai.apply(edited);
+    };
+    window.addEventListener('keydown', insertOnShortcut, true);
+    return () => window.removeEventListener('keydown', insertOnShortcut, true);
+  }, [ai.apply, articlePage, busy, canInsertShortcut, edited, result?.text]);
   useEffect(() => {
     if (!inputMode) return;
     const exitOnShortcut = (event: KeyboardEvent) => {
@@ -265,8 +283,10 @@ export default function ArticleQuickAiCard({
       {canAdopt && <>
         {edited === undefined && <Button size="small" onClick={() => setEdited(result.text)}>编辑建议</Button>}
         <Button size="small" type="primary" disabled={busy || !(edited ?? result.text).trim()}
+                aria-keyshortcuts={canInsertShortcut ? 'Control+Shift+Enter Meta+Shift+Enter' : undefined}
                 onClick={() => void ai.apply(edited)}>
           {afterParagraph && result.proposal?.task === 'WRITE_AT_CURSOR' ? '插入到本段之后' : inserts ? '插入正文' : '替换选区'}
+          {canInsertShortcut && '（Mod + Shift + Enter）'}
         </Button>
       </>}
       {!slash && <Button size="small" onClick={openSidebar}>{ai.handoff ? '在侧栏查看' : '打开 AI 侧栏'}</Button>}

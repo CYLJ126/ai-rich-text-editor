@@ -8,6 +8,12 @@ it('逐次渲染 Markdown，保留失败预览和可采纳结果的原始文本'
   const recover = vi.fn();
   const apply = vi.fn();
   const onExit = vi.fn();
+  const articlePage = document.createElement('div');
+  const articleEditor = document.createElement('div');
+  articleEditor.className = 'tiptap';
+  articleEditor.setAttribute('contenteditable', 'true');
+  articlePage.appendChild(articleEditor);
+  document.body.appendChild(articlePage);
   const ai: ReturnType<typeof useArticleQuickAi> = {
     entry: {
       task: 'WRITE_AT_CURSOR', rect: {top: 30, left: 30},
@@ -20,13 +26,15 @@ it('逐次渲染 Markdown，保留失败预览和可采纳结果的原始文本'
   };
 
   function card(state: Partial<typeof ai> = {}) {
-    return <ArticleQuickAiCard ai={{...ai, ...state}} language="英文"
+    return <ArticleQuickAiCard ai={{...ai, ...state}} language="英文" articlePage={articlePage}
                                openSidebar={vi.fn()} onExit={onExit} canAsk/>;
   }
 
   const view = render(card());
   expect(fireEvent.keyDown(document.body, {key: 'Escape', ctrlKey: true})).toBe(false);
   expect(onExit).toHaveBeenCalledOnce();
+  fireEvent.keyDown(document.body, {key: 'Enter', ctrlKey: true, shiftKey: true});
+  expect(apply).not.toHaveBeenCalled();
   expect(screen.getByRole('heading', {level: 3, name: '西晋书法家'})).toBeVisible();
   const preview = `${ai.preview}\n\n- **卫瓘**`;
   view.rerender(card({preview}));
@@ -56,6 +64,36 @@ it('逐次渲染 Markdown，保留失败预览和可采纳结果的原始文本'
   expect(editor).toHaveValue(text);
   const edited = '### 修改后的定稿';
   fireEvent.change(editor, {target: {value: edited}});
+  editor.focus();
+  fireEvent.keyDown(editor, {key: 'Enter', ctrlKey: true, shiftKey: true, isComposing: true});
+  fireEvent.keyDown(editor, {key: 'Enter', ctrlKey: true, shiftKey: true, repeat: true});
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.change(editor, {target: {value: ' '}});
+  fireEvent.keyDown(editor, {key: 'Enter', ctrlKey: true, shiftKey: true});
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.change(editor, {target: {value: edited}});
+  expect(fireEvent.keyDown(editor, {key: 'Enter', metaKey: true, shiftKey: true})).toBe(false);
+  expect(apply).toHaveBeenCalledExactlyOnceWith(edited);
+  apply.mockClear();
+  const editorKeydown = vi.fn();
+  articleEditor.addEventListener('keydown', editorKeydown);
+  fireEvent.blur(window);
+  fireEvent.focus(window);
+  articleEditor.focus();
+  expect(fireEvent.keyDown(articleEditor, {key: 'Enter', metaKey: true, shiftKey: true})).toBe(false);
+  expect(apply).toHaveBeenCalledExactlyOnceWith(edited);
+  expect(editorKeydown).not.toHaveBeenCalled();
+  apply.mockClear();
+  const outside = document.createElement('input');
+  document.body.appendChild(outside);
+  outside.focus();
+  fireEvent.keyDown(outside, {key: 'Enter', ctrlKey: true, shiftKey: true});
+  expect(apply).not.toHaveBeenCalled();
+  outside.remove();
+  editor.focus();
+  expect(fireEvent.keyDown(editor, {key: 'Enter', ctrlKey: true, shiftKey: true})).toBe(false);
+  expect(apply).toHaveBeenCalledExactlyOnceWith(edited);
+  apply.mockClear();
   const copy = vi.spyOn(ClipboardUtil, 'writeText').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   try {
     const copyButton = screen.getByRole('button', {name: /^复\s*制$/});
@@ -67,6 +105,7 @@ it('逐次渲染 Markdown，保留失败预览和可采纳结果的原始文本'
   } finally {
     copy.mockRestore();
   }
-  fireEvent.click(screen.getByRole('button', {name: '插入到本段之后'}));
+  fireEvent.click(screen.getByRole('button', {name: '插入到本段之后（Mod + Shift + Enter）'}));
   expect(apply).toHaveBeenCalledExactlyOnceWith(edited);
+  articlePage.remove();
 });
