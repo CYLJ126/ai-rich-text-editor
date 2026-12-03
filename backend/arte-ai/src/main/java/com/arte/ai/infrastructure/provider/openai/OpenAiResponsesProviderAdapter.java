@@ -44,12 +44,14 @@ import static com.arte.ai.pojo.control.CapabilityDescriptor.Feature.*;
 public final class OpenAiResponsesProviderAdapter implements GenerationProviderAdapter<OpenAiResponsesWire.Request, SseFrame> {
 
     public static final String PROVIDER = "openai";
+    public static final String COMPATIBLE_PROVIDER = "openai-compatible";
     public static final String MODEL = "gpt-5.4-mini-2026-03-17";
     public static final URI ENDPOINT = URI.create("https://api.openai.com/v1");
     private static final int CONTEXT_WINDOW = 400_000;
     private static final int MAX_OUTPUT = 128_000;
     private static final int MIN_OUTPUT = 16;
     private static final Set<CapabilityDescriptor.Feature> FEATURES = Set.of(TEXT_INPUT, STREAMING, USAGE_REPORTING, THINKING, CapabilityDescriptor.Feature.IMAGE_INPUT);
+    private static final Set<CapabilityDescriptor.Feature> COMPATIBLE_FEATURES = Set.of(TEXT_INPUT, STREAMING, USAGE_REPORTING);
     private static final ThinkingContracts.Capability THINKING_OPTIONS = new ThinkingContracts.Capability(true, List.of(
             new ThinkingContracts.Option("off", "关闭"),
             new ThinkingContracts.Option("low", "低"),
@@ -58,14 +60,24 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
             new ThinkingContracts.Option("xhigh", "极高")), "off", ThinkingContracts.Visibility.SUMMARY, true, false, MAX_OUTPUT);
 
     private final JsonMapper json;
+    private final String provider;
 
     public OpenAiResponsesProviderAdapter(JsonMapper json) {
+        this(json, PROVIDER);
+    }
+
+    private OpenAiResponsesProviderAdapter(JsonMapper json, String provider) {
         this.json = json;
+        this.provider = provider;
+    }
+
+    public static OpenAiResponsesProviderAdapter compatible(JsonMapper json) {
+        return new OpenAiResponsesProviderAdapter(json, COMPATIBLE_PROVIDER);
     }
 
     @Override
     public String providerId() {
-        return PROVIDER;
+        return provider;
     }
 
     @Override
@@ -84,25 +96,39 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
                 && capability.availability() == CapabilityDescriptor.Availability.EXECUTABLE
                 && capability.sideEffect() == CapabilityDescriptor.SideEffect.READ_ONLY
                 && capability.features().containsAll(Set.of(TEXT_INPUT, STREAMING))
-                && FEATURES.containsAll(capability.features())
+                && (PROVIDER.equals(provider) ? FEATURES : COMPATIBLE_FEATURES).containsAll(capability.features())
                 && ControlDefinitionChecks.INPUT_SCHEMA.equals(capability.inputSchema())
                 && ControlDefinitionChecks.OUTPUT_SCHEMA.equals(capability.outputSchema());
     }
 
     private boolean supportsModel(ResolvedBinding binding) {
-        return binding.target() instanceof ExecutionTarget.Remote remote && MODEL.equals(remote.operation())
-                && supports(binding.capability()) && binding.contextWindowTokens() <= CONTEXT_WINDOW;
+        return binding.target() instanceof ExecutionTarget.Remote remote && supports(binding.capability())
+                && (PROVIDER.equals(provider)
+                ? MODEL.equals(remote.operation()) && binding.contextWindowTokens() <= CONTEXT_WINDOW
+                : compatibleModel(remote.operation()));
     }
 
     public static boolean supportsProbe(ConnectionDefinition connection, String model) {
-        return PROVIDER.equals(connection.providerId()) && MODEL.equals(model)
-                && OpenAiResponsesProtocolAdapter.DEFINITION.equals(connection.protocol())
-                && (ENDPOINT.equals(connection.endpoint()) || (ENDPOINT + "/").equals(connection.endpoint().toString()));
+        if (!OpenAiResponsesProtocolAdapter.DEFINITION.equals(connection.protocol())) {
+            return false;
+        }
+        URI endpoint = connection.endpoint();
+        if (PROVIDER.equals(connection.providerId())) {
+            return MODEL.equals(model) && (ENDPOINT.equals(endpoint) || (ENDPOINT + "/").equals(endpoint.toString()));
+        }
+        return COMPATIBLE_PROVIDER.equals(connection.providerId()) && "https".equalsIgnoreCase(endpoint.getScheme())
+                && compatibleModel(model);
+    }
+
+    private static boolean compatibleModel(String model) {
+        return model != null && !model.isBlank() && model.length() <= 256
+                && model.chars().noneMatch(value -> Character.isISOControl(value) || Character.isWhitespace(value));
     }
 
     @Override
     public boolean supportsBinding(ResolvedBinding binding, ConnectionDefinition connection) {
-        return supportsModel(binding) && supportsProbe(connection, MODEL);
+        return provider.equals(connection.providerId()) && supportsModel(binding)
+                && supportsProbe(connection, binding.remoteOperation());
     }
 
     @Override
@@ -131,6 +157,7 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
         var input = call.request().input();
         var options = input.options();
         if (!supportsModel(call.binding()) || !(input.outputFormat() instanceof GenerationRequest.TextOutput)
+                || !PROVIDER.equals(provider) && (!images.isEmpty() || input.vision() != null && !input.vision().images().isEmpty())
                 || !input.tools().isEmpty() || !supportsOptions(options)) {
             throw GenerationException.beforeSend("UNSUPPORTED_GENERATION_FEATURE");
         }
@@ -140,10 +167,13 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
             throw GenerationException.beforeSend("UNSUPPORTED_THINKING_CONFIGURATION");
         }
         List<OpenAiResponsesWire.Message> messages = input.messages().stream().map(message -> message(message, images)).toList();
-        var reasoning = effort == null ? new OpenAiResponsesWire.Reasoning("none", null)
-                : new OpenAiResponsesWire.Reasoning(effort, "auto");
-        return new OpenAiResponsesWire.Request(MODEL, messages, options.maxOutputTokens(), options.temperature(),
-                options.topP(), reasoning, "disabled", true, false);
+        OpenAiResponsesWire.Reasoning reasoning = null;
+        if (PROVIDER.equals(provider)) {
+            reasoning = effort == null ? new OpenAiResponsesWire.Reasoning("none", null)
+                    : new OpenAiResponsesWire.Reasoning(effort, "auto");
+        }
+        return new OpenAiResponsesWire.Request(call.binding().remoteOperation(), messages, options.maxOutputTokens(), options.temperature(),
+                options.topP(), reasoning, PROVIDER.equals(provider) ? "disabled" : null, true, false);
     }
 
     private static OpenAiResponsesWire.Message message(ChatMessage message,
@@ -257,7 +287,7 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
             if (id.isBlank() || id.length() > 256 || responseId != null && !responseId.equals(id)) {
                 throw GenerationException.output("INVALID_PROVIDER_RESPONSE");
             }
-            if (!MODEL.equals(requiredText(response.path("model")))) {
+            if (!call.binding().remoteOperation().equals(requiredText(response.path("model")))) {
                 throw GenerationException.output("UNEXPECTED_PROVIDER_MODEL");
             }
             responseId = id;
@@ -347,7 +377,7 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
                     CanonicalJson.key(call.attempt().attemptId(), "assistant-output"), ChatMessage.Role.ASSISTANT,
                     List.of(new ChatMessage.Text(answer)), List.of(), null));
             return new ModelResult(CanonicalJson.key(call.request().context().executionId(), call.attempt().attemptId(), "model-result"),
-                    new ModelResult.ModelIdentity(PROVIDER, MODEL, null), outputs, reason, complete, null, usage, List.of());
+                    new ModelResult.ModelIdentity(provider, call.binding().remoteOperation(), null), outputs, reason, complete, null, usage, List.of());
         }
 
         private GenerationSignal.Failure failure(Throwable error) {

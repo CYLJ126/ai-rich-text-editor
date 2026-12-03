@@ -87,6 +87,10 @@
 
 **M1 接入组合与准备方式。** 本地注册候选为 `openai / openai-responses-sse@v1`，连接基础地址为 `https://api.openai.com/v1`，固定模型为 `gpt-5.4-mini-2026-03-17`。平台在模型出口策略批准 `https://api.openai.com`，发布该连接及审核模型方案。方案使用现有生成 Schema，声明文本输入、流式和用量报告。经真实账号验证后可选择声明思考能力。验证对应凭据并发布固定版本，再配置空间授权、费率及预算。使用个人凭据的空间策略应允许 `openai`、`openai-responses-sse` 及 `api.openai.com`。满足准入规则后，两个聊天入口通过现有可用模型发现。连接探测仅核对账号能否看到固定模型，真实文本流和思考摘要分别验收。 [模型准备与授权](../../guides/ARTE%20用户手册.md#发布和授权模型) · [OpenAI 目标快照](https://developers.openai.com/api/docs/models/gpt-5.4-mini)。
 
+**第三方 Responses 兼容连接。** 在「供应商连接」选择 `openai-compatible / openai-responses-sse@v1`，登记平台审核的 HTTPS API 基础地址。在「模型方案与费率」填写供应商列出的精确模型 ID 和实际费率，再通过「模型管理」选用方案、验证凭据并发布。平台出口及租户、工作空间的连接政策继续生效。运行时用审核连接请求 `/models` 和 `/responses`，请求模型、SSE 返回模型及执行记录必须与已发布的 ID 一致。兼容连接支持纯文本流及供应商报告的用量，思考、图片输入和生图各自保留独立的能力验收。
+
+2026-12-03 兼容连接冒烟中，隔离的 Arte 模型校验器和网关通过本机临时 HTTPS 转发访问聚合平台。模型校验返回 `MODEL_FOUND`，`gpt-6-astra` 的真实 Responses 流返回完整文本和供应商用量（输入 307、输出 5 token）。模型网关、凭据探测、数据契约和连接／方案发布共 75 项定向回归通过。聚合平台的原公网入口仅通过 HTTP 实测，HTTPS 443 超时、58317 的 TLS 握手失败。目标环境需提供受信的公网 HTTPS 入口后，完成实际模型发布、两个聊天入口和账本验收。本次临时转发仅用于本机验证。
+
 普通聊天显式设置 `reasoning.effort=none`。思考可选择 low、medium、high 和 xhigh，适配器仅采集供应商返回的 `SUMMARY`，两入口共用摘要界面和历史重读。每次使用 Arte 已授权的对话上下文，发送 `store=false` 且关闭供应商自动截断。账本沿用审核费率和供应商报告的输入、输出总 token，输出已包含思考 token。截断保留部分结果，缺失终态或用量根据现存证据处理。M1 只声明文本和思考摘要能力。线上账号、逐次账单和两个浏览器入口的真实账号联调按 O01～O03 保留待验。 [Responses 流式协议](https://developers.openai.com/api/reference/resources/responses/streaming-events) · [思考摘要与用量](https://developers.openai.com/api/docs/guides/reasoning)。
 
 **M1 本地验证。** 受控 HTTP 测试使用回环 SSE 数据覆盖请求路径、摘要隔离、用量、断流、限流和部分输出。应用装配、原供应商回归、聊天页面、模型管理和共用摘要组件的自动化测试已通过。目标账号的实际 Responses 调用、账单、两个浏览器入口的端到端联调仍按第 10.1 节验收。

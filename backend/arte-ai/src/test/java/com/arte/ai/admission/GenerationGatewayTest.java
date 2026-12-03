@@ -1021,6 +1021,52 @@ public class GenerationGatewayTest {
     }
 
     @Test
+    void openAiCompatibleResponsesUsesTheReviewedModelForRequestsAndResults() throws Exception {
+        try (Rig rig = new Rig(65536, 65536, false, false, 65536, false, false, true)) {
+            String model = "gpt-6-astra";
+            JsonMapper json = GenerationJson.mapper(65536);
+            OpenAiResponsesProviderAdapter provider = OpenAiResponsesProviderAdapter.compatible(json);
+            OpenAiResponsesProtocolAdapter protocol = new OpenAiResponsesProtocolAdapter(json, rig.generation);
+            GatewayCall<GenerationRequest> base = rig.call();
+            ResolvedBinding binding = new ResolvedBinding(base.binding().definition(), base.binding().capability(),
+                    base.binding().connection(), model, base.binding().contextWindowTokens(), base.binding().rate());
+            GatewayCall<GenerationRequest> call = withGenerationOptions(base, binding, new GenerationOptions(64, null, null, List.of()));
+            ConnectionDefinition reviewed = new ConnectionDefinition(rig.connection.definition(), provider.providerId(), protocol.definition(),
+                    URI.create("https://gateway.example.test:58317/v1"), rig.connection.credential(), rig.connection.state(),
+                    rig.connection.connectTimeout(), rig.connection.responseTimeout(), rig.connection.maxResponseBytes());
+            ConnectionDefinition insecure = new ConnectionDefinition(reviewed.definition(), reviewed.providerId(), reviewed.protocol(),
+                    URI.create("http://gateway.example.test:58317/v1"), reviewed.credential(), reviewed.state(),
+                    reviewed.connectTimeout(), reviewed.responseTimeout(), reviewed.maxResponseBytes());
+            assertTrue(provider.supportsBinding(binding, reviewed));
+            assertTrue(OpenAiResponsesProviderAdapter.supportsProbe(reviewed, model));
+            assertFalse(OpenAiResponsesProviderAdapter.supportsProbe(insecure, model));
+            assertFalse(new OpenAiResponsesProviderAdapter(json).supportsBinding(binding, reviewed));
+            assertNull(provider.thinking(binding));
+
+            rig.reply.set(Reply.sse(responsesDelta("response.output_text.delta", "OK")
+                    + responsesTerminal("completed", null, "OK", true).replace(OpenAiResponsesProviderAdapter.MODEL, model)));
+            ConnectionRuntime.Lease<HttpConnectionRuntime.Handle> lease = rig.runtime.acquire(rig.connection, call.runtime()).block(WAIT);
+            List<GenerationSignal> signals;
+            try {
+                signals = provider.mapStream(protocol.exchange(provider.mapRequest(call), lease, call), call).collectList().block(WAIT);
+            } finally {
+                rig.runtime.release(lease).block(WAIT);
+            }
+            ModelResult answer = result(signals);
+            assertEquals("OK", text(answer));
+            assertEquals(new ModelResult.ModelIdentity(provider.providerId(), model, null), answer.model());
+            assertEquals(new Usage(Usage.Basis.PROVIDER_REPORTED, 3L, 5L, 8L), answer.usage());
+            JsonNode payload = json.readTree(rig.requestBody.get());
+            assertEquals("/v1/responses", rig.requestPath.get());
+            assertEquals(model, payload.path("model").asString());
+            assertFalse(payload.has("reasoning") || payload.has("truncation"));
+            assertFalse(payload.path("store").asBoolean());
+            failed(provider.mapStream(Flux.just(responseFrame("completed", null, "OK", true)), call)
+                    .collectList().block(WAIT), "UNEXPECTED_PROVIDER_MODEL");
+        }
+    }
+
+    @Test
     void openAiResponsesRequiresTerminalEvidenceAndKeepsMissingUsageUnknown() throws Exception {
         try (var rig = new Rig(65536, 65536, false, false, 65536, false, true, true)) {
             var base = rig.call();

@@ -24,6 +24,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
 import java.util.List;
@@ -111,6 +112,14 @@ public class AiGenerationConfiguration {
             @Qualifier("aiHttpConnectionRuntime") HttpConnectionRuntime runtime) {
         var json = GenerationJson.mapper(SSE_OPTIONS.maxFrameBytes());
         return new GenerationRoute<>(new OpenAiResponsesProviderAdapter(json),
+                new OpenAiResponsesProtocolAdapter(json, SSE_OPTIONS), runtime);
+    }
+
+    @Bean("aiOpenAiCompatibleGenerationRoute")
+    GenerationRoute<OpenAiResponsesWire.Request, SseFrame, HttpConnectionRuntime.Handle> openAiCompatibleRoute(
+            @Qualifier("aiHttpConnectionRuntime") HttpConnectionRuntime runtime) {
+        JsonMapper json = GenerationJson.mapper(SSE_OPTIONS.maxFrameBytes());
+        return new GenerationRoute<>(OpenAiResponsesProviderAdapter.compatible(json),
                 new OpenAiResponsesProtocolAdapter(json, SSE_OPTIONS), runtime);
     }
 

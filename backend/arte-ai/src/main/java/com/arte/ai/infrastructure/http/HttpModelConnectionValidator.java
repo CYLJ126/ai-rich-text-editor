@@ -79,11 +79,11 @@ public final class HttpModelConnectionValidator implements ModelConnectionValida
     private Mono<ProbeResult> execute(Probe probe) {
         var endpoint = probe.connection().endpoint();
         var protocol = probe.connection().protocol();
-        boolean openAi = OpenAiResponsesProtocolAdapter.DEFINITION.equals(protocol);
+        boolean responses = OpenAiResponsesProtocolAdapter.DEFINITION.equals(protocol);
         boolean image = com.arte.ai.infrastructure.provider.ImageGenerationRoute.mediaProtocol(protocol);
-        if ((!image && !openAi && !ChatCompletionsSseProtocolAdapter.DEFINITION.equals(protocol))
+        if ((!image && !responses && !ChatCompletionsSseProtocolAdapter.DEFINITION.equals(protocol))
                 || image && !com.arte.ai.infrastructure.provider.ImageGenerationRoute.supports(probe.connection(), probe.remoteModel())
-                || (openAi && !OpenAiResponsesProviderAdapter.supportsProbe(probe.connection(), probe.remoteModel()))) {
+                || (responses && !OpenAiResponsesProviderAdapter.supportsProbe(probe.connection(), probe.remoteModel()))) {
             return Mono.just(new ProbeResult(false, "REMOTE_UNAVAILABLE"));
         }
         return Mono.defer(origins).flatMap(allowed -> Mono.fromCallable(() ->
