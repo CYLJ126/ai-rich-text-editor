@@ -70,7 +70,7 @@ export default function ChatConfigurationForm({
   translate: (key: string) => string;
   fixedScope?: import('@/services/arte-ai').AiScope;
   onOptions?: (options: ChatModelOption[], error: unknown, loading: boolean) => void;
-  externalModel?: { key: string; revision: number; resourceId?: string; refresh?: boolean };
+  externalModel?: { key: string; revision: number; resourceId?: string; refresh?: boolean; applyAfterRefresh?: boolean };
   applyRevision?: number;
   cancelRevision?: number;
   refreshRevision?: number;
@@ -267,6 +267,17 @@ export default function ChatConfigurationForm({
       selectAndApplyModel(option);
     }
   }, [externalModel?.revision]);
+  useEffect(() => {
+    if (!externalModel?.applyAfterRefresh || requestedRevision !== externalModel.revision || requireExplicitApply
+      || discovery.loading || modelSelectionDisabled || form.getFieldValue('modelKey') !== externalModel.key) {
+      return;
+    }
+    const option = discovery.options.find(item => modelOptionKey(item) === externalModel.key
+      && item.resourceId === externalModel.resourceId);
+    if (option?.budgetRefs.length === 1) {
+      selectAndApplyModel(option);
+    }
+  }, [externalModel, requestedRevision, requireExplicitApply, discovery.loading, modelSelectionDisabled]);
   useEffect(() => {
     if (applyRevision) form.submit();
   }, [applyRevision]);

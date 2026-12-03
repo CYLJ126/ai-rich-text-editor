@@ -55,6 +55,7 @@ export interface ChatConfigurationResponse {
 }
 
 export interface ChatMediaOption {
+  resourceId?: string;
   displayName: string;
   binding: DefinitionRef<'binding'>;
   capability: DefinitionRef<'capability'>;

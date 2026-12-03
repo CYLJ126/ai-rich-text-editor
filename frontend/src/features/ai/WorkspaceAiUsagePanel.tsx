@@ -81,7 +81,7 @@ export default function WorkspaceAiUsagePanel({
   }, [onUnsafeChange]);
   return <Flex vertical gap={8} aria-label="本人模型使用条件">
     {error && <Alert type="info" title={error}/>}
-    <Typography.Text type="secondary">检查已发布模型在此空间的使用条件；本人账户准备无需进入空间治理页。</Typography.Text>
+    <Typography.Text type="secondary">检查已发布模型在此空间的使用条件。首次选用模型时会按批准规则准备本人预算。</Typography.Text>
     <Select aria-label="检查模型使用条件" placeholder="选择精确模型版本检查本人预算" value={selected}
             disabled={disabled || unsafe} options={models.map(model => ({
       value: JSON.stringify([model.resourceId, refKey(model.binding)]),

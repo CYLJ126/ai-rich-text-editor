@@ -1199,12 +1199,13 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
           </div>
           {props.preferredModelKey && !modelsLoading && (!selectedModel || modelNeedsBudget) &&
             <Alert className="mt-2" type="info" title={selectedModel
-              ? '生成前需要准备此工作空间的兼容预算。' : '请确认模型仍可在文章所属空间使用。'}
+              ? '正在核对模型和本人预算。' : '请确认模型仍可在文章所属空间使用。'}
                    action={<Button size="small" disabled={budgetPreparationPending}
                                    onClick={() => setModelRefresh(value => value + 1)}>重新读取</Button>}/>}
           {modelNeedsBudget && selectedModel?.resourceId &&
             <ModelUsagePreparationPanel context={context}
                                         target={{resourceId: selectedModel.resourceId, binding: selectedModel.binding}}
+                                        autoPrepare={open}
                                         onPrepared={() => setModelRefresh(value => value + 1)}
                                         onUnsafeChange={setBudgetPreparationPending}/>}
         </details>}

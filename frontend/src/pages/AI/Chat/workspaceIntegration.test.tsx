@@ -216,13 +216,19 @@ it('reuses the workspace model directory when switching conversations', async ()
   expect(api.discoverChatOptions).toHaveBeenCalledTimes(directoryReads);
 });
 
-it('prepares an approved personal budget only after choosing the model and fills it before application', async () => {
+it.each(['text', 'image'] as const)('prepares a personal budget only after choosing a %s model', async mode => {
   const pro: api.ChatModelOption = {
     ...model, displayName: 'Pro 模型', resourceId: 'pro-resource',
     binding: {...model.binding, id: 'pro'}, budgetRefs: []
   };
+  const media: api.ChatMediaOption = {
+    displayName: 'qwen-image-3.0', resourceId: 'image-resource',
+    binding: {...model.binding, id: 'image'}, capability: {...model.capability, id: 'image'},
+    budgetRefs: [], image: {size: '1024x1024', quality: 'standard', outputFormat: 'png'},
+  };
+  const chosen = mode === 'image' ? media : pro;
   const preparable: modelUsage.ModelUsagePreparation = {
-    scope, resource: {tenantId: scope.tenantId, type: 'model', resourceId: pro.resourceId!}, binding: pro.binding,
+    scope, resource: {tenantId: scope.tenantId, type: 'model', resourceId: chosen.resourceId!}, binding: chosen.binding,
     rate: {type: 'rate', id: 'pro-rate', version: 'v1'}, state: 'PREPARABLE', reason: 'BUDGET_NOT_PREPARED',
     budgetRefs: [], approvedLimit: {amount: '100', currency: 'CNY'}, allowedActions: ['PREPARE_OWN_BUDGET'],
   };
@@ -233,9 +239,12 @@ it('prepares an approved personal budget only after choosing the model and fills
     budgetRefs: ['pro-budget']
   };
   let prepared = false;
+  vi.mocked(api.getConversation).mockResolvedValue(reply({...conversation, publicChatCommands: true}));
   vi.mocked(api.discoverChatOptions).mockImplementation(async request => reply({
     modelOptions: [model,
-      ...(request.includeUnpreparedModels || prepared ? [prepared ? {...pro, budgetRefs: ready.budgetRefs} : pro] : [])]
+      ...(mode === 'text' && (request.includeUnpreparedModels || prepared) ? [prepared ? {...pro, budgetRefs: ready.budgetRefs} : pro] : [])],
+    mediaOptions: mode === 'image' && (request.includeUnpreparedModels || prepared)
+      ? [prepared ? {...media, budgetRefs: ready.budgetRefs} : media] : [],
   }));
   vi.mocked(modelUsage.getModelUsageChecks).mockRejectedValue(new Error('无分项检查数据'));
   vi.mocked(modelUsage.getModelUsagePreparation).mockImplementation(async () => prepared ? ready : preparable);
@@ -255,13 +264,28 @@ it('prepares an approved personal budget only after choosing the model and fills
   await chooseConversation();
   const composer = screen.getByRole('combobox', {name: '当前发送模型'});
   expect(modelUsage.prepareModelUsage).not.toHaveBeenCalled();
-  fireEvent.mouseDown(composer);
-  fireEvent.click(await screen.findByText('Pro 模型 · pro@v1', {selector: '.ant-select-item-option-content'}));
+  const selector = mode === 'image' ? await screen.findByRole('combobox', {name: '聊天方式'}) : composer;
+  await waitFor(() => expect(selector).not.toBeDisabled());
+  fireEvent.mouseDown(selector);
+  const option = await screen.findByText(
+    mode === 'image' ? '生图 · ' + media.displayName : 'Pro 模型 · pro@v1',
+    {selector: '.ant-select-item-option-content'}
+  );
+  const discoveryReads = vi.mocked(api.discoverChatOptions).mock.calls.length;
+  expect(modelUsage.prepareModelUsage).not.toHaveBeenCalled();
+  fireEvent.click(option);
   await waitFor(() => expect(modelUsage.prepareModelUsage).toHaveBeenCalledExactlyOnceWith(
-    {scope, resourceId: pro.resourceId, binding: pro.binding}, expect.any(String)));
+    {scope, resourceId: chosen.resourceId, binding: chosen.binding}, expect.any(String)));
+  if (mode === 'image') {
+    await waitFor(() => expect(vi.mocked(api.discoverChatOptions).mock.calls.length).toBeGreaterThan(discoveryReads));
+    await waitFor(() => expect(screen.getByRole('combobox', {name: '聊天方式'})).not.toBeDisabled());
+    expect(screen.queryByRole('button', {name: '准备此模型用于聊天'})).not.toBeInTheDocument();
+    expect(modelUsage.prepareModelUsage).toHaveBeenCalledOnce();
+    return;
+  }
   const form = within(await screen.findByRole('form', {name: messages['app.aiChat.configuration']}));
   await waitFor(() => expect(form.getByRole('textbox', {name: messages['app.aiChat.field.budgetRef']})).toHaveValue('pro-budget'));
-  expect(form.getByRole('button', {name: '应用配置'})).toBeEnabled();
+  await waitFor(() => expect(within(composer.closest('.ant-select') as HTMLElement).getByText(pro.displayName)).toBeInTheDocument());
 });
 
 

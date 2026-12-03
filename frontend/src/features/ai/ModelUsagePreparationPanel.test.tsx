@@ -51,13 +51,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('only reads on entry, then explicitly prepares and rereads before handing off to chat', async () => {
-  vi.mocked(api.getModelUsagePreparation).mockResolvedValueOnce(available).mockResolvedValue(ready);
+it('hands off a preparable model on explicit selection and leaves budget creation to the chat entry', async () => {
   render(panel());
-  const prepare = await screen.findByRole('button', {name: '准备此模型用于聊天'});
-  await waitFor(() => expect(prepare).toBeEnabled());
+  const useInChat = screen.getByRole('button', {name: '返回聊天并选择此版本'});
+  await waitFor(() => expect(useInChat).toBeEnabled());
+  fireEvent.click(useInChat);
+  await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+  expect(readModelChatHandoff(context).handoff?.request).toEqual(request);
   expect(api.prepareModelUsage).not.toHaveBeenCalled();
-  fireEvent.click(prepare);
+});
+
+it('only reads on entry and prepares on explicit selection of the model', async () => {
+  vi.mocked(api.getModelUsagePreparation).mockResolvedValueOnce(available).mockResolvedValue(ready);
+  const view = render(panel());
+  await screen.findByText('已批准额度，首次选用该模型时会准备本人预算。');
+  expect(api.prepareModelUsage).not.toHaveBeenCalled();
+  view.rerender(panel(context, true));
   await waitFor(() => expect(updated).toHaveBeenCalledTimes(1));
   expect(navigate).not.toHaveBeenCalled();
   expect(readModelUsageOperation(context).operation).toBeNull();
@@ -69,9 +78,7 @@ it('only reads on entry, then explicitly prepares and rereads before handing off
 
 it('restores an uncertain write without automatically resending and retries the exact original key', async () => {
   vi.mocked(api.prepareModelUsage).mockRejectedValueOnce(new TypeError('network')).mockResolvedValue(done);
-  const view = render(panel());
-  await waitFor(() => expect(screen.getByRole('button', {name: '准备此模型用于聊天'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', {name: '准备此模型用于聊天'}));
+  const view = render(panel(context, true));
   await screen.findByText(/请求结果暂时无法确认/);
   const saved = readModelUsageOperation(context).operation!;
   view.unmount();
@@ -86,9 +93,7 @@ it('restores an uncertain write without automatically resending and retries the 
 
 it('persists known success when the reread fails and refresh only reads, without repeating the write', async () => {
   vi.mocked(api.getModelUsagePreparation).mockResolvedValueOnce(available).mockRejectedValueOnce(new TypeError('read'));
-  const view = render(panel());
-  await waitFor(() => expect(screen.getByRole('button', {name: '准备此模型用于聊天'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', {name: '准备此模型用于聊天'}));
+  const view = render(panel(context, true));
   await screen.findByText(/准备已确认，但当前状态读取失败/);
   expect(readModelUsageOperation(context).operation?.phase).toBe('confirmed');
   view.unmount();
@@ -99,12 +104,12 @@ it('persists known success when the reread fails and refresh only reads, without
 });
 
 it('does not submit if storage fails and keeps one original operation for retry', async () => {
-  render(panel());
-  await waitFor(() => expect(screen.getByRole('button', {name: '准备此模型用于聊天'})).toBeEnabled());
+  const view = render(panel());
+  await screen.findByText('已批准额度，首次选用该模型时会准备本人预算。');
   const storage = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
     throw new Error('quota');
   });
-  fireEvent.click(screen.getByRole('button', {name: '准备此模型用于聊天'}));
+  view.rerender(panel(context, true));
   await screen.findByText(/无法保存原请求和操作键/);
   expect(api.prepareModelUsage).not.toHaveBeenCalled();
   storage.mockRestore();
@@ -120,9 +125,9 @@ it('explains missing approved rules and does not offer a funded fallback', async
     reason: 'BUDGET_RULE_NOT_CONFIGURED',
     approvedLimit: null
   });
-  render(panel());
+  render(panel(context, true));
   await screen.findByText(/当前空间尚未批准此精确费率的额度/);
-  expect(screen.getByRole('button', {name: '准备此模型用于聊天'})).toBeDisabled();
+  expect(screen.getByRole('button', {name: '返回聊天并选择此版本'})).toBeDisabled();
   expect(api.prepareModelUsage).not.toHaveBeenCalled();
 });
 
@@ -143,9 +148,7 @@ it('rechecks before returning to chat and refuses revoked conditions after an ea
 
 it('rejects forbidden writes definitively and clears the original pending operation', async () => {
   vi.mocked(api.prepareModelUsage).mockRejectedValue(new AiApiError(403, {code: 'PLATFORM_ACCESS_DENIED'}));
-  render(panel());
-  await waitFor(() => expect(screen.getByRole('button', {name: '准备此模型用于聊天'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', {name: '准备此模型用于聊天'}));
+  render(panel(context, true));
   await screen.findByText(/当前没有此项操作权限/);
   expect(readModelUsageOperation(context).operation).toBeNull();
 });
@@ -155,9 +158,7 @@ it('ignores late preparation results after account replacement, preserving only 
   vi.mocked(api.prepareModelUsage).mockReturnValue(new Promise(resolve => {
     finish = resolve;
   }));
-  const view = render(panel());
-  await waitFor(() => expect(screen.getByRole('button', {name: '准备此模型用于聊天'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', {name: '准备此模型用于聊天'}));
+  const view = render(panel(context, true));
   await waitFor(() => expect(api.prepareModelUsage).toHaveBeenCalledTimes(1));
   view.rerender(panel({...context, userId: 'other'}));
   await act(async () => finish(done));

@@ -30,7 +30,7 @@ import {
   RobotOutlined
 } from '@ant-design/icons';
 import {aiReadAccessIssue} from '@/features/ai/accessFeedback';
-import type {AiScope, ChatModelOption} from '@/services/arte-ai';
+import type {AiScope, ChatMediaOption, ChatModelOption} from '@/services/arte-ai';
 import {
   AiApiError,
   type ConversationSearchItem,
@@ -192,9 +192,15 @@ function WorkspaceChat({
     key: string;
     revision: number;
     resourceId?: string;
-    refresh?: boolean
+    refresh?: boolean;
+    applyAfterRefresh?: boolean;
   }>();
-  const [automaticBudgetTarget, setAutomaticBudgetTarget] = useState<Omit<ModelUsageRequest, 'scope'>>();
+  const [automaticBudgetTarget, setAutomaticBudgetTarget] = useState<{
+    request: Omit<ModelUsageRequest, 'scope'>;
+    mode: 'text' | 'image';
+  }>();
+  const [mediaSelection, setMediaSelection] = useState<{conversationId: string; key: string}>();
+  const selectedMediaKey = mediaSelection?.conversationId === selectedId ? mediaSelection.key : undefined;
   const [editingId, setEditingId] = useState(selectedId);
   const [applyRevision, setApplyRevision] = useState(0);
   const [cancelRevision, setCancelRevision] = useState(0);
@@ -241,6 +247,7 @@ function WorkspaceChat({
     };
   }, [selectedId, context]);
   const discovery = useConfigurationDiscovery(true);
+  const mediaOptions = sameScope(discovery.scope, context.scope) ? discovery.mediaOptions : [];
   const configuredModel = config ?? cache.value;
   const missingModel = selectedId && configuredModel && sameScope(discovery.scope, workspace.scope) &&
   !discovery.loading && !discovery.error && !discovery.options.some(option => matchesModel(configuredModel, option))
@@ -370,13 +377,15 @@ function WorkspaceChat({
 
   function prepareSelectedBudget(option?: ChatModelOption) {
     setAutomaticBudgetTarget(option?.resourceId && !option.budgetRefs.length
-      ? {resourceId: option.resourceId, binding: option.binding} : undefined);
+      ? {request: {resourceId: option.resourceId, binding: option.binding}, mode: 'text'} : undefined);
   }
 
   function chooseModel(key: string) {
     const option = options.find(item => modelOptionKey(item) === key);
     if (!option || discovery.loading || aiSettingsUnsafe || modelManagementUnsafe || interaction.unsafeToLeave || conversations.unsafeToLeave) return;
+    setMediaSelection(undefined);
     if (config && option.binding.id === config.bindingId && option.binding.version === config.bindingVersion) {
+      setAutomaticBudgetTarget(undefined);
       setTab('settings');
       layout.open('settings');
       return;
@@ -388,16 +397,46 @@ function WorkspaceChat({
     layout.open('settings');
   }
 
+  function chooseMedia(option?: ChatMediaOption) {
+    if (!option) {
+      setMediaSelection(undefined);
+      return;
+    }
+    if (!publicSend || !selectedId || discovery.loading || aiSettingsUnsafe || modelManagementUnsafe
+      || interaction.unsafeToLeave || conversations.unsafeToLeave) {
+      return;
+    }
+    setMediaSelection({conversationId: selectedId, key: modelOptionKey(option)});
+    const resourceId = option.budgetRefs.length ? undefined : option.resourceId;
+    setAutomaticBudgetTarget(resourceId ? {request: {resourceId, binding: option.binding}, mode: 'image'} : undefined);
+    if (resourceId) {
+      setTab('models');
+      setModelMode('catalog');
+      layout.open('settings');
+    }
+  }
+
   function choosePreparedModel(handoff: ModelChatHandoff) {
     if (!sameScope(handoff.request.scope, workspace.scope)) return;
     guard(() => {
-      setAutomaticBudgetTarget(undefined);
+      const key = modelOptionKey(handoff.request);
+      const media = mediaOptions.find(option => modelOptionKey(option) === key && option.resourceId === handoff.request.resourceId);
+      if (publicSend && media) {
+        chooseMedia(media);
+        if (!clearModelChatHandoff(context, handoff.id)) {
+          setWarning('待选择记录暂无法清除，请检查浏览器存储。');
+        }
+        return;
+      }
+      setMediaSelection(undefined);
+      const text = options.find(option => modelOptionKey(option) === key && option.resourceId === handoff.request.resourceId);
+      prepareSelectedBudget(text);
       setExternalModel(previous => ({
-        key: modelOptionKey({binding: handoff.request.binding}),
+        key,
         resourceId: handoff.request.resourceId, refresh: true, revision: (previous?.revision ?? 0) + 1
       }));
       setDirtyState({id: selectedId, dirty: true});
-      setTab('settings');
+      setTab(text && !text.budgetRefs.length ? 'models' : 'settings');
       setModelMode('catalog');
       layout.open('settings');
     });
@@ -437,13 +476,15 @@ function WorkspaceChat({
   }
 
   function refreshPreparedBudget() {
-    if (!automaticBudgetTarget) {
+    if (automaticBudgetTarget?.mode !== 'text') {
+      setAutomaticBudgetTarget(undefined);
       recheckAccess();
       return;
     }
+    const {request} = automaticBudgetTarget;
     setExternalModel(previous => ({
-      key: modelOptionKey(automaticBudgetTarget), resourceId: automaticBudgetTarget.resourceId,
-      revision: (previous?.revision ?? 0) + 1, refresh: true,
+      key: modelOptionKey(request), resourceId: request.resourceId,
+      revision: (previous?.revision ?? 0) + 1, refresh: true, applyAfterRefresh: true,
     }));
     setTab('settings');
     layout.open('settings');
@@ -696,6 +737,7 @@ function WorkspaceChat({
               initialDirty={dirty} onDraftChange={values => setFormDraft({id: selectedId, values})}
               modelSelectionDisabled={aiSettingsUnsafe || modelManagementUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
               onModelSelect={option => {
+                setMediaSelection(undefined);
                 setExternalModel(undefined);
                 prepareSelectedBudget(option);
               }}
@@ -788,14 +830,14 @@ function WorkspaceChat({
           <div hidden={modelMode !== 'catalog'} className="ai-model-catalog">
             <Typography.Paragraph>当前可用目录；可在“我可管理”中维护个人／租户模型。</Typography.Paragraph>
             <WorkspaceAiUsagePanel context={context}
-                                   automaticTarget={automaticBudgetTarget}
+                                   automaticTarget={automaticBudgetTarget?.request}
                                    onClearAutomaticTarget={() => setAutomaticBudgetTarget(undefined)}
                                    disabled={(dirty && !automaticBudgetTarget) || (workspace.state !== 0 && workspace.state !== null)
                                      || modelManagementUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
                                    onUnsafeChange={setAiSettingsUnsafe} onPrepared={refreshPreparedBudget}
                                    onNavigate={proceed => guard(proceed)}/>
 
-            {!options.length && (optionsState?.loading
+            {!options.length && !mediaOptions.length && (optionsState?.loading
               ? <Flex align="center" gap={8} role="status" className="ai-loading">
                 <Spin size="small"/>
                 <Typography.Text>正在加载可用模型…</Typography.Text>
@@ -827,7 +869,17 @@ function WorkspaceChat({
                   </Button>
                 </Flex>
               </Card>)}
-
+            {publicSend && mediaOptions.map(item =>
+              <Card size="small" className="ai-model-card" key={modelOptionKey(item)} styles={{body: {padding: 12}}}>
+                <Flex vertical gap={8} align="flex-start">
+                  <Typography.Text strong>{item.displayName}</Typography.Text>
+                  <Typography.Text type="secondary">生图 · {item.budgetRefs.length ? '兼容预算已具备' : '首次选用时准备预算'}</Typography.Text>
+                  <Button size="small"
+                          disabled={!selectedId || discovery.loading || aiSettingsUnsafe || modelManagementUnsafe
+                            || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
+                          onClick={() => chooseMedia(item)}>用于此会话</Button>
+                </Flex>
+              </Card>)}
 
           </div>
           {/* 个人模型管理，即“我可管理” Tab页 */}
@@ -903,11 +955,12 @@ function WorkspaceChat({
                                                     action={<Button
                                                       onClick={assistantIdentity.reload}>重读助手详情</Button>}/>}
     <PreparedModelNotice context={context}
-                         disabled={modelManagementUnsafe || aiSettingsUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
+                         disabled={discovery.loading || modelManagementUnsafe || aiSettingsUnsafe
+                           || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
                          onSelect={choosePreparedModel}/>
     {(warning || conversations.storageWarning || conversations.selectionNotice) &&
       <Alert type="warning" title={warning ?? conversations.storageWarning ?? conversations.selectionNotice}/>}
-    {!readBlocked && optionsState?.id === selectedId && !optionsState.loading && !options.length &&
+    {!readBlocked && optionsState?.id === selectedId && !optionsState.loading && !options.length && (!publicSend || !mediaOptions.length) &&
       <Alert type="info" showIcon
              title={modelsAccessIssue === 'login' ? '登录已失效，请重新登录。'
                : modelsAccessIssue === 'forbidden' ? '当前账号暂无此空间的 AI 使用权限'
@@ -960,7 +1013,10 @@ function WorkspaceChat({
                 conversationId: target.conversationId,
                 entryKey: target.entryKey
               })}
-              options={options} mediaOptions={discovery.mediaOptions} dirty={dirty}
+              options={options} mediaOptions={mediaOptions} dirty={dirty}
+              selectedMediaKey={selectedMediaKey} onChooseMedia={chooseMedia}
+              modelSelectionDisabled={discovery.loading || aiSettingsUnsafe || modelManagementUnsafe
+                || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
               conversation={conversations.selected}
               onUpdated={conversations.updateConversation}
               onTitleUpdated={conversations.onTitleUpdated}

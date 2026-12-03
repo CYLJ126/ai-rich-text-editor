@@ -1,6 +1,7 @@
 import {Alert, Button, Input, Modal, Select} from 'antd';
 import {useEffect, useState} from 'react';
 import {HistoricalChatImage} from '@/features/ai/ChatImageUploads';
+import {modelOptionKey} from '@/features/ai/config';
 import type {BrowserContext} from '@/features/ai/storage';
 import {useChatCommands} from '@/features/ai/useChatCommands';
 import {useConversationExecutionState} from '@/features/ai/useConversationExecutionState';
@@ -25,6 +26,8 @@ interface Props {
   context: BrowserContext;
   target: ArticleTarget;
   models: ChatMediaOption[];
+  modelSelectionDisabled?: boolean;
+  onChooseModel?: (model: ChatMediaOption) => void;
   onInsert: (result: ArticleImageResult) => Promise<void>;
 }
 
@@ -72,10 +75,12 @@ export default function ArticleImageGeneration(props: Props) {
     : <p role="status">正在读取文章生图任务…</p>;
 }
 
-function ArticleImageTask({active, editable, canInsert, context, conversationId, models, onInsert}: Props & {conversationId: string}) {
+function ArticleImageTask({active, editable, canInsert, context, conversationId, models, modelSelectionDisabled,
+                             onChooseModel, onInsert}: Props & {conversationId: string}) {
   const [modal, modalContext] = Modal.useModal();
   const [prompt, setPrompt] = useState('');
   const [chosen, setChosen] = useState<string>();
+  const [chosenBudget, setChosenBudget] = useState<string>();
   const [lastInvocation, setLastInvocation] = useState<string>();
   const [job, setJob] = useState<InvocationStatusResponse>();
   const [image, setImage] = useState<{invocationId: string; artifact: ImageArtifact}>();
@@ -83,13 +88,12 @@ function ArticleImageTask({active, editable, canInsert, context, conversationId,
   const [insertionNotice, setInsertionNotice] = useState('');
   const [inserting, setInserting] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const choices = models.flatMap(model => model.budgetRefs.map(budget => ({
-    key: JSON.stringify([model.binding, budget]), model, budget,
-  })));
-  const choice = choices.find(item => item.key === chosen) ?? (!chosen && choices.length === 1 ? choices[0] : undefined);
+  const selectedModel = models.find(model => modelOptionKey(model) === chosen)
+    ?? (!chosen && models.length === 1 && models[0].budgetRefs.length === 1 ? models[0] : undefined);
+  const budget = selectedModel?.budgetRefs.find(value => value === chosenBudget) ?? selectedModel?.budgetRefs[0];
   const execution = useConversationExecutionState(context.scope, conversationId, active);
   const mediaId = execution.state?.activeMediaInvocationId ?? execution.state?.latestMediaInvocationId ?? lastInvocation;
-  const configuration = JSON.stringify([choice?.key, editable]);
+  const configuration = JSON.stringify([selectedModel?.binding, budget, editable]);
   const command = useChatCommands(context, conversationId, 'article-image', active && editable, prompt, configuration,
     (receipt, acceptedPrompt) => {
       setLastInvocation(receipt.executionId);
@@ -155,12 +159,12 @@ function ArticleImageTask({active, editable, canInsert, context, conversationId,
 
   function generate() {
     const version = execution.state?.version;
-    if (!choice || version === undefined || running || !editable || !prompt.trim()) {
+    if (!selectedModel || !budget || modelSelectionDisabled || version === undefined || running || !editable || !prompt.trim()) {
       return;
     }
     void command.start({
       mode: 'IMAGE_GENERATION', conversationId, conversationVersion: version, prompt: prompt.trim(),
-      binding: choice.model.binding, capability: choice.model.capability, modelBudgetRef: choice.budget, ...choice.model.image,
+      binding: selectedModel.binding, capability: selectedModel.capability, modelBudgetRef: budget, ...selectedModel.image,
     }, prompt, async plan => await modal.confirm({
       title: '确认生成一张文章插图',
       content: <p>本次费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>,
@@ -186,20 +190,29 @@ function ArticleImageTask({active, editable, canInsert, context, conversationId,
 
   return <div className="flex flex-col gap-2 p-2">
     {modalContext}
-    <Select aria-label="文章生图模型" placeholder="选择生图模型" value={choice?.key} onChange={setChosen}
-            disabled={!editable || command.busy} options={choices.map(({key, model, budget}) => ({
-      value: key, label: model.displayName + (model.budgetRefs.length > 1 ? ` · ${budget}` : ''),
-    }))}/>
+    <Select aria-label="文章生图模型" placeholder="选择生图模型"
+            value={selectedModel ? modelOptionKey(selectedModel) : chosen}
+            onSelect={(key, {model}) => {
+              setChosen(key);
+              setChosenBudget(undefined);
+              onChooseModel?.(model);
+            }}
+            disabled={!editable || command.busy || modelSelectionDisabled}
+            options={models.map(model => ({value: modelOptionKey(model), label: model.displayName, model}))}/>
+    {selectedModel && selectedModel.budgetRefs.length > 1 &&
+      <Select aria-label="文章生图预算" value={budget} onChange={setChosenBudget}
+              disabled={!editable || command.busy || modelSelectionDisabled}
+              options={selectedModel.budgetRefs.map(value => ({value, label: value}))}/>}
     <Input.TextArea aria-label="插图描述" placeholder="描述需要的插图" value={prompt} maxLength={800}
                     autoSize={{minRows: 3, maxRows: 8}} disabled={!editable || command.busy}
                     onChange={event => setPrompt(event.target.value)}/>
     <div className="flex flex-wrap gap-2">
       <Button type="primary" onClick={generate} loading={command.busy}
-              disabled={!editable || !choice || !prompt.trim() || running || command.pending !== null || command.unregistered ||
+              disabled={!editable || modelSelectionDisabled || !selectedModel || !budget || !prompt.trim() || running || command.pending !== null || command.unregistered ||
                 command.storageError || !command.ready || !execution.state || inserting}>生成插图</Button>
       <Button onClick={() => {void command.reload(); setRefresh(n => n + 1);}}>刷新任务</Button>
     </div>
-    {!choices.length && <p>当前空间暂无已准备预算的生图模型。</p>}
+    {!models.length && <p>当前空间暂无可用生图模型。</p>}
     {problem && <Alert type="warning" title={problem}/>}
     {(command.pending || command.unregistered || command.storageError) && <div className="flex flex-wrap gap-2">
       <Button size="small" onClick={() => void (command.storageError ? command.retryStorage() : command.recover('check'))}>核对原任务</Button>

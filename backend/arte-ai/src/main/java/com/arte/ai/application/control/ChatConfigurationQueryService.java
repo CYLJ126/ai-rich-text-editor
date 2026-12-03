@@ -113,13 +113,14 @@ public final class ChatConfigurationQueryService {
                                         modelGateway.supportsImageChat(binding, value.connection()));
                     })
                             .filter(option -> includeUnpreparedModels || !option.budgetRefs().isEmpty())
-                            .collectList().flatMap(text -> mediaOptions(current, available)
+                            .collectList().flatMap(text -> mediaOptions(current, available, includeUnpreparedModels)
                                     .map(images -> new ChatConfigurationOptions(text, images))));
             }));
         });
     }
 
-    private Mono<List<ChatConfigurationOptions.MediaOption>> mediaOptions(ExecutionContext context, List<BudgetDefinition> available) {
+    private Mono<List<ChatConfigurationOptions.MediaOption>> mediaOptions(ExecutionContext context, List<BudgetDefinition> available,
+                                                                           boolean includeUnpreparedModels) {
         com.arte.ai.spi.gateway.ChatMedia locally = media.get();
         if (locally == null) {
             return Mono.just(List.of());
@@ -128,12 +129,14 @@ public final class ChatConfigurationQueryService {
                 .filter(value -> locally.supports(value.binding(), value.connection()))
                 .map(value -> {
                     ResolvedBinding binding = value.binding();
+                    String resourceId = value.modelAccess() == null ? null : value.modelAccess().resource().resourceId();
                     List<String> accounts = available.stream().filter(budget -> budget.rate().equals(binding.rate()))
                             .map(BudgetDefinition::budgetRef).sorted().toList();
                     String name = value.modelAccess() == null || value.modelAccess().displayName() == null
                             ? binding.remoteOperation() : value.modelAccess().displayName();
                     return new ChatConfigurationOptions.MediaOption(name, binding.definition(), binding.capability().definition(),
-                            accounts, new com.arte.ai.pojo.media.MediaRequest.ImageOptions("1024x1024", "standard", "png"));
-                }).filter(option -> !option.budgetRefs().isEmpty()).collectList();
+                            accounts, new com.arte.ai.pojo.media.MediaRequest.ImageOptions("1024x1024", "standard", "png"), resourceId);
+                }).filter(option -> !option.budgetRefs().isEmpty() || includeUnpreparedModels && option.resourceId() != null)
+                .collectList();
     }
 }

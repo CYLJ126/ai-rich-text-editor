@@ -27,14 +27,15 @@ public record ChatConfigurationOptions(List<ModelOption> options,
     }
 
     /**
-     * 已发布并具备当前预算资格的聊天生图模型及固定规格。
+     * 当前可发现的聊天生图模型及固定规格，预算可在首次选用时准备。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/12/3 13:25 ✾
      */
     public record MediaOption(String displayName, DefinitionRef binding, DefinitionRef capability,
                               List<String> budgetRefs,
-                              com.arte.ai.pojo.media.MediaRequest.ImageOptions image) {
+                              com.arte.ai.pojo.media.MediaRequest.ImageOptions image,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) String resourceId) {
     }
 
     /**

@@ -116,6 +116,9 @@ export default function BusinessChatPanel({
                                             context,
                                             options,
                                             mediaOptions = [],
+                                            selectedMediaKey,
+                                            onChooseMedia,
+                                            modelSelectionDisabled = false,
                                             t,
                                             onUpdated,
                                             onTitleUpdated,
@@ -139,6 +142,9 @@ export default function BusinessChatPanel({
   config: ChatTestConfig | null; conversation: ConversationResponse; dirty: boolean; context: BrowserContext;
   options: ChatModelOption[];
   mediaOptions?: ChatMediaOption[];
+  selectedMediaKey?: string;
+  onChooseMedia?: (option?: ChatMediaOption) => void;
+  modelSelectionDisabled?: boolean;
   t: (key: string) => string;
   onUpdated: (value: ConversationResponse) => void;
   onTitleUpdated?: (conversationId: string, value: ConversationTitleMetadata) => void;
@@ -185,16 +191,17 @@ export default function BusinessChatPanel({
   const draft = publicSend ? draftState.draft.text : chat.draft;
   const changeDraft = publicSend ? (text: string) => draftState.patch({text}) : chat.setDraft;
   const [acceptedRun, setAcceptedRun] = useState<string | null>(null);
-  const [imageModelKey, setImageModelKey] = useState('');
+  const [mediaBudgetChoice, setMediaBudgetChoice] = useState<{modelKey: string; budget: string}>();
   const [selectedImage, setSelectedImage] = useState<{
     artifactId: string;
     version: number;
     allowConversion: boolean
   }>();
-  const imageModels = mediaOptions.flatMap(model => model.budgetRefs.map(budget => ({
-    key: JSON.stringify([model.binding.id, model.binding.version, budget]), model, budget,
-  })));
-  const imageModel = imageModels.find(option => option.key === imageModelKey);
+  const imageMode = publicSend && !!selectedMediaKey;
+  const selectedMedia = imageMode ? mediaOptions.find(model => modelOptionKey(model) === selectedMediaKey) : undefined;
+  const chosenMediaBudget = mediaBudgetChoice?.modelKey === selectedMediaKey ? mediaBudgetChoice?.budget : undefined;
+  const mediaBudget = selectedMedia?.budgetRefs.find(value => value === chosenMediaBudget) ?? selectedMedia?.budgetRefs[0];
+  const activeTextKey = config ? modelOptionKey({binding: {type: 'binding', id: config.bindingId, version: config.bindingVersion}}) : undefined;
   const mediaId = chat.executionState?.activeMediaInvocationId;
   const lastMediaId = useRef<string | null>(null);
   const mediaRefresh = useRef(chat.refreshExecutionState);
@@ -223,7 +230,7 @@ export default function BusinessChatPanel({
   const thinkingEffort = thinkingValue === 'off' ? undefined : thinkingValue;
   const command = useChatCommands(context, conversationId, workArea, publicSend, draftState.draft.revision,
     JSON.stringify([config, dirty, writable, conversation.state, !!location, thinkingCapability, thinkingValue, configurationUnavailable,
-      imageModel?.key, selectedImage, images.items.map(item => [item.clientId, item.draft?.contentVersion, item.removal?.key])]), (receipt, revision, observeImmediately, media) => {
+      selectedMediaKey, mediaBudget, selectedImage, images.items.map(item => [item.clientId, item.draft?.contentVersion, item.removal?.key])]), (receipt, revision, observeImmediately, media) => {
       if (revision) {
         draftState.syncAccepted(revision);
       }
@@ -232,7 +239,6 @@ export default function BusinessChatPanel({
         setSelectedImage(undefined);
       }
       if (media) {
-        setImageModelKey('');
         chat.refreshAfterExternalExecution();
       } else if (receipt.kind === 'INVOCATION') chat.observePublicInvocation(receipt.executionId, observeImmediately);
       else {
@@ -318,22 +324,22 @@ export default function BusinessChatPanel({
   const imageBlocked = hasImages && (!publicSend || !option?.imageInputSupported || imageParts.length !== imageCount || imageCount > 4
     || effectiveTools.length > 0 || !!thinkingEffort);
   const imagePrompt = draft.trim();
-  const mediaBlocked = !writable || !!location || !!mediaId || command.busy || !command.ready || originalPublicSend
+  const mediaBlocked = !selectedMedia || !mediaBudget || !writable || !!location || !!mediaId || command.busy || !command.ready || originalPublicSend
     || conversation.state !== 'ACTIVE' || draftState.storageError || !chat.executionState
     || imagePrompt.length > 800 || hasImages || hasDocuments || !!currentChoices.materials.length || !!currentChoices.rewriteSource;
 
   function sendMessage() {
-    if (publicSend && imageModel) {
-      if (mediaBlocked || !imagePrompt || !chat.executionState || !draftState.persist()) {
+    if (imageMode) {
+      if (mediaBlocked || !selectedMedia || !mediaBudget || !imagePrompt || !chat.executionState || !draftState.persist()) {
         return;
       }
       void command.start({
         mode: 'IMAGE_GENERATION', conversationId, conversationVersion: chat.executionState.version,
-        prompt: imagePrompt, binding: imageModel.model.binding, capability: imageModel.model.capability,
-        modelBudgetRef: imageModel.budget, ...imageModel.model.image,
+        prompt: imagePrompt, binding: selectedMedia.binding, capability: selectedMedia.capability,
+        modelBudgetRef: mediaBudget, ...selectedMedia.image,
       }, currentChoices.revision, async plan => await confirmation.confirm({
         title: '确认生成一张图片',
-        content: <><p>{imageModel.model.displayName} · {imageModel.model.image.size} · PNG</p>
+        content: <><p>{selectedMedia.displayName} · {selectedMedia.image.size} · PNG</p>
           <p>本轮费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>
           {plan.mediaExecutionSeconds && <p>后台执行期限 {Math.ceil(plan.mediaExecutionSeconds / 60)} 分钟。</p>}</>,
         okText: '确认生图', cancelText: '返回编辑', focusable: {autoFocusButton: 'cancel'},
@@ -755,8 +761,10 @@ export default function BusinessChatPanel({
   const statusReason = tooLarge ? '本轮文本超过模型输入字节上限。' : transientReason ? '' : reason;
   const primaryStatus = chat.recoveryBlocked ? t('recovery.damaged') : originalPublicSend ? '原消息待确认。' :
     command.available && command.storageError ? '原发送记录无法安全读写。请检查浏览器存储。' : statusReason;
+  const mediaStatus = chat.recoveryBlocked || originalPublicSend || command.storageError ? primaryStatus
+    : !mediaBudget ? '生图模型尚未就绪，请核对使用条件。' : '';
   const statusItems = [
-    statusReason,
+    imageMode ? mediaStatus : statusReason,
     command.available && command.storageError && '原发送记录无法安全读写。请检查浏览器存储。',
     command.available && command.problem,
     command.available && command.lastReceipt?.state === 'NOT_ACCEPTED' && '已确认原消息未受理，草稿仍可编辑。',
@@ -777,15 +785,15 @@ export default function BusinessChatPanel({
     chat.pollPaused && '执行观察已暂停。',
     pending && t('recovery.confirmOriginal'),
     chat.historyError && '历史读取失败，请刷新状态。',
-    chat.budgetError && '预算读取失败，请刷新状态。',
-    incompleteSelection && '请选择本轮指定的助手或工具。',
-    incompatibleMaterials && '本轮包含固定资料，请将工具设为仅本轮不使用。',
-    toolModelUnsupported && '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。',
-    toolChoiceInvalid && '请选择工具并填写模型及工具所需币种的本次费用上限。',
-    thinkingProblem,
-    tooLarge && '本轮文本超过模型输入字节上限。',
+    !imageMode && chat.budgetError && '预算读取失败，请刷新状态。',
+    !imageMode && incompleteSelection && '请选择本轮指定的助手或工具。',
+    !imageMode && incompatibleMaterials && '本轮包含固定资料，请将工具设为仅本轮不使用。',
+    !imageMode && toolModelUnsupported && '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。',
+    !imageMode && toolChoiceInvalid && '请选择工具并填写模型及工具所需币种的本次费用上限。',
+    !imageMode && thinkingProblem,
+    !imageMode && tooLarge && '本轮文本超过模型输入字节上限。',
   ].filter((value): value is string => typeof value === 'string' && !!value);
-  const displayedStatus = primaryStatus || statusItems[0] || '';
+  const displayedStatus = (imageMode ? mediaStatus : primaryStatus) || statusItems[0] || '';
   const hasStatusDetails = Boolean(
     command.available && (command.storageError ||
       (command.problem && (!command.ready || (writable && effectiveTools.length > 0 && command.correction))) ||
@@ -988,7 +996,7 @@ export default function BusinessChatPanel({
                                   version: Number(artifact.version),
                                   allowConversion: converted
                                 });
-                                setImageModelKey('');
+                                onChooseMedia?.();
                               };
                               if (converted) {
                                 confirmation.confirm({
@@ -1178,11 +1186,12 @@ export default function BusinessChatPanel({
     </Flex>
     <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
                   scrollActions={presentation?.scrollComposerActions}
-                  blocked={imageModel ? mediaBlocked : blocked || tooLarge || imageBlocked || documentBlocked || (publicSend && !sendConfigurationReady)}
-                  hasImageInput={!imageModel && (hasImages || hasDocuments) && !imageBlocked && !documentBlocked}
-                  onImageFiles={!imageModel && writable && !location ? images.add : undefined}
+                  blocked={imageMode ? mediaBlocked : blocked || tooLarge || imageBlocked || documentBlocked || (publicSend && !sendConfigurationReady)}
+                  hasImageInput={!imageMode && (hasImages || hasDocuments) && !imageBlocked && !documentBlocked}
+                  onImageFiles={!imageMode && writable && !location ? images.add : undefined}
                   busy={chat.submitting || toolCommand.busy || command.busy}
-                  reason={primaryStatus || (imageBlocked ? !option?.imageInputSupported ? '请选择支持图片输入的模型。'
+                  reason={imageMode ? mediaStatus
+                    : primaryStatus || (imageBlocked ? !option?.imageInputSupported ? '请选择支持图片输入的模型。'
                     : effectiveTools.length > 0 || thinkingEffort ? '发送图片前请关闭工具和思考。' : '等待图片就绪。'
                     : documentBlocked ? effectiveTools.length > 0 ? '发送文档前请关闭工具。' : '等待文档就绪。' : '')}
                   statusItems={statusItems} hasStatusDetails={hasStatusDetails}
@@ -1196,14 +1205,19 @@ export default function BusinessChatPanel({
                     <Button loading={chat.stopping} disabled={chat.stopRequested === chat.activeIds[0]}
                             onClick={() => void chat.stop(chat.activeIds[0])}>{chat.stopRequested ? '正在请求停止' : '停止生成'}</Button>}
                   beforeInput={<>
-                    {(mediaId || publicSend && imageModels.length > 0) && <Flex align="center" gap={8} wrap>
-                      {publicSend && imageModels.length > 0 &&
-                        <Select aria-label="聊天方式" size="small" value={imageModel?.key ?? ''}
-                                onChange={setImageModelKey} disabled={command.busy || !writable}
-                                options={[{value: '', label: '聊天'}, ...imageModels.map(({key, model, budget}) => ({
-                                  value: key,
-                                  label: `生图 · ${model.displayName}${model.budgetRefs.length > 1 ? ' · ' + budget : ''}`,
+                    {(mediaId || imageMode || publicSend && onChooseMedia && mediaOptions.length > 0) && <Flex align="center" gap={8} wrap>
+                      {publicSend && onChooseMedia && mediaOptions.length > 0 &&
+                        <Select aria-label="聊天方式" size="small" value={imageMode ? selectedMediaKey : ''}
+                                disabled={!writable || modelSelectionDisabled || command.busy}
+                                onSelect={key => onChooseMedia(mediaOptions.find(model => modelOptionKey(model) === key))}
+                                options={[{value: '', label: '聊天'}, ...mediaOptions.map(model => ({
+                                  value: modelOptionKey(model), label: '生图 · ' + model.displayName,
                                 }))]}/>}
+                      {selectedMedia && selectedMedia.budgetRefs.length > 1 &&
+                        <Select aria-label="生图预算" size="small" value={mediaBudget}
+                                onChange={budget => setMediaBudgetChoice({modelKey: modelOptionKey(selectedMedia), budget})}
+                                disabled={command.busy || !writable}
+                                options={selectedMedia.budgetRefs.map(value => ({value, label: value}))}/>}
                       {mediaId && <Typography.Text role="status" type="secondary">
                         {({
                             QUEUED: '图片排队中', REMOTE_PENDING: '远端已受理，等待生成', REMOTE_RUNNING: '远端正在生图',
@@ -1217,9 +1231,9 @@ export default function BusinessChatPanel({
                             .then(() => chat.refreshAfterExternalExecution())
                             .catch(() => setNotice('未能确认取消，请刷新生图状态。'));
                         }}>取消排队</Button>}
-                      {imageModel && (hasImages || hasDocuments || currentChoices.materials.length > 0 || currentChoices.rewriteSource)
+                      {imageMode && (hasImages || hasDocuments || currentChoices.materials.length > 0 || currentChoices.rewriteSource)
                         && <Typography.Text type="secondary">清除本轮附件和资料后可生成图片。</Typography.Text>}
-                      {imageModel && imagePrompt.length > 800 &&
+                      {imageMode && imagePrompt.length > 800 &&
                         <Typography.Text type="warning">生图提示词最多 800 个字符。</Typography.Text>}
                     </Flex>}
                     {selectedImage && <Flex gap={8} align="center">
@@ -1228,11 +1242,11 @@ export default function BusinessChatPanel({
                     </Flex>}
                     {imageCount > 4 && <Typography.Text type="warning">每轮最多使用 4 张图片。</Typography.Text>}
                     <ChatImageDrafts images={images} disabled={!writable || !!location}/>
-                    {publicSend && <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
+                    {publicSend && <ChatMaterials state={draftState} picker={imageMode ? undefined : presentation?.renderMaterialPicker}
                                    disabled={!writable}/>}
                   </>}
-                  historyControl={publicSend && <ChatHistorySelector state={draftState} disabled={!writable}/>}
-                  exampleAction={showExamples &&
+                  historyControl={publicSend && !imageMode && <ChatHistorySelector state={draftState} disabled={!writable}/>}
+                  exampleAction={!imageMode && showExamples &&
                     <ChatExamples assistantExamples={assistantUnavailable ? undefined : assistantExamples}
                                   disabled={!!draft.trim() || pending || chat.activeIds.length > 0}
                                   onSelect={value => {
@@ -1307,41 +1321,36 @@ export default function BusinessChatPanel({
                                onClick={() => void chat.send()}>重试确认原提交</Button>}
       {chat.pendingRegeneration && <Button loading={chat.submitting} disabled={chat.recoveryBlocked || !writable}
                                            onClick={() => void chat.regenerate()}>重试确认原重新生成</Button>}
-                  </>} controls={<>
+                  </>} controls={!imageMode && <>
       {publicSend ? <TurnSelectors state={draftState} defaults={command.defaults?.settings} directory={directory}
                                    disabled={!writable || !!currentChoices.rewriteSource}
                                    onToolsSettings={showToolSettings}/> :
         !assistantChat && <Button className="ai-composer-control" size="small" color="default" variant="outlined"
                                   disabled={toolBlocked || pending || chat.activeIds.length > 0 || !writable}
                                   onClick={onOpenToolSettings}>{toolChoice ? `工具已开启 · ${toolChoice.toolBindingIds.length} 项` : '工具设置'}</Button>}
-    </>} compactPrimary={publicSend &&
+    </>} compactPrimary={publicSend && !imageMode &&
       <TurnSelectors part="assistant" state={draftState} defaults={command.defaults?.settings} directory={directory}
                      disabled={!writable || !!currentChoices.rewriteSource} onToolsSettings={showToolSettings}/>}
-                  compactControls={publicSend ?
+                  compactControls={publicSend && !imageMode ?
                     <TurnSelectors part="tools"
                                    state={draftState} defaults={command.defaults?.settings} directory={directory}
                                    disabled={!writable || !!currentChoices.rewriteSource}
                                    onToolsSettings={showToolSettings}/> : undefined}
-                  overflowActive={effectiveTools.length > 0 || !!thinkingEffort}
+                  overflowActive={!imageMode && (effectiveTools.length > 0 || !!thinkingEffort)}
                   modelControl={<Select className={`ai-composer-select${config ? ' ai-composer-choice' : ''}`}
                                         size="small" variant="outlined" suffixIcon={null} aria-label="当前发送模型"
                                         placeholder="选择模型"
                                         popupMatchSelectWidth={false}
                                         virtual={false}
+                                        disabled={!writable || modelSelectionDisabled || command.busy}
                                         classNames={{popup: {root: 'ai-model-popup'}}}
                                         labelRender={({label}) => <ComposerChoiceLabel
                                           icon={modelIconName(option?.displayName)}
                                           title={option?.displayName}>{option?.displayName ?? label}</ComposerChoiceLabel>}
-                                        value={config ? modelOptionKey({
-          binding: {
-            type: 'binding',
-            id: config.bindingId,
-            version: config.bindingVersion
-          }
-        }) : undefined} options={options.map(item => ({
+                                        value={activeTextKey} options={options.map(item => ({
           value: modelOptionKey(item),
           label: `${item.displayName} · ${item.binding.id}@${item.binding.version}${item.toolCallsSupported ? ' · 支持工具调用' : ''}`
-                  }))} onChange={onChooseModel}/>} modelActions={thinkingCapability &&
+                  }))} onChange={onChooseModel}/>} modelActions={!imageMode && thinkingCapability &&
       <ThinkingControl key={thinkingModel} capability={thinkingCapability}
                                                               value={thinkingValue ?? thinkingCapability.defaultValue}
                                                               disabled={!writable || dirty}

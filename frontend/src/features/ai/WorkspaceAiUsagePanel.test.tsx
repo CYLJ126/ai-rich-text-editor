@@ -54,17 +54,13 @@ async function choose() {
   fireEvent.click(await screen.findByText('My model · 个人 · b@v1'));
 }
 
-it('lets an ordinary user explicitly prepare own budget without menu or governance forms', async () => {
+it('only reads budget eligibility when an ordinary user inspects a model', async () => {
   render(panel());
   await waitFor(() => expect(getWorkspaceAi).toHaveBeenCalled());
   await choose();
-  const button = await screen.findByRole('button', {name: '准备此模型用于聊天'});
-  await waitFor(() => expect(button).toBeEnabled());
+  await screen.findByText('已批准额度，首次选用该模型时会准备本人预算。');
   expect(prepareModelUsage).not.toHaveBeenCalled();
-  vi.mocked(getModelUsagePreparation).mockResolvedValue({...state, state: 'READY', reason: 'READY'} as never);
-  fireEvent.click(button);
-  await waitFor(() => expect(prepared).toHaveBeenCalled());
-  expect(prepareModelUsage).toHaveBeenCalledWith({scope, resourceId: 'r', binding: model.binding}, expect.any(String));
+  expect(screen.queryByRole('button', {name: '准备此模型用于聊天'})).not.toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '保存空间 AI 配置'})).not.toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '配置此空间 AI'})).not.toBeInTheDocument();
   expect(history.push).not.toHaveBeenCalled();

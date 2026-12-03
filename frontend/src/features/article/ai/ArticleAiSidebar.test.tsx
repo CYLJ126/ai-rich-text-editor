@@ -1,10 +1,11 @@
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import type {ComponentProps} from 'react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import BusinessChatPanel from '@/features/ai/BusinessChatPanel';
 import {type ChatMediaOption, type ChatModelOption, type ConversationResponse, discoverChatOptions, getConversation} from '@/services/arte-ai';
 import {type ArticleAiLink, articleChatWindow, articleConversationOrigin} from '@/services/arte-article/ai';
 import {getWorkspace} from '@/services/platform/workspace';
+import * as modelUsage from '@/services/platform/modelUsage';
 import ArticleAiSidebar from './ArticleAiSidebar';
 import ArticleImageGeneration from './ArticleImageGeneration';
 
@@ -18,6 +19,10 @@ vi.mock('@/services/arte-article/ai', async original => ({
 }));
 vi.mock('@/services/platform/workspace', async original => ({
   ...await original<typeof import('@/services/platform/workspace')>(), getWorkspace: vi.fn(),
+}));
+vi.mock('@/services/platform/modelUsage', async original => ({
+  ...await original<typeof import('@/services/platform/modelUsage')>(),
+  getModelUsageChecks: vi.fn(), getModelUsagePreparation: vi.fn(), prepareModelUsage: vi.fn(),
 }));
 vi.mock('./ArticleAiPanel', () => ({default: () => null, articleAiCompactControlsTheme: {}}));
 vi.mock('./ArticleImageGeneration', () => ({default: vi.fn(() => <div>独立插图任务</div>)}));
@@ -90,4 +95,46 @@ it('文章生图页签使用独立任务和显式插入回调', async () => {
   await waitFor(() => expect(vi.mocked(ArticleImageGeneration).mock.calls.some(([received]) =>
     received.active && received.editable && received.canInsert && received.target.articleId === target.articleId
     && received.models[0]?.binding.id === media.binding.id && received.onInsert === insert)).toBe(true));
+});
+
+it.each(['聊天', '插图'] as const)('文章%s主动选用生图模型后才自动准备本人预算', async surface => {
+  const unprepared = {...media, resourceId: 'image-resource', budgetRefs: []};
+  const preparable: modelUsage.ModelUsagePreparation = {
+    scope, resource: {tenantId: scope.tenantId, type: 'model', resourceId: unprepared.resourceId}, binding: media.binding,
+    rate: {type: 'rate', id: 'image-rate', version: '1'}, state: 'PREPARABLE',
+    reason: 'BUDGET_NOT_PREPARED', budgetRefs: [], allowedActions: ['PREPARE_OWN_BUDGET'],
+    approvedLimit: {amount: '100', currency: 'CNY'},
+  };
+  const ready: modelUsage.ModelUsagePreparation = {...preparable, state: 'READY', reason: 'READY', budgetRefs: media.budgetRefs};
+  let prepared = false;
+  vi.mocked(discoverChatOptions).mockImplementation(async () => reply({
+    modelOptions: [model], mediaOptions: [prepared ? {...unprepared, budgetRefs: ready.budgetRefs} : unprepared],
+  }));
+  vi.mocked(modelUsage.getModelUsageChecks).mockRejectedValue(new Error('诊断不可读'));
+  vi.mocked(modelUsage.getModelUsagePreparation).mockImplementation(async () => prepared ? ready : preparable);
+  vi.mocked(modelUsage.prepareModelUsage).mockImplementation(async () => {
+    prepared = true;
+    return {operationId: 'prepare-image', status: 1, delivery: 0, value: ready, resultVersion: 0, acceptedAt: timestamp, completedAt: timestamp};
+  });
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  render(<ArticleAiSidebar {...props} onInsertImage={vi.fn()} canInsertImage/>);
+  await screen.findByText('已打开文章聊天');
+  await waitFor(() => expect(vi.mocked(BusinessChatPanel).mock.lastCall?.[0].mediaOptions?.[0]).toEqual(unprepared));
+  if (surface === '插图') {
+    fireEvent.click(screen.getByRole('tab', {name: '文章生图'}));
+    await screen.findByText('独立插图任务');
+  }
+  expect(modelUsage.prepareModelUsage).not.toHaveBeenCalled();
+  const select = surface === '聊天' ? vi.mocked(BusinessChatPanel).mock.lastCall?.[0].onChooseMedia
+    : vi.mocked(ArticleImageGeneration).mock.lastCall?.[0].onChooseModel;
+  expect(select).toBeDefined();
+  act(() => select?.(unprepared));
+  await waitFor(() => expect(modelUsage.prepareModelUsage).toHaveBeenCalledExactlyOnceWith(
+    {scope, resourceId: unprepared.resourceId, binding: media.binding}, expect.any(String)));
+  await waitFor(() => {
+    const options = surface === '聊天' ? vi.mocked(BusinessChatPanel).mock.lastCall?.[0].mediaOptions
+      : vi.mocked(ArticleImageGeneration).mock.lastCall?.[0].models;
+    expect(options?.[0].budgetRefs).toEqual(ready.budgetRefs);
+  });
+  expect(screen.queryByRole('button', {name: '准备此模型用于聊天'})).not.toBeInTheDocument();
 });

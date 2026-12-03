@@ -110,6 +110,8 @@ export default function ArticleAiSidebar(props: Props) {
   });
   const [options, setOptions] = useState<ChatModelOption[]>([]);
   const [mediaOptions, setMediaOptions] = useState<ChatMediaOption[]>([]);
+  const [mediaSelection, setMediaSelection] = useState<{conversationId: string; key: string}>();
+  const [illustrationModelKey, setIllustrationModelKey] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [directoryRestricted, setDirectoryRestricted] = useState(false);
   const [preferenceError, setPreferenceError] = useState('');
@@ -171,6 +173,13 @@ export default function ArticleAiSidebar(props: Props) {
     } else if (!directory.listLoading && !error) setDirectoryRestricted(false);
   }, [directory.listError, directory.listLoading]);
   const conversation = directory.selected?.conversationId === linked ? directory.selected : null;
+  const selectedMediaKey = mediaSelection?.conversationId === conversation?.conversationId ? mediaSelection?.key : undefined;
+  const currentMedia = mediaOptions.find(option => modelOptionKey(option) === selectedMediaKey);
+  const usageModel = tab === 'images' ? mediaOptions.find(option => modelOptionKey(option) === illustrationModelKey)
+    : selectedMediaKey ? currentMedia : selectedModel;
+  const usageTarget = usageModel?.resourceId && !usageModel.budgetRefs.length
+    ? {resourceId: usageModel.resourceId, binding: usageModel.binding}
+    : null;
 
   useEffect(() => {
     if (active) setVisited(true);
@@ -283,6 +292,7 @@ export default function ArticleAiSidebar(props: Props) {
     if (budgetUnsafe || loading) return;
     const option = options.find(item => modelOptionKey(item) === key);
     if (!option) return;
+    setMediaSelection(undefined);
     setPreferenceError('');
     if (config && key === appliedModel) {
       setBudgetChoice(config.budgetRef);
@@ -291,6 +301,18 @@ export default function ArticleAiSidebar(props: Props) {
     }
     setBudgetChoice(current => option.budgetRefs.includes(current ?? '') ? current : undefined);
     setRequestedModel(key);
+  }
+
+  function chooseMedia(option?: ChatMediaOption) {
+    if (!option) {
+      setMediaSelection(undefined);
+      return;
+    }
+    if (budgetUnsafe || loading || modelError || !writable || !conversation) {
+      return;
+    }
+    setRequestedModel(undefined);
+    setMediaSelection({conversationId: conversation.conversationId, key: modelOptionKey(option)});
   }
 
   const savePreferences = useCallback((option: ChatModelOption, next: ChatTestConfig) => {
@@ -347,25 +369,25 @@ export default function ArticleAiSidebar(props: Props) {
           setRequestedModel(model);
         }}
                 options={compatibleBudgets.map(value => ({value, label: value}))}/>}
-      {selectedModel && !compatibleBudgets.length &&
-        <Typography.Text type="secondary">所选模型的本人预算待准备</Typography.Text>}
+      {usageTarget &&
+        <Typography.Text type="secondary">首次选用模型时按空间规则准备本人预算。</Typography.Text>}
       {requestedModel && !selectedModel && !loading && !modelError &&
         <Typography.Text type="warning">所选模型已不可用，请重新选择。</Typography.Text>}
-      {selectedModel?.resourceId && (!selectedModel.budgetRefs.length || budgetUnsafe) && <details
-        open={!!requestedModel || budgetUnsafe || undefined}>
-        <summary>准备兼容预算</summary>
+      <details hidden={!usageTarget && !budgetUnsafe}
+        open={tab === 'images' || !!requestedModel || !!selectedMediaKey || budgetUnsafe || undefined}>
+        <summary>本人预算状态</summary>
         <ModelUsagePreparationPanel context={context}
-                                    target={{resourceId: selectedModel.resourceId, binding: selectedModel.binding}}
-                                    disabled={!writable} autoPrepare={active && !!requestedModel}
+                                    target={usageTarget}
+                                    disabled={!writable}
+                                    autoPrepare={active && (tab === 'images' ? !!illustrationModelKey : !!requestedModel || !!selectedMediaKey)}
                                     onPrepared={() => {
-                                      setRequestedModel(model);
                                       setModelRevision(n => n + 1);
                                     }} onUnsafeChange={setBudgetUnsafe}/>
-      </details>}
+      </details>
       {preferenceError && <Alert type="warning" title={preferenceError}/>}
       {modelError && <Alert type="warning" title={modelError}
                             action={<Button size="small" onClick={() => setModelRevision(n => n + 1)}>重试</Button>}/>}
-      {active && !loading && !modelError && !options.length &&
+      {active && !loading && !modelError && !options.length && !mediaOptions.length &&
         <Typography.Text type="secondary">该工作空间暂无可用模型。</Typography.Text>}
       {directoryRestricted && <Alert type="warning" title="当前文章的关联会话不可读。"
                                      action={<Button size="small"
@@ -391,6 +413,8 @@ export default function ArticleAiSidebar(props: Props) {
         children: pane('images', <ArticleImageGeneration key={JSON.stringify([context.userId, target.scope, target.articleId])}
           active={active && tab === 'images'} editable={props.editable && writable}
           canInsert={props.canInsertImage === true} context={context} target={target} models={mediaOptions}
+          modelSelectionDisabled={budgetUnsafe || loading || !!modelError}
+          onChooseModel={option => setIllustrationModelKey(modelOptionKey(option))}
           onInsert={props.onInsertImage}/>),
       }] : []),
       {
@@ -483,6 +507,8 @@ export default function ArticleAiSidebar(props: Props) {
                                initialImageFiles={newImageFiles.conversationId === conversation.conversationId ? newImageFiles.files : undefined}
                                onInitialImagesConsumed={() => setNewImageFiles({files: []})}
                                options={options} mediaOptions={mediaOptions} dirty={!!dirty} t={t}
+                               selectedMediaKey={selectedMediaKey} onChooseMedia={chooseMedia}
+                               modelSelectionDisabled={budgetUnsafe || loading || !!modelError || !!interaction.unsafeToLeave}
                                onUpdated={directory.updateConversation}
                                onTitleUpdated={directory.onTitleUpdated}
                                onConfigurationRejected={() => setModelRevision(n => n + 1)} onChooseModel={chooseModel}

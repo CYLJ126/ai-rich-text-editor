@@ -133,6 +133,7 @@ export default function ModelUsagePreparationPanel({
     && (!checks || checks.allowedActions.includes('PREPARE_OWN_BUDGET'));
   const canUseInChat = state?.state === 'READY' && (!checks ||
     [...checks.spaceConditions, ...checks.personalConditions].every(item => item.status === 'PASS'));
+  const canSelectInChat = canUseInChat || canPrepare;
   const unsafe = !!operation || blocked || writing;
   useConfigurationDraft({
     group: 'models', label: '本人预算使用准备',
@@ -283,11 +284,13 @@ export default function ModelUsagePreparationPanel({
   }
 
   async function returnToChat() {
-    if (disabled || navigationDisabled || unsafe || writingRef.current || closed || using.current || !canUseInChat) return;
+    if (disabled || navigationDisabled || unsafe || writingRef.current || closed || using.current || !canSelectInChat) return;
     using.current = true;
     try {
       const current = await refresh();
-      if (!request || !current || current.state !== 'READY' || operationRef.current || !live.current
+      const selectable = current?.state === 'READY' || current?.state === 'PREPARABLE'
+        && current.allowedActions.includes('PREPARE_OWN_BUDGET');
+      if (!request || !selectable || operationRef.current || !live.current
         || currentRequest.current !== requestKey || flags.current.disabled || flags.current.navigationDisabled) return;
       if (!saveModelChatHandoff(context, request)) {
         setError('无法保存待选择模型，尚未返回聊天。请检查浏览器存储后重试。');
@@ -320,7 +323,9 @@ export default function ModelUsagePreparationPanel({
       {notice && <Alert type="success" showIcon title={notice}/>}
       {state && (state.state !== 'READY' || canUseInChat) &&
         <Alert type={state.state === 'READY' ? 'success' : state.state === 'PREPARABLE' ? 'info' : 'warning'}
-                       title={usageReasonText[state.reason] ?? '当前准备条件未满足，请重新核对权限、模型和预算规则。'}/>}
+                       title={state.state === 'PREPARABLE'
+                         ? writing ? '正在按批准规则准备本人的预算。' : '已批准额度，首次选用该模型时会准备本人预算。'
+                         : usageReasonText[state.reason] ?? '当前准备条件未满足，请重新核对权限、模型和预算规则。'}/>}
       {(checks ?? state)?.allowedActions.includes('CONFIGURE_WORKSPACE_AI') &&
         <Flex vertical gap={8}><Typography.Text>您可以维护此执行空间的 AI 配置；完成后重新检查。</Typography.Text>
           {onConfigureWorkspace && request && <Button disabled={disabled || navigationDisabled || unsafe || closed}
@@ -340,14 +345,16 @@ export default function ModelUsagePreparationPanel({
       <Flex wrap gap={8}>
         <Button loading={loading} disabled={closed || writing || !request}
                 onClick={() => void refresh()}>重新读取当前准备状态</Button>
-        <Button type={operation?.phase === 'pending' || canPrepare ? 'primary' : 'default'} loading={writing}
-                disabled={closed || disabled || loading || !request || operation?.phase === 'confirmed'
-                  || (!operation && (blocked || !canPrepare))}
+        {autoPrepare && error && !operation && canPrepare && !blocked &&
+          <Button disabled={closed || disabled || loading || writing} onClick={() => void prepare()}>重试选用模型</Button>}
+        {operation?.phase === 'pending' &&
+        <Button type="primary" loading={writing}
+                disabled={closed || disabled || loading || !request}
                 onClick={() => void prepare()}>
-          {operation?.phase === 'pending' ? '重试确认原准备操作' : '准备此模型用于聊天'}
-        </Button>
+          重试确认原准备操作
+        </Button>}
         {onUseInChat &&
-          <Button disabled={closed || disabled || navigationDisabled || unsafe || loading || !canUseInChat}
+          <Button disabled={closed || disabled || navigationDisabled || unsafe || loading || !canSelectInChat}
                 onClick={() => void returnToChat()}>
           返回聊天并选择此版本
           </Button>}
