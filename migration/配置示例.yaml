@@ -1,0 +1,89 @@
+# 这是配置契约示例。复制为环境专用文件，填写占位值后先试跑。
+configVersion: 1
+
+source:
+  # 同一个历史数据来源在重跑时应沿用此标识。
+  sourceId: "replace-with-stable-source-id"
+  urlEnv: "ARTE_MIGRATION_SOURCE_URL"
+  database: "replace_with_source_database"
+  usernameEnv: "ARTE_MIGRATION_SOURCE_USER"
+  passwordEnv: "ARTE_MIGRATION_SOURCE_PASSWORD"
+  # 解释旧库没有时区的日期时间字段。根据实际环境填写。
+  localDateTimeZone: "Asia/Shanghai"
+
+target:
+  urlEnv: "ARTE_MIGRATION_TARGET_URL"
+  database: "replace_with_target_database"
+  usernameEnv: "ARTE_MIGRATION_TARGET_USER"
+  passwordEnv: "ARTE_MIGRATION_TARGET_PASSWORD"
+
+modules:
+  users: true
+  roles: false
+  rbacBindings: false
+  menuGrants: false
+  articles: true
+  directories: true
+  articleShares: true
+  websiteInfo: false
+
+users:
+  selection:
+    mode: "allowlist"
+    usernames: []
+    ids: []
+  resetPasswordEnv: "ARTE_MIGRATION_INITIAL_PASSWORD"
+  idCollision: "allocate_new_id"
+  # 显式写入源用户到已确认目标账号的映射。
+  existingAccountMappings: []
+
+roles:
+  selection:
+    mode: "allowlist"
+    ids: []
+
+spaces:
+  initializePersonalDefault: true
+  public:
+    enabled: false
+    organizationName: ""
+    workspaceName: ""
+    ownerUsername: ""
+    adminUsernames: []
+    memberUsernames: []
+    visibility: "assigned_members_only"
+
+articles:
+  excludeDeleted: true
+  missingBody: "fail"
+  missingDirectory: "fail"
+  publicArticleDestination: "require_explicit_destination"
+  includeHistory: false
+  includeComments: false
+  includeTags: false
+  dropLegacyCommentMarks: true
+  keepReferencedDirectoriesOnly: true
+  mediaLinks: "keep_original_url"
+
+sharing:
+  expandLegacyRoleRecipients: true
+  recipients: "migrated_or_explicitly_mapped_users"
+  maximumArticlePermission: "EDIT"
+  missingMembership: "wait_for_acceptance"
+
+# 主键排除发生在源库；ids 与 file 可以同时填写。
+exclude:
+  arte_rt_article:
+    ids: []
+    # file: "excluded-articles.txt"
+  arte_rbac_user:
+    ids: []
+    # file: "excluded-users.txt"
+  arte_rbac_role:
+    ids: []
+  arte_rt_catalog:
+    ids: []
+  arte_rt_share:
+    ids: []
+  arte_home_website_info:
+    ids: []
