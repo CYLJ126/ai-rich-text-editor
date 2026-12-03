@@ -86,6 +86,7 @@ public final class R2dbcWorkspaceWriteService {
     private final R2dbcTenantCoreWriteStore tenantWrites;
     private final R2dbcWorkspaceCoreWriteStore workspaceWrites;
     private final WorkspaceDefaultScopeStore defaultScopes;
+    private final WorkspacePersonalLabels personalLabels;
     private final R2dbcWorkspaceLeaveStore leaveStore;
     private final R2dbcCommandReceiptStore receipts;
     private final R2dbcWorkspaceMutationEffects effects;
@@ -108,6 +109,7 @@ public final class R2dbcWorkspaceWriteService {
         this.tenantWrites = new R2dbcTenantCoreWriteStore(database, json);
         this.workspaceWrites = new R2dbcWorkspaceCoreWriteStore(database, json);
         this.defaultScopes = new R2dbcWorkspaceDefaultScopeStore(database);
+        this.personalLabels = new WorkspacePersonalLabels(identities, defaultScopes);
         this.leaveStore = new R2dbcWorkspaceLeaveStore(database, transactions);
         this.receipts = receipts;
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
@@ -119,7 +121,9 @@ public final class R2dbcWorkspaceWriteService {
     }
 
     public Mono<WorkspaceView> get(Authentication authentication, Scope scope) {
-        return readSnapshot(authentication, scope).map(WorkspaceViewMapper::workspace);
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> access.currentSnapshot(current.actor().principal(), scope))
+                .flatMap(snapshot -> personalLabels.views(List.of(snapshot))).map(List::getFirst));
     }
 
     public Mono<VerifiedScope> verifyScope(Authentication authentication, Scope scope) {

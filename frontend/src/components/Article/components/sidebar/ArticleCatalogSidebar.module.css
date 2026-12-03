@@ -111,6 +111,37 @@
   white-space: nowrap;
 }
 
+.workspaceText {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.workspaceText .workspaceTag {
+  flex-shrink: 0;
+  margin-inline-end: 0;
+  padding-inline: 4px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.workspaceText .organization {
+  flex-shrink: 1;
+  max-inline-size: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.readOnly {
+  flex: 0 0 auto;
+  padding-inline: 5px;
+  color: var(--ant-color-text-secondary, inherit);
+  font-size: 11px;
+}
+
 .article {
   padding-inline-start: 12px;
 }
@@ -131,6 +162,7 @@
 }
 
 .status {
+  display: block;
   color: var(--ant-color-text-secondary, inherit);
 }
 

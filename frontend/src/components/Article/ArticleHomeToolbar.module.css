@@ -1,0 +1,49 @@
+.row,
+.filters,
+.actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.row {
+  position: relative;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.viewport {
+  flex: 1;
+  min-width: 2rem;
+  overflow-x: auto;
+}
+
+.filters,
+.actions {
+  width: max-content;
+  padding-block: 2px;
+}
+
+.filters {
+  padding-inline: 2px;
+}
+
+.filters > *,
+.actions {
+  flex: none;
+}
+
+.actions {
+  white-space: nowrap;
+}
+
+.probe {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}

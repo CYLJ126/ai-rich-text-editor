@@ -121,6 +121,7 @@ function ArticleWorkspace({userId}: { userId: string }) {
                                  <ArticleCatalogSidebar active={active} userId={userId}
                                                         onOpenArticle={openCatalogArticle}
                                                         collaboration={capabilities.collaboration}
+                                                        governance={capabilities.governance}
                                                         canChangeArticle={target => target.articleId !== latestParams.current.get('articleId')
                                                           || navigation.current?.canChangeCatalog() === true}
                                                         currentArticleVersion={target => target.articleId === latestParams.current.get('articleId')

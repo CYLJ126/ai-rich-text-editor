@@ -118,7 +118,9 @@ export function useArticleCatalogDrag({canChangeArticle, currentArticleVersion, 
     }
   }
 
-  function rowProps(row: CatalogDragItem, empty = false) {
+  function rowProps(row: CatalogDragItem, {drag = false, inside = false, beside = false, empty = false}: {
+    drag?: boolean; inside?: boolean; beside?: boolean; empty?: boolean;
+  }) {
     const key = rowKey(row);
     const canStart = () => !preparing.current && !command.busy && !command.pending;
 
@@ -127,14 +129,15 @@ export function useArticleCatalogDrag({canChangeArticle, currentArticleVersion, 
       if (!item || !canStart()) return;
       const bounds = event.currentTarget.getBoundingClientRect();
       const fraction = !empty && bounds.height ? (event.clientY - bounds.top) / bounds.height : 0.5;
-      return destination(item, row, fraction);
+      const drop = destination(item, row, fraction);
+      return drop && (drop.side === 'INSIDE' ? inside : beside) ? drop : undefined;
     }
 
     return {
-      draggable: !empty && row.kind !== 'root',
+      draggable: drag && !empty && row.kind !== 'root',
       'data-drop-side': highlight?.key === key ? highlight.side : undefined,
       onDragStart: (event: DragEvent<HTMLElement>) => {
-        if (empty || row.kind === 'root' || !canStart()) {
+        if (!drag || empty || row.kind === 'root' || !canStart()) {
           event.preventDefault();
           return;
         }

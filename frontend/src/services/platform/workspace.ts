@@ -24,7 +24,8 @@ export const workspaceViewSchema = z.object({
   state: role, currentRole: role, version,
   identity: z.object({
     tenantName: z.string().min(1).max(100), tenantType: z.union([z.literal(0), z.literal(1)]),
-    hostedByMe: z.boolean(), createdByMe: z.boolean()
+    hostedByMe: z.boolean(), createdByMe: z.boolean(),
+    personalHostName: z.string().nullish(), systemPersonalWorkspace: z.boolean().nullish()
   }).nullish(),
 });
 export const workspacePreferenceSchema = z.object({

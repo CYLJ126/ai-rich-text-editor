@@ -1,6 +1,5 @@
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
-import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
-import {DownOutlined, ReadOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
+import {DownOutlined, ImportOutlined, PlusOutlined, ReadOutlined, SearchOutlined, SnippetsOutlined, UpOutlined} from '@ant-design/icons';
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, Button, Empty, Input, Row, Segmented, Spin, Typography} from 'antd';
 import {type Ref, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
@@ -35,6 +34,7 @@ import {ArticleAttachmentCover} from './ArticleAttachmentCover';
 import {ArticleCardPreview} from './components/article/ArticleCard';
 import ArticleHomeFilters from './ArticleHomeFilters';
 import ArticleHomeManagement from './ArticleHomeManagement';
+import ArticleHomeToolbar, {type ArticleHomeToolbarAction} from './ArticleHomeToolbar';
 import ArticleSearchFolderPicker, {type ArticleSearchFolder} from './ArticleSearchFolderPicker';
 import {ArticleWorkspaceCollaboration} from './ArticleWorkspaceCollaboration';
 import {ArticleWorkspacePicker} from './ArticleWorkspacePicker';
@@ -365,6 +365,32 @@ export default function ArticleHome({
     else if (isFetchNextPageError) void fetchNextPage({cancelRefetch: false});
     else void feed.refetch();
   };
+  const toolbarActions: ArticleHomeToolbarAction[] = [
+    ...(canImport ? [{
+      label: i18nText('app.article.article.articlehome.import'),
+      icon: <ImportOutlined aria-hidden/>,
+      autoInsertSpace: false,
+      disabled: publicView || creating || !!templateRequest || !!activeImport,
+      onClick: () => setImport({workspace: creationWorkspace, credential: currentAiCredential()}),
+    }] : []),
+    {
+      label: i18nText('app.article.article.articlehome.createFromTemplate'),
+      icon: <SnippetsOutlined aria-hidden/>,
+      disabled: publicView || !canCreate || !templatesEnabled || creating || !!templateRequest,
+      onClick: () => {
+        if (creationWorkspace) setTemplateRequest({scope: creationWorkspace.scope, credential: currentAiCredential()});
+      },
+    },
+    {
+      label: i18nText('app.article.article.articlehome.create'),
+      icon: <PlusOutlined aria-hidden/>,
+      hint: workspaces.length !== 1 ? i18nText('app.article.article.articlehome.createSelectWorkspace') : undefined,
+      type: 'primary',
+      disabled: publicView || !canCreate || !!templateRequest,
+      loading: creating,
+      onClick: () => void createArticle(),
+    },
+  ];
 
   return (
     <div className="h-full w-full flex flex-col p-5 overflow-hidden">
@@ -375,29 +401,27 @@ export default function ArticleHome({
         </Title>
       </div>
       <div className={`mx-auto flex w-4/5 min-w-0 flex-col gap-3 ${showCards || publicView ? 'mb-7.5' : ''}`}>
-        <div className="flex flex-wrap items-start gap-2">
+        <ArticleHomeToolbar actions={toolbarActions} filtersLabel={i18nText('app.article.article.articlehome.toolbarFilters')}>
           <WorkspaceDropdown userId={userId} disabled={publicView} allowClear multiple
                              maxSelected={MAX_WORKSPACE_FILTERS}
                              value={workspaces} onChange={next => {
             setSelectedWorkspaces(next);
             setScopeNotices([]);
           }}/>
-          <div className="max-w-full overflow-x-auto">
-            <Segmented<FeedView | 'PUBLIC'> value={publicView ? 'PUBLIC' : view} onChange={next => {
-              setPublicView(next === 'PUBLIC');
-              if (next !== 'PUBLIC') setView(next);
-            }} options={[
-              ...FEED_VIEWS.map(value => ({
-                value, disabled: !organization && !(publicView && value === 'ALL'),
-                label: i18nText(`app.article.article.articlehome.view.${value}`)
-              })),
-              ...(onPublicArticleSelect ? [{
-                value: 'PUBLIC' as const,
-                className: 'before:absolute before:inset-y-1 before:-left-0.5 before:border-l before:border-[var(--ant-color-border)]',
-                label: i18nText('app.article.sidebar.catalog.public.title')
-              }] : []),
-            ]}/>
-          </div>
+          <Segmented<FeedView | 'PUBLIC'> value={publicView ? 'PUBLIC' : view} onChange={next => {
+            setPublicView(next === 'PUBLIC');
+            if (next !== 'PUBLIC') setView(next);
+          }} options={[
+            ...FEED_VIEWS.map(value => ({
+              value, disabled: !organization && !(publicView && value === 'ALL'),
+              label: i18nText(`app.article.article.articlehome.view.${value}`)
+            })),
+            ...(onPublicArticleSelect ? [{
+              value: 'PUBLIC' as const,
+              className: 'before:absolute before:inset-y-1 before:-left-0.5 before:border-l before:border-[var(--ant-color-border)]',
+              label: i18nText('app.article.sidebar.catalog.public.title')
+            }] : []),
+          ]}/>
           {(organization || keywordSearch) && <Button aria-expanded={conditionsExpanded}
                   icon={conditionsExpanded ? <UpOutlined aria-hidden/> : <DownOutlined aria-hidden/>}
                                                       onClick={() => setConditionsExpanded(!conditionsExpanded)}>
@@ -419,32 +443,7 @@ export default function ArticleHome({
                                                void queryClient.invalidateQueries({queryKey: ['article-catalog', userId]});
                                                void queryClient.invalidateQueries({queryKey: ['article-catalog-position', userId]});
                                              }}/>}
-          <div className="ml-auto flex flex-wrap gap-2">
-            {canImport &&
-              <Button autoInsertSpace={false} disabled={publicView || creating || !!templateRequest || !!activeImport}
-                                  onClick={() => setImport({
-                                    workspace: creationWorkspace,
-                                    credential: currentAiCredential()
-                                  })}>
-              {i18nText('app.article.article.articlehome.import')}
-            </Button>}
-            <Button disabled={publicView || !canCreate || !templatesEnabled || creating || !!templateRequest}
-                    onClick={() => {
-                      if (creationWorkspace) setTemplateRequest({scope: creationWorkspace.scope, credential: currentAiCredential()});
-                    }}>
-              {i18nText('app.article.article.articlehome.createFromTemplate')}
-            </Button>
-            <ArticleTooltip
-              title={workspaces.length !== 1 ? i18nText('app.article.article.articlehome.createSelectWorkspace') : undefined}
-              wrapTrigger
-            >
-              <Button type="primary" disabled={publicView || !canCreate || !!templateRequest} loading={creating}
-                      onClick={() => void createArticle()}>
-                {i18nText('app.article.article.articlehome.create')}
-              </Button>
-            </ArticleTooltip>
-          </div>
-        </div>
+        </ArticleHomeToolbar>
         <Input.Search placeholder={i18nText('app.article.article.articlesearch.73e5f0c2')}
                       enterButton={<SearchOutlined/>} size="large" value={publicView ? publicInput : keywordInput}
                       maxLength={100}

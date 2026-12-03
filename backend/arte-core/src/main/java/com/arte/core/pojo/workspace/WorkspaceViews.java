@@ -53,9 +53,14 @@ public final class WorkspaceViews {
      * @param tenantType  个人托管或组织
      * @param hostedByMe  当前主体是否为个人托管账户
      * @param createdByMe 当前主体是否为该空间的创建者，与治理角色独立
+     * @param personalHostName 当前可见个人租户的托管账号名称，可为空
+     * @param systemPersonalWorkspace 是否为该托管账号的系统默认空间，可为空
      */
     public record WorkspaceIdentity(String tenantName, TenantTypeEnum tenantType, boolean hostedByMe,
-                                    boolean createdByMe) {
+                                    boolean createdByMe, String personalHostName, Boolean systemPersonalWorkspace) {
+        public WorkspaceIdentity(String tenantName, TenantTypeEnum tenantType, boolean hostedByMe, boolean createdByMe) {
+            this(tenantName, tenantType, hostedByMe, createdByMe, null, null);
+        }
     }
 
     /**

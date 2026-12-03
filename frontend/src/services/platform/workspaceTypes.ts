@@ -12,6 +12,8 @@ export interface WorkspaceIdentity {
   tenantType: 0 | 1;
   hostedByMe: boolean;
   createdByMe: boolean;
+  personalHostName?: string | null;
+  systemPersonalWorkspace?: boolean | null;
 }
 
 export interface WorkspaceView {

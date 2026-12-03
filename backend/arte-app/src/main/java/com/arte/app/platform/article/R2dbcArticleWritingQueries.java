@@ -916,7 +916,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     public Mono<FolderContents> folders(Authentication auth, Scope scope, String parentId, PageQuery page, boolean trashed) {
         return authenticated(auth, principal -> {
             var visible = parentId == null ? articles.folderOptionsWorkspace(principal, scope, false)
-                    .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND))
+                    .onErrorMap(PlatformException.class, R2dbcArticleRevisionCommands::folderReadFailure)
                     : articles.requireFolderRead(principal, new Target(scope, parentId));
             return visible.flatMap(snapshot -> {
                 int limit = Math.toIntExact(page.size());

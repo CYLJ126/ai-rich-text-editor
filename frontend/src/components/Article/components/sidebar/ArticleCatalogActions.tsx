@@ -4,6 +4,7 @@ import {useEffect, useRef, useState} from 'react';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {type Folder, getJoinPreview, getPosition, type Position, resource} from '@/services/arte-article/organization';
 import {articlePost, type ArticleSummary, type ArticleTarget, type SaveReceipt} from '@/services/arte-article/writing';
+import {i18nText} from '@/utils/i18n';
 import {errorText} from '../../ArticleDiscussionPanel';
 import {describeRecipient} from '../../ArticleSharingPanel';
 import {useArticleOrganizationCommand} from '../../useArticleOrganizationCommand';
@@ -11,33 +12,33 @@ import styles from './ArticleCatalogSidebar.module.css';
 
 export type CatalogItem = { kind: 'workspace'; scope: ArticleScope; name: string }
   | { kind: 'folder'; folder: Folder } | { kind: 'article'; article: ArticleSummary };
-type Action = 'create' | 'rename' | 'move' | 'reorder' | 'copy' | 'trash';
-export type CatalogRequest = { item: CatalogItem; action: Action };
+export type CatalogAction = 'create' | 'rename' | 'move' | 'reorder' | 'copy' | 'trash';
+export type CatalogRequest = { item: CatalogItem; action: CatalogAction };
 export type CatalogChange = { kind: 'move' | 'trash'; target: ArticleTarget; previous: number };
 
-const labels: Record<Action, string> = {
-  create: '新建目录', rename: '重命名', move: '移动', reorder: '调整排序', copy: '复制文章', trash: '移入回收站',
+const labels = {
+  rename: '重命名', move: '移动', reorder: '调整排序', trash: '移入回收站',
 };
+const actionLabel = (action: CatalogAction) => action === 'create' || action === 'copy'
+  ? i18nText(`app.article.sidebar.catalog.${action}`) : labels[action];
 
-export function CatalogActionMenu({item, collaboration, open}: {
+export function CatalogActionMenu({item, actions, open}: {
   item: CatalogItem;
-  collaboration?: boolean;
+  actions: CatalogAction[];
   open: (request: CatalogRequest) => void;
 }) {
-  const actions: Action[] = item.kind === 'workspace' ? ['create']
-    : item.kind === 'folder' ? ['create', 'rename', 'move', 'reorder', 'trash'] : ['move', 'reorder', 'copy'];
-  if (item.kind === 'article' && collaboration) actions.push('trash');
+  if (!actions.length) return null;
   const name = item.kind === 'workspace' ? item.name : item.kind === 'folder' ? item.folder.name : item.article.title;
-  const actionLabel = `操作 · ${name || '未命名文章'}`;
+  const menuLabel = `操作 · ${name || '未命名文章'}`;
   return <Dropdown trigger={['click']} destroyOnHidden menu={{
-    'aria-label': actionLabel,
-    items: actions.map(action => ({key: action, label: labels[action], danger: action === 'trash'})),
+    'aria-label': menuLabel,
+    items: actions.map(action => ({key: action, label: actionLabel(action), danger: action === 'trash'})),
     onClick: ({key}) => {
       const action = actions.find(candidate => candidate === key);
       if (action) open({item, action});
     },
   }}>
-    <button type="button" className={styles.search} aria-label={actionLabel} aria-haspopup="menu">
+    <button type="button" className={styles.search} aria-label={menuLabel} aria-haspopup="menu">
       <EllipsisOutlined aria-hidden/>
     </button>
   </Dropdown>;
@@ -203,7 +204,7 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
   }
 
   const targetName = folder?.name ?? article?.title;
-  const title = action === 'create' || !targetName ? labels[action] : `${labels[action]} · ${targetName}`;
+  const title = action === 'create' || !targetName ? actionLabel(action) : `${actionLabel(action)} · ${targetName}`;
   return <>
     {confirmContext}
     <Modal open title={title} okText={action === 'trash' ? '移入回收站' : '确认'}
@@ -220,6 +221,7 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
                                  <Button size="small" loading={command.busy}
                                          onClick={command.retry}>重试原操作</Button>}/>}
       {action === 'trash' && <p>{folder ? '空目录可移入回收站。' : '文章的公开发布和免登录链接将撤回。'}</p>}
+      {action === 'copy' && <p>{i18nText('app.article.sidebar.catalog.copyHint')}</p>}
       <Form layout="vertical">
         {needsName && <Form.Item label={article ? '副本标题' : '目录名称'} htmlFor="article-catalog-name">
           <Input id="article-catalog-name" value={name} maxLength={article ? 500 : 100}

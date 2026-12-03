@@ -125,6 +125,42 @@ class WorkspaceTimeIntegrationTest {
         assertEquals(3819, assertInstanceOf(R2dbcException.class, invalidTime.getRootCause()).getErrorCode());
     }
 
+    @Test
+    void showsPersonalHostAndDefaultOnlyForVisibleWorkspaces() {
+        String alice = actor.principal().subjectId();
+        db.execute("UPDATE arte_platform_tenant SET type = 0, personal_subject_id = ? WHERE id = 'tenant'", alice);
+        db.execute("UPDATE arte_platform_workspace SET name = '个人空间' WHERE tenant_id = 'tenant'");
+        db.execute("""
+                INSERT INTO arte_platform_workspace_preference
+                    (subject_id, default_tenant_id, default_workspace_id, favorites, version)
+                VALUES (?, 'tenant', 'a', '{"scopes":[]}', 0)
+                """, alice);
+        db.execute("INSERT INTO arte_rbac_user VALUES (2, 'bob', '1', '2026-10-10 10:00:00')");
+        var member = db.transactions().required(() -> identities.resolveAuthenticatedName("bob")).block(WAIT).actor();
+        String bob = member.principal().subjectId();
+        db.execute("INSERT INTO arte_platform_tenant_member VALUES('bob-tm','tenant',?,2,0,0,0)", bob);
+        db.execute("""
+                INSERT INTO arte_platform_workspace_member
+                    (id, tenant_id, workspace_id, subject_id, subject_digest, workspace_created_at, role, state, generation, version)
+                SELECT CONCAT('bob-', id), tenant_id, id, ?, SHA2(?,256), created_at, 2, 0, 0, 0
+                FROM arte_platform_workspace WHERE tenant_id = 'tenant' AND id IN ('a', 'b')
+                """, bob, bob);
+        var directory = new R2dbcWorkspaceDirectoryService(db.client(), db.transactions(), identities, json, Clock.systemUTC(),
+                new WorkspaceDirectoryProperties(8, 8, 2, Duration.ofSeconds(2)), new R2dbcWorkspaceDefaultScopeStore(db.client()));
+        var query = new WorkspaceBrowseQuery(5, "", "tenant");
+        var rows = directory.browseAccessible(member, query, null).block(WAIT).records();
+        assertEquals(List.of("a", "b"), rows.stream().map(row -> row.scope().workspaceId()).toList());
+        assertFalse(rows.getFirst().defaultWorkspace());
+        assertFalse(rows.getFirst().identity().hostedByMe());
+        assertEquals("alice", rows.getFirst().identity().personalHostName());
+        assertEquals(Boolean.TRUE, rows.getFirst().identity().systemPersonalWorkspace());
+        assertEquals(Boolean.FALSE, rows.getLast().identity().systemPersonalWorkspace());
+        var own = directory.browseAccessible(actor, query, null).block(WAIT).records().stream()
+                .filter(row -> "a".equals(row.scope().workspaceId())).findFirst().orElseThrow();
+        assertTrue(own.defaultWorkspace());
+        assertTrue(own.identity().hostedByMe());
+    }
+
     private Instant workspaceCreatedAt(String workspaceId) {
         var access = new R2dbcWorkspaceAccessStore(db.client(), db.transactions(), json, Clock.systemUTC());
         return db.transactions().readOnly(() -> access.displaySnapshot(actor.principal(), new Scope("tenant", workspaceId)))

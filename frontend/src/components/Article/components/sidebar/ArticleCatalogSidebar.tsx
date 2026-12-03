@@ -4,12 +4,16 @@ import {
   FileTextOutlined,
   FolderOpenOutlined,
   FolderOutlined,
+  GlobalOutlined,
+  LockOutlined,
   RightOutlined,
-  SearchOutlined
+  SearchOutlined,
+  ShareAltOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Button, Input} from 'antd';
-import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
+import {Button, Input, Tag} from 'antd';
+import {type ReactNode, useCallback, useEffect, useId, useRef, useState} from 'react';
 import type {WorkspaceSelection} from '@/components/Workspace';
 import {sameScope} from '@/features/ai/storage';
 import {useWorkspaceDirectory} from '@/features/workspace/useWorkspace';
@@ -24,16 +28,19 @@ import {
 } from '@/services/arte-article/organization';
 import {searchPublicArticles} from '@/services/arte-article/search';
 import type {ArticleSummary, ArticleTarget} from '@/services/arte-article/writing';
-import {getWorkspace} from '@/services/platform/workspace';
+import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
 import {i18nText} from '@/utils/i18n';
 import type {ArticleSearchFolder} from '../../ArticleSearchFolderPicker';
 import {getVisibleFolderPath} from '../../getVisibleFolderPath';
 import {
   ArticleCatalogActions,
+  type CatalogAction,
   CatalogActionMenu,
+  type CatalogItem,
   type CatalogChange,
   type CatalogRequest
 } from './ArticleCatalogActions';
+import {articleTarget, catalogPermission, entryChecks, folderTarget, rootChecks, useCatalogAccess, workspaceTarget} from './catalogAccess';
 import {type CatalogDragItem, useArticleCatalogDrag} from './useArticleCatalogDrag';
 import styles from './ArticleCatalogSidebar.module.css';
 
@@ -46,19 +53,52 @@ interface Props {
   onOpenArticle: (article: ArticleTarget) => void;
   onSearchFolder?: SearchFolder;
   collaboration?: boolean;
+  governance?: boolean;
   canChangeArticle?: (article: ArticleTarget) => boolean;
   currentArticleVersion?: (article: ArticleTarget) => number | undefined;
   onArticleChanged?: (change: CatalogChange) => void;
 }
 
 const homeLabel = (id: string) => i18nText(`app.article.article.articlehome.${id}`);
-const detachedLabel = () => i18nText('app.article.sidebar.catalog.detached');
+const catalogLabel = (id: string, values?: Record<string, string>) => i18nText(`app.article.sidebar.catalog.${id}`, values);
+const detachedLabel = () => catalogLabel('detached');
 const publicLabel = (id: string) => i18nText(`app.article.sidebar.catalog.public.${id}`);
 const detachedKey = (userId: string) => ['article-catalog', userId, 'detached'];
 const scopeKey = ({tenantId, workspaceId}: ArticleScope) => JSON.stringify([tenantId, workspaceId]);
 const branchKey = (scope: ArticleScope, id: string | null) => JSON.stringify([scope.tenantId, scope.workspaceId, id]);
 const isHidden = (error: unknown) => error instanceof AiApiError &&
   ([403, 404].includes(error.httpStatus) || error.code === 'NOT_FOUND');
+const loginExpired = (error: unknown) => error instanceof AiApiError && error.httpStatus === 401;
+const collaboratorsKey = 'collaborators';
+type Allows = ReturnType<typeof useCatalogAccess>['allows'];
+
+function workspaceLabel(workspace: WorkspaceView, mine: boolean) {
+  const {identity} = workspace;
+  const host = identity?.personalHostName;
+  const systemName = workspace.name === '个人空间';
+  if (mine) return systemName ? catalogLabel('myPersonal') : workspace.name;
+  if (identity?.systemPersonalWorkspace && systemName && host) return catalogLabel('theirPersonal', {host});
+  return workspace.name;
+}
+
+function workspaceDetails(workspace: WorkspaceView, name: string, mine: boolean) {
+  const {identity} = workspace;
+  const organization = identity?.tenantType === 1 ? identity.tenantName : undefined;
+  const role = mine ? undefined : catalogLabel(`role.${workspace.currentRole}`);
+  let ownership = organization;
+  if (mine) {
+    const personal = catalogLabel('myPersonal');
+    ownership = name !== personal ? personal : undefined;
+  } else if (identity?.hostedByMe) ownership = catalogLabel('hostedByMe');
+  else if (identity?.tenantType === 0) {
+    const host = identity.personalHostName;
+    if (!host) ownership = catalogLabel('unknownHost');
+    else if (name === workspace.name) ownership = catalogLabel('hostedBy', {host});
+  }
+  const description = [ownership, role, workspace.state !== 0 ? catalogLabel('readOnly') : undefined]
+    .filter(Boolean).join(' · ');
+  return {organization, role, description};
+}
 
 export default function ArticleCatalogSidebar(props: Props) {
   const {userId, active, currentArticle} = props;
@@ -66,53 +106,54 @@ export default function ArticleCatalogSidebar(props: Props) {
   const [operation, setOperation] = useState<CatalogRequest>();
   const directory = useWorkspaceDirectory(userId);
   const scope = currentArticle?.scope;
-  const workspaces = new Map<string, WorkspaceSelection>(directory.records.map(workspace => [scopeKey(workspace.scope), workspace]));
-  if (directory.current) workspaces.set(scopeKey(directory.current.scope), directory.current);
-  const loadedWorkspace = scope && workspaces.get(scopeKey(scope));
-  const articleWorkspace = useQuery({
-    queryKey: ['article-catalog-workspace', userId, scope && scopeKey(scope)],
-    enabled: active && !!scope && !loadedWorkspace,
-    queryFn: async ({signal}) => {
-      const {body} = await getWorkspace(scope!, {signal});
-      return body.data;
-    },
-    retry: false,
-  });
-  const locatedWorkspace = articleWorkspace.isError ? undefined : articleWorkspace.data;
-  const [locatedWorkspaces, setLocatedWorkspaces] = useState<WorkspaceSelection[]>([]);
-  useEffect(() => {
-    if (!locatedWorkspace) return;
-    setLocatedWorkspaces(previous => [
-      ...previous.filter(workspace => !sameScope(workspace.scope, locatedWorkspace.scope)), locatedWorkspace,
-    ]);
-  }, [locatedWorkspace]);
-  for (const workspace of locatedWorkspaces) {
-    if (!workspaces.has(scopeKey(workspace.scope))) workspaces.set(scopeKey(workspace.scope), workspace);
+  const personalScope = directory.preference?.defaultScope ?? directory.records.find(workspace => workspace.defaultWorkspace)?.scope;
+  const workspaces = new Map<string, WorkspaceView>(directory.records.map(workspace => [scopeKey(workspace.scope), workspace]));
+  if (directory.current) {
+    const key = scopeKey(directory.current.scope);
+    const listed = workspaces.get(key);
+    if (!listed || directory.current.version > listed.version) workspaces.set(key, directory.current);
   }
-  const personalScope = directory.preference?.defaultScope;
-  const orderedWorkspaces = [...workspaces.values()].sort((a, b) =>
-    Number(sameScope(b.scope, personalScope)) - Number(sameScope(a.scope, personalScope)));
+  const personalKey = personalScope && scopeKey(personalScope);
+  const currentKey = scope && scopeKey(scope);
+  const [recentOutsidePage, setRecentOutsidePage] = useState<ArticleScope>();
+  const outsidePage = !!currentKey && currentKey !== personalKey && !workspaces.has(currentKey);
+  useEffect(() => {
+    if (active && outsidePage && scope) setRecentOutsidePage(scope);
+  }, [active, outsidePage, scope]);
+  const locatedScope = outsidePage ? scope : recentOutsidePage;
+  const locatedKey = locatedScope && scopeKey(locatedScope);
+  const ownWorkspace = useCatalogWorkspace(userId, personalScope, active && !!personalKey && !workspaces.has(personalKey));
+  const articleWorkspace = useCatalogWorkspace(userId, locatedScope,
+    active && !!locatedKey && locatedKey !== personalKey && !workspaces.has(locatedKey));
+  for (const query of [ownWorkspace, articleWorkspace]) {
+    if (query.isSuccess && !workspaces.has(scopeKey(query.data.scope))) workspaces.set(scopeKey(query.data.scope), query.data);
+  }
+  const own = [...workspaces.values()].filter(workspace =>
+    sameScope(workspace.scope, personalScope) || workspace.identity?.hostedByMe)
+    .sort((a, b) => Number(sameScope(b.scope, personalScope)) - Number(sameScope(a.scope, personalScope)));
+  const collaborators = [...workspaces.values()].filter(workspace =>
+    !sameScope(workspace.scope, personalScope) && !workspace.identity?.hostedByMe);
+  const inCollaboration = !!scope && collaborators.some(workspace => sameScope(workspace.scope, scope));
+  const rootAccess = useCatalogAccess(userId, active, [[...workspaces.values()]
+    .filter(workspace => workspace.state === 0).flatMap(workspace => rootChecks(workspace.scope))]);
   const location = useQuery({
     queryKey: ['article-catalog-position', userId, scope && scopeKey(scope), currentArticle?.articleId],
     enabled: active && !!currentArticle,
     queryFn: ({signal}) => getVisibleFolderPath(currentArticle!, signal),
     retry: false,
   });
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [detachedOpen, setDetachedOpen] = useState(false);
   const toggle = useCallback((key: string, open: boolean) => {
     setOpened(previous => {
-      if (previous.has(key) === open) return previous;
-      const next = new Set(previous);
-      if (open) next.add(key);
-      else next.delete(key);
-      return next;
+      if (previous.get(key) === open) return previous;
+      return new Map(previous).set(key, open);
     });
   }, []);
 
   function refreshCatalog(change?: CatalogChange) {
     if (change) props.onArticleChanged?.(change);
-    for (const key of ['article-catalog', 'article-catalog-position', 'article-home']) {
+    for (const key of ['article-catalog', 'article-catalog-access', 'article-catalog-position', 'article-home']) {
       void client.invalidateQueries({queryKey: [key, userId]});
     }
   }
@@ -127,8 +168,27 @@ export default function ArticleCatalogSidebar(props: Props) {
   const workspaceKey = scope && branchKey(scope, null);
   useEffect(() => {
     if (!active || !workspaceKey || !autoPath?.length) return;
-    setOpened(previous => new Set([...previous, workspaceKey, ...autoPath.map(folder => branchKey(folder.scope, folder.id))]));
+    setOpened(previous => {
+      const next = new Map(previous).set(workspaceKey, true);
+      for (const folder of autoPath) next.set(branchKey(folder.scope, folder.id), true);
+      return next;
+    });
   }, [active, autoPath, workspaceKey]);
+  useEffect(() => {
+    if (inCollaboration) toggle(collaboratorsKey, true);
+  }, [inCollaboration, currentKey, toggle]);
+
+  const renderWorkspace = (workspace: WorkspaceView) => {
+    const mine = sameScope(workspace.scope, personalScope);
+    const name = workspaceLabel(workspace, mine);
+    return <CatalogBranch key={scopeKey(workspace.scope)} {...props} scope={workspace.scope} workspace={workspace}
+                          workspaceName={name} details={workspaceDetails(workspace, name, mine)}
+                          defaultExpanded={mine} rootAllows={rootAccess.allows}
+                          dragRow={workspace.state === 0 ? drag.rowProps : undefined}
+                          onAction={setOperation} path={[]} opened={opened} onToggle={toggle}
+                          autoPath={sameScope(workspace.scope, scope) ? autoPath : undefined}/>;
+  };
+  const collaborationOpen = opened.get(collaboratorsKey) ?? false;
 
   return <nav className={styles.catalog} aria-label={i18nText('app.article.basicwriting.373c02f4')}>
     {drag.holder}
@@ -137,21 +197,24 @@ export default function ArticleCatalogSidebar(props: Props) {
       {drag.pending && <button className={styles.statusButton} type="button" onClick={drag.retry}>重试原操作</button>}
     </div>}
     <ul className={styles.list}>
-      {orderedWorkspaces.map(workspace => <CatalogBranch key={scopeKey(workspace.scope)} {...props}
-                                                         scope={workspace.scope} workspace={workspace}
-                                                         dragRow={workspace.state === 0 ? drag.rowProps : undefined}
-                                                         onAction={setOperation}
-                                                         path={[]} opened={opened} onToggle={toggle}
-                                                         autoPath={sameScope(workspace.scope, scope) ? autoPath : undefined}/>)}
+      {own.map(renderWorkspace)}
     </ul>
+    {!!collaborators.length && <CatalogGroup name={catalogLabel('collaborators')} icon={<TeamOutlined/>}
+                                              open={collaborationOpen} onToggle={() => toggle(collaboratorsKey, !collaborationOpen)}>
+      <ul className={styles.children}>{collaborators.map(renderWorkspace)}</ul>
+    </CatalogGroup>}
+    {rootAccess.failed && <AccessRetry retry={rootAccess.retry}/>}
     {directory.loading && <div className={styles.status} role="status">{homeLabel('searchOptionsLoading')}</div>}
-    {!directory.loading && !!directory.error && <button type="button" className={styles.statusButton}
-                                                        onClick={() => void directory.load()}>{homeLabel('folderLoadFailed')}</button>}
+    {!directory.loading && !!directory.error &&
+      <CatalogLoadError error={directory.error} retry={() => void directory.load()} workspace/>}
     {!directory.loading && !directory.error && directory.nextCursor &&
       <button type="button" className={styles.statusButton}
               onClick={() => void directory.loadMore()}>{homeLabel('moreWorkspaces')}</button>}
-    {!orderedWorkspaces.length && !directory.loading && !directory.error &&
-      <div className={styles.status}>{i18nText('app.common.noResults')}</div>}
+    {personalKey && !workspaces.has(personalKey) && ownWorkspace.isError &&
+      <CatalogLoadError error={ownWorkspace.error} retry={() => void ownWorkspace.refetch()} workspace/>}
+    {!workspaces.size && !directory.loading && !directory.error && !directory.nextCursor &&
+      !ownWorkspace.isFetching && !ownWorkspace.isError &&
+      <div className={styles.status}>{catalogLabel('noWorkspaces')}</div>}
     <DetachedCatalog {...props} open={detachedOpen} onToggleOpen={() => setDetachedOpen(value => !value)}
                      opened={opened} onToggle={toggle} autoPath={autoPath} onAction={setOperation}/>
     <PublicCatalog/>
@@ -161,19 +224,39 @@ export default function ArticleCatalogSidebar(props: Props) {
   </nav>;
 }
 
+function useCatalogWorkspace(userId: string, scope: ArticleScope | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['article-catalog-workspace', userId, scope && scopeKey(scope)],
+    enabled, retry: false,
+    queryFn: async ({signal}) => {
+      if (!scope) throw new Error('Missing workspace scope');
+      const {body} = await getWorkspace(scope, {signal});
+      if (!sameScope(scope, body.data.scope)) throw new Error('Catalog workspace does not match the requested scope');
+      return body.data;
+    },
+  });
+}
+
 interface BranchProps extends Props {
   scope: ArticleScope;
-  workspace?: WorkspaceSelection;
+  workspace?: WorkspaceView;
+  workspaceName?: string;
+  details?: ReturnType<typeof workspaceDetails>;
+  defaultExpanded?: boolean;
+  rootAllows: Allows;
+  entryAllows?: Allows;
+  parentEditable?: boolean;
   path: Folder[];
-  opened: ReadonlySet<string>;
+  opened: ReadonlyMap<string, boolean>;
   onToggle: (key: string, open: boolean) => void;
   onAction: (request: CatalogRequest) => void;
   autoPath?: Folder[];
   dragRow?: ReturnType<typeof useArticleCatalogDrag>['rowProps'];
 }
 
-function CatalogGroup({name, open, onToggle, children}: {
+function CatalogGroup({name, icon, open, onToggle, children}: {
   name: string;
+  icon: ReactNode;
   open: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -181,17 +264,21 @@ function CatalogGroup({name, open, onToggle, children}: {
   return <div className={styles.group}>
     <button type="button" className={styles.node} aria-expanded={open} onClick={onToggle}>
       <span className={styles.arrow} aria-hidden>{open ? <DownOutlined/> : <RightOutlined/>}</span>
-      <span className={styles.folderIcon} aria-hidden>{open ? <FolderOpenOutlined/> : <FolderOutlined/>}</span>
+      <span className={styles.folderIcon} aria-hidden>{icon}</span>
       <span className={styles.name}>{name}</span>
     </button>
     {open && children}
   </div>;
 }
 
+function AccessRetry({retry}: {retry: () => void}) {
+  return <button className={styles.statusButton} type="button" onClick={retry}>{catalogLabel('accessCheckFailed')}</button>;
+}
+
 function DetachedCatalog({open, onToggleOpen, opened, onToggle, autoPath, ...props}: Props & {
   open: boolean;
   onToggleOpen: () => void;
-  opened: ReadonlySet<string>;
+  opened: BranchProps['opened'];
   onToggle: BranchProps['onToggle'];
   onAction: BranchProps['onAction'];
   autoPath?: Folder[];
@@ -205,29 +292,35 @@ function DetachedCatalog({open, onToggleOpen, opened, onToggle, autoPath, ...pro
     getNextPageParam: last => last.nextCursor ?? undefined,
     retry: false,
   });
-  const data = pages.isError ? [] : pages.data?.pages ?? [];
+  const data = pages.isError && (isHidden(pages.error) || loginExpired(pages.error)) ? [] : pages.data?.pages ?? [];
   const folders = new Map(data.flatMap(page => page.folders).map(folder => [branchKey(folder.scope, folder.id), folder]));
   const articles = new Map(data.flatMap(page => page.articles).map(article => [branchKey(article.scope, article.articleId), article]));
   const first = autoPath?.[0];
+  const scopes = new Map([...folders.values(), ...articles.values()].map(item => [scopeKey(item.scope), item.scope]));
+  const access = useCatalogAccess(props.userId, props.active && open, [
+    [...scopes.values()].flatMap(rootChecks),
+    ...data.map(page => entryChecks(page, !!props.collaboration, !!props.governance)),
+  ]);
 
-  return <CatalogGroup name={detachedLabel()} open={open} onToggle={onToggleOpen}>
+  return <CatalogGroup name={detachedLabel()} icon={<ShareAltOutlined/>} open={open} onToggle={onToggleOpen}>
     <ul className={styles.children}>
       {[...folders].map(([key, folder]) => <CatalogBranch key={key} {...props} scope={folder.scope}
                                                           path={[folder]} opened={opened} onToggle={onToggle}
+                                                          entryAllows={access.allows} rootAllows={access.allows}
                                                           autoPath={first?.id === folder.id && sameScope(first.scope, folder.scope) ? autoPath : undefined}/>)}
       {[...articles].map(([key, article]) => <CatalogArticleRow key={key} article={article} active={props.active}
                                                                 currentArticle={props.currentArticle}
                                                                 onOpenArticle={props.onOpenArticle}
                                                                 onAction={props.onAction}
-                                                                collaboration={props.collaboration}/>)}
+                                                                rootAllows={access.allows} entryAllows={access.allows}
+                                                                governance={props.governance}/>)}
       {pages.isFetching && !data.length &&
         <li className={styles.status} role="status">{homeLabel('searchOptionsLoading')}</li>}
-      {pages.isError && <li>
-        <button type="button" className={styles.statusButton} onClick={() => {
+      {pages.isError && <li><CatalogLoadError error={pages.error} retry={() => {
           // A continuation can expire while the sidebar stays open. Restart the list on a failed next page.
           void client.resetQueries({queryKey: detachedKey(props.userId), exact: true});
-        }}>{homeLabel('folderLoadFailed')}</button>
-      </li>}
+        }}/></li>}
+      {access.failed && <li><AccessRetry retry={access.retry}/></li>}
       {!pages.isError && pages.hasNextPage && <li>
         <button type="button" className={styles.statusButton}
                 disabled={pages.isFetching} onClick={() => void pages.fetchNextPage({cancelRefetch: false})}>
@@ -235,7 +328,7 @@ function DetachedCatalog({open, onToggleOpen, opened, onToggle, autoPath, ...pro
         </button>
       </li>}
       {pages.isSuccess && !pages.hasNextPage && !folders.size && !articles.size &&
-        <li className={styles.status}>{i18nText('app.common.noResults')}</li>}
+        <li className={styles.status} role="status">{catalogLabel('noDetached')}</li>}
     </ul>
   </CatalogGroup>;
 }
@@ -256,7 +349,7 @@ function PublicCatalog() {
   const results = new Map(pages.data?.pages.flatMap(page => page.items).map(item => [item.publicationId, item]));
   const searchLabel = publicLabel('search');
 
-  return <CatalogGroup name={publicLabel('title')} open={open} onToggle={() => setOpen(value => !value)}>
+  return <CatalogGroup name={publicLabel('title')} icon={<GlobalOutlined/>} open={open} onToggle={() => setOpen(value => !value)}>
     <div className={styles.publicContent}>
       <Input.Search size="small" aria-label={searchLabel} placeholder={searchLabel} maxLength={100} allowClear
                     value={input} onChange={event => setInput(event.target.value)}
@@ -294,14 +387,30 @@ function PublicCatalog() {
   </CatalogGroup>;
 }
 
+function CatalogLoadError({error, retry, workspace}: {error: unknown; retry: () => void; workspace?: boolean}) {
+  if (loginExpired(error)) return <span className={styles.status} role="status">{catalogLabel('loginExpired')}</span>;
+  if (isHidden(error)) return <span className={styles.status} role="status">{catalogLabel('unavailable')}</span>;
+  return <button type="button" className={styles.statusButton} onClick={retry}>
+    {catalogLabel(workspace ? 'workspaceLoadFailed' : 'loadFailed')}
+  </button>;
+}
+
+function ReadOnlyMark() {
+  return <ArticleTooltip title={catalogLabel('readOnly')}>
+    <span className={styles.readOnly} role="img" aria-label={catalogLabel('readOnly')}><LockOutlined aria-hidden/></span>
+  </ArticleTooltip>;
+}
+
 function CatalogBranch({
-                         userId, active, currentArticle, onOpenArticle, onSearchFolder, scope, workspace, path, opened,
-                         onToggle, autoPath, onAction, collaboration, dragRow
+                         userId, active, currentArticle, onOpenArticle, onSearchFolder, scope, workspace, workspaceName,
+                         details, defaultExpanded, rootAllows, entryAllows, parentEditable, path, opened,
+                         onToggle, autoPath, onAction, collaboration, governance, dragRow
                        }: BranchProps) {
   const folder = path.at(-1);
+  const describeId = useId();
   const id = folder?.id ?? null;
   const key = branchKey(scope, id);
-  const expanded = opened.has(key);
+  const expanded = opened.get(key) ?? !!defaultExpanded;
   const autoChild = autoPath?.[path.length];
   const soughtArticle = autoPath && autoPath.length === path.length ? currentArticle?.articleId : undefined;
   // A null position can also represent a restricted folder. Verify root membership before expanding it.
@@ -315,7 +424,9 @@ function CatalogBranch({
       last.folders.length === articleFolderPageSize || last.articles.length === articleFolderPageSize ? page + 1 : undefined,
     retry: false,
   });
-  const rows = pages.isError && isHidden(pages.error) ? [] : pages.data?.pages ?? [];
+  const unavailable = pages.isError && (isHidden(pages.error) || loginExpired(pages.error));
+  const rows = unavailable ? [] : pages.data?.pages ?? [];
+  const access = useCatalogAccess(userId, active && expanded, rows.map(page => entryChecks(page, !!collaboration, !!governance)));
   const folders = new Map(rows.flatMap(page => page.folders).map(item => [item.id, item]));
   const articles = new Map(rows.flatMap(page => page.articles).map(item => [item.articleId, item]));
   const locating = !!((autoChild && !folders.has(autoChild.id)) || (soughtArticle && !articles.has(soughtArticle)));
@@ -330,60 +441,95 @@ function CatalogBranch({
     if (checkingRoot && selectedId) onToggle(key, true);
     // Expand once when the current article is verified; the user can collapse it again afterwards.
   }, [checkingRoot, selectedId, key, onToggle]);
-  const name = folder?.name ?? workspace?.name;
-  const fullPath = [workspace?.name ?? detachedLabel(), ...path.map(item => item.name)].join(' / ');
+  const name = folder?.name ?? workspaceName;
+  const fullPath = [workspaceName ?? detachedLabel(), ...path.map(item => item.name)].join(' / ');
+  const editFolder = folder && entryAllows?.(folderTarget(folder), catalogPermission.editFolder);
+  const deleteFolder = folder && entryAllows?.(folderTarget(folder), catalogPermission.deleteFolder);
+  const createFolder = rootAllows(workspaceTarget(scope), catalogPermission.createFolder);
+  const item: CatalogItem = folder ? {kind: 'folder', folder} : {kind: 'workspace', scope, name: name ?? ''};
+  const actions: CatalogAction[] = [];
+  if (!unavailable) {
+    if (createFolder && (!folder || editFolder)) actions.push('create');
+    if (editFolder) actions.push('rename', 'move', 'reorder');
+    if (deleteFolder) actions.push('trash');
+  }
   const dragItem: CatalogDragItem = folder
     ? {kind: 'folder', folder, ancestors: path.slice(0, -1).map(branch => branch.id)} : {kind: 'root', scope};
+  const dropInside = !unavailable && (!folder || editFolder === true);
+  const description = details?.description;
+  const tooltip = description ? `${fullPath} · ${description}` : fullPath;
+  const dragging = unavailable ? undefined : dragRow;
   return <li>
     <div className={styles.row}>
-      <ArticleTooltip title={fullPath}>
+      <ArticleTooltip title={tooltip}>
         <button type="button" className={styles.node} aria-expanded={expanded}
-                onClick={() => onToggle(key, !expanded)} {...dragRow?.(dragItem)}>
+                aria-label={description ? name : undefined} aria-describedby={description ? describeId : undefined}
+                onClick={() => onToggle(key, !expanded)}
+                {...dragging?.(dragItem, {drag: editFolder, inside: dropInside, beside: parentEditable})}>
           <span className={styles.arrow} aria-hidden>{expanded ? <DownOutlined/> : <RightOutlined/>}</span>
           <span className={styles.folderIcon} aria-hidden>{expanded ? <FolderOpenOutlined/> : <FolderOutlined/>}</span>
-          <span className={styles.name}>{name}</span>
+          {details?.organization || details?.role ? <span className={styles.workspaceText}>
+            <span className={styles.name}>{name}</span>
+            {details.organization && <>
+              <span aria-hidden>·</span>
+              <Tag color="blue" variant="filled" className={`${styles.workspaceTag} ${styles.organization}`}>{details.organization}</Tag>
+            </>}
+            {details.role && <>
+              <span aria-hidden>·</span>
+              <Tag color="green" variant="filled" className={styles.workspaceTag}>{details.role}</Tag>
+            </>}
+          </span> : <span className={styles.name}>{name}</span>}
+          {description && <span id={describeId} hidden>{description}</span>}
         </button>
       </ArticleTooltip>
-      {folder && workspace && onSearchFolder &&
+      {!unavailable && editFolder === false && deleteFolder === false && <ReadOnlyMark/>}
+      {folder && workspace && onSearchFolder && !unavailable &&
         <ArticleTooltip label={homeLabel('searchInFolder')}>
           <button type="button" className={styles.search}
                   aria-label={`${homeLabel('searchInFolder')} · ${fullPath}`}
-                  onClick={() => onSearchFolder({folder, path: fullPath}, workspace)}><SearchOutlined aria-hidden/>
+                  onClick={() => onSearchFolder({folder, path: fullPath}, {...workspace, name: workspaceName ?? workspace.name})}>
+            <SearchOutlined aria-hidden/>
           </button>
         </ArticleTooltip>}
-      {(folder || workspace) && <CatalogActionMenu item={folder ? {kind: 'folder', folder}
-        : {kind: 'workspace', scope, name: workspace!.name}} open={onAction}/>}
+      <CatalogActionMenu item={item} actions={actions} open={onAction}/>
     </div>
     {expanded && <ul className={styles.children}>
       {[...folders.values()].map(child => <CatalogBranch key={child.id} userId={userId} active={active}
                                                          currentArticle={currentArticle} onOpenArticle={onOpenArticle}
                                                          onSearchFolder={onSearchFolder} scope={scope}
-                                                         workspace={workspace}
+                                                         workspace={workspace} workspaceName={workspaceName}
+                                                         rootAllows={rootAllows} entryAllows={access.allows} parentEditable={dropInside}
                                                          path={[...path, child]} opened={opened} onToggle={onToggle}
-                                                         onAction={onAction} collaboration={collaboration}
-                                                         dragRow={dragRow}
+                                                         onAction={onAction} collaboration={collaboration} governance={governance}
+                                                         dragRow={dragging}
                                                          autoPath={autoChild?.id === child.id ? autoPath : undefined}/>)}
       {[...articles.values()].map(article => <CatalogArticleRow key={article.articleId} article={article}
                                                                 active={active}
                                                                 currentArticle={currentArticle}
                                                                 onOpenArticle={onOpenArticle}
-                                                                onAction={onAction} collaboration={collaboration}
-                                                                dragRow={dragRow} parentId={id}/>)}
+                                                                onAction={onAction} rootAllows={rootAllows}
+                                                                entryAllows={access.allows} governance={governance}
+                                                                dragRow={dragging} parentId={id} parentEditable={dropInside}/>)}
       {pages.isFetching && !rows.length &&
         <li className={styles.status} role="status">{homeLabel('searchOptionsLoading')}</li>}
-      {pages.isError && <li>
-        <button type="button" className={styles.statusButton} onClick={() => {
-          void (pages.isFetchNextPageError ? pages.fetchNextPage() : pages.refetch());
-        }}>{homeLabel('folderLoadFailed')}</button>
-      </li>}
+      {pages.isError && <li><CatalogLoadError error={pages.error} retry={() => {
+        void (pages.isFetchNextPageError ? pages.fetchNextPage() : pages.refetch());
+      }}/></li>}
+      {access.failed && <li><AccessRetry retry={access.retry}/></li>}
       {!pages.isError && pages.hasNextPage && <li>
         <button type="button" className={styles.statusButton}
                 disabled={pages.isFetching} onClick={() => void pages.fetchNextPage({cancelRefetch: false})}>
           {homeLabel(pages.isFetching ? 'searchOptionsLoading' : 'moreFolders')}
         </button>
       </li>}
-      {pages.isSuccess && !folders.size && !articles.size &&
-        <li className={styles.status} {...dragRow?.(dragItem, true)}>{i18nText('app.common.noResults')}</li>}
+      {pages.isSuccess && !pages.isFetching && !pages.hasNextPage && !folders.size && !articles.size &&
+        <li>
+          <span className={styles.status} role="status" {...dragging?.(dragItem, {empty: true, inside: dropInside})}>
+            {catalogLabel(folder ? 'noFolderEntries' : 'noWorkspaceEntries')}
+          </span>
+          {actions.includes('create') && <button className={styles.statusButton} type="button"
+                                                onClick={() => onAction({action: 'create', item})}>{catalogLabel('create')}</button>}
+        </li>}
     </ul>}
   </li>;
 }
@@ -394,13 +540,17 @@ function CatalogArticleRow({
                              currentArticle,
                              onOpenArticle,
                              onAction,
-                             collaboration,
+                             rootAllows,
+                             entryAllows,
+                             governance,
                              dragRow,
+                             parentEditable,
                              parentId = null
                            }: {
   article: ArticleSummary;
   parentId?: string | null;
-} & Pick<BranchProps, 'active' | 'currentArticle' | 'onOpenArticle' | 'onAction' | 'collaboration' | 'dragRow'>) {
+} & Pick<BranchProps, 'active' | 'currentArticle' | 'onOpenArticle' | 'onAction' | 'rootAllows' | 'entryAllows'
+  | 'governance' | 'dragRow' | 'parentEditable'>) {
   const selected = currentArticle?.articleId === article.articleId && sameScope(currentArticle.scope, article.scope);
   const row = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -414,14 +564,24 @@ function CatalogArticleRow({
     else if (position.bottom > bounds.bottom) scroll.scrollTop += position.bottom - bounds.bottom;
   }, [active, selected]);
   const title = article.title || i18nText('app.article.sidebar.spacetree.f817a1f4');
+  const target = articleTarget(article);
+  const editable = entryAllows?.(target, catalogPermission.editArticle);
+  const deletable = entryAllows?.(target, catalogPermission.deleteArticle);
+  const copyable = rootAllows(workspaceTarget(article.scope), catalogPermission.createArticle)
+    && (!governance || entryAllows?.(target, catalogPermission.exportArticle));
+  const actions: CatalogAction[] = [];
+  if (editable) actions.push('move', 'reorder');
+  if (copyable) actions.push('copy');
+  if (deletable) actions.push('trash');
   return <li className={styles.row}>
     <ArticleTooltip title={title}>
       <button type="button" className={`${styles.node} ${styles.article}`} ref={row}
               aria-current={selected ? 'page' : undefined} onClick={() => onOpenArticle(article)}
-              {...dragRow?.({kind: 'article', article, parentId})}>
+              {...dragRow?.({kind: 'article', article, parentId}, {drag: editable, beside: parentEditable})}>
         <FileTextOutlined aria-hidden/><span className={styles.name}>{title}</span>
       </button>
     </ArticleTooltip>
-    <CatalogActionMenu item={{kind: 'article', article}} collaboration={collaboration} open={onAction}/>
+    {editable === false && !deletable && <ReadOnlyMark/>}
+    <CatalogActionMenu item={{kind: 'article', article}} actions={actions} open={onAction}/>
   </li>;
 }

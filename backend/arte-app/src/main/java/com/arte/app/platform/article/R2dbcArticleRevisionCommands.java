@@ -1010,7 +1010,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     Mono<WorkspaceSnapshot> requireFolderRead(Principal principal, Target folder) {
-        return access.requireFolderRead(principal, folder).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
+        return access.requireFolderRead(principal, folder).onErrorMap(PlatformException.class, R2dbcArticleRevisionCommands::folderReadFailure);
+    }
+
+    static RuntimeException folderReadFailure(PlatformException failure) {
+        return failure.getCode() != PlatformErrorCodeEnum.UNAUTHENTICATED && ArticleSharingService.isItemDenial(failure)
+                ? new ArticleFailure(NOT_FOUND) : failure;
     }
 
     Mono<Folder> redactFolderParent(Principal principal, Folder folder, WorkspaceSnapshot snapshot) {

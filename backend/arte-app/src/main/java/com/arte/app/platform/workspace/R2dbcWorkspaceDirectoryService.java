@@ -46,6 +46,7 @@ public final class R2dbcWorkspaceDirectoryService {
     private final R2dbcWorkspaceDirectoryCandidateStore candidates;
     private final WorkspaceBrowseBudget budget;
     private final WorkspaceDefaultScopeStore defaultScopes;
+    private final WorkspacePersonalLabels personalLabels;
 
     public R2dbcWorkspaceDirectoryService(DatabaseClient database, PublicTransactionRunner transactions,
                                           R2dbcRbacIdentityService identities, PlatformJson json,
@@ -57,6 +58,7 @@ public final class R2dbcWorkspaceDirectoryService {
         this.candidates = new R2dbcWorkspaceDirectoryCandidateStore(database);
         this.budget = properties.budget();
         this.defaultScopes = defaultScopes;
+        this.personalLabels = new WorkspacePersonalLabels(identities, defaultScopes);
     }
 
     public Mono<TrustedActor> directoryActor(Authentication authentication) {
@@ -69,8 +71,11 @@ public final class R2dbcWorkspaceDirectoryService {
             return Mono.error(new IllegalArgumentException("browse boundary outside tenant"));
         }
         Principal principal = actor.principal();
-        return readDirectory(principal, () -> defaultScopes.findDefaultScope(principal.subjectId()).flatMap(defaultScope -> scan(principal, query,
-                after, defaultScope, 0, 0, System.nanoTime(), new ArrayList<>())));
+        return readDirectory(principal, () -> defaultScopes.findDefaultScope(principal.subjectId()).flatMap(defaultScope ->
+                scan(principal, query, after, 0, 0, System.nanoTime(), new ArrayList<>())
+                        .flatMap(slice -> personalLabels.views(slice.records()).map(views ->
+                                new WorkspaceBrowseResult(views.stream().map(view -> summary(view, defaultScope)).toList(),
+                                        slice.nextBoundary(), slice.exhausted())))));
     }
 
     public Mono<PageResult<WorkspaceSummary>> listAccessible(Authentication authentication, PageQuery query) {
@@ -111,7 +116,7 @@ public final class R2dbcWorkspaceDirectoryService {
                         continue;
                     }
                     if (count >= offset && records.size() < size) {
-                        records.add(summary(snapshot, defaultScope));
+                        records.add(summary(WorkspaceViewMapper.workspace(snapshot), defaultScope));
                     }
                     count = Math.incrementExact(count);
                 }
@@ -121,18 +126,17 @@ public final class R2dbcWorkspaceDirectoryService {
                 : scanAll(principal, progress.after(), progress.total(), offset, size, defaultScope, records));
     }
 
-    private Mono<WorkspaceBrowseResult> scan(Principal principal, WorkspaceBrowseQuery query, WorkspaceCandidateKey after,
-                                              Optional<Scope> defaultScope, int batches, int processed, long started,
-                                              List<WorkspaceSummary> records) {
+    private Mono<BrowseSlice> scan(Principal principal, WorkspaceBrowseQuery query, WorkspaceCandidateKey after,
+                                   int batches, int processed, long started, List<WorkspaceSnapshot> records) {
         if (batches >= budget.maxBatches() || processed >= budget.maxCandidates()
                 || (batches > 0 && System.nanoTime() - started >= budget.maxWorkTime().toNanos())) {
-            return Mono.just(new WorkspaceBrowseResult(records, after, false));
+            return Mono.just(new BrowseSlice(records, after, false));
         }
         int desired = batches == 0 ? Math.min(query.size() * 2, budget.batchSize()) : budget.batchSize();
         int limit = Math.min(desired, budget.maxCandidates() - processed);
         return candidates.workspaceCandidates(principal, query.tenantId(), after, limit).flatMap(page -> {
             if (page.records().isEmpty()) {
-                return Mono.just(new WorkspaceBrowseResult(records, null, true));
+                return Mono.just(new BrowseSlice(records, null, true));
             }
             verifyOrder(page.records(), after, query.tenantId());
             return access.directoryWorkspaces(principal, page.records()).flatMap(visible -> {
@@ -147,7 +151,7 @@ public final class R2dbcWorkspaceDirectoryService {
                         throw unavailable(null);
                     }
                     if (snapshot.workspace().name().toLowerCase(Locale.ROOT).contains(query.search())) {
-                        records.add(summary(snapshot, defaultScope));
+                        records.add(snapshot);
                         if (records.size() == query.size()) {
                             break;
                         }
@@ -156,9 +160,9 @@ public final class R2dbcWorkspaceDirectoryService {
                 boolean exhausted = page.exhausted() && consumed == page.records().size();
                 WorkspaceCandidateKey boundary = exhausted ? null : page.records().get(consumed - 1);
                 if (exhausted || records.size() == query.size()) {
-                    return Mono.just(new WorkspaceBrowseResult(records, boundary, exhausted));
+                    return Mono.just(new BrowseSlice(records, boundary, exhausted));
                 }
-                return scan(principal, query, boundary, defaultScope, batches + 1, processed + consumed, started, records);
+                return scan(principal, query, boundary, batches + 1, processed + consumed, started, records);
             });
         });
     }
@@ -172,10 +176,12 @@ public final class R2dbcWorkspaceDirectoryService {
         }
     }
 
-    private static WorkspaceSummary summary(WorkspaceSnapshot snapshot, Optional<Scope> defaultScope) {
-        WorkspaceView view = WorkspaceViewMapper.workspace(snapshot);
+    private static WorkspaceSummary summary(WorkspaceView view, Optional<Scope> defaultScope) {
         return new WorkspaceSummary(view.scope(), view.name(), view.state(), view.currentRole(),
                 defaultScope.filter(view.scope()::equals).isPresent(), view.version(), view.identity());
+    }
+
+    private record BrowseSlice(List<WorkspaceSnapshot> records, WorkspaceCandidateKey nextBoundary, boolean exhausted) {
     }
 
     private static PlatformException unavailable(Throwable cause) {

@@ -1,11 +1,13 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {request} from '@umijs/max';
 import {useEffect, useImperativeHandle, useState, useSyncExternalStore} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {toast} from 'sonner';
 import LegacyArticleRedirect from '@/pages/Writing/BasicWriting';
 import ArticlePage from '@/pages/Article';
+import {AiApiError} from '@/services/arte-ai/request';
 import {commitImport, previewImport} from '@/services/arte-article/collaboration';
 import {
   getFolder,
@@ -26,7 +28,7 @@ import {
   getWritingSession,
   listWritingArticles
 } from '@/services/arte-article/writing';
-import type {WorkspaceScope} from '@/services/platform/workspace';
+import type {WorkspaceScope, WorkspaceSummary} from '@/services/platform/workspace';
 import {checkWorkspaceAccess} from '@/services/platform/workspace';
 import ArticleHome from './ArticleHome';
 import {getTagNode} from '@/services/platform/resourceTags';
@@ -117,7 +119,7 @@ vi.mock('@/services/arte-article/writing', async importOriginal => ({
 vi.mock('sonner', () => ({toast: {success: vi.fn(), error: vi.fn()}}));
 vi.mock('@/features/workspace/useWorkspace', () => ({
   useCurrentWorkspace: useSelectedWorkspace,
-  useWorkspaceDirectory: () => ({current: useSelectedWorkspace(), records: workspaces, exhausted: true, select: selectWorkspace}),
+  useWorkspaceDirectory: () => ({current: useSelectedWorkspace(), records: directoryRecords, exhausted: true, select: selectWorkspace}),
   protectWorkspaceChange: (_userId: string, _scope: WorkspaceScope, proceed: () => void) => proceed(),
 }));
 
@@ -134,7 +136,12 @@ const article: ArticleSummary = {
   updatedAt: '2026-11-13T00:00:00Z',
 };
 const otherArticle = {...article, scope: {...article.scope, workspaceId: 'space-b'}, articleId: 'article-02', title: 'Beta'};
-const workspaces = [{scope: article.scope, name: '空间 A', state: 0}, {scope: otherArticle.scope, name: '空间 B', state: 0}];
+const workspaces: WorkspaceSummary[] = [
+  {scope: article.scope, name: '空间 A', state: 0, currentRole: 0, version: 0, defaultWorkspace: false,
+    identity: {tenantType: 0, tenantName: '个人', hostedByMe: true, createdByMe: true}},
+  {scope: otherArticle.scope, name: '空间 B', state: 0, currentRole: 2, version: 0, defaultWorkspace: false},
+];
+let directoryRecords = workspaces;
 let currentWorkspace: (typeof workspaces)[number] | null = null;
 const selectWorkspace = vi.fn();
 function subscribeWorkspace() { return () => {}; }
@@ -146,6 +153,15 @@ const list = vi.mocked(listWritingArticles);
 const organized = vi.mocked(listOrganizedArticles);
 const search = vi.mocked(searchArticles);
 const create = vi.mocked(createWritingArticle);
+type CatalogCheck = {target: {scope: WorkspaceScope; resourceType: string; resourceId: string}; action: string};
+function catalogChecks(allowed: (check: CatalogCheck) => boolean) {
+  vi.mocked(request).mockImplementation(async (url: string, options?: {data?: unknown}) => {
+    if (url !== '/arte/resource/access/batchCheckResourceAccess') throw new Error(`Unexpected request ${url}`);
+    const {requests} = options?.data as {requests: CatalogCheck[]};
+    return {status: 200, data: {success: true, code: '200', desc: 'OK',
+      data: requests.map(check => ({...check, allowed: allowed(check)}))}};
+  });
+}
 const creationReceipt = {
   operationId: 'create-operation', status: 1 as const, delivery: 0 as const, resultVersion: 1,
   acceptedAt: article.updatedAt, completedAt: article.updatedAt,
@@ -179,6 +195,7 @@ describe('Article home', () => {
     catalogEditor.version = undefined;
     sessionStorage.clear();
     currentWorkspace = null;
+    directoryRecords = workspaces;
     visible = undefined;
     vi.stubGlobal('IntersectionObserver', class {
       constructor(callback: (entries: {isIntersecting: boolean}[]) => void) {
@@ -193,6 +210,7 @@ describe('Article home', () => {
     });
     vi.mocked(getPosition).mockResolvedValue({articleId: article.articleId, folderId: null, rank: 0, version: 1});
     vi.mocked(listFolders).mockResolvedValue({folders: [], articles: []});
+    catalogChecks(() => true);
   });
   afterEach(() => {
     cleanup();
@@ -371,6 +389,73 @@ describe('Article home', () => {
     expect(catalog.getByRole('button', {name: 'Alpha'})).toBeVisible();
   });
 
+  it('distinguishes personal spaces, action permissions and unavailable versus empty contents', async () => {
+    const theirs: WorkspaceSummary = {...workspaces[1], name: '个人空间', currentRole: 3,
+      identity: {tenantType: 0, tenantName: '个人', hostedByMe: false, createdByMe: false,
+        personalHostName: 'Alice', systemPersonalWorkspace: true}};
+    const custom: WorkspaceSummary = {...theirs, name: '团队笔记', scope: {...theirs.scope, workspaceId: 'custom'}};
+    const organization: WorkspaceSummary = {...workspaces[0], name: 'ARTE 公共空间',
+      scope: {tenantId: 'org', workspaceId: 'public'},
+      identity: {tenantType: 1, tenantName: 'ARTE', hostedByMe: false, createdByMe: true}};
+    const mine: WorkspaceSummary = {...workspaces[0], name: '个人空间', defaultWorkspace: true};
+    directoryRecords = [custom, theirs, organization, mine];
+    currentWorkspace = mine;
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const personal = {scope: mine.scope, id: 'notes', parentId: null, name: '笔记', rank: 0, version: 1};
+    let failCustom = true;
+    vi.mocked(listFolders).mockImplementation(async (scope, parentId) => {
+      if (scope.workspaceId === theirs.scope.workspaceId) throw new AiApiError(404, {code: 'NOT_FOUND'});
+      if (scope.workspaceId === custom.scope.workspaceId && failCustom) {
+        failCustom = false;
+        throw new AiApiError(503, {code: 'AUTHORITY_UNAVAILABLE'});
+      }
+      if (scope.workspaceId === mine.scope.workspaceId && !parentId) return {folders: [personal], articles: [article]};
+      return {folders: [], articles: []};
+    });
+    catalogChecks(check => check.action === 'article-folder:edit' && check.target.resourceId === personal.id);
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    const personalSpace = catalog.getByRole('button', {name: '我的个人空间'});
+    expect(personalSpace).toHaveAttribute('aria-expanded', 'true');
+    expect(personalSpace).toHaveTextContent(/^我的个人空间$/);
+    const collaborators = catalog.getByRole('button', {name: '协作空间'});
+    expect(collaborators).toHaveAttribute('aria-expanded', 'false');
+    const alpha = await catalog.findByRole('button', {name: 'Alpha'});
+    expect(await within(alpha.closest('li')!).findByRole('img', {name: '只读'})).toBeVisible();
+    expect(alpha).toHaveAttribute('draggable', 'false');
+    expect(catalog.queryByRole('button', {name: '操作 · Alpha'})).not.toBeInTheDocument();
+    expect(catalog.queryByRole('button', {name: '操作 · 我的个人空间'})).not.toBeInTheDocument();
+
+    fireEvent.click(await catalog.findByRole('button', {name: '操作 · 笔记'}));
+    const folderMenu = within(await screen.findByRole('menu', {name: '操作 · 笔记'}));
+    expect(folderMenu.getByRole('menuitem', {name: '重命名'})).toBeInTheDocument();
+    expect(folderMenu.queryByRole('menuitem', {name: '新建目录'})).not.toBeInTheDocument();
+    expect(folderMenu.queryByRole('menuitem', {name: '移入回收站'})).not.toBeInTheDocument();
+    fireEvent.click(collaborators);
+    const others = catalog.getByRole('button', {name: 'Alice 的个人空间'});
+    expect(others).toHaveAccessibleDescription('访客');
+    expect(within(others).getByText('访客', {selector: '.ant-tag'})).toHaveClass('ant-tag-green');
+    const organizationSpace = catalog.getByRole('button', {name: 'ARTE 公共空间'});
+    expect(organizationSpace).toHaveAccessibleDescription('ARTE · 负责人');
+    const orgTag = within(organizationSpace).getByText('ARTE');
+    const roleTag = within(organizationSpace).getByText('负责人');
+    expect(orgTag).toHaveClass('ant-tag-blue');
+    expect(roleTag).toHaveClass('ant-tag-green');
+    expect(orgTag.compareDocumentPosition(roleTag) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(others);
+    await catalog.findByText('内容不可访问或已移除');
+    expect(catalog.queryByText('此空间暂无你可访问的文章或目录')).not.toBeInTheDocument();
+
+    const renamed = catalog.getByRole('button', {name: '团队笔记'});
+    expect(renamed).toHaveAccessibleDescription('Alice 托管 · 访客');
+    fireEvent.click(renamed);
+    const renamedBranch = within(renamed.closest('li')!);
+    fireEvent.click(await renamedBranch.findByRole('button', {name: '内容加载失败，点击重试'}));
+    expect(await renamedBranch.findByText('此空间暂无你可访问的文章或目录')).toBeVisible();
+  });
+
   it('drags within the workspace and rejects a foreign space or a descendant folder', async () => {
     currentWorkspace = workspaces[0];
     list.mockResolvedValue({items: [article], nextCursor: null});
@@ -396,8 +481,10 @@ describe('Article home', () => {
     const articleRow = catalog.getByRole('button', {name: article.title});
     fireEvent.click(parentRow);
     const childRow = await catalog.findByRole('button', {name: child.name});
+    fireEvent.click(catalog.getByRole('button', {name: '协作空间'}));
     const dataTransfer = {effectAllowed: 'none', dropEffect: 'none', setData: vi.fn()};
     const foreign = catalog.getByRole('button', {name: '空间 B'});
+    await waitFor(() => expect(childRow).toHaveAttribute('draggable', 'true'));
     for (const [source, target] of [[articleRow, foreign], [parentRow, childRow]]) {
       fireEvent.dragStart(source, {dataTransfer});
       fireEvent.dragOver(target, {dataTransfer});
@@ -452,7 +539,8 @@ describe('Article home', () => {
     const folder = await catalog.findByRole('button', {name: '书法'});
     fireEvent.click(folder);
     const contents = within(folder.closest('li')!);
-    const empty = await contents.findByText('暂无结果');
+    const empty = await contents.findByText('此目录暂无你可访问的内容');
+    await waitFor(() => expect(folder).toHaveAttribute('draggable', 'true'));
     const dataTransfer = {effectAllowed: 'none', dropEffect: 'none', setData: vi.fn()};
     fireEvent.dragStart(articleRow, {dataTransfer});
     fireEvent.dragOver(empty, {dataTransfer});
@@ -485,6 +573,7 @@ describe('Article home', () => {
     fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
     const catalog = within(screen.getByRole('navigation', {name: '目录'}));
     expect(listFolders).not.toHaveBeenCalled();
+    fireEvent.click(catalog.getByRole('button', {name: '协作空间'}));
     fireEvent.click(catalog.getByRole('button', {name: '空间 B'}));
     const folderRow = await catalog.findByRole('button', {name: '项目文档'});
     fireEvent.click(folderRow);
@@ -569,7 +658,7 @@ describe('Article home', () => {
     const catalog = within(screen.getByRole('navigation', {name: '目录'}));
     const group = catalog.getByRole('button', {name: '公开文章'});
     expect(group).toHaveAttribute('aria-expanded', 'false');
-    expect(group.parentElement?.previousElementSibling).toHaveTextContent('单独授权');
+    expect(group.parentElement?.previousElementSibling).toHaveTextContent('分享与独立条目');
     fireEvent.click(group);
     expect(fetchPublic).not.toHaveBeenCalled();
     const input = catalog.getByRole('searchbox', {name: '搜索公开文章'});
@@ -695,10 +784,10 @@ describe('Article home', () => {
     fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
     const catalog = within(screen.getByRole('navigation', {name: '目录'}));
     expect(listDetachedCatalog).not.toHaveBeenCalled();
-    fireEvent.click(catalog.getByRole('button', {name: '单独授权'}));
+    fireEvent.click(catalog.getByRole('button', {name: '分享与独立条目'}));
     const folderRow = await catalog.findByRole('button', {name: folder.name});
     fireEvent.mouseEnter(folderRow);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(`单独授权 / ${folder.name}`);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(`分享与独立条目 / ${folder.name}`);
     fireEvent.mouseLeave(folderRow);
     fireEvent.click(folderRow);
     expect(await catalog.findByRole('button', {name: child.title})).toBeVisible();
