@@ -159,6 +159,8 @@ public final class ToolChatService {
                         : contexts.assembleForAssistant(selection, model, current, settings.assistant());
                 return policies.current(current).flatMap(policy -> initial.flatMap(snapshot -> {
                     if (snapshot.lineage() != null && !snapshot.lineage().images().isEmpty()
+                            || snapshot.sources().stream().anyMatch(source ->
+                                    com.arte.ai.pojo.context.ResourceSelection.CHAT_DOCUMENT.equals(source.resource().resourceType()))
                             || snapshot.messages().stream().flatMap(message -> message.content().stream())
                             .anyMatch(ChatMessage.Artifact.class::isInstance)) {
                         throw new AdmissionException(ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED);

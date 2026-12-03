@@ -128,6 +128,27 @@ describe('public chat commands', () => {
     }), expect.any(String), expect.anything());
   });
 
+  it('uses one-time consent for a document-only message and preserves its version in the send', async () => {
+    const panel = await mount('chat', vi.fn(), '');
+    const resource = {resourceType: 'chat-document', resourceId: 'word', version: '1', rangeRef: 'chat'};
+    const request = {...intent, text: '', resources: [resource]};
+    const quote = {...preview, requiresDocumentConfirmation: true};
+    vi.mocked(api.preflightChat).mockResolvedValue(quote);
+    vi.mocked(api.sendChatCommand).mockImplementation(async (_, operationKey) => accepted(operationKey));
+    const consent = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await act(async () => {
+      await panel.result.current.command.start(request, panel.result.current.draft.draft.revision, consent);
+    });
+    expect(consent).toHaveBeenCalledWith(quote);
+    expect(api.sendChatCommand).not.toHaveBeenCalled();
+    await act(async () => {
+      await panel.result.current.command.start(request, panel.result.current.draft.draft.revision, consent);
+    });
+    expect(api.sendChatCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      intent: expect.objectContaining({text: '', resources: [resource]}), confirmation: quote.confirmation, mode: 'ONCE',
+    }), expect.any(String), expect.anything());
+  });
+
   it('uses fresh defaults and sends with a durable original key on the same action', async () => {
     const panel = await mount('chat');
     vi.mocked(api.getChatDefaults).mockResolvedValue({version: 4, settings});

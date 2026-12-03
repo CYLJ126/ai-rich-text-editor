@@ -4,6 +4,7 @@ import com.arte.ai.application.execution.LocalDispatchNotifier;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.ExecutionCommands.Accept;
 import com.arte.ai.pojo.execution.ExecutionPayload;
@@ -11,6 +12,8 @@ import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.execution.OutboxMessage;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.pojo.generation.GenerationRequest;
+import com.arte.app.platform.ai.image.AiChatDocuments;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.GenerationAdmissionStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
@@ -28,6 +31,7 @@ import org.springframework.transaction.reactive.TransactionSynchronizationManage
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -57,10 +61,16 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
     private final R2dbcConversationAdmission conversations;
     private final ObjectProvider<R2dbcToolDispatchPreparation> runDispatch;
     private com.arte.app.platform.ai.image.AiChatImageAccess imageAccess;
+    private AiChatDocuments documents;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void imageAccess(com.arte.app.platform.ai.image.AiChatImageAccess imageAccess) {
         this.imageAccess = imageAccess;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void documents(AiChatDocuments documents) {
+        this.documents = documents;
     }
 
     public R2dbcGenerationAdmissionStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
@@ -157,7 +167,8 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
                 .then(database.sql("SELECT id_key FROM arte_ai_invocation WHERE id_key = :id FOR UPDATE").bind("id", id).mapValue(String.class).one().hasElement())
                 .doOnNext(exists -> require(!exists, IDEMPOTENCY_CONFLICT))
                 .then(candidate.conversation() == null ? execution.databaseTime() : conversations.claim(command, owner))
-                .flatMap(acceptedAt -> (snapshot == null ? Mono.empty() : bindImages(command).then(snapshots.putInCurrentTransaction(owner, snapshot))
+                .flatMap(acceptedAt -> (snapshot == null ? Mono.empty() : bindImages(command).then(bindDocuments(command, snapshot))
+                        .then(snapshots.putInCurrentTransaction(owner, snapshot))
                         .doOnNext(saved -> require(saved.successful(), saved.code()))
                 )
                         .then(execution.databaseTime()).flatMap(now -> {
@@ -205,6 +216,28 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
         com.arte.ai.common.execution.ExecutionContext context = command.invocation().request().context();
         return imageAccess.bind(context, generation.vision(), command.turn().turnId(), context.executionId(),
                 command.turn().userMessage());
+    }
+
+    private Mono<Void> bindDocuments(Accept command, ContextSnapshot snapshot) {
+        List<ResourceVersionRef> refs = snapshot.sources().stream().map(source -> source.resource())
+                .filter(ref -> ResourceSelection.CHAT_DOCUMENT.equals(ref.resourceType())).distinct().toList();
+        if (refs.isEmpty()) {
+            return Mono.empty();
+        }
+        Invocation invocation = command.invocation();
+        if (documents == null || invocation.conversation() == null || command.turn() == null) {
+            return Mono.error(com.arte.ai.application.support.AdmissionException.fromStoreRejection(INVALID_STATE));
+        }
+        String conversation = invocation.conversation().conversationId();
+        if (refs.stream().anyMatch(ref -> !conversation.equals(ref.rangeRef()))) {
+            return Mono.error(com.arte.ai.application.support.AdmissionException.fromStoreRejection(INVALID_STATE));
+        }
+        if (invocation.replacesInvocationId() != null) {
+            return Mono.empty();
+        }
+        List<ResourceVersionRef> direct = snapshot.fragments().stream().map(fragment -> fragment.source().resource())
+                .filter(ref -> ResourceSelection.CHAT_DOCUMENT.equals(ref.resourceType())).distinct().toList();
+        return documents.bind(direct, conversation, command.turn().turnId(), invocation.request().context());
     }
 
     private Mono<Void> requireCurrentRun(Invocation invocation) {

@@ -22,6 +22,29 @@ export interface ChatImageDraft {
   canUpload: boolean;
 }
 
+export const DOCUMENT_FORMATS = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+} as const;
+
+export function isChatDocument(mediaType: string) {
+  return Object.values(DOCUMENT_FORMATS).some(type => type === mediaType);
+}
+
+export interface ChatDocumentLink {
+  turnId: string;
+  artifactId: string;
+  contentVersion: number;
+  name: string;
+  mediaType: string;
+  size: number;
+}
+
+export async function readChatDocuments(target: ChatImageTarget, turnIds: string[], signal: AbortSignal) {
+  const {body} = await postResult<ChatDocumentLink[]>('attachments/documents/history', {...target, turnIds}, {signal});
+  return body.data;
+}
+
 export async function registerChatImage(target: ChatImageTarget, file: {name: string; size: number; mediaType: string},
                                         key: string, signal: AbortSignal) {
   const {body} = await postResult<ChatImageDraft>('images/uploads', {...target, ...file}, {signal}, requireIdempotencyKey(key));
@@ -88,4 +111,18 @@ export async function readImageContent(target: ChatImageTarget, id: string, vers
     throw new Error('图片预览格式不一致');
   }
   return response.blob();
+}
+
+export async function downloadChatDocument(target: ChatImageTarget, link: ChatDocumentLink, signal: AbortSignal) {
+  const response = await imageRequest(target, `${encodeURIComponent(link.artifactId)}/content`, {signal}, link.contentVersion);
+  if (response.headers.get('Content-Type') !== link.mediaType ||
+      !response.headers.get('Content-Disposition')?.startsWith('attachment')) {
+    throw new Error('文档下载格式不一致');
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = link.name;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

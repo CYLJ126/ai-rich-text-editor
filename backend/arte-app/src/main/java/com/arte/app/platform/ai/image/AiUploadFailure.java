@@ -45,6 +45,18 @@ final class AiUploadFailure extends RuntimeException {
         return new AiUploadFailure(INVALID, 422, ResultCodeEnum.FAIL);
     }
 
+    static AiUploadFailure documentInvalid() {
+        return new AiUploadFailure("DOCUMENT_INVALID", 422, ResultCodeEnum.FAIL);
+    }
+
+    static AiUploadFailure documentNoText() {
+        return new AiUploadFailure("DOCUMENT_NO_TEXT", 422, ResultCodeEnum.FAIL);
+    }
+
+    static AiUploadFailure documentLimit() {
+        return new AiUploadFailure("DOCUMENT_LIMIT_EXCEEDED", 413, ResultCodeEnum.AI_INPUT_LIMIT_EXCEEDED);
+    }
+
     static AiUploadFailure storage() {
         return new AiUploadFailure(STORAGE, 503, ResultCodeEnum.SYSTEM_EXCEPTION);
     }

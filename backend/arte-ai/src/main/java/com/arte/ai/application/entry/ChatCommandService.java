@@ -328,6 +328,8 @@ public final class ChatCommandService {
                                                         intent.imageGeneration() ? 0 : intent.generation().maxOutputTokens(),
                                                         ticket.expiresAt(), plan.reusableScopeDigest() != null, canReuse, plan.historyTurnIds(),
                                                         prepared.previewMaterials(), prepared.requiresImageConfirmation(),
+                                                        plan.intent().resources().stream().anyMatch(resource ->
+                                                                com.arte.ai.pojo.context.ResourceSelection.CHAT_DOCUMENT.equals(resource.resourceType())),
                                                         intent.imageGeneration() ? 3600 : null);
                                             })));
                 })));
@@ -619,6 +621,12 @@ public final class ChatCommandService {
                                         EntryRequests.Chat request = new EntryRequests.Chat(intent.conversationId(), intent.conversationVersion(), null, null,
                                                 selection, intent.capability(), intent.binding(), intent.generation(), options);
                                         return chat.prepareCommand(request, trusted, turnId, settings.assistant()).flatMap(submission -> {
+                                            for (ResourceVersionRef ref : refs) {
+                                                if (com.arte.ai.pojo.context.ResourceSelection.CHAT_DOCUMENT.equals(ref.resourceType())) {
+                                                    require(submission.snapshot().fragments().stream().anyMatch(fragment ->
+                                                            ref.equals(fragment.source().resource())), AI_CONTEXT_CAPACITY_EXCEEDED);
+                                                }
+                                            }
                                             ChatLineage lineage = submission.snapshot().lineage();
                                             require(intent.generation().thinkingEffort() == null || lineage != null && !lineage.unknown(),
                                                     AI_CHAT_SELECTION_NOT_SUPPORTED);
@@ -694,7 +702,9 @@ public final class ChatCommandService {
                 coverage.stream().map(value -> new MaterialCoverage(value.reference(), value.citationId(),
                         value.includedCharacters(), value.omittedCharacters(), null)).toList(),
                 materials.historyMode(), materials.excludedHistory(), materials.historyEvidenceIncomplete(), materials.rewriteSource());
-        String reusable = vision == null ? reusableScope(intent, snapshot, resolved, scope) : null;
+        boolean hasDocument = resolved.stream().anyMatch(ref ->
+                com.arte.ai.pojo.context.ResourceSelection.CHAT_DOCUMENT.equals(ref.resourceType()));
+        String reusable = vision == null && !hasDocument ? reusableScope(intent, snapshot, resolved, scope) : null;
         long imageTokens = vision == null ? 0 : vision.imageTokens();
         return new Prepared(new Plan(intent, settings, kind, digest, configuration, fees, accounts, Math.addExact(snapshot.inputTokens(), imageTokens),
                 reusable, history, persistedMaterials), materials, snapshot.expiresAt(), vision != null, submit);

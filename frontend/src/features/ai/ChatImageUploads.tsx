@@ -3,7 +3,12 @@ import {AiApiError} from '@/services/arte-ai/request';
 import {
   type ChatImageDraft,
   type ChatImageTarget,
+  type ChatDocumentLink,
+  DOCUMENT_FORMATS,
+  downloadChatDocument,
+  isChatDocument,
   previewChatImage,
+  readChatDocuments,
   readChatImage,
   readImageContent,
   registerChatImage,
@@ -15,22 +20,26 @@ import './chatImageUploads.css';
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  ...DOCUMENT_FORMATS,
 };
-const ACCEPT = Object.values(MIME_BY_EXTENSION).join(',');
+const ACCEPT = [...Object.values(MIME_BY_EXTENSION), '.pdf', '.docx'].join(',');
 const LIMIT = 8 * 1024 * 1024;
 const MAX_FILES = 4;
 const FILENAME_LIMIT = 200;
 
 function mediaType(file: File) {
-  return file.type || MIME_BY_EXTENSION[file.name.split('.').at(-1)?.toLowerCase() ?? ''];
+  if (file.type && file.type !== 'application/octet-stream') {
+    return file.type;
+  }
+  return MIME_BY_EXTENSION[file.name.split('.').at(-1)?.toLowerCase() ?? ''];
 }
 
 export function filterChatImageFiles(files: File[]) {
-  const accepted = files.filter(file => ACCEPT.split(',').includes(mediaType(file)) && file.size > 0 && file.size <= LIMIT);
+  const accepted = files.filter(file => Object.values(MIME_BY_EXTENSION).includes(mediaType(file)) && file.size > 0 && file.size <= LIMIT);
   return {accepted, rejected: accepted.length !== files.length};
 }
 
-export function ChatImagePicker({onFiles, disabled, text = '添加图片'}: {
+export function ChatImagePicker({onFiles, disabled, text = '添加附件'}: {
   onFiles: (files: File[]) => void; disabled?: boolean; text?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -123,6 +132,18 @@ function pause(signal: AbortSignal) {
 }
 
 function feedback(draft: ChatImageDraft) {
+  if (draft.failureCode === 'DOCUMENT_INVALID') {
+    return '文档损坏、加密、含宏或与声明格式不符。';
+  }
+  if (draft.failureCode === 'DOCUMENT_NO_TEXT') {
+    return '此文档没有可提取的文字。请提供带文本层的文件。';
+  }
+  if (draft.failureCode === 'DOCUMENT_LIMIT_EXCEEDED') {
+    return '文档页数、解包大小或提取文字超出上限。';
+  }
+  if (isChatDocument(draft.mediaType) && draft.state === 'PROCESSING') {
+    return '正在提取文档文字…';
+  }
   if (draft.failureCode === 'IMAGE_INVALID') {
     return '图片内容损坏或与声明格式不符。';
   }
@@ -264,6 +285,8 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
       }
       if (draft.state === 'REMOVED' || draft.state === 'EXPIRED' || draft.state === 'BOUND') {
         forget(item.clientId);
+      } else if (draft.state === 'READY' && isChatDocument(draft.mediaType)) {
+        patch(item.clientId, {file: undefined});
       } else if (draft.state === 'READY' && !item.preview) {
         const blob = await previewChatImage(target, draft, signal);
         if (!signal.aborted) {
@@ -297,9 +320,20 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
   function add(files: File[]) {
     const {accepted, rejected} = filterChatImageFiles(files);
     const remaining = MAX_FILES - itemsRef.current.length;
-    setNotice(rejected ? '请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。'
-      : accepted.length > remaining ? '本轮最多添加 4 张图片。' : '');
-    const additions = accepted.slice(0, remaining).map(file => ({
+    let documentSlots = 2 - itemsRef.current.filter(item => isChatDocument(item.mediaType)).length;
+    const eligible = accepted.filter(file => {
+      if (!isChatDocument(mediaType(file))) {
+        return true;
+      }
+      if (documentSlots <= 0) {
+        return false;
+      }
+      documentSlots--;
+      return true;
+    });
+    setNotice(rejected ? '请选择 8 MiB 以内的 JPEG、PNG、WebP、GIF、PDF 或 DOCX 文件。'
+      : accepted.length > remaining || eligible.length !== accepted.length ? '本轮最多添加 4 个附件，其中最多 2 个文档。' : '');
+    const additions = eligible.slice(0, remaining).map(file => ({
       clientId: crypto.randomUUID(), contentKey: crypto.randomUUID(), file,
       name: file.name.slice(0, FILENAME_LIMIT), mediaType: mediaType(file), size: file.size,
     }));
@@ -393,6 +427,68 @@ export function ChatImageDrafts({images, disabled}: {images: ReturnType<typeof u
   </div>;
 }
 
+export function useHistoryDocuments(context: BrowserContext, conversationId: string, enabled: boolean, turns: string[]) {
+  const [data, setData] = useState<{key: string; links: ChatDocumentLink[]}>();
+  const {tenantId, workspaceId} = context.scope;
+  const ids = JSON.stringify(turns);
+  const key = JSON.stringify([context.userId, tenantId, workspaceId, conversationId, enabled, ids]);
+  useEffect(() => {
+    const turnIds = JSON.parse(ids) as string[];
+    if (!enabled || !turnIds.length) {
+      return;
+    }
+    const controller = new AbortController();
+    const target = {scope: {tenantId, workspaceId}, conversationId};
+    async function load() {
+      const links: ChatDocumentLink[] = [];
+      for (let start = 0; start < turnIds.length; start += 100) {
+        links.push(...await readChatDocuments(target, turnIds.slice(start, start + 100), controller.signal));
+      }
+      if (!controller.signal.aborted) {
+        setData({key, links});
+      }
+    }
+    void load().catch(() => {
+      if (!controller.signal.aborted) {
+        setData(undefined);
+      }
+    });
+    return () => controller.abort();
+  }, [key, ids, enabled, tenantId, workspaceId, conversationId]);
+  return data?.key === key ? data.links : [];
+}
+
+export function DocumentDownload({context, conversationId, link}: {
+  context: BrowserContext; conversationId: string; link: ChatDocumentLink;
+}) {
+  const active = useRef<AbortController | undefined>(undefined);
+  const [status, setStatus] = useState('');
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function download() {
+    if (active.current) {
+      return;
+    }
+    const controller = new AbortController();
+    active.current = controller;
+    setStatus('正在下载…');
+    try {
+      await downloadChatDocument({scope: context.scope, conversationId}, link, controller.signal);
+      setStatus('');
+    } catch {
+      if (!controller.signal.aborted) {
+        setStatus('无法下载此文档，请重新核对权限。');
+      }
+    } finally {
+      active.current = undefined;
+    }
+  }
+
+  return <span>
+    <button type="button" className="ai-image-button" onClick={() => void download()}>下载 {link.name}</button>
+    {status && <small role="status">{status}</small>}
+  </span>;
+}
 
 export function HistoricalChatImage({target, id, version, mediaType}: {
   target: ChatImageTarget; id: string; version: string; mediaType: string;

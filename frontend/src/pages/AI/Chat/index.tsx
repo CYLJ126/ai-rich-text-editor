@@ -490,7 +490,7 @@ function WorkspaceChat({
   function createImageChat(files: File[]) {
     const {accepted, rejected} = filterChatImageFiles(files);
     if (files.length && !accepted.length) {
-      setNewImageNotice('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。');
+      setNewImageNotice('请选择 8 MiB 以内的 JPEG、PNG、WebP、GIF、PDF 或 DOCX 文件。');
       return;
     }
     if (accepted.length) {
@@ -499,12 +499,12 @@ function WorkspaceChat({
     if (imageCreate.current) {
       return;
     }
-    setNewImageNotice(rejected ? '部分图片超出格式或大小限制。' : '');
+    setNewImageNotice(rejected ? '部分附件超出格式或大小限制。' : '');
     guard(() => {
       imageCreate.current = true;
       void conversations.createWithId().then(id => {
         if (!id) {
-          setNewImageNotice('会话创建待确认，选中的图片仍在此页面。');
+          setNewImageNotice('会话创建待确认，选中的附件仍在此页面。');
           return;
         }
         setNewImageFiles(current => ({...current, conversationId: id}));
@@ -992,7 +992,7 @@ function WorkspaceChat({
                       setTab('models');
                     }}>查看可用模型</Button>
                   {!search.active && (workspace.state === 0 || workspace.state === null) &&
-                    <ChatImagePicker onFiles={createImageChat} text="添加图片并开始会话"/>}
+                    <ChatImagePicker onFiles={createImageChat} text="添加附件并开始会话"/>}
                   {newImageNotice && <span role="status">{newImageNotice}</span>}
                   {newImageFiles.files.length > 0 && !newImageFiles.conversationId && !conversations.creating &&
                     <Button onClick={() => createImageChat([])}>重试创建会话</Button>}

@@ -32,7 +32,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.image.AiImageFiles.*;
 
 /**
- * 接收图片字节、管理草稿并执行持久化后的校验和回收。请求断开后可由任一实例接管已暂存内容。
+ * 接收聊天附件、管理草稿并执行持久化后的校验和回收。请求断开后可接管已暂存内容。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/12/3 12:00 ✾
@@ -78,17 +78,29 @@ final class AiImageUploads {
             safeName = "image";
         }
         String mediaType = type.strip().toLowerCase(Locale.ROOT);
-        if (!AiImageDecoder.TYPES.contains(mediaType)) {
+        boolean document = AiDocumentText.supported(mediaType);
+        if (!document && !AiImageDecoder.TYPES.contains(mediaType)) {
             return Mono.error(AiUploadFailure.invalid());
         }
         if (size < 1 || size > uploadLimit) {
-            return Mono.error(AiUploadFailure.limit());
+            return Mono.error(document ? AiUploadFailure.documentLimit() : AiUploadFailure.limit());
         }
-        return images.create(owner, chat, safeName, mediaType, size, operation, backend, size + derivativeLimit, now());
+        if (document) {
+            String suffix = AiDocumentText.PDF.equals(mediaType) ? ".pdf" : ".docx";
+            if (!safeName.toLowerCase(Locale.ROOT).endsWith(suffix)) {
+                safeName = safeName.substring(0, Math.min(safeName.length(), 200 - suffix.length())) + suffix;
+            }
+        }
+        return images.create(owner, chat, safeName, mediaType, size, operation, document ? "local" : backend,
+                size + (document ? AiDocumentText.TEXT_BYTES : derivativeLimit), now());
     }
 
     Mono<Image> status(ExecutionOwner owner, String chat, String id) {
         return images.find(owner, chat, id);
+    }
+
+    Flux<R2dbcAiImages.DocumentLink> documents(ExecutionOwner owner, String chat, java.util.List<String> turns) {
+        return images.documents(owner, chat, turns);
     }
 
     Mono<Image> upload(ExecutionOwner owner, String chat, String id, String ticket, String operation,
@@ -201,6 +213,16 @@ final class AiImageUploads {
                             if (!sha.equals(row.digest())) {
                                 return Mono.error(AiUploadFailure.storage());
                             }
+                            if (AiDocumentText.supported(row.type())) {
+                                return blocking(() -> {
+                                    Runnable release = permit(decoding);
+                                    try {
+                                        return AiDocumentText.extract(original, row.type(), normalized);
+                                    } finally {
+                                        release.run();
+                                    }
+                                }).timeout(Duration.ofSeconds(30)).flatMap(size -> saveDocument(row, normalized, size));
+                            }
                             return blocking(() -> {
                                 Runnable release = permit(decoding);
                                 try {
@@ -208,8 +230,8 @@ final class AiImageUploads {
                                 } finally {
                                     release.run();
                                 }
-                            }).timeout(Duration.ofSeconds(30));
-                        }).flatMap(info -> saveVerified(row, normalized, info)),
+                            }).timeout(Duration.ofSeconds(30)).flatMap(info -> saveVerified(row, normalized, info));
+                        }),
                         AiImageFiles::delete, (path, error) -> delete(path), AiImageFiles::delete),
                 AiImageFiles::delete, (path, error) -> delete(path), AiImageFiles::delete)
                 .timeout(Duration.ofSeconds(75)).onErrorResume(error -> {
@@ -237,15 +259,24 @@ final class AiImageUploads {
     }
 
     private Mono<Void> saveVerified(Image row, Path normalized, AiImageDecoder.ImageInfo info) {
+        return verifiedDerivative(row, normalized, info.derivativeSize())
+                .flatMap(sha -> images.publish(row, info, sha, now()));
+    }
+
+    private Mono<Void> saveDocument(Image row, Path normalized, long size) {
+        return verifiedDerivative(row, normalized, size).flatMap(sha -> images.publishDocument(row, size, sha, now()));
+    }
+
+    private Mono<String> verifiedDerivative(Image row, Path normalized, long size) {
         return blocking(() -> digest(normalized)).flatMap(sha -> {
             String object = R2dbcAiImages.objectKey(row.id(), row.attempt(), true);
-            return writeObject(row.backend(), object, normalized, info.derivativeSize())
-                    .then(objectBytes(row.backend(), object, info.derivativeSize()).reduceWith(AiImageFiles::sha256, (digest, chunk) -> {
+            return writeObject(row.backend(), object, normalized, size)
+                    .then(objectBytes(row.backend(), object, size).reduceWith(AiImageFiles::sha256, (digest, chunk) -> {
                         digest.update(chunk);
                         return digest;
                     }))
                     .map(digest -> HexFormat.of().formatHex(digest.digest()))
-                    .flatMap(readBack -> sha.equals(readBack) ? images.publish(row, info, sha, now())
+                    .flatMap(readBack -> sha.equals(readBack) ? Mono.just(sha)
                             : Mono.error(AiUploadFailure.storage()));
         });
     }

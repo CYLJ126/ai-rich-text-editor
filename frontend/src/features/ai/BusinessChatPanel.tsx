@@ -79,7 +79,8 @@ import {
 import {useChatCommands} from './useChatCommands';
 import {type ChatResultEvidence, type VisionChatPart} from '@/services/arte-ai/chatCommands';
 import {useChatComposerDraft} from './chatComposerDraft';
-import {ChatImageDrafts, HistoricalChatImage, useChatImages} from './ChatImageUploads';
+import {ChatImageDrafts, DocumentDownload, HistoricalChatImage, useChatImages, useHistoryDocuments} from './ChatImageUploads';
+import {isChatDocument} from '@/services/arte-ai/images';
 import ChatResultActions from './ChatResultActions';
 import {ThinkingControl} from './ThinkingControls';
 import ChatExamples from './ChatExamples';
@@ -299,20 +300,27 @@ export default function BusinessChatPanel({
   const incompleteSelection = publicSend && [currentChoices.assistant, currentChoices.tools].some(value => value.mode === 'OVERRIDE' && !value.values.length);
   const incompatibleMaterials = publicSend && effectiveTools.length > 0 && (currentChoices.materials.length > 0 || !!currentChoices.rewriteSource);
 
-  const imageParts = images.items.flatMap(({draft: image, removal}): VisionChatPart[] =>
+  const documentItems = images.items.filter(item => isChatDocument(item.mediaType));
+  const imageItems = images.items.filter(item => !isChatDocument(item.mediaType));
+  const documentSelections = documentItems.flatMap(({draft: document, removal}) =>
+    document?.state === 'READY' && document.contentVersion && !removal
+      ? [{resourceType: 'chat-document', resourceId: document.draftId, version: String(document.contentVersion), rangeRef: conversationId}] : []);
+  const hasDocuments = documentItems.length > 0;
+  const documentBlocked = hasDocuments && (!publicSend || documentSelections.length !== documentItems.length || effectiveTools.length > 0);
+  const imageParts = imageItems.flatMap(({draft: image, removal}): VisionChatPart[] =>
     image?.state === 'READY' && image.contentVersion && !removal
       ? [{type: 'IMAGE', source: {kind: 'DRAFT', draftId: image.draftId, version: image.contentVersion}}] : []);
   if (selectedImage) {
     imageParts.push({type: 'IMAGE', source: {kind: 'GENERATED', ...selectedImage}});
   }
-  const imageCount = images.items.length + (selectedImage ? 1 : 0);
+  const imageCount = imageItems.length + (selectedImage ? 1 : 0);
   const hasImages = imageCount > 0;
   const imageBlocked = hasImages && (!publicSend || !option?.imageInputSupported || imageParts.length !== imageCount || imageCount > 4
     || effectiveTools.length > 0 || !!thinkingEffort);
   const imagePrompt = draft.trim();
   const mediaBlocked = !writable || !!location || !!mediaId || command.busy || !command.ready || originalPublicSend
     || conversation.state !== 'ACTIVE' || draftState.storageError || !chat.executionState
-    || imagePrompt.length > 800 || hasImages || !!currentChoices.materials.length || !!currentChoices.rewriteSource;
+    || imagePrompt.length > 800 || hasImages || hasDocuments || !!currentChoices.materials.length || !!currentChoices.rewriteSource;
 
   function sendMessage() {
     if (publicSend && imageModel) {
@@ -332,7 +340,7 @@ export default function BusinessChatPanel({
       }));
       return;
     }
-    if (configurationUnavailable || imageBlocked) {
+    if (configurationUnavailable || imageBlocked || documentBlocked) {
       return;
     }
     if (publicSend) {
@@ -361,7 +369,7 @@ export default function BusinessChatPanel({
         timeoutSeconds: config.timeoutSeconds,
         assistant: currentChoices.assistant,
         tools: currentChoices.tools,
-        resources: currentChoices.materials.map(material => material.selection),
+        resources: [...currentChoices.materials.map(material => material.selection), ...documentSelections],
         historyMode: currentChoices.historyMode,
         ...(currentChoices.rewriteSource ? {rewriteSource: currentChoices.rewriteSource} : {}),
         ...(toolChoices ? {
@@ -374,8 +382,17 @@ export default function BusinessChatPanel({
           toolBudgetRefs: Object.fromEntries(Object.entries(toolChoices.toolBudgetRefs ?? {}).filter(([id]) => toolChoices.toolBindingIds.includes(id))),
         } : {}),
       }, currentChoices.revision, async plan => await confirmation.confirm({
-        title: '确认本轮费用',
+        title: plan.requiresDocumentConfirmation ? '确认发送文档摘录' : '确认本轮费用',
         content: <><p>本轮费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>
+          {plan.requiresDocumentConfirmation && <>
+            <p>模型将收到以下文档提取的文字。原文件留在 Arte。</p>
+            {plan.materials?.coverage.filter(item => item.reference.resourceType === 'chat-document').map(item =>
+              <div key={item.reference.resourceId}>
+                <strong>{documentItems.find(file => file.draft?.draftId === item.reference.resourceId)?.name ?? '文档'}</strong>
+                <p>选入 {item.includedCharacters} 字符，省略 {item.omittedCharacters} 字符。</p>
+                {item.previewText && <p>{item.previewText}</p>}
+              </div>)}
+          </>}
           <p>发送后按当时可用额度预留并按实际用量结算。</p></>,
         okText: '确认发送',
         cancelText: '返回编辑',
@@ -577,6 +594,7 @@ export default function BusinessChatPanel({
   }, [originalPublicSend, command.storageError, pending, chat.pendingStop, chat.submitting, chat.stopping, chat.activeIds.length, chat.storageWarning, unsafeReconciliation, unsafeManagedReconciliation, toolPending, toolCommand.busy, toolCommand.stop, toolCommand.storageError, runBusy, chat.recoveryBlocked, chat.recoveryIsolated]);
 
   const allTurns = located.active ? located.turns : [...new Map([...olderTurns, ...chat.turns].map(turn => [turn.turnId, turn])).values()].sort((a, b) => a.sequence - b.sequence);
+  const historyDocuments = useHistoryDocuments(context, conversationId, publicSend, allTurns.map(turn => turn.turnId));
   const showExamples = writable && chat.historyLoaded && !chat.historyError && !located.active &&
     chat.total === 0 && allTurns.length === 0 && !pending && !originalPublicSend && !toolPending &&
     !chat.submitting && !chat.recoveryBlocked && !chat.invocationId && !chat.executionState?.activeExecution &&
@@ -896,7 +914,10 @@ export default function BusinessChatPanel({
                   <HistoricalChatImage key={`${part.reference.artifactId}:${part.reference.version}`}
                                        target={{scope: context.scope, conversationId}} id={part.reference.artifactId}
                                        version={part.reference.version}
-                                       mediaType={part.reference.mediaType}/> : null)}</Flex>
+                                       mediaType={part.reference.mediaType}/> : null)}
+              {historyDocuments.filter(link => link.turnId === turn.turnId).map(link =>
+                <DocumentDownload key={link.artifactId} context={context} conversationId={conversationId} link={link}/>)}
+            </Flex>
           </MessageRow>
           <MessageRow role="assistant">
           <Flex vertical className="ai-answer">
@@ -1152,12 +1173,13 @@ export default function BusinessChatPanel({
     </Flex>
     <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
                   scrollActions={presentation?.scrollComposerActions}
-                  blocked={imageModel ? mediaBlocked : blocked || tooLarge || imageBlocked || (publicSend && !sendConfigurationReady)}
-                  hasImageInput={!imageModel && hasImages && !imageBlocked}
+                  blocked={imageModel ? mediaBlocked : blocked || tooLarge || imageBlocked || documentBlocked || (publicSend && !sendConfigurationReady)}
+                  hasImageInput={!imageModel && (hasImages || hasDocuments) && !imageBlocked && !documentBlocked}
                   onImageFiles={!imageModel && writable && !location ? images.add : undefined}
                   busy={chat.submitting || toolCommand.busy || command.busy}
                   reason={primaryStatus || (imageBlocked ? !option?.imageInputSupported ? '请选择支持图片输入的模型。'
-                    : effectiveTools.length > 0 || thinkingEffort ? '发送图片前请关闭工具和思考。' : '等待图片就绪。' : '')}
+                    : effectiveTools.length > 0 || thinkingEffort ? '发送图片前请关闭工具和思考。' : '等待图片就绪。'
+                    : documentBlocked ? effectiveTools.length > 0 ? '发送文档前请关闭工具。' : '等待文档就绪。' : '')}
                   statusItems={statusItems} hasStatusDetails={hasStatusDetails}
                   statusAction={displayedStatus === '历史读取失败，请刷新状态。' ?
                     <Button type="link" size="small" onClick={() => void chat.loadHistory()}>重试</Button> :
@@ -1190,7 +1212,7 @@ export default function BusinessChatPanel({
                             .then(() => chat.refreshAfterExternalExecution())
                             .catch(() => setNotice('未能确认取消，请刷新生图状态。'));
                         }}>取消排队</Button>}
-                      {imageModel && (hasImages || currentChoices.materials.length > 0 || currentChoices.rewriteSource)
+                      {imageModel && (hasImages || hasDocuments || currentChoices.materials.length > 0 || currentChoices.rewriteSource)
                         && <Typography.Text type="secondary">清除本轮附件和资料后可生成图片。</Typography.Text>}
                       {imageModel && imagePrompt.length > 800 &&
                         <Typography.Text type="warning">生图提示词最多 800 个字符。</Typography.Text>}

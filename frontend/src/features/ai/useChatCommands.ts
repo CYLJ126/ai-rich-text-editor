@@ -287,7 +287,7 @@ export function useChatCommands(
 
   function start(intent: Omit<ChatCommandIntent, 'defaultsVersion'> | Omit<MediaChatCommandIntent, 'defaultsVersion'>
                    | Omit<RegenerateMediaChatCommandIntent, 'defaultsVersion'>, revision: string,
-                 confirmImageFee?: (plan: ChatPreview) => Promise<boolean>) {
+                 confirmFee?: (plan: ChatPreview) => Promise<boolean>) {
     if (!enabled || !ready || local.current || pending || storageError) return;
     const identity = callbacks.current.configurationIdentity;
     return run(async signal => {
@@ -297,8 +297,8 @@ export function useChatCommands(
       const versioned = {...intent, defaultsVersion: settings.version};
       const plan = await preflightChat({scope: context.scope, intent: versioned}, {signal});
       signal.throwIfAborted();
-      if (plan.requiresImageConfirmation) {
-        if (!confirmImageFee || !await confirmImageFee(plan)) {
+      if (plan.requiresImageConfirmation || plan.requiresDocumentConfirmation) {
+        if (!confirmFee || !await confirmFee(plan)) {
           return;
         }
         signal.throwIfAborted();

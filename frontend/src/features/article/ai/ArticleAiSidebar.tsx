@@ -224,7 +224,7 @@ export default function ArticleAiSidebar(props: Props) {
   function createImageChat(files: File[]) {
     const {accepted, rejected} = filterChatImageFiles(files);
     if (rejected) {
-      setNotice('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。');
+      setNotice('请选择 8 MiB 以内的 JPEG、PNG、WebP、GIF、PDF 或 DOCX 文件。');
     }
     if (!accepted.length) {
       return;
@@ -511,7 +511,7 @@ export default function ArticleAiSidebar(props: Props) {
           : <ChatImageFileTarget onFiles={writable && !directoryRestricted ? createImageChat : undefined}>
             <Flex vertical gap={8} tabIndex={0}>
               <Button onClick={() => setTab('directory')}>选择或创建会话</Button>
-              {writable && !directoryRestricted && <ChatImagePicker onFiles={createImageChat} text="添加图片并开始会话"/>}
+              {writable && !directoryRestricted && <ChatImagePicker onFiles={createImageChat} text="添加附件并开始会话"/>}
             </Flex>
           </ChatImageFileTarget>)
       },

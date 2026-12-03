@@ -74,7 +74,7 @@ public final class AiChatImageAccess implements ChatImages {
         }
         return articleAccess(owner, conversationId).then(images.find(owner, conversationId, source.id())
                         .filter(row -> row.state().equals("READY") && row.expires() > clock.millis()
-                                && row.contentVersion() == source.version())
+                                && row.contentVersion() == source.version() && AiImageDecoder.TYPES.contains(row.type()))
                         .map(AiChatImageAccess::ref)
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT))))
                 .onErrorMap(AiUploadFailure.class, error -> new AdmissionException(ResultCodeEnum.AI_NOT_FOUND));

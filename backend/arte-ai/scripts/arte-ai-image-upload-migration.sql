@@ -26,7 +26,7 @@ create table if not exists arte_ai_image
     purged_at           bigint                                         null comment '确认完成主存储物理回收的时间，UTC Unix 毫秒',
     created_at          bigint                                         not null comment '记录创建时间，UTC Unix 毫秒',
     file_name           varchar(200)                                   null comment '用于展示的已清理文件名',
-    media_type          varchar(32)                                    not null comment '图片 MIME 类型，草稿登记时为声明值，发布前须通过内容校验',
+    media_type          varchar(128)                                   not null comment '附件 MIME 类型，草稿登记时为声明值，发布前须通过内容校验',
     byte_size           bigint                                         not null comment '图片字节数，草稿登记时为声明值，暂存须校验实际长度',
     reserved_bytes      bigint                                         not null default 0 comment '工作空间已占用的草稿额度字节数，发布前按预留值，发布后按原图和派生图实际大小',
     digest              char(64)                                       null comment '服务端计算的完整图片字节 SHA-256 摘要',

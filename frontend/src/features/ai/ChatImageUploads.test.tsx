@@ -6,7 +6,8 @@ import * as api from '@/services/arte-ai/images';
 import {HistoricalChatImage, useChatImages} from './ChatImageUploads';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
-vi.mock('@/services/arte-ai/images', () => ({
+vi.mock('@/services/arte-ai/images', async original => ({
+  ...await original<typeof import('@/services/arte-ai/images')>(),
   registerChatImage: vi.fn(), readChatImage: vi.fn(), uploadChatImage: vi.fn(),
   previewChatImage: vi.fn(), readImageContent: vi.fn(), removeChatImage: vi.fn(),
 }));
@@ -106,4 +107,17 @@ it('allocates a fresh content key only after the server closed the prior upload 
   expect(api.registerChatImage).toHaveBeenCalledTimes(1);
   expect(vi.mocked(api.uploadChatImage).mock.calls[1][1]).toBe(draft.draftId);
   expect(vi.mocked(api.uploadChatImage).mock.calls[1][4]).not.toBe(firstKey);
+});
+
+it('registers a PDF with the shared uploader and skips inline preview', async () => {
+  const pdf = new File([new Uint8Array([1, 2, 3])], 'fixture.pdf', {type: 'application/octet-stream'});
+  const document = {...draft, name: pdf.name, mediaType: api.DOCUMENT_FORMATS.pdf};
+  vi.mocked(api.registerChatImage).mockResolvedValue(document);
+  vi.mocked(api.uploadChatImage).mockResolvedValue({...document, state: 'READY', contentVersion: 1, canUpload: false});
+  const view = renderHook(() => useChatImages(context, 'chat'));
+  act(() => view.result.current.add([pdf]));
+  await waitFor(() => expect(view.result.current.items[0]?.draft?.state).toBe('READY'));
+  expect(api.registerChatImage).toHaveBeenCalledWith(expect.objectContaining({conversationId: 'chat'}),
+    {name: pdf.name, size: pdf.size, mediaType: api.DOCUMENT_FORMATS.pdf}, expect.any(String), expect.any(AbortSignal));
+  expect(api.previewChatImage).not.toHaveBeenCalled();
 });

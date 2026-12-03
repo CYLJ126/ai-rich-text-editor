@@ -217,6 +217,9 @@ public final class ChatCommands {
             ContractChecks.range(conversationVersion, "conversation version", 0, Long.MAX_VALUE - 1);
             ContractChecks.range(defaultsVersion, "defaults version", 0, Long.MAX_VALUE - 1);
             content = ContractChecks.list(content == null ? List.of() : content, "content", 0, ContractChecks.MAX_PARTS);
+            resources = ContractChecks.list(resources == null ? List.of() : resources, "resources", 0, 16);
+            List<ResourceSelection> documents = resources.stream()
+                    .filter(resource -> ResourceSelection.CHAT_DOCUMENT.equals(resource.resourceType())).toList();
             boolean regenerate = "REGENERATE".equals(mode);
             boolean media = "IMAGE_GENERATION".equals(mode) || regenerate;
             if (media) {
@@ -230,10 +233,13 @@ public final class ChatCommands {
                 }
                 ContractChecks.require(text == null && content.isEmpty() && generation == null && maxInputTokens == 0 && timeoutSeconds == 0
                                 && assistant == null && tools == null && toolLimits == null && historyMode == null && rewriteSource == null
-                                && readOnlyTools == null && (resources == null || resources.isEmpty())
+                                && readOnlyTools == null && resources.isEmpty()
                                 && (runBudgets == null || runBudgets.isEmpty()) && (toolBudgetRefs == null || toolBudgetRefs.isEmpty()),
                         "Image generation accepts only a prompt and approved image parameters");
             } else if (content.isEmpty()) {
+                if ((text == null || text.isBlank()) && !documents.isEmpty()) {
+                    text = "请简要概述本轮附件的内容。";
+                }
                 ContractChecks.text(text, "text", ContractChecks.MAX_TEXT_CHARS);
             } else {
                 ContractChecks.require(text == null, "Specify either text or content");
@@ -257,7 +263,10 @@ public final class ChatCommands {
             runBudgets = ContractChecks.list(runBudgets == null ? List.of() : runBudgets, "runBudgets", 0, 8);
             ContractChecks.require(rewriteSource == null || rewriteSource.query().conversationId().equals(conversationId),
                     "Rewrite source must belong to the same conversation");
-            resources = ContractChecks.list(resources == null ? List.of() : resources, "resources", 0, 16);
+            ContractChecks.require(documents.size() <= 2 && documents.stream().allMatch(resource ->
+                    conversationId.equals(resource.rangeRef()) && resource.draftId() == null && resource.draftRevision() == null),
+                    "Invalid conversation document selection");
+            ContractChecks.unique(documents.stream().map(ResourceSelection::resourceId).toList(), "chatDocumentIds");
             ContractChecks.unique(resources, "resources");
             toolBudgetRefs = toolBudgetRefs == null ? Map.of() : Map.copyOf(toolBudgetRefs);
             ContractChecks.require(toolBudgetRefs.size() <= ContractChecks.MAX_TOOLS, "Too many tool budgets");
@@ -302,6 +311,7 @@ public final class ChatCommands {
                           List<String> accountRefs, long inputTokens, long maxInputTokens, int maxOutputTokens,
                           Instant expiresAt, boolean canRemember, boolean canReuse, List<String> historyTurnIds,
                           Materials materials, boolean requiresImageConfirmation,
+                          @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean requiresDocumentConfirmation,
                           @JsonInclude(JsonInclude.Include.NON_NULL) Integer mediaExecutionSeconds) {
     }
 

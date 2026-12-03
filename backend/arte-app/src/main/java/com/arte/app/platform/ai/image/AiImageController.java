@@ -24,6 +24,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.multipart.PartEvent;
@@ -37,6 +38,8 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
@@ -45,13 +48,13 @@ import static com.arte.ai.application.auth.AdmissionAuthorization.CONVERSATION;
 import static com.arte.ai.application.auth.AdmissionAuthorization.INVOKE;
 
 /**
- * AI 聊天图片草稿的登记、上传、状态、取消与受权预览。两处聊天复用同一入口。
+ * AI 聊天附件的登记、上传、状态、取消和受权读取。两处聊天复用同一入口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/12/3 12:00 ✾
  */
 @RestController
-@RequestMapping("/ai/images")
+@RequestMapping({"/ai/images", "/ai/attachments"})
 @PreAuthorize("isAuthenticated()")
 @ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiImageController {
@@ -119,6 +122,14 @@ public class AiImageController {
                 .map(row -> success(draft(row, false), locale));
     }
 
+    @PostMapping("/documents/history")
+    public Mono<ResultContext<List<R2dbcAiImages.DocumentLink>>> documents(Authentication auth, @Valid @RequestBody History request,
+                                                                          Locale locale) {
+        return access(auth, request.scope, request.conversationId, null, false,
+                owner -> uploads.documents(owner, request.conversationId, request.turnIds).collectList())
+                .map(rows -> success(rows, locale));
+    }
+
     @GetMapping("/{id}/content")
     public Mono<ResponseEntity<Flux<org.springframework.core.io.buffer.DataBuffer>>> preview(
             Authentication auth, @PathVariable @Pattern(regexp = UUID) String id,
@@ -128,14 +139,20 @@ public class AiImageController {
             @RequestParam @Positive long version, ServerWebExchange exchange) {
         Scope scope = new Scope(tenantId, workspaceId);
         return access(auth, scope, conversationId, null, false, owner -> uploads.preview(owner, conversationId, id, version))
-                .map(row -> ResponseEntity.ok().contentType(MediaType.parseMediaType(row.type())).contentLength(row.size())
+                .map(row -> {
+                    ResponseEntity.BodyBuilder headers = ResponseEntity.ok().contentType(MediaType.parseMediaType(row.type())).contentLength(row.size())
                         .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                         .header("X-Content-Type-Options", "nosniff")
                         .header("Cross-Origin-Resource-Policy", "same-origin")
-                        .header("Content-Security-Policy", "default-src 'none'; sandbox")
-                        .body(uploads.previewBytes(row, () -> access(auth, scope, conversationId, null, false,
+                        .header("Content-Security-Policy", "default-src 'none'; sandbox");
+                    if (AiDocumentText.supported(row.type())) {
+                        headers.header(HttpHeaders.CONTENT_DISPOSITION,
+                                ContentDisposition.attachment().filename(row.name(), StandardCharsets.UTF_8).build().toString());
+                    }
+                    return headers.body(uploads.previewBytes(row, () -> access(auth, scope, conversationId, null, false,
                                         owner -> uploads.preview(owner, conversationId, id, version)).then())
-                                .map(exchange.getResponse().bufferFactory()::wrap)));
+                                .map(exchange.getResponse().bufferFactory()::wrap));
+                });
     }
 
     @ExceptionHandler(Exception.class)
@@ -208,13 +225,13 @@ public class AiImageController {
     }
 
     /**
-     * 登记会话内图片草稿时使用的原文件声明。
+     * 登记会话内附件草稿时使用的原文件声明。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/12/3 12:00 ✾
      */
     public record Create(@Valid @NotNull Scope scope, @NotBlank @Size(max = 256) String conversationId,
-                         @NotBlank @Size(max = 200) String name, @NotBlank @Size(max = 32) String mediaType,
+                         @NotBlank @Size(max = 200) String name, @NotBlank @Size(max = 128) String mediaType,
                          @Positive long size) {}
 
     /**
@@ -225,6 +242,15 @@ public class AiImageController {
      */
     public record Status(@Valid @NotNull Scope scope, @NotBlank @Size(max = 256) String conversationId,
                          @NotBlank @Pattern(regexp = UUID) String draftId) {}
+
+    /**
+     * 按当前可见的会话历史页批量读取文档引用。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 17:40 ✾
+     */
+    public record History(@Valid @NotNull Scope scope, @NotBlank @Size(max = 256) String conversationId,
+                          @NotNull @Size(min = 1, max = 100) List<@NotBlank @Size(max = 256) String> turnIds) {}
 
     /**
      * 带行版本的草稿移除请求。

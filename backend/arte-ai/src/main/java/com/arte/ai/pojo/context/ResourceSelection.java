@@ -14,6 +14,7 @@ import java.io.Serializable;
 public record ResourceSelection(String resourceType, String resourceId, String version, String draftId,
                                 Long draftRevision, String rangeRef,
                                 ResourceVersionRef reference) implements Serializable {
+    public static final String CHAT_DOCUMENT = "chat-document";
 
     public ResourceSelection {
         ContractChecks.id(resourceType, "resourceType");

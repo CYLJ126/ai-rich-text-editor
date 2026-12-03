@@ -4,6 +4,7 @@ import com.arte.ai.common.reference.SourceRef;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.ai.pojo.control.ResolvedBinding;
 import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.generation.ChatMessage;
@@ -145,6 +146,11 @@ public final class TextInputs {
     }
 
     public static String resourceText(ContextSnapshot.Fragment fragment) {
+        if (ResourceSelection.CHAT_DOCUMENT.equals(fragment.source().resource().resourceType())) {
+            return "\n" + CanonicalJson.encode(CanonicalJson.fields(
+                    "role", fragment.origin(), "sourceKind", "USER_UPLOADED_DOCUMENT_TEXT",
+                    "citationId", fragment.source().citationId(), "text", fragment.text())) + "\n";
+        }
         return "\n" + CanonicalJson.encode(CanonicalJson.fields(
                 "role", fragment.origin(), "citationId", fragment.source().citationId(), "text", fragment.text())) + "\n";
     }

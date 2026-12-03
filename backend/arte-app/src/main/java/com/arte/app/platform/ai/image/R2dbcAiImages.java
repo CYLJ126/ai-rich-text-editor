@@ -199,31 +199,47 @@ final class R2dbcAiImages {
     }
 
     Mono<Void> publish(Image row, AiImageDecoder.ImageInfo image, String sha, long now) {
+        return publish(row, image, image.derivativeType(), image.derivativeSize(), AiImageDecoder.TRANSFORM, sha, now);
+    }
+
+    Mono<Void> publishDocument(Image row, long size, String sha, long now) {
+        return publish(row, null, "text/plain", size, AiDocumentText.TRANSFORM, sha, now);
+    }
+
+    private Mono<Void> publish(Image row, AiImageDecoder.ImageInfo image, String derivativeType,
+                               long size, String transform, String sha, long now) {
         Mono<Void> work = update("""
                 SET state = 'READY', row_version = row_version + 1, lease_until = NULL,
                     width = :width, height = :height, frames = :frames, failure_code = NULL, reserved_bytes = :reserved
                 """, row, "AND state IN ('UPLOADING','PROCESSING') AND lease_until > :now AND expires_at > :now",
-                spec -> spec.bind("now", now).bind("width", image.width()).bind("height", image.height()).bind("frames", image.frames())
-                        .bind("reserved", row.size + image.derivativeSize()))
+                spec -> shapes(spec.bind("now", now).bind("reserved", row.size + size), image, false))
                 .flatMap(updated -> {
                     if (!updated) {
                         return Mono.empty();
                     }
-                    Mono<Long> metadata = database.sql("""
+                    DatabaseClient.GenericExecuteSpec metadata = database.sql("""
                             INSERT INTO arte_ai_image (artifact_id, owner_key, conversation_key, workspace_key, tenant_id, workspace_id,
                                 created_by, purpose, state, row_version, original_id, original_version, transform_version,
                                 backend, object_key, expires_at, created_at, media_type, byte_size, digest, width, height, frames)
                             SELECT :derived, owner_key, conversation_key, workspace_key, tenant_id, workspace_id, created_by, 'DERIVED',
                                 'READY', 1, artifact_id, content_version, :transform, backend, :object, expires_at, :now,
-                                :type, :size, :digest, :width, :height, 1 FROM arte_ai_image WHERE artifact_id = :id
-                            """).bind("derived", row.derived).bind("transform", AiImageDecoder.TRANSFORM)
+                                :type, :size, :digest, :width, :height, :frames FROM arte_ai_image WHERE artifact_id = :id
+                            """).bind("derived", row.derived).bind("transform", transform)
                             .bind("object", objectKey(row.id, row.attempt, true)).bind("now", now)
-                            .bind("type", image.derivativeType()).bind("size", image.derivativeSize()).bind("digest", sha)
-                            .bind("width", image.derivativeWidth()).bind("height", image.derivativeHeight())
-                            .bind("id", row.id).fetch().rowsUpdated();
-                    return metadata.then();
+                            .bind("type", derivativeType).bind("size", size).bind("digest", sha).bind("id", row.id);
+                    return shapes(metadata, image, true).then();
                 });
         return tx.transactional(work);
+    }
+
+    private static DatabaseClient.GenericExecuteSpec shapes(DatabaseClient.GenericExecuteSpec spec,
+                                                            AiImageDecoder.ImageInfo image, boolean derivative) {
+        if (image == null) {
+            return spec.bindNull("width", Integer.class).bindNull("height", Integer.class).bindNull("frames", Integer.class);
+        }
+        return spec.bind("width", derivative ? image.derivativeWidth() : image.width())
+                .bind("height", derivative ? image.derivativeHeight() : image.height())
+                .bind("frames", derivative ? 1 : image.frames());
     }
 
     Mono<Void> failed(Image row, String failure, long now, boolean retry) {
@@ -363,6 +379,31 @@ final class R2dbcAiImages {
                 ? link(original, chat, turn, candidate, "ORIGINAL", position)
                 .then(link(derivative, chat, turn, candidate, "INPUT", position))
                 : Mono.error(AiUploadFailure.version()));
+    }
+
+    Flux<DocumentLink> documents(ExecutionOwner owner, String chat, List<String> turns) {
+        return database.sql("""
+                        SELECT DISTINCT l.turn_id, i.artifact_id, i.content_version, i.file_name, i.media_type, i.byte_size
+                        FROM arte_ai_image_link l JOIN arte_ai_image i ON l.artifact_id = i.artifact_id
+                        WHERE i.owner_key = :owner AND i.conversation_key = :chat AND l.conversation_key = :chat
+                          AND l.turn_id IN (:turns) AND l.content_version = i.content_version AND l.retired_at IS NULL
+                          AND l.role = 'ORIGINAL' AND i.purpose = 'UPLOAD' AND i.state = 'BOUND'
+                          AND i.media_type IN (:pdf, :docx)
+                        ORDER BY l.turn_id, i.artifact_id
+                        """).bind("owner", ownerKey(owner)).bind("chat", key(chat)).bind("turns", turns)
+                .bind("pdf", AiDocumentText.PDF).bind("docx", AiDocumentText.DOCX)
+                .map((row, metadata) -> new DocumentLink(row.get("turn_id", String.class), row.get("artifact_id", String.class),
+                        row.get("content_version", Long.class), row.get("file_name", String.class), row.get("media_type", String.class),
+                        row.get("byte_size", Long.class))).all();
+    }
+
+    /**
+     * 历史中仍有有效引用的文档下载元数据。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 17:40 ✾
+     */
+    record DocumentLink(String turnId, String artifactId, long contentVersion, String name, String mediaType, long size) {
     }
 
     private Mono<Void> link(Image image, String chat, String turn, String candidate, String role, int position) {

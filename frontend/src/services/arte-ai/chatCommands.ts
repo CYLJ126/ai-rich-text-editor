@@ -160,6 +160,7 @@ export interface ChatPreview {
   canRemember: boolean;
   canReuse: boolean;
   requiresImageConfirmation?: boolean;
+  requiresDocumentConfirmation?: boolean;
   mediaExecutionSeconds?: number;
   historyTurnIds: string[];
   materials: {
