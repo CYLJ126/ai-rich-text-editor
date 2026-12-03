@@ -401,15 +401,18 @@ export default function BusinessChatPanel({
           ...(toolChoices.readOnly ? {readOnlyTools: true} : {}),
           toolBudgetRefs: Object.fromEntries(Object.entries(toolChoices.toolBudgetRefs ?? {}).filter(([id]) => toolChoices.toolBindingIds.includes(id))),
         } : {}),
-      }, currentChoices.revision, async plan => await confirmation.confirm({
-        title: plan.requiresDocumentConfirmation ? '确认发送文档摘录' : '确认本轮费用',
-        content: <><p>本轮费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>
-          {imageItems.filter(item => (item.draft?.frames ?? 0) > 1).map(item => item.draft &&
-            <p key={item.clientId}>
-              {item.name} · {(item.draft.visionFrames ?? 1) > 1
-                ? `模型按先后顺序分析 ${item.draft.visionFrames} / ${item.draft.frames} 帧。` : '模型分析首帧。'}
-            </p>)}
-          {plan.requiresDocumentConfirmation && <>
+      }, currentChoices.revision, async plan => {
+        if (!plan.requiresDocumentConfirmation) {
+          return true;
+        }
+        return confirmation.confirm({
+          title: '确认发送文档摘录',
+          content: <><p>本轮费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>
+            {imageItems.filter(item => (item.draft?.frames ?? 0) > 1).map(item => item.draft &&
+              <p key={item.clientId}>
+                {item.name} · {(item.draft.visionFrames ?? 1) > 1
+                  ? `模型按先后顺序分析 ${item.draft.visionFrames} / ${item.draft.frames} 帧。` : '模型分析首帧。'}
+              </p>)}
             <p>模型将收到以下文档提取的文字。原文件留在 Arte。</p>
             {plan.materials?.coverage.filter(item => item.reference.resourceType === 'chat-document').map(item =>
               <div key={item.reference.resourceId}>
@@ -417,12 +420,12 @@ export default function BusinessChatPanel({
                 <p>选入 {item.includedCharacters} 字符，省略 {item.omittedCharacters} 字符。</p>
                 {item.previewText && <p>{item.previewText}</p>}
               </div>)}
-          </>}
-          <p>发送后按当时可用额度预留并按实际用量结算。</p></>,
-        okText: '确认发送',
-        cancelText: '返回编辑',
-        focusable: {autoFocusButton: 'cancel'},
-      }));
+            <p>发送后按当时可用额度预留并按实际用量结算。</p></>,
+          okText: '确认发送',
+          cancelText: '返回编辑',
+          focusable: {autoFocusButton: 'cancel'},
+        });
+      });
       return;
     }
     if (assistantChat || !toolChoice) {

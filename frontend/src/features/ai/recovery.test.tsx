@@ -14,7 +14,7 @@ import {discoverToolChat, submitToolChat} from '@/services/arte-ai/toolChat';
 import {listToolBindings} from '@/services/arte-ai/tool';
 import * as publicChat from '@/services/arte-ai/chatCommands';
 import {availableToolBudgets} from '@/services/arte-ai/toolInvocation';
-import {readImageContent} from '@/services/arte-ai/images';
+import {type ChatImageDraft, previewChatImage, readImageContent, registerChatImage, uploadChatImage} from '@/services/arte-ai/images';
 
 vi.mock('@/services/arte-ai/chatCommands', async original => ({
   ...await original<typeof import('@/services/arte-ai/chatCommands')>(),
@@ -24,6 +24,7 @@ vi.mock('@/services/arte-ai/chatCommands', async original => ({
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/images', async original => ({
   ...await original<typeof import('@/services/arte-ai/images')>(), readImageContent: vi.fn(),
+  registerChatImage: vi.fn(), uploadChatImage: vi.fn(), previewChatImage: vi.fn(),
 }));
 vi.mock('@/services/arte-ai/toolChat', async original => ({
   ...(await original<typeof import('@/services/arte-ai/toolChat')>()),
@@ -527,6 +528,63 @@ it.each([
   }, expect.any(String), expect.anything());
   expect(await screen.findByText('核对原发送')).toBeInTheDocument();
   expect(input).toHaveValue('检查正文');
+});
+
+it.each([
+  {workArea: 'chat', prompt: '识别文字'},
+  {workArea: 'article:a1', prompt: ''},
+])('sends a ready picture in $workArea with one action and the fee ticket', async ({workArea, prompt}) => {
+  const settings = {assistant: null, tools: []};
+  const expiresAt = '2099-11-14T10:00:00Z';
+  const file = new File(['image'], 'image.png', {type: 'image/png'});
+  const uploaded: ChatImageDraft = {
+    draftId: 'image-draft', name: file.name, mediaType: file.type, size: file.size,
+    state: 'UPLOADING', phase: 'WAITING_FOR_FILE', version: 1, canUpload: true, uploadTicket: 'upload-ticket', expiresAt,
+  };
+  vi.mocked(registerChatImage).mockResolvedValue(uploaded);
+  vi.mocked(uploadChatImage).mockResolvedValue({
+    ...uploaded, state: 'READY', phase: null, version: 2, contentVersion: 3, canUpload: false,
+  });
+  vi.mocked(previewChatImage).mockResolvedValue(file);
+  vi.mocked(publicChat.getChatDefaults).mockResolvedValue({version: 7, settings});
+  vi.mocked(publicChat.getChatCommandStatus).mockResolvedValue(null);
+  vi.mocked(publicChat.getRecentChatCommands).mockResolvedValue([]);
+  vi.mocked(publicChat.preflightChat).mockResolvedValue({
+    confirmation: 'vision-fee-ticket', effective: settings, kind: 'INVOCATION', fees: [{currency: 'CNY', amount: '0.05'}],
+    inputTokens: 200, maxInputTokens: 32768, maxOutputTokens: 512, historyTurnIds: [], materials: null,
+    expiresAt, canReuse: false, canRemember: false, accountRefs: ['budget'], requiresImageConfirmation: true,
+  });
+  vi.mocked(publicChat.sendChatCommand).mockImplementation(async (_, operationKey) => ({
+    conversationId: conversation.conversationId, operationKey, kind: 'INVOCATION', state: 'PENDING', deadline: expiresAt,
+  }));
+  const option: api.ChatModelOption = {
+    displayName: 'deepseek-flash', binding: request.binding, capability: request.capability,
+    contextWindowTokens: 32768, budgetRefs: ['budget'], imageInputSupported: true,
+    limits: {maxInputTokens: 32768, maxOutputTokens: 512, maxInputBytes: 65536, maxOutputBytes: 65536, maxTimeoutSeconds: 120},
+    defaults: {maxInputTokens: 32768, maxOutputTokens: 512, timeoutSeconds: 60},
+  };
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[option]} dirty={false}
+                            presentation={{workArea, publicSend: true}} initialImageFiles={[file]}
+                            onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>);
+  await screen.findByText('已就绪');
+  if (prompt) {
+    fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: prompt}});
+  }
+  const send = screen.getByRole('button', {name: '发送'});
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+  expect(screen.queryByText('确认本轮费用')).not.toBeInTheDocument();
+  expect(publicChat.preflightChat).toHaveBeenCalledOnce();
+  const [preflight] = vi.mocked(publicChat.preflightChat).mock.calls[0];
+  expect(preflight.intent).toMatchObject({content: [
+    ...(prompt ? [{type: 'TEXT', text: prompt}] : []),
+    {type: 'IMAGE', source: {kind: 'DRAFT', draftId: 'image-draft', version: 3}},
+  ]});
+  expect(publicChat.sendChatCommand).toHaveBeenCalledWith({
+    ...preflight, confirmation: 'vision-fee-ticket', mode: 'ONCE',
+  }, expect.any(String), expect.anything());
 });
 
 it.each(['chat', 'article:a1'])('submits a fresh image request directly from %s with the preflight ticket', async workArea => {
