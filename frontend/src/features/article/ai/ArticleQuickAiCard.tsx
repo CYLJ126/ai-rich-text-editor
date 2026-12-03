@@ -43,7 +43,7 @@ export default function ArticleQuickAiCard({
   const inputMode = entry?.task === 'WRITE_AT_CURSOR' || entry?.task === 'QUESTION';
   const [instruction, setInstruction] = useState('');
   const [questionMode, setQuestion] = useState(false);
-  const [before, setBefore] = useState(false);
+  const [before, setBefore] = useState(true);
   const [after, setAfter] = useState(false);
   const [material, setMaterial] = useState(true);
   const [edited, setEdited] = useState<string>();
@@ -85,10 +85,11 @@ export default function ArticleQuickAiCard({
       // 生成时输入框会禁用，此时焦点可能暂时落在 body 上。
       if (focused !== document.body && !card.current?.contains(focused) && !articlePage?.contains(focused)) return;
       event.preventDefault();
+      event.stopPropagation();
       onExit();
     };
-    window.addEventListener('keydown', exitOnShortcut);
-    return () => window.removeEventListener('keydown', exitOnShortcut);
+    window.addEventListener('keydown', exitOnShortcut, true);
+    return () => window.removeEventListener('keydown', exitOnShortcut, true);
   }, [inputMode, articlePage, onExit]);
   useLayoutEffect(() => {
     if (!floating || !articlePage) return;

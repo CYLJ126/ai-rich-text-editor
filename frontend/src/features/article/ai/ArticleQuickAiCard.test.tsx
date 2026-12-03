@@ -4,6 +4,43 @@ import ClipboardUtil from '@/utils/ClipboardUtil';
 import ArticleQuickAiCard from './ArticleQuickAiCard';
 import type {useArticleQuickAi} from './useArticleQuickAi';
 
+it('正文写作默认附前文，也可以取消', () => {
+  const execute = vi.fn();
+  const ai = {
+    entry: {task: 'WRITE_AT_CURSOR', rect: {top: 30, left: 30},
+      selection: {material: 'INSERTION', insertion: {nodeId: 'paragraph', offset: 2}}},
+    busy: false, unavailableTasks: [], execute,
+  } as unknown as ReturnType<typeof useArticleQuickAi>;
+  render(<ArticleQuickAiCard ai={ai} language="英文" openSidebar={vi.fn()} onExit={vi.fn()} canAsk/>);
+  fireEvent.click(screen.getByText('资料配置'));
+  const before = screen.getByRole('checkbox', {name: '附前文'});
+  expect(before).toBeChecked();
+  fireEvent.change(screen.getByRole('textbox', {name: '本次要求'}), {target: {value: '续写'}});
+  fireEvent.click(screen.getByRole('button', {name: '生成（Mod + Enter）'}));
+  expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({selection: expect.objectContaining({before: true})}), '续写', true);
+  fireEvent.click(before);
+  fireEvent.click(screen.getByRole('button', {name: '生成（Mod + Enter）'}));
+  expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({selection: expect.objectContaining({before: false})}), '续写', true);
+});
+
+it('输入框中的退出快捷键在事件被拦截前生效', () => {
+  const onExit = vi.fn();
+  const ai = {
+    entry: {task: 'WRITE_AT_CURSOR', rect: {top: 30, left: 30}, selection: {material: 'INSERTION'}},
+    busy: false, unavailableTasks: [],
+  } as unknown as ReturnType<typeof useArticleQuickAi>;
+  render(<ArticleQuickAiCard ai={ai} language="英文" openSidebar={vi.fn()} onExit={onExit} canAsk/>);
+  const input = screen.getByRole('textbox', {name: '本次要求'});
+  input.focus();
+  const intercept = (event: KeyboardEvent) => event.stopPropagation();
+  input.addEventListener('keydown', intercept);
+  fireEvent.keyDown(input, {key: 'Escape', metaKey: true, isComposing: true});
+  expect(onExit).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(input, {key: 'Escape', metaKey: true})).toBe(false);
+  expect(onExit).toHaveBeenCalledOnce();
+  input.removeEventListener('keydown', intercept);
+});
+
 it('逐次渲染 Markdown，保留失败预览和可采纳结果的原始文本', async () => {
   const recover = vi.fn();
   const apply = vi.fn();
