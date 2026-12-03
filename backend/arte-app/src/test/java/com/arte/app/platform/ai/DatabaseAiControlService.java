@@ -811,14 +811,11 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     public CommandReceipt<CatalogView> publishConnection(TrustedActor actor, CommandMeta meta, long expected, ConnectionSettings settings) {
         return changeCatalog(actor, meta, expected, "ai:connection:publish", settings.toString(), old -> {
             requireConnectionOrigin(settings.endpoint());
-            var connections = new ArrayList<>(old.connections());
+            List<ConnectionDefinition> connections = new ArrayList<>(old.connections());
             // 全局目录修订号保证版本唯一；相同原键重放保留原引用，不再创建新版本。
-            var connection = settings.define(expected, generationRoutes());
-            connections.add(connection);
-            var disabledVersions = new HashSet<>(old.disabledConnectionVersions());
-            disabledVersions.add(connection.definition());
+            connections.add(settings.define(expected, generationRoutes()));
             return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                    old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), disabledVersions, old.enabledConnectionVersions());
+                    old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions());
         });
     }
 

@@ -6,13 +6,18 @@ import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.DatabaseAiControlStartupSafety;
+import com.arte.app.platform.ai.ReviewedModelSettings;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
 import com.arte.app.platform.persistence.mapper.PlatformAiControlQueries;
 import com.arte.app.web.controller.platform.WorkspaceAiConfigurationController;
+import com.arte.app.web.platform.AiConnectionPayload;
 import com.arte.core.api.workspace.WorkspacePolicyService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.TenantCommands;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
@@ -190,17 +195,14 @@ class DatabaseConnectionIntegrationTest {
             var saved = db.publishConnection(f.f.actor, f.meta("first"), 0, settings("v1"));
             assertTrue(templates(c).isEmpty());
             allowPersonalConnection(c);
-            assertTrue(templates(c).isEmpty());
-            db.setConnectionVersionEnabled(f.f.actor, f.meta("enable-version"), 1,
-                    saved.value().catalog().connections().getFirst().definition(), true);
             assertEquals(saved.value().catalog().connections().getFirst().definition(), templates(c).getFirst().definition());
-            db.setConnectionEnabled(f.f.actor, f.meta("disable"), 2, "reviewed-deepseek", false);
+            db.setConnectionEnabled(f.f.actor, f.meta("disable"), 1, "reviewed-deepseek", false);
             assertTrue(templates(c).isEmpty());
             assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.DISABLED, db.definitions().connections().getFirst().state());
             // 当前停用不能覆盖历史发布内容。
             assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.ENABLED,
                     f.f.json.read(c.getBean(PlatformAiControlQueries.class).revision(1), com.arte.app.platform.ai.AiControlData.Catalog.class).connections().getFirst().state());
-            db.setConnectionEnabled(f.f.actor, f.meta("enable"), 3, "reviewed-deepseek", true);
+            db.setConnectionEnabled(f.f.actor, f.meta("enable"), 2, "reviewed-deepseek", true);
             assertEquals(1, templates(c).size());
         });
     }
@@ -208,35 +210,37 @@ class DatabaseConnectionIntegrationTest {
     @Test
     void versionAndConnectionSwitchesRemainIndependentAndSurviveReload() {
         context().run(c -> {
-            var db = c.getBean(DatabaseAiControlService.class);
-            var first = db.publishConnection(f.f.actor, f.meta("first"), 0, settings("v1"));
-            var v1 = first.value().catalog().connections().getFirst().definition();
-            assertTrue(first.value().catalog().connectionDisabled(first.value().catalog().connections().getFirst()));
-            var enableV1 = f.meta("enable-v1");
-            var receipt = db.setConnectionVersionEnabled(f.f.actor, enableV1, 1, v1, true);
-            assertEquals(receipt.operationId(), db.setConnectionVersionEnabled(f.f.actor, enableV1, 1, v1, true).operationId());
-            assertThrows(PlatformException.class, () -> db.setConnectionVersionEnabled(f.f.actor, enableV1, 1, v1, false));
-            var second = db.publishConnection(f.f.actor, f.meta("second"), 2, settings("v2"));
-            var v2 = second.value().catalog().connections().getLast().definition();
+            DatabaseAiControlService db = c.getBean(DatabaseAiControlService.class);
+            AiControlData.Catalog first = db.publishConnection(f.f.actor, f.meta("first"), 0, settings("v1")).value().catalog();
+            assertFalse(first.connectionDisabled(first.connections().getFirst()));
+            CommandReceipt<AiControlData.CatalogView> second = db.publishConnection(f.f.actor, f.meta("second"), 1, settings("v2"));
+            DefinitionRef v2 = second.value().catalog().connections().getLast().definition();
             assertFalse(second.value().catalog().connectionDisabled(second.value().catalog().connections().getFirst()));
-            assertTrue(second.value().catalog().connectionDisabled(second.value().catalog().connections().getLast()));
-            var payload = com.arte.app.web.platform.AiConnectionPayload.View.from(second.value(), List.of());
+            AiConnectionPayload.View payload = AiConnectionPayload.View.from(second.value(), List.of());
             assertTrue(payload.connections().getLast().connectionEnabled());
-            assertFalse(payload.connections().getLast().versionEnabled());
-            assertEquals("DISABLED", payload.connections().getLast().state());
-            var plan = new com.arte.app.platform.ai.ReviewedModelSettings("blocked", v2, "model", 4096, "CNY", "1", "2", false);
+            assertTrue(payload.connections().getLast().versionEnabled());
+            assertEquals("ENABLED", payload.connections().getLast().state());
+            CommandMeta disableV2 = f.meta("disable-v2");
+            CommandReceipt<AiControlData.CatalogView> receipt = db.setConnectionVersionEnabled(f.f.actor, disableV2, 2, v2, false);
+            assertEquals(receipt.operationId(), db.setConnectionVersionEnabled(f.f.actor, disableV2, 2, v2, false).operationId());
+            assertThrows(PlatformException.class, () -> db.setConnectionVersionEnabled(f.f.actor, disableV2, 2, v2, true));
+            ReviewedModelSettings plan = new ReviewedModelSettings("blocked", v2, "model", 4096, "CNY", "1", "2", false);
             assertThrows(IllegalArgumentException.class, () -> db.publishModelPlan(f.f.actor, f.meta("blocked-plan"), 3, plan));
             db.setConnectionEnabled(f.f.actor, f.meta("disable-group"), 3, "reviewed-deepseek", false);
-            var current = db.setConnectionEnabled(f.f.actor, f.meta("enable-group"), 4, "reviewed-deepseek", true).value().catalog();
+            AiControlData.Catalog third = db.publishConnection(f.f.actor, f.meta("third"), 4, settings("v3")).value().catalog();
+            assertTrue(third.connectionVersionEnabled(third.connections().getLast()));
+            assertTrue(third.connections().stream().allMatch(third::connectionDisabled));
+            AiControlData.Catalog current = db.setConnectionEnabled(f.f.actor, f.meta("enable-group"), 5, "reviewed-deepseek", true).value().catalog();
             assertFalse(current.connectionDisabled(current.connections().getFirst()));
-            assertTrue(current.connectionDisabled(current.connections().getLast()));
-            var enabled = db.setConnectionVersionEnabled(f.f.actor, f.meta("enable-v2"), 5, v2, true).value().catalog();
+            assertTrue(current.connectionDisabled(current.connections().get(1)));
+            assertFalse(current.connectionDisabled(current.connections().getLast()));
+            AiControlData.Catalog enabled = db.setConnectionVersionEnabled(f.f.actor, f.meta("enable-v2"), 6, v2, true).value().catalog();
             assertTrue(enabled.disabledConnectionVersions().isEmpty());
         });
         context().run(c -> {
             assertNull(c.getStartupFailure());
-            var catalog = c.getBean(DatabaseAiControlService.class).connectionCatalog(f.f.actor).catalog();
-            assertEquals(2, catalog.connections().size());
+            AiControlData.Catalog catalog = c.getBean(DatabaseAiControlService.class).connectionCatalog(f.f.actor).catalog();
+            assertEquals(3, catalog.connections().size());
             assertTrue(catalog.connections().stream().noneMatch(catalog::connectionDisabled));
         });
     }
@@ -368,7 +372,7 @@ class DatabaseConnectionIntegrationTest {
                         assertEquals(200, saved.getStatus().value(), saved.getResponseBody());
                         var body = mapper.readTree(saved.getResponseBody()).get("data");
                         assertEquals("db-v1", body.get("value").get("connections").get(0).get("reference").get("version").asString());
-                        assertFalse(body.path("value").path("connections").get(0).path("versionEnabled").asBoolean());
+                        assertTrue(body.path("value").path("connections").get(0).path("versionEnabled").asBoolean());
                         assertTrue(body.path("value").path("connections").get(0).path("connectionEnabled").asBoolean());
                         assertFalse(body.get("value").get("connections").get(0).has("credential"));
                         var route = body.path("value").path("routes").get(0);
@@ -379,12 +383,12 @@ class DatabaseConnectionIntegrationTest {
                         assertEquals(400, f.http(http, "publishConnection", request.replace("\"providerId\"", "\"token\":\"forbidden\",\"providerId\""), "secret", auth, online, true));
                         assertEquals(400, f.http(http, "publishConnection", request, null, auth, online, true));
                         String versionState = mapper.writeValueAsString(Map.of("expectedVersion", 1, "reference",
-                                new com.arte.core.pojo.reference.DefinitionRef("connection", "reviewed-deepseek", "db-v1"), "enabled", true));
+                                new DefinitionRef("connection", "reviewed-deepseek", "db-v1"), "enabled", false));
                         assertEquals(403, f.http(http, "setConnectionVersionEnabled", versionState, "version-denied", auth, online, false));
                         assertEquals(400, f.http(http, "setConnectionVersionEnabled", versionState, null, auth, online, true));
-                        var enabled = f.httpResponse(http, "setConnectionVersionEnabled", versionState, "version-enabled", auth, online, true);
-                        assertEquals(200, enabled.getStatus().value(), enabled.getResponseBody());
-                        assertTrue(mapper.readTree(enabled.getResponseBody()).path("data").path("value").path("connections").get(0).path("versionEnabled").asBoolean());
+                        var disabled = f.httpResponse(http, "setConnectionVersionEnabled", versionState, "version-disabled", auth, online, true);
+                        assertEquals(200, disabled.getStatus().value(), disabled.getResponseBody());
+                        assertFalse(mapper.readTree(disabled.getResponseBody()).path("data").path("value").path("connections").get(0).path("versionEnabled").asBoolean());
                         f.f.fixtureSql.update("DELETE FROM arte_rbac_relation");
                         assertEquals(403, f.http(http, "publishConnection", request, "http-create", auth, online, true));
                         f.f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiSecurity:manageEgress')");

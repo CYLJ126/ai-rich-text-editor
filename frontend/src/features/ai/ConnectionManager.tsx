@@ -176,7 +176,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
       setEditing(false);
       setSelected(undefined);
       setNotice(operation.request.command.kind === 'publish'
-        ? '连接版本已发布，默认停用；检查后可单独启用。'
+        ? '连接版本已发布。'
         : '连接状态已更新。');
       onCatalogChanged?.();
     } catch (error) {
@@ -343,7 +343,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
       <Card key={selected} size="small" title={`${connection.reference.id} · ${connection.reference.version}`}
             extra={<Button type="primary" disabled={disabled || dirty}
                            onClick={() => setEditing(true)}>以此版本创建新版本</Button>}>
-        <Alert type="info" showIcon title="新版本默认停用，检查后可单独启用。"/>
+        <Alert type="info" showIcon title="新版本默认启用，连接整体启用后可供方案选择。"/>
         <Descriptions column={1} size="small" items={[
           {
             key: 'route',
@@ -359,7 +359,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
     {view && editing && <>
       <Card title="创建连接／发布连接新版本" size="small">
         <Typography.Paragraph
-          type="secondary">相同连接标识保存为新版本；新版本默认停用，检查后可单独启用。此步骤只登记连接，不会向供应商发送请求。</Typography.Paragraph>
+          type="secondary">相同连接标识会保存为默认启用的新版本。发布此版本仅登记连接。</Typography.Paragraph>
         <Form form={form} name="ai-connection-management" initialValues={defaults} layout="vertical"
               disabled={disabled || !view.routes.length}
               onValuesChange={() => setDirty(true)} onFinish={values => {

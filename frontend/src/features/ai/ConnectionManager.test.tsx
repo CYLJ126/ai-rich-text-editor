@@ -25,18 +25,15 @@ const saved: api.ConnectionView = {
   version: 1, initialized: true, allowedOrigins: empty.allowedOrigins, routes: empty.routes, connections: [{
     reference: {type: 'connection', id: 'personal-deepseek', version: 'db-v1'}, providerId: 'deepseek',
     protocol: {type: 'protocol', id: 'chat-completions-sse', version: 'v1'}, endpoint: 'https://api.deepseek.com/v1',
-    state: 'ENABLED', connectTimeoutSeconds: 5, responseTimeoutSeconds: 120, maxResponseBytes: 1048576,
+    state: 'ENABLED', connectionEnabled: true, versionEnabled: true,
+    connectTimeoutSeconds: 5, responseTimeoutSeconds: 120, maxResponseBytes: 1048576,
   }]
 };
 beforeEach(() => {
   vi.resetAllMocks();
   sessionStorage.clear();
   vi.mocked(api.getConnections).mockResolvedValue(empty);
-  vi.mocked(api.executeConnectionCommand).mockResolvedValue({
-    ...saved, connections: saved.connections.map(connection => ({
-      ...connection, state: 'DISABLED' as const, connectionEnabled: true, versionEnabled: false
-    }))
-  });
+  vi.mocked(api.executeConnectionCommand).mockResolvedValue(saved);
 });
 afterEach(cleanup);
 
@@ -48,11 +45,11 @@ async function create() {
   fireEvent.click(screen.getByRole('button', {name: '发布连接版本'}));
 }
 
-it('creates the first connection with explicit CAS fields and no credentials', async () => {
+it('publishes the first connection enabled with explicit CAS fields and no credentials', async () => {
   const onCatalogChanged = vi.fn();
   render(<ConnectionManager userId="alice" onCatalogChanged={onCatalogChanged}/>);
   await create();
-  await screen.findByText('连接版本已发布，默认停用；检查后可单独启用。');
+  await screen.findByText('连接版本已发布。');
   expect(api.executeConnectionCommand).toHaveBeenCalledWith({
     kind: 'publish', request: {
       expectedVersion: 0, settings: {
@@ -63,7 +60,7 @@ it('creates the first connection with explicit CAS fields and no credentials', a
     }
   }, expect.any(String));
   expect(screen.getByText('deepseek · personal-deepseek@db-v1')).toBeInTheDocument();
-  expect(screen.getByRole('button', {name: '启用连接版本 personal-deepseek@db-v1'})).toHaveTextContent('已停用');
+  expect(screen.getByRole('button', {name: '停用连接版本 personal-deepseek@db-v1'})).toHaveTextContent('已启用');
   expect(onCatalogChanged).toHaveBeenCalledTimes(1);
 });
 
@@ -78,7 +75,7 @@ it('restores an uncertain original operation without resubmitting and retries th
   await screen.findByRole('button', {name: '重试确认原连接操作'});
   expect(api.executeConnectionCommand).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', {name: '重试确认原连接操作'}));
-  await screen.findByText('连接版本已发布，默认停用；检查后可单独启用。');
+  await screen.findByText('连接版本已发布。');
   expect(vi.mocked(api.executeConnectionCommand).mock.calls[1]).toEqual(original);
 });
 

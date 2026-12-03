@@ -2,6 +2,7 @@ package com.arte.app.platform.ai;
 
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.control.ModelRouteKey;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.AiControlData.*;
@@ -116,13 +117,10 @@ public final class R2dbcAiConfigurationService {
     public Mono<CommandReceipt<CatalogView>> publishConnection(Authentication auth, CommandMeta meta, long expected, ConnectionSettings settings) {
         return changeCatalog(auth, meta, expected, "ai:connection:publish", settings.toString(), (old, subject) ->
                 requireConnectionOrigin(settings.endpoint()).then(Mono.fromSupplier(() -> {
-                    var connections = new ArrayList<>(old.connections());
-                    var connection = settings.define(expected, generationRoutes());
-                    connections.add(connection);
-                    var disabledVersions = new HashSet<>(old.disabledConnectionVersions());
-                    disabledVersions.add(connection.definition());
+                    List<ConnectionDefinition> connections = new ArrayList<>(old.connections());
+                    connections.add(settings.define(expected, generationRoutes()));
                     return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                            old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), disabledVersions, old.enabledConnectionVersions());
+                            old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions());
                 })));
     }
 
