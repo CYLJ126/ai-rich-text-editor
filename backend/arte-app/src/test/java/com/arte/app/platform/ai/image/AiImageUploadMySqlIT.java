@@ -114,6 +114,10 @@ class AiImageUploadMySqlIT {
         byte[] png = encoded.toByteArray();
         ArtifactRef ref = generated.stage(owner, invocation, png).block(WAIT);
         assertNotNull(ref);
+        Image staged = store.internal(ref.artifactId()).block(WAIT);
+        assertNotEquals(ref.artifactId(), staged.attempt());
+        assertEquals(ref, generated.stage(owner, invocation, png).block(WAIT));
+        assertEquals(staged.object(), store.internal(ref.artifactId()).block(WAIT).object());
         assertThrows(AiUploadFailure.class, () -> uploads.preview(owner, chat, ref.artifactId(), 1).block(WAIT));
         transaction.transactional(generated.publish(owner, invocation, ref)).block(WAIT);
         Image view = uploads.preview(owner, chat, ref.artifactId(), 1).block(WAIT);

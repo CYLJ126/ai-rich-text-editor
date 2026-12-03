@@ -25,8 +25,12 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.function.Supplier;
 
+import static com.arte.ai.pojo.execution.ExecutionCommands.validLease;
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
  * 模型和工具共享的尝试分配、序号、fencing 及耐久运行状态写入。

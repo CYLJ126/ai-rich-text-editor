@@ -16,7 +16,7 @@ import java.util.UUID;
 import static com.arte.app.platform.ai.image.AiImageFiles.*;
 
 /**
- * 验证并暂存供应商返回的一张静态图，复用图片元数据与私有对象存储。
+ * 验证并暂存供应商返回的一张静态图，复用图片元数据与对象存储。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/12/3 13:25 ✾

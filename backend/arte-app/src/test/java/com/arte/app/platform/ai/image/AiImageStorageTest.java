@@ -1,15 +1,22 @@
 package com.arte.app.platform.ai.image;
 
+import com.qiniu.storage.BucketManager;
+import com.qiniu.storage.model.BucketInfo;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedConstruction;
 import org.springframework.mock.env.MockEnvironment;
 
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 /**
  * 验证本地对象不可覆盖、失败文件隔离，以及七牛连接按完整配置组选择。
@@ -64,13 +71,7 @@ class AiImageStorageTest {
 
     @Test
     void usesArticleQiniuConfigurationEvenWhenArticleUploadsAreLocal() {
-        MockEnvironment settings = new MockEnvironment()
-                .withProperty("arte.article.writing.enabled", "false")
-                .withProperty("arte.article.attachments.storage", "local")
-                .withProperty("arte.article.attachments.qiniu.access-key", "test-access")
-                .withProperty("arte.article.attachments.qiniu.secret-key", "test-secret")
-                .withProperty("arte.article.attachments.qiniu.bucket", "test-private-bucket")
-                .withProperty("arte.article.attachments.qiniu.domain", "https://private.example.test");
+        MockEnvironment settings = articleQiniuSettings();
         assertDoesNotThrow(() -> new AiQiniuImages("qiniu", settings));
         settings.setProperty("arte.ai.images.qiniu.bucket", "other-bucket");
         assertThrows(IllegalStateException.class, () -> new AiQiniuImages("qiniu", settings));
@@ -82,5 +83,55 @@ class AiImageStorageTest {
         assertDoesNotThrow(() -> new AiQiniuImages("qiniu", settings));
         assertThrows(IllegalStateException.class, () -> new AiQiniuImages("qiniu", new MockEnvironment()));
         assertDoesNotThrow(() -> new AiQiniuImages("local", new MockEnvironment()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void readsThroughTheBoundHttpsDomainUsingTheBucketAccessMode(int privateFlag) throws Exception {
+        BucketInfo info = mock(BucketInfo.class);
+        when(info.getPrivate()).thenReturn(privateFlag);
+        try (MockedConstruction<BucketManager> managers = mockConstruction(BucketManager.class, (manager, context) -> {
+            when(manager.getBucketInfo("test-bucket")).thenReturn(info);
+            when(manager.domainList("test-bucket")).thenReturn(new String[] {"images.example.test"});
+        })) {
+            AiQiniuImages qiniu = new AiQiniuImages("qiniu", articleQiniuSettings());
+            String key = R2dbcAiImages.objectKey(UUID.randomUUID().toString(), UUID.randomUUID().toString(), false);
+            URI url = URI.create(qiniu.downloadUrl(key));
+            assertEquals("https", url.getScheme());
+            assertEquals("images.example.test", url.getHost());
+            assertEquals("/" + key, url.getPath());
+            if (privateFlag == 1) {
+                assertTrue(url.getRawQuery().contains("token="));
+            } else {
+                assertNull(url.getRawQuery());
+            }
+            qiniu.delete(key);
+            BucketManager manager = managers.constructed().getFirst();
+            verify(manager).domainList("test-bucket");
+            verify(manager).delete("test-bucket", key);
+        }
+    }
+
+    @Test
+    void rejectsADomainThatIsNotBoundToThePublicBucket() {
+        BucketInfo info = mock(BucketInfo.class);
+        try (MockedConstruction<BucketManager> ignored = mockConstruction(BucketManager.class, (manager, context) -> {
+            when(manager.getBucketInfo("test-bucket")).thenReturn(info);
+            when(manager.domainList("test-bucket")).thenReturn(new String[] {"other.example.test"});
+        })) {
+            AiQiniuImages qiniu = new AiQiniuImages("qiniu", articleQiniuSettings());
+            String key = R2dbcAiImages.objectKey(UUID.randomUUID().toString(), UUID.randomUUID().toString(), false);
+            assertEquals(503, assertThrows(AiUploadFailure.class, () -> qiniu.downloadUrl(key)).status);
+        }
+    }
+
+    private static MockEnvironment articleQiniuSettings() {
+        return new MockEnvironment()
+                .withProperty("arte.article.writing.enabled", "false")
+                .withProperty("arte.article.attachments.storage", "local")
+                .withProperty("arte.article.attachments.qiniu.access-key", "test-access")
+                .withProperty("arte.article.attachments.qiniu.secret-key", "test-secret")
+                .withProperty("arte.article.attachments.qiniu.bucket", "test-bucket")
+                .withProperty("arte.article.attachments.qiniu.domain", "https://images.example.test");
     }
 }

@@ -101,19 +101,20 @@ final class R2dbcAiImages {
 
     Mono<Image> stageGenerated(ExecutionOwner owner, String chat, String id, String backend, long size, String digest,
                                AiImageDecoder.ImageInfo info, long expiresAt, String derivedId) {
+        String attempt = uuid();
         return database.sql("""
                         INSERT INTO arte_ai_image
                            (artifact_id, owner_key, conversation_key, workspace_key, tenant_id, workspace_id, created_by,
                             purpose, state, row_version, content_version, backend, object_key, attempt_id, expires_at,
                             created_at, media_type, byte_size, digest, width, height, frames, derivative_id)
                         VALUES (:id, :owner, :chat, :workspace, :tenant, :space, :subject, 'GENERATED', 'PROCESSING',
-                            1, 1, :backend, :object, :id, :expires, CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED),
+                            1, 1, :backend, :object, :attempt, :expires, CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED),
                             'image/png', :size, :digest, :width, :height, 1, :derived)
                         ON DUPLICATE KEY UPDATE artifact_id = artifact_id
                         """).bind("id", id).bind("owner", ownerKey(owner)).bind("chat", key(chat))
                 .bind("workspace", key(owner.tenantId(), owner.workspaceId())).bind("tenant", owner.tenantId())
                 .bind("space", owner.workspaceId()).bind("subject", owner.subjectId()).bind("backend", backend)
-                .bind("object", objectKey(id, id, false)).bind("expires", expiresAt).bind("size", size)
+                .bind("object", objectKey(id, attempt, false)).bind("attempt", attempt).bind("expires", expiresAt).bind("size", size)
                 .bind("digest", digest).bind("width", info.width()).bind("height", info.height()).bind("derived", derivedId).then()
                 .then(read(database.sql("""
                         SELECT * FROM arte_ai_image WHERE artifact_id = :id AND owner_key = :owner AND conversation_key = :chat

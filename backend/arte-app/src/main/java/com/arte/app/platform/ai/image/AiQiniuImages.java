@@ -29,7 +29,7 @@ import java.util.Arrays;
 import static com.arte.app.platform.ai.image.AiImageFiles.requireObjectKey;
 
 /**
- * AI 图片使用的七牛私有对象读写。对象键由服务端生成且只能首次写入，签名地址仅在服务端使用。
+ * AI 图片使用的七牛对象读写。读取按桶的访问模式选择地址，上传和删除由服务端授权。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/12/3 12:00 ✾
@@ -42,7 +42,7 @@ final class AiQiniuImages {
     private final Auth auth;
     private final BucketManager buckets;
     private final com.qiniu.storage.Configuration configuration;
-    private volatile boolean verified;
+    private Boolean privateBucket;
     private final OkHttpClient dataClient = new OkHttpClient.Builder()
             .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).cookieJar(CookieJar.NO_COOKIES)
             .connectTimeout(Duration.ofSeconds(3)).callTimeout(Duration.ofSeconds(25)).build();
@@ -75,7 +75,7 @@ final class AiQiniuImages {
 
     void write(String key, Path source, long size) {
         requireObjectKey(key);
-        verifyPrivateBucket();
+        verifyBucket();
         String token = auth.uploadToken(bucket, key, 60,
                 new StringMap().put("insertOnly", 1).put("fsizeLimit", size));
         try {
@@ -100,10 +100,9 @@ final class AiQiniuImages {
     }
 
     InputStream open(String key, long size) {
-        requireObjectKey(key);
-        verifyPrivateBucket();
+        String url = downloadUrl(key);
         try {
-            Request request = new Request.Builder().url(auth.privateDownloadUrl(origin + "/" + key, 30))
+            Request request = new Request.Builder().url(url)
                     .header("Accept-Encoding", "identity").build();
             Response response = dataClient.newCall(request).execute();
             ResponseBody body = response.body();
@@ -123,9 +122,16 @@ final class AiQiniuImages {
         }
     }
 
+    String downloadUrl(String key) {
+        requireObjectKey(key);
+        boolean useSignature = verifyBucket();
+        String url = origin + "/" + key;
+        return useSignature ? auth.privateDownloadUrl(url, 30) : url;
+    }
+
     void delete(String key) {
         requireObjectKey(key);
-        verifyPrivateBucket();
+        verifyBucket();
         try {
             buckets.delete(bucket, key);
         } catch (QiniuException ex) {
@@ -135,19 +141,20 @@ final class AiQiniuImages {
         }
     }
 
-    private synchronized void verifyPrivateBucket() {
-        if (verified) {
-            return;
+    private synchronized boolean verifyBucket() {
+        if (privateBucket != null) {
+            return privateBucket;
         }
         if (buckets == null) {
             throw AiUploadFailure.storage();
         }
         try {
-            if (buckets.getBucketInfo(bucket).getPrivate() != 1
-                    || Arrays.stream(buckets.domainList(bucket)).noneMatch(origin.getHost()::equalsIgnoreCase)) {
+            boolean requiresSignature = buckets.getBucketInfo(bucket).getPrivate() == 1;
+            if (Arrays.stream(buckets.domainList(bucket)).noneMatch(origin.getHost()::equalsIgnoreCase)) {
                 throw AiUploadFailure.storage();
             }
-            verified = true;
+            privateBucket = requiresSignature;
+            return requiresSignature;
         } catch (QiniuException ex) {
             throw AiUploadFailure.storage();
         }
