@@ -49,7 +49,9 @@ import {
   isUserStoppedGeneration,
   useChatSession
 } from './useChatSession';
-import MarkdownText, {copyText} from './MarkdownText';
+import MarkdownText from './MarkdownText';
+import ChatCopyButton from './ChatCopyButton';
+import {ACTION_SUCCESS_NOTICE_MS, useActionNotice} from './useActionNotice';
 import ReconciliationPanel from './ReconciliationPanel';
 import BudgetReconciliationManager from './BudgetReconciliationManager';
 import {useLocatedHistory} from './useLocatedHistory';
@@ -79,7 +81,7 @@ import {
 import {useChatCommands} from './useChatCommands';
 import {type ChatResultEvidence, type VisionChatPart} from '@/services/arte-ai/chatCommands';
 import {useChatComposerDraft} from './chatComposerDraft';
-import {ChatImageDrafts, DocumentDownload, HistoricalChatImage, useChatImages, useHistoryDocuments} from './ChatImageUploads';
+import {ChatAttachmentMenu, ChatImageDrafts, DocumentDownload, HistoricalChatImage, useChatImages, useHistoryDocuments} from './ChatImageUploads';
 import {isChatDocument} from '@/services/arte-ai/images';
 import ChatResultActions from './ChatResultActions';
 import {ThinkingControl} from './ThinkingControls';
@@ -331,7 +333,6 @@ export default function BusinessChatPanel({
     document?.state === 'READY' && document.contentVersion && !removal
       ? [{resourceType: 'chat-document', resourceId: document.draftId, version: String(document.contentVersion), rangeRef: conversationId}] : []);
   const hasDocuments = documentItems.length > 0;
-  const documentBlocked = hasDocuments && (!publicSend || documentSelections.length !== documentItems.length || effectiveTools.length > 0);
   const imageParts = imageItems.flatMap(({draft: image, removal}): VisionChatPart[] =>
     image?.state === 'READY' && image.contentVersion && !removal
       ? [{type: 'IMAGE', source: {kind: 'DRAFT', draftId: image.draftId, version: image.contentVersion}}] : []);
@@ -340,8 +341,20 @@ export default function BusinessChatPanel({
   }
   const imageCount = imageItems.length + (selectedImage ? 1 : 0);
   const hasImages = imageCount > 0;
-  const imageBlocked = hasImages && (!publicSend || !option?.imageInputSupported || imageParts.length !== imageCount || imageCount > 4
-    || effectiveTools.length > 0 || !!thinkingEffort);
+  const imageProcessingFailed = imageItems.some(item => item.draft?.state === 'FAILED');
+  const materialsUnavailable = !writable ? '当前空间只读。' : location ? '请返回最新聊天后再添加。'
+    : imageMode ? '当前生图模式只接收文字描述。' : undefined;
+  const attachmentsUnavailable = materialsUnavailable ?? (!config ? '请先选择聊天模型。' : undefined);
+  const imageIncompatibleSettings = [effectiveTools.length > 0 && '工具', !!thinkingEffort && '思考'].filter(Boolean).join('和');
+  const imageUnavailable = attachmentsUnavailable ?? (!option?.imageInputSupported ? '请选择带「读图」标签的模型。'
+    : imageIncompatibleSettings ? `本轮请关闭${imageIncompatibleSettings}后再添加图片。` : undefined);
+  const documentUnavailable = attachmentsUnavailable ?? (effectiveTools.length ? '本轮请关闭工具后再添加文档。' : undefined);
+  const {clearNotice: clearAttachmentNotice} = images;
+  useEffect(clearAttachmentNotice, [clearAttachmentNotice, imageUnavailable, documentUnavailable]);
+  const attachmentRestrictions = {image: imageUnavailable, document: documentUnavailable};
+  const imageBlocked = hasImages && (!publicSend || !!imageUnavailable || imageParts.length !== imageCount || imageCount > 4);
+  const documentBlocked = hasDocuments && (!publicSend || !!documentUnavailable || documentSelections.length !== documentItems.length);
+  const materialPicker = presentation?.renderMaterialPicker;
   const imagePrompt = draft.trim();
   const mediaBlocked = !selectedMedia || !mediaBudget || !writable || !!location || !!mediaId || command.busy || !command.ready || originalPublicSend
     || conversation.state !== 'ACTIVE' || draftState.storageError || !chat.executionState
@@ -588,7 +601,7 @@ export default function BusinessChatPanel({
     turns: typeof chat.turns
   }>({version: conversation.version, turns: []});
   const olderTurns = olderCache.version === conversation.version ? olderCache.turns : [];
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useActionNotice();
   const [fees, setFees] = useState(false);
   const [toolsExpanded, setToolsExpanded] = useState(true);
   const [unsafeReconciliation, setUnsafeReconciliation] = useState(false);
@@ -606,7 +619,7 @@ export default function BusinessChatPanel({
   function copyQuestion(text: string) {
     const fill = () => {
       changeDraft(text);
-      setNotice(t('recovery.copyPrepared'));
+      setNotice(t('recovery.copyPrepared'), ACTION_SUCCESS_NOTICE_MS);
       requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
     };
     if (draft.trim()) confirmation.confirm({
@@ -1132,9 +1145,7 @@ export default function BusinessChatPanel({
             {error(invocation?.error, () => id && void chat.inspectCandidate(id))}
               <Flex align="center" gap={12} className="ai-answer-actions">
                 <Flex align="center" gap={4} className="ai-answer-action-icons">
-                  {text && <Tooltip title="复制回答"><Button type="text" size="small" aria-label="复制回答"
-                                                             icon={<CopyOutlined/>}
-                                                             onClick={() => void copyText(text, setNotice)}/></Tooltip>}
+                  {text && <ChatCopyButton text={text} label="复制回答" icon={<CopyOutlined/>}/>}
                   {plainQuestion && <Tooltip title={t('recovery.copyQuestion')}>
                     <Button type="text" size="small" aria-label={t('recovery.copyQuestion')} icon={<FormOutlined/>}
                             onClick={() => copyQuestion(messageText(turn.userMessage))}/></Tooltip>}
@@ -1257,12 +1268,27 @@ export default function BusinessChatPanel({
                   scrollActions={presentation?.scrollComposerActions}
                   blocked={imageMode ? mediaBlocked : blocked || tooLarge || imageBlocked || documentBlocked || (publicSend && !sendConfigurationReady)}
                   hasImageInput={!imageMode && (hasImages || hasDocuments) && !imageBlocked && !documentBlocked}
-                  onImageFiles={!imageMode && writable && !location ? images.add : undefined}
+                  onFiles={publicSend ? files => images.add(files, attachmentRestrictions) : undefined}
+                  addAction={publicSend && <ChatAttachmentMenu
+                    unavailable={{
+                      image: imageUnavailable ?? (images.full ? '本轮最多添加 4 个附件。' : undefined),
+                      document: documentUnavailable ?? (images.full ? '本轮最多添加 4 个附件。'
+                        : images.documentsFull ? '本轮最多添加 2 个文档。' : undefined),
+                    }}
+                    onFiles={(files, kind) => images.add(files, attachmentRestrictions, kind)}
+                    materialsUnavailable={materialsUnavailable}
+                    renderMaterials={materialPicker && (onClose => materialPicker({
+                      materials: draftState.draft.materials,
+                      onChange: materials => draftState.patch({materials, rewriteSource: undefined}),
+                      disabled: !!materialsUnavailable,
+                      onClose,
+                    }))}/>}
                   busy={chat.submitting || toolCommand.busy || command.busy}
                   reason={imageMode ? mediaStatus
-                    : primaryStatus || (imageBlocked ? !option?.imageInputSupported ? '请选择支持图片输入的模型。'
-                    : effectiveTools.length > 0 || thinkingEffort ? '发送图片前请关闭工具和思考。' : '等待图片就绪。'
-                    : documentBlocked ? effectiveTools.length > 0 ? '发送文档前请关闭工具。' : '等待文档就绪。' : '')}
+                    : primaryStatus || (imageBlocked ? !option?.imageInputSupported && config
+                      ? '请切回带「读图」标签的模型，或移除图片。'
+                      : imageUnavailable ?? (imageProcessingFailed ? '有图片处理失败，请查看附件提示或移除该图片。' : '等待图片就绪。')
+                      : documentBlocked ? documentUnavailable ?? '等待文档就绪。' : '')}
                   statusItems={statusItems} hasStatusDetails={hasStatusDetails}
                   statusAction={displayedStatus === '历史读取失败，请刷新状态。' ?
                     <Button type="link" size="small" onClick={() => void chat.loadHistory()}>重试</Button> :
@@ -1305,9 +1331,8 @@ export default function BusinessChatPanel({
                       <Button type="link" size="small" onClick={() => setSelectedImage(undefined)}>移除</Button>
                     </Flex>}
                     {imageCount > 4 && <Typography.Text type="warning">每轮最多使用 4 张图片。</Typography.Text>}
-                    <ChatImageDrafts images={images} disabled={!writable || !!location} allowAdd={!imageMode}/>
-                    {publicSend && <ChatMaterials state={draftState} picker={imageMode ? undefined : presentation?.renderMaterialPicker}
-                                   disabled={!writable}/>}
+                    <ChatImageDrafts images={images} disabled={!writable || !!location}/>
+                    {publicSend && <ChatMaterials state={draftState} disabled={!writable}/>}
                   </>}
                   historyControl={publicSend && !imageMode && <ChatHistorySelector state={draftState} disabled={!writable}/>}
                   exampleAction={!imageMode && showExamples &&
@@ -1355,7 +1380,6 @@ export default function BusinessChatPanel({
       {toolCommand.stop &&
         <Button loading={toolCommand.busy} disabled={toolCommand.blocked} onClick={() => void toolCommand.cancel()}>继续确认原
           Run 停止请求</Button>}
-      {notice && <Typography.Paragraph role="status">{notice}</Typography.Paragraph>}
                     {settingsNotice &&
                       <Alert type="warning" title={settingsNotice} closable={{onClose: () => setSettingsNotice('')}}/>}
       {chat.recoveryBlocked && <Alert type="warning" title={t('recovery.damaged')}
@@ -1364,8 +1388,7 @@ export default function BusinessChatPanel({
                                         <Typography.Paragraph>{chat.recoveryDiagnostic}</Typography.Paragraph>
                                         {chat.recoveryIsolated &&
                                           <Typography.Paragraph>{t('recovery.isolated')}</Typography.Paragraph>}
-                                        <Button
-                                          onClick={() => void copyText(draft, setNotice)}>{t('recovery.saveDraft')}</Button>
+                                        <ChatCopyButton text={draft} label={t('recovery.saveDraft')}/>
                                         <Button onClick={() => confirmation.confirm({
                                           title: t('recovery.leave'),
                                           content: t('recovery.leaveWarning'),

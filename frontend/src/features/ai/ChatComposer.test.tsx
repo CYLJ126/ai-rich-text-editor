@@ -200,16 +200,11 @@ it('does not reserve an upper content row when no material is selected', () => {
     draft: {materials: [], rewriteSource: undefined},
     patch: vi.fn()
   } as unknown as React.ComponentProps<typeof ChatMaterials>['state'];
-  const picker: React.ComponentProps<typeof ChatMaterials>['picker'] = ({children}) => <>{children}
-    <button>添加资料</button>
-  </>;
-  const view = render(<ChatMaterials state={state} disabled={false} picker={picker}/>);
-  expect(view.container.querySelector('.ai-materials')).toHaveClass('is-empty');
-  expect(screen.getByRole('button', {name: '添加资料'})).toBeInTheDocument();
+  const view = render(<ChatMaterials state={state} disabled={false}/>);
+  expect(view.container.querySelector('.ai-materials')).toHaveAttribute('hidden');
   const material = {label: '文章', selection: {resourceType: 'article' as const, resourceId: 'a', version: '1'}};
-  view.rerender(<ChatMaterials state={{...state, draft: {...state.draft, materials: [material]}}} disabled={false}
-                               picker={picker}/>);
-  expect(view.container.querySelector('.ai-materials')).not.toHaveClass('is-empty');
+  view.rerender(<ChatMaterials state={{...state, draft: {...state.draft, materials: [material]}}} disabled={false}/>);
+  expect(view.container.querySelector('.ai-materials')).not.toHaveAttribute('hidden');
   expect(screen.getByRole('button', {name: '移除资料：文章'})).toBeInTheDocument();
 });
 

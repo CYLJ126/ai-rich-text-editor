@@ -29,6 +29,7 @@ import ToolChatSettings from '@/features/ai/ToolChatSettings';
 import ArticleAutomationPanel from '@/features/article/automation/ArticleAutomationPanel';
 import {hasAvailableBudget, HISTORY_PAGE_SIZE, isActive, useChatSession,} from '@/features/ai/useChatSession';
 import {useToolChatCommand} from '@/features/ai/useToolChatCommand';
+import {ACTION_SUCCESS_NOTICE_MS, useActionNotice} from '@/features/ai/useActionNotice';
 import {
   AiApiError,
   type AnswerCandidate,
@@ -334,7 +335,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   const canRefreshArticle = !!props.onRefreshArticle && error instanceof AiApiError &&
     refreshableArticleErrors.has(error.code ?? '');
   const canUseArticle = props.clean && !(working && canRefreshArticle);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useActionNotice();
   const [automationOpen, setAutomationOpen] = useState(false);
   const [settings, setSettings] = useState<WritingSettings>();
   const [settingsError, setSettingsError] = useState(false);
@@ -1005,13 +1006,12 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
       setPendingAdoption(null);
       setPreview(undefined);
       setSectionRevision((revision) => revision + 1);
-      setNotice(
-        titleProposal ? '文章标题已更新' : formalSummary ? '文章摘要已采纳' : value.destination === 'PRIVATE_DRAFT'
+      const adoptionNotice = titleProposal ? '文章标题已更新' : formalSummary ? '文章摘要已采纳' : value.destination === 'PRIVATE_DRAFT'
           ? '已保存为私有草稿'
           : value.destination === 'NEW_ARTICLE'
             ? '已另存文章'
-            : adoptionSyncedNotice,
-      );
+            : adoptionSyncedNotice;
+      setNotice(adoptionNotice, formalSummary || adoptionNotice === adoptionSyncedNotice ? ACTION_SUCCESS_NOTICE_MS : undefined);
     }, {adopting: true});
   }
 

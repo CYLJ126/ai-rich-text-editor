@@ -1,4 +1,6 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useId, useRef, useState} from 'react';
+import {FileOutlined, LeftOutlined, LinkOutlined, PictureOutlined, PlusOutlined} from '@ant-design/icons';
+import {Button, Flex, Popover, Typography} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
 import {
   type ChatImageDraft,
@@ -25,10 +27,18 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   ...DOCUMENT_FORMATS,
 };
 const ACCEPTED_TYPES = new Set(Object.values(MIME_BY_EXTENSION));
-const ACCEPT = [...ACCEPTED_TYPES, ...Object.keys(MIME_BY_EXTENSION).map(extension => `.${extension}`)].join(',');
+const fileAccept = (formats: Readonly<Record<string, string>>) =>
+  [...new Set(Object.values(formats)), ...Object.keys(formats).map(extension => `.${extension}`)].join(',');
+const ACCEPT = fileAccept(MIME_BY_EXTENSION);
+const ATTACHMENT_ACCEPT = {image: fileAccept(IMAGE_FORMATS), document: fileAccept(DOCUMENT_FORMATS)};
 const LIMIT = 8 * 1024 * 1024;
+const SVG_LIMIT = 1024 * 1024;
 const MAX_FILES = 4;
+const MAX_DOCUMENTS = 2;
 const FILENAME_LIMIT = 200;
+
+type AttachmentKind = keyof typeof ATTACHMENT_ACCEPT;
+type AttachmentRestrictions = Partial<Record<AttachmentKind, string>>;
 
 function mediaType(file: File) {
   if (file.type === 'image/x-ms-bmp') {
@@ -44,7 +54,11 @@ function mediaType(file: File) {
 }
 
 export function filterChatImageFiles(files: File[]) {
-  const accepted = files.filter(file => ACCEPTED_TYPES.has(mediaType(file)) && file.size > 0 && file.size <= LIMIT);
+  const accepted = files.filter(file => {
+    const type = mediaType(file);
+    const limit = type === IMAGE_FORMATS.svg ? SVG_LIMIT : LIMIT;
+    return ACCEPTED_TYPES.has(type) && file.size > 0 && file.size <= limit;
+  });
   return {accepted, rejected: accepted.length !== files.length};
 }
 
@@ -53,16 +67,118 @@ export function ChatImagePicker({onFiles, disabled, text = '添加附件'}: {
 }) {
   const input = useRef<HTMLInputElement>(null);
   return <>
-    <input ref={input} type="file" accept={ACCEPT} multiple hidden disabled={disabled} onChange={event => {
-      const files = Array.from(event.currentTarget.files ?? []);
-      event.currentTarget.value = '';
-      if (files.length) {
-        onFiles(files);
-      }
-    }}/>
+    <ChatFileInput input={input} accept={ACCEPT} onFiles={onFiles} disabled={disabled}/>
     <button type="button" className="ai-image-button" onClick={() => input.current?.click()} disabled={disabled}>
       {text}
     </button>
+  </>;
+}
+
+function ChatFileInput({input, accept, onFiles, disabled}: {
+  input: React.Ref<HTMLInputElement>; accept: string; onFiles: (files: File[]) => void; disabled?: boolean;
+}) {
+  return <input ref={input} type="file" accept={accept} multiple hidden disabled={disabled} onChange={event => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    if (files.length) {
+      onFiles(files);
+    }
+  }}/>;
+}
+
+export function ChatAttachmentMenu({unavailable, onFiles, renderMaterials, materialsUnavailable}: {
+  unavailable: AttachmentRestrictions;
+  onFiles: (files: File[], kind: AttachmentKind) => void;
+  renderMaterials?: (onClose: () => void) => React.ReactNode;
+  materialsUnavailable?: string;
+}) {
+  const [page, setPage] = useState<'actions' | 'materials'>();
+  const trigger = useRef<React.ComponentRef<typeof Button>>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const documentInput = useRef<HTMLInputElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const focusOnOpen = useRef(false);
+  const id = useId();
+  const focusPopup = useCallback((node: HTMLDivElement | null) => {
+    popup.current = node;
+    if (node && focusOnOpen.current) {
+      focusOnOpen.current = false;
+      node.focus();
+    }
+  }, []);
+
+  function showPage(next: 'actions' | 'materials') {
+    if (page === next) {
+      popup.current?.focus();
+    } else {
+      focusOnOpen.current = true;
+      setPage(next);
+    }
+  }
+
+  function close() {
+    focusOnOpen.current = false;
+    setPage(undefined);
+    trigger.current?.focus();
+  }
+
+  function pick(kind: AttachmentKind) {
+    close();
+    const input = kind === 'image' ? imageInput : documentInput;
+    input.current?.click();
+  }
+
+  function action(key: string, label: string, icon: React.ReactNode, reason: string | undefined, onClick: () => void) {
+    const description = `${id}-${key}`;
+    return <div>
+      <Button type="text" block icon={icon} aria-disabled={!!reason} aria-describedby={reason ? description : undefined}
+              onClick={() => {
+                if (!reason) {
+                  onClick();
+                }
+              }}>{label}</Button>
+      {reason && <Typography.Text type="secondary" id={description} className="ai-attachment-reason">{reason}</Typography.Text>}
+    </div>;
+  }
+
+  return <>
+    <ChatFileInput input={imageInput} accept={ATTACHMENT_ACCEPT.image} onFiles={files => onFiles(files, 'image')}/>
+    <ChatFileInput input={documentInput} accept={ATTACHMENT_ACCEPT.document} onFiles={files => onFiles(files, 'document')}/>
+    <Popover trigger="hover" placement="topLeft" mouseEnterDelay={0.05} mouseLeaveDelay={0.15} open={!!page}
+      onOpenChange={open => {
+        if (!open) {
+          focusOnOpen.current = false;
+        }
+        setPage(current => open ? current ?? 'actions' : undefined);
+      }}
+      content={<>{page && <div key={page} id={id} ref={focusPopup} tabIndex={-1} role="group"
+        aria-label={page === 'materials' ? '引用资料' : '添加到消息'} className="ai-attachment-menu"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            close();
+          }
+        }}>
+        {page === 'actions' ? <Flex vertical gap={2}>
+          {action('image', '上传图片', <PictureOutlined aria-hidden/>, unavailable.image, () => pick('image'))}
+          {action('document', '上传文档', <FileOutlined aria-hidden/>, unavailable.document, () => pick('document'))}
+          {renderMaterials && action('materials', '引用资料', <LinkOutlined aria-hidden/>, materialsUnavailable, () => showPage('materials'))}
+        </Flex> : <Flex vertical gap={8}>
+          <Button type="text" size="small" icon={<LeftOutlined aria-hidden/>} onClick={() => showPage('actions')}>返回添加选项</Button>
+          {renderMaterials?.(close)}
+        </Flex>}
+      </div>}</>}>
+      <Button ref={trigger} type="text" shape="circle" className="ai-attachment-add" icon={<PlusOutlined/>}
+              aria-label="添加附件或资料" aria-expanded={!!page} aria-controls={page ? id : undefined}
+              onClick={event => {
+                if (event.detail === 0) {
+                  showPage('actions');
+                }
+              }} onKeyDown={event => {
+                if (event.key === 'Escape' && page) {
+                  close();
+                }
+              }}/>
+    </Popover>
   </>;
 }
 
@@ -154,7 +270,9 @@ function feedback(draft: ChatImageDraft) {
     return '正在提取文档文字…';
   }
   if (draft.failureCode === 'IMAGE_INVALID') {
-    return '图片内容损坏或与声明格式不符。';
+    return draft.mediaType === IMAGE_FORMATS.svg
+      ? '无法处理此 SVG。聊天仅支持不含脚本、样式表和外部引用的简单静态 SVG，请导出为 PNG 后重试。'
+      : '图片内容损坏或与声明格式不符。';
   }
   if (draft.failureCode === 'IMAGE_LIMIT_EXCEEDED') {
     return '图片尺寸、帧数或转换结果超出上限。';
@@ -166,7 +284,9 @@ function feedback(draft: ChatImageDraft) {
     return '图片存储暂不可用，请核对状态。';
   }
   if (draft.failureCode === 'IMAGE_CODEC_UNAVAILABLE') {
-    return '此格式的解码服务暂不可用。';
+    return draft.mediaType === IMAGE_FORMATS.svg
+      ? '当前服务暂无法转换 SVG，请导出为 PNG 后上传。'
+      : '此格式的解码服务暂不可用。';
   }
   if (draft.state === 'READY') {
     if ((draft.frames ?? 0) <= 1) {
@@ -200,6 +320,7 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
   const [items, setItems] = useState<Item[]>(() => restore(key));
   const itemsRef = useRef(items);
   const [notice, setNotice] = useState('');
+  const clearNotice = useCallback(() => setNotice(''), []);
   const requests = useRef(new Map<string, AbortController>());
   const target: ChatImageTarget = {scope: context.scope, conversationId};
 
@@ -334,11 +455,26 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
     };
   }, []);
 
-  function add(files: File[]) {
+  function add(files: File[], unavailable: AttachmentRestrictions = {}, expectedKind?: AttachmentKind) {
     const {accepted, rejected} = filterChatImageFiles(files);
     const remaining = MAX_FILES - itemsRef.current.length;
-    let documentSlots = 2 - itemsRef.current.filter(item => isChatDocument(item.mediaType)).length;
-    const eligible = accepted.filter(file => {
+    let documentSlots = MAX_DOCUMENTS - itemsRef.current.filter(item => isChatDocument(item.mediaType)).length;
+    const messages = new Set<string>();
+    if (rejected) {
+      messages.add(CHAT_FILE_FORMAT_NOTICE);
+    }
+    const allowed = accepted.filter(file => {
+      const kind = isChatDocument(mediaType(file)) ? 'document' : 'image';
+      const reason = expectedKind && expectedKind !== kind
+        ? expectedKind === 'image' ? '请选择图片文件。' : '请选择 PDF 或 DOCX 文件。'
+        : unavailable[kind];
+      if (reason) {
+        messages.add(reason);
+        return false;
+      }
+      return true;
+    });
+    const eligible = allowed.filter(file => {
       if (!isChatDocument(mediaType(file))) {
         return true;
       }
@@ -348,8 +484,10 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
       documentSlots--;
       return true;
     });
-    setNotice(rejected ? CHAT_FILE_FORMAT_NOTICE
-      : accepted.length > remaining || eligible.length !== accepted.length ? '本轮最多添加 4 个附件，其中最多 2 个文档。' : '');
+    if (allowed.length > remaining || eligible.length !== allowed.length) {
+      messages.add('本轮最多添加 4 个附件，其中最多 2 个文档。');
+    }
+    setNotice([...messages].join(' '));
     const additions = eligible.slice(0, remaining).map(file => ({
       clientId: crypto.randomUUID(), contentKey: crypto.randomUUID(), file,
       name: file.name.slice(0, FILENAME_LIMIT), mediaType: mediaType(file), size: file.size,
@@ -416,14 +554,17 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
     }
   }
 
-  return {items, add, remove, retry: drive, resumeFile, refreshSent, notice};
+  return {items, add, remove, retry: drive, resumeFile, refreshSent, notice, clearNotice,
+    full: items.length >= MAX_FILES, documentsFull: items.filter(item => isChatDocument(item.mediaType)).length >= MAX_DOCUMENTS};
 }
 
-export function ChatImageDrafts({images, disabled, allowAdd = true}: {
-  images: ReturnType<typeof useChatImages>; disabled?: boolean; allowAdd?: boolean;
+export function ChatImageDrafts({images, disabled}: {
+  images: ReturnType<typeof useChatImages>; disabled?: boolean;
 }) {
+  if (!images.items.length && !images.notice) {
+    return null;
+  }
   return <div className="ai-images">
-    {!disabled && allowAdd && <ChatImagePicker onFiles={images.add} disabled={images.items.length >= MAX_FILES}/>}
     {images.items.length > 0 && <ul className="ai-image-list">
       {images.items.map(item => <li className="ai-image-item" key={item.clientId}>
         {item.preview && <a href={item.preview} target="_blank" rel="noopener noreferrer" aria-label={`预览 ${item.name}`}>

@@ -1,24 +1,13 @@
-import React, {memo, useLayoutEffect, useState} from 'react';
+import React, {memo, useLayoutEffect} from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {Button} from 'antd';
 import {markChatDomCommit} from '@/services/arte-ai/latency';
-
-export async function copyText(text: string, report: (message: string) => void) {
-  try {
-    await navigator.clipboard.writeText(text);
-    report('已复制');
-  } catch {
-    report('复制失败，请选择文字后手动复制。');
-  }
-}
+import ChatCopyButton from './ChatCopyButton';
 
 function CodeBlock({children, ...props}: React.ComponentProps<'pre'>) {
-  const [notice, setNotice] = useState('');
   const child = React.isValidElement<{ children?: React.ReactNode }>(children) ? children.props.children : children;
   return <div className="ai-code">
-    <Button size="small" onClick={() => void copyText(String(child ?? ''), setNotice)}>复制代码</Button>
-    {notice && <span role="status">{notice}</span>}
+    <ChatCopyButton text={String(child ?? '')} label="复制代码"/>
     <pre {...props}>{children}</pre>
   </div>;
 }

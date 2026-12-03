@@ -1,9 +1,10 @@
 import React from 'react';
-import {act, cleanup, render, renderHook, screen, waitFor} from '@testing-library/react';
+import {ConfigProvider} from 'antd';
+import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
 import * as api from '@/services/arte-ai/images';
-import {ChatImageDrafts, filterChatImageFiles, HistoricalChatImage, useChatImages} from './ChatImageUploads';
+import {ChatAttachmentMenu, ChatImageDrafts, filterChatImageFiles, HistoricalChatImage, useChatImages} from './ChatImageUploads';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/images', async original => ({
@@ -39,6 +40,42 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it('opens on hover, preserves input focus and closes after leaving both trigger and menu', async () => {
+  render(<ConfigProvider theme={{token: {motion: false}}}>
+    <input aria-label="草稿"/>
+    <ChatAttachmentMenu unavailable={{}} onFiles={vi.fn()}/>
+  </ConfigProvider>);
+  const draftInput = screen.getByRole('textbox', {name: '草稿'});
+  const add = screen.getByRole('button', {name: '添加附件或资料'});
+  draftInput.focus();
+  fireEvent.mouseEnter(add);
+  const menu = await screen.findByRole('group', {name: '添加到消息'});
+  expect(draftInput).toHaveFocus();
+  expect(add).toHaveAttribute('aria-expanded', 'true');
+
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+  fireEvent.mouseLeave(add);
+  fireEvent.mouseEnter(menu);
+  act(() => { vi.advanceTimersByTime(200); });
+  expect(add).toHaveAttribute('aria-expanded', 'true');
+
+  fireEvent.mouseLeave(menu);
+  act(() => { vi.advanceTimersByTime(200); });
+  expect(add).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('still lets touch users toggle the attachment menu', async () => {
+  render(<ConfigProvider theme={{token: {motion: false}}}>
+    <ChatAttachmentMenu unavailable={{}} onFiles={vi.fn()}/>
+  </ConfigProvider>);
+  const add = screen.getByRole('button', {name: '添加附件或资料'});
+  fireEvent.touchStart(add);
+  await waitFor(() => expect(screen.getByRole('button', {name: '上传图片'})).toBeVisible());
+  fireEvent.touchStart(add);
+  expect(add).toHaveAttribute('aria-expanded', 'false');
 });
 
 it('reopens a bound image by its fixed version and asks the server again after reopening', async () => {
@@ -115,10 +152,12 @@ it('registers a PDF with the shared uploader and skips inline preview', async ()
   vi.mocked(api.registerChatImage).mockResolvedValue(document);
   vi.mocked(api.uploadChatImage).mockResolvedValue({...document, state: 'READY', contentVersion: 1, canUpload: false});
   const view = renderHook(() => useChatImages(context, 'chat'));
-  act(() => view.result.current.add([pdf]));
+  act(() => view.result.current.add([file(), pdf], {image: '请选择带「读图」标签的模型。'}));
   await waitFor(() => expect(view.result.current.items[0]?.draft?.state).toBe('READY'));
   expect(api.registerChatImage).toHaveBeenCalledWith(expect.objectContaining({conversationId: 'chat'}),
     {name: pdf.name, size: pdf.size, mediaType: api.DOCUMENT_FORMATS.pdf}, expect.any(String), expect.any(AbortSignal));
+  expect(api.registerChatImage).toHaveBeenCalledOnce();
+  expect(view.result.current.notice).toBe('请选择带「读图」标签的模型。');
   expect(api.previewChatImage).not.toHaveBeenCalled();
 });
 
@@ -127,6 +166,29 @@ it('recognizes the extended image formats from picker MIME types and file extens
   const supported = fileNames.map(name => new File(['sample'], name));
   const rejected = new File(['sample'], 'site.html', {type: 'text/html'});
   expect(filterChatImageFiles([...supported, rejected])).toEqual({accepted: supported, rejected: true});
+});
+
+it('rejects an oversized SVG before upload and preserves the normal raster limit', () => {
+  const svg = new File([new Uint8Array(1024 * 1024)], 'limit.svg', {type: api.IMAGE_FORMATS.svg});
+  const oversized = new File([svg, ' '], 'oversized.svg');
+  const png = new File([oversized], 'photo.png', {type: api.IMAGE_FORMATS.png});
+  expect(filterChatImageFiles([svg, oversized, png])).toEqual({accepted: [svg, png], rejected: true});
+});
+
+it.each([
+  ['IMAGE_INVALID', '无法处理此 SVG。聊天仅支持不含脚本、样式表和外部引用的简单静态 SVG，请导出为 PNG 后重试。'],
+  ['IMAGE_CODEC_UNAVAILABLE', '当前服务暂无法转换 SVG，请导出为 PNG 后上传。'],
+])('explains a failed SVG upload (%s)', async (failureCode, message) => {
+  const svg = new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'], 'chart.svg', {type: api.IMAGE_FORMATS.svg});
+  const incoming = {...draft, name: svg.name, mediaType: svg.type, size: svg.size};
+  vi.mocked(api.registerChatImage).mockResolvedValue(incoming);
+  vi.mocked(api.uploadChatImage).mockResolvedValue({...incoming, state: 'FAILED', failureCode, canUpload: false});
+  const view = renderHook(() => useChatImages(context, 'chat'));
+  act(() => view.result.current.add([svg]));
+  await waitFor(() => expect(view.result.current.items[0]?.draft?.state).toBe('FAILED'));
+  render(<ChatImageDrafts images={view.result.current}/>);
+  expect(screen.getByText(message)).toBeVisible();
+  expect(screen.getByRole('button', {name: '移除 chart.svg'})).toBeVisible();
 });
 
 it('shows the server-selected frame count and preserves the first-frame label for old derivatives', async () => {

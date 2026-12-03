@@ -28,7 +28,7 @@ export const IMAGE_FORMATS: Readonly<Record<string, string>> = {
   svg: 'image/svg+xml', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff', heic: 'image/heic', heif: 'image/heif',
 };
 
-export const CHAT_FILE_FORMAT_NOTICE = '请选择 8 MiB 以内的 JPEG、PNG、WebP、GIF、SVG、BMP、TIFF、HEIC、HEIF、PDF 或 DOCX 文件。';
+export const CHAT_FILE_FORMAT_NOTICE = '请选择 JPEG、PNG、WebP、GIF、SVG、BMP、TIFF、HEIC、HEIF、PDF 或 DOCX 文件。单个文件最多 8 MiB，SVG 最多 1 MiB。';
 
 const rasterPreviewTypes = new Set([IMAGE_FORMATS.svg, IMAGE_FORMATS.bmp, IMAGE_FORMATS.tiff, IMAGE_FORMATS.heic, IMAGE_FORMATS.heif]);
 

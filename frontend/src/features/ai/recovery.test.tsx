@@ -563,13 +563,39 @@ it.each([
     limits: {maxInputTokens: 32768, maxOutputTokens: 512, maxInputBytes: 65536, maxOutputBytes: 65536, maxTimeoutSeconds: 120},
     defaults: {maxInputTokens: 32768, maxOutputTokens: 512, timeoutSeconds: 60},
   };
-  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[option]} dirty={false}
-                            presentation={{workArea, publicSend: true}} initialImageFiles={[file]}
+  const panel = (selected: api.ChatModelOption) => <ConfigProvider theme={{token: {motion: false}}}><BusinessChatPanel
+                            config={{...config, bindingId: selected.binding.id}} context={context}
+                            conversation={conversation} options={[selected]} dirty={false}
+                            presentation={{workArea, publicSend: true, scrollComposerActions: workArea.startsWith('article:')}}
                             onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
-                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>);
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/></ConfigProvider>;
+  const view = render(panel(option));
+  const add = screen.getByRole('button', {name: '添加附件或资料'});
+  expect(add.closest('.ai-compose-actions')).not.toBeNull();
+  expect(screen.queryByRole('button', {name: '添加附件'})).not.toBeInTheDocument();
+  fireEvent.click(add);
+  const imageInput = view.container.querySelector<HTMLInputElement>('input[type="file"][accept*=".png"]')!;
+  const openImagePicker = vi.spyOn(imageInput, 'click');
+  fireEvent.click(await screen.findByRole('button', {name: '上传图片'}));
+  expect(openImagePicker).toHaveBeenCalledOnce();
+  fireEvent.change(imageInput, {target: {files: [file]}});
   await screen.findByText('已就绪');
   if (prompt) {
     fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: prompt}});
+    const pro = {...option, displayName: 'deepseek-v4-pro', binding: {...option.binding, id: 'pro'}, imageInputSupported: false};
+    view.rerender(panel(pro));
+    expect(screen.getByText('image.png')).toBeVisible();
+    expect(await screen.findByText('请切回带「读图」标签的模型，或移除图片。')).toBeVisible();
+    const rejected = new File(['another image'], 'other.png', {type: 'image/png'});
+    fireEvent.drop(view.container.querySelector('.ai-composer')!, {dataTransfer: {files: [rejected]}});
+    expect(registerChatImage).toHaveBeenCalledOnce();
+    expect(screen.getByText('请选择带「读图」标签的模型。')).toBeVisible();
+    fireEvent.click(add);
+    expect(await screen.findByRole('button', {name: '上传图片'})).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', {name: '上传文档'})).toHaveAttribute('aria-disabled', 'false');
+    fireEvent.keyDown(screen.getByRole('group', {name: '添加到消息'}), {key: 'Escape'});
+    expect(add).toHaveFocus();
+    view.rerender(panel(option));
   }
   const send = screen.getByRole('button', {name: '发送'});
   await waitFor(() => expect(send).toBeEnabled());
@@ -1629,6 +1655,25 @@ it('marks only a failed viewed candidate when a complete successful answer remai
     '复制回答', uiT('recovery.copyQuestion'), '重新生成', '展开执行详情'
   ]);
   expect(within(footer).getAllByRole('button').every(button => !button.textContent)).toBe(true);
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+  try {
+    await act(async () => { fireEvent.click(within(footer).getByRole('button', {name: '复制回答'})); });
+    expect(copy).toHaveBeenCalledWith('原完整成功答案');
+    expect(within(footer).getByText('已复制')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('输入问题').closest('.ai-composer')!).queryByText('已复制')).not.toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(1_500); });
+    expect(screen.queryByText('已复制')).not.toBeInTheDocument();
+    fireEvent.click(within(footer).getByRole('button', {name: uiT('recovery.copyQuestion')}));
+    expect(screen.getByText(uiT('recovery.copyPrepared'))).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(1_999); });
+    expect(screen.getByText(uiT('recovery.copyPrepared'))).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(screen.queryByText(uiT('recovery.copyPrepared'))).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+    copy.mockRestore();
+  }
   const detailsToggle = within(footer).getByRole('button', {name: '展开执行详情'});
   expect(detailsToggle).toHaveAttribute('aria-expanded', 'false');
   const details = document.getElementById(detailsToggle.getAttribute('aria-controls')!)!;

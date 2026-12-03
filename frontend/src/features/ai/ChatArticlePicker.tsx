@@ -1,5 +1,4 @@
-import {PlusOutlined} from '@ant-design/icons';
-import {Alert, Button, Flex, Popover, Select, Typography} from 'antd';
+import {Alert, Button, Flex, Select, Typography} from 'antd';
 import {useEffect, useState} from 'react';
 import type {ChatPanelOptions} from './ChatComposer';
 import type {ArticleScope} from '@/services/arte-article/contract';
@@ -8,10 +7,9 @@ import {type ArticleSummary, listWritingArticles} from '@/services/arte-article/
 type PickerControls = Parameters<NonNullable<ChatPanelOptions['renderMaterialPicker']>>[0];
 
 /** The chat entry can reference formal article revisions from its current workspace. */
-export default function ChatArticlePicker({scope, materials, onChange, disabled, children}: PickerControls & {
+export default function ChatArticlePicker({scope, materials, onChange, disabled, onClose}: PickerControls & {
   scope: ArticleScope
 }) {
-  const [open, setOpen] = useState(false);
   const [articles, setArticles] = useState<ArticleSummary[]>([]);
   const [cursor, setCursor] = useState<string>();
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -22,7 +20,6 @@ export default function ChatArticlePicker({scope, materials, onChange, disabled,
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
     if (!cursor) setArticles([]);
     setLoading(true);
@@ -45,7 +42,7 @@ export default function ChatArticlePicker({scope, materials, onChange, disabled,
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, cursor, retry, scope.tenantId, scope.workspaceId]);
+  }, [cursor, retry, scope.tenantId, scope.workspaceId]);
 
   function add() {
     const article = articles.find(item => item.articleId === selected);
@@ -61,19 +58,10 @@ export default function ChatArticlePicker({scope, materials, onChange, disabled,
       return;
     }
     onChange([...materials, {label: article.title, selection}]);
-    setSelected(undefined);
-    setOpen(false);
+    onClose();
   }
 
-  return <>{children}<Popover open={open} onOpenChange={value => {
-    setOpen(value);
-    if (value) {
-      setCursor(undefined);
-      setSelected(undefined);
-      setArticles([]);
-      setNextCursor(null);
-    }
-  }} trigger="click" placement="topLeft" content={<Flex vertical gap={8} className="ai-material-picker">
+  return <Flex vertical gap={8} className="ai-material-picker">
     <Typography.Text strong>引用工作空间文章</Typography.Text>
     <Select aria-label="选择参考文章" placeholder="选择文章" value={selected} loading={loading}
             disabled={disabled || materials.length >= 16} showSearch={{optionFilterProp: 'label'}}
@@ -91,8 +79,5 @@ export default function ChatArticlePicker({scope, materials, onChange, disabled,
       <Button size="small" onClick={() => setRetry(value => value + 1)}>重试</Button>}/>}
     <Button size="small" type="primary" disabled={!selected || loading || disabled || materials.length >= 16}
             onClick={add}>添加文章</Button>
-  </Flex>}>
-    <Button className="ai-material-add" shape="circle" type="text" aria-label="添加资料" disabled={disabled}
-            icon={<PlusOutlined/>}/>
-  </Popover></>;
+  </Flex>;
 }

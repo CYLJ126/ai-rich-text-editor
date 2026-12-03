@@ -6,7 +6,8 @@ import ToolApprovalPanel from '@/features/aitool/ToolApprovalPanel';
 import ToolReconciliationPanel from '@/features/aitool/ToolReconciliationPanel';
 import {type BrowserContext} from './storage';
 import {useToolChatRun} from './useToolChatRun';
-import MarkdownText, {copyText} from './MarkdownText';
+import MarkdownText from './MarkdownText';
+import ChatCopyButton from './ChatCopyButton';
 import {RunThinkingPanel} from './RunThinkingPanel';
 
 export const runStateNames: Record<string, string> = {
@@ -56,8 +57,7 @@ export default function ToolChatRunPanel({
   const terminalVersion = useRef<number | null>(null);
   const settled = useRef(onSettled);
   settled.current = onSettled;
-  const [notice, setNotice] = useState(''),
-    [actionError, setActionError] = useState(''),
+  const [actionError, setActionError] = useState(''),
     [preparing, setPreparing] = useState(false);
   const [control, setControl] = useState<{
     id: string;
@@ -257,9 +257,7 @@ export default function ToolChatRunPanel({
       ) : null}
       {answer && (
         <Flex wrap gap={8}>
-          <Button size="small" onClick={() => void copyText(answer, setNotice)}>
-            复制回答
-          </Button>
+          <ChatCopyButton text={answer} label="复制回答"/>
           {allowActions && (
             <>
               {!sharedEvidenceActions && <Button
@@ -287,7 +285,6 @@ export default function ToolChatRunPanel({
           )}
         </Flex>
       )}
-      {notice && <Typography.Text role="status">{notice}</Typography.Text>}
       {actionError && <Alert type="warning" title={actionError}/>}
       <Collapse
         ghost

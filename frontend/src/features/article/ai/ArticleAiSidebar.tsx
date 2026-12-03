@@ -12,6 +12,7 @@ import ModelUsagePreparationPanel from '@/features/ai/ModelUsagePreparationPanel
 import {type BrowserContext, readValue, removeValue, storageKey, writeValue} from '@/features/ai/storage';
 import {useConversationDirectory} from '@/features/ai/useConversationDirectory';
 import {useConversationExecutionState} from '@/features/ai/useConversationExecutionState';
+import {ACTION_SUCCESS_NOTICE_MS, useActionNotice} from '@/features/ai/useActionNotice';
 import messages from '@/locales/zh-CN/aiChat';
 import {type ChatMediaOption, type ChatModelOption, discoverChatOptions, getConversation} from '@/services/arte-ai';
 import type {ChatDefaultSettings, ChatResultEvidence} from '@/services/arte-ai/chatCommands';
@@ -128,7 +129,7 @@ export default function ArticleAiSidebar(props: Props) {
   const [routeError, setRouteError] = useState('');
   const [interaction, setInteraction] = useState<ChatInteractionState>({pending: false, active: false});
   const [result, setResult] = useState<{ evidence: ChatResultEvidence; availability: Availability } | null>(null);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useActionNotice();
   const [creation, setCreation] = useState<'editing' | 'submitting' | null>(null);
   const creating = creation === 'submitting';
   const [newImageFiles, setNewImageFiles] = useState<{conversationId?: string; files: File[]}>({files: []});
@@ -557,7 +558,7 @@ export default function ArticleAiSidebar(props: Props) {
                              setAdoptionRecovery(false);
                            }} onAdopt={async (value, original, metadataOnly) => {
         await props.onAdopt(value, original, metadataOnly);
-        setNotice(metadataOnly ? '文章摘要已采纳。' : '提案已采纳。');
+        setNotice(metadataOnly ? '文章摘要已采纳。' : '提案已采纳。', ACTION_SUCCESS_NOTICE_MS);
       }}/>}
   </section>;
 }

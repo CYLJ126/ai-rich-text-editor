@@ -641,6 +641,31 @@
   min-width: 0;
 }
 
+.ai-copy-control {
+  position: relative;
+  display: inline-flex;
+}
+
+.ai-copy-notice {
+  position: absolute;
+  inset-block-end: calc(100% + 4px);
+  inset-inline-start: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.ai-copy-notice:not(:empty) {
+  width: max-content;
+  max-width: min(14rem, calc(100vw - 48px));
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--ant-color-bg-elevated, Canvas);
+  color: var(--ant-color-text, CanvasText);
+  box-shadow: var(--ant-box-shadow-secondary, 0 2px 8px #0002);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 @media (max-width: 767px) {
   .ai-messages.ant-flex {
     padding: 12px;
@@ -873,23 +898,8 @@
   font-weight: 500;
 }
 
-.ai-composer:has(.ai-material-add) .ai-compose-actions {
-  padding-left: 70px;
-}
-
-.ai-material-add.ant-btn {
-  position: absolute;
-  left: calc(var(--ai-composer-padding) + 32px);
-  bottom: var(--ai-composer-padding);
-}
-
-.ai-material-add .anticon {
-  font-size: 18px;
-}
-
-.ai-material-add .anticon svg {
-  stroke: currentColor;
-  stroke-width: 32;
+.ai-attachment-add.ant-btn {
+  flex: none;
 }
 
 .ai-compact-model {
@@ -1218,8 +1228,8 @@
   min-width: 0;
 }
 
-.ai-materials.is-empty {
-  display: contents;
+.ai-materials[hidden] {
+  display: none;
 }
 
 .ai-materials > .ant-select {

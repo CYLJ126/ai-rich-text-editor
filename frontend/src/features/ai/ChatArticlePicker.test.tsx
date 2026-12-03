@@ -1,7 +1,9 @@
 import React, {useState} from 'react';
+import {ConfigProvider} from 'antd';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import ChatArticlePicker from './ChatArticlePicker';
+import {ChatAttachmentMenu} from './ChatImageUploads';
 import type {ComposerMaterial} from './chatComposerDraft';
 import {listWritingArticles} from '@/services/arte-article/writing';
 
@@ -25,14 +27,18 @@ it('adds a fixed revision from the current workspace and rejects duplicates', as
 
   function Example() {
     const [materials, setMaterials] = useState<ComposerMaterial[]>([]);
-    return <ChatArticlePicker scope={scope} materials={materials} disabled={false} onChange={items => {
+    return <ChatAttachmentMenu unavailable={{}} onFiles={vi.fn()}
+      renderMaterials={onClose => <ChatArticlePicker scope={scope} materials={materials} disabled={false} onClose={onClose} onChange={items => {
       setMaterials(items);
       changed(items);
-    }}><span>历史</span></ChatArticlePicker>;
+    }}/>}/>;
   }
 
-  render(<Example/>);
-  fireEvent.click(screen.getByRole('button', {name: '添加资料'}));
+  render(<ConfigProvider theme={{token: {motion: false}}}><Example/></ConfigProvider>);
+  const add = screen.getByRole('button', {name: '添加附件或资料'});
+  fireEvent.click(add);
+  expect(listWritingArticles).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', {name: '引用资料'}));
   await waitFor(() => expect(listWritingArticles).toHaveBeenCalledWith({
     workspaceFilters: [scope],
     limit: 30,
@@ -45,7 +51,9 @@ it('adds a fixed revision from the current workspace and rejects duplicates', as
     label: '文章一',
     selection: {resourceType: 'article', resourceId: 'a1', version: '7'}
   }]);
-  fireEvent.click(screen.getByRole('button', {name: '添加资料'}));
+  expect(add).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(add);
+  fireEvent.click(await screen.findByRole('button', {name: '引用资料'}));
   await waitFor(() => expect(listWritingArticles).toHaveBeenCalledTimes(2));
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择参考文章'}));
   fireEvent.click(await screen.findByText('文章一 · 修订 7'));

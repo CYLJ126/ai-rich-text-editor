@@ -31,7 +31,7 @@ export interface ChatPanelOptions {
     materials: ComposerMaterial[];
     onChange: (materials: ComposerMaterial[]) => void;
     disabled: boolean;
-    children: React.ReactNode;
+    onClose: () => void;
   }) => React.ReactNode;
   resultActions?: {
     canShow: (candidate: ChatResultCandidate) => boolean;
@@ -123,7 +123,8 @@ export function ChatComposer({
                                onSend,
                                placeholder = '输入问题，Enter 发送，Shift+Enter 换行',
                                beforeInput,
-                               onImageFiles,
+                               onFiles,
+                               addAction,
                                hasImageInput = false,
                                statusItems = [],
                                statusDetails,
@@ -150,7 +151,8 @@ export function ChatComposer({
   onSend: () => void;
   placeholder?: string;
   beforeInput?: React.ReactNode;
-  onImageFiles?: (files: File[]) => void;
+  onFiles?: (files: File[]) => void;
+  addAction?: React.ReactNode;
   hasImageInput?: boolean;
   statusItems?: string[];
   statusDetails?: React.ReactNode;
@@ -243,24 +245,24 @@ export function ChatComposer({
     </div>}
     <Flex ref={container} id={composerId} hidden={collapsed} vertical gap={8} className="ai-composer"
           onDragOver={event => {
-            if (onImageFiles && event.dataTransfer.types.includes('Files')) {
+            if (onFiles && event.dataTransfer.types.includes('Files')) {
               event.preventDefault();
             }
           }} onDrop={event => {
-            if (!onImageFiles || !event.dataTransfer.files.length) {
+            if (!onFiles || !event.dataTransfer.files.length) {
               return;
             }
             event.preventDefault();
-            onImageFiles(Array.from(event.dataTransfer.files));
+            onFiles(Array.from(event.dataTransfer.files));
           }} onPaste={event => {
             const files = Array.from(event.clipboardData.files);
-            if (!onImageFiles || !files.some(file => file.type.startsWith('image/'))) {
+            if (!onFiles || !files.length) {
               return;
             }
             if (!event.clipboardData.getData('text/plain')) {
               event.preventDefault();
             }
-            onImageFiles(files);
+            onFiles(files);
           }}>
     {messages.length > 0 && <div ref={statusContainer} className="ai-composer-status" onKeyDown={event => {
       if (event.key === 'Escape') setStatusOpen(false);
@@ -311,6 +313,7 @@ export function ChatComposer({
         setStatusOpen(false);
         setCollapsed(true);
       }}/>
+      {addAction}
       {!hideExample && exampleAction}
       {historyControl}
       {compact ? <>
@@ -433,9 +436,8 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
   </>;
 }
 
-export function ChatMaterials({state, picker, disabled}: {
+export function ChatMaterials({state, disabled}: {
   state: ReturnType<typeof useChatComposerDraft>;
-  picker: ChatPanelOptions['renderMaterialPicker'];
   disabled: boolean;
 }) {
   const {draft, patch} = state;
@@ -469,13 +471,7 @@ export function ChatMaterials({state, picker, disabled}: {
     })}>移除历史回答来源</Button>}
   </>;
   const hasMaterials = draft.materials.length > 0 || !!draft.rewriteSource;
-  if (!hasMaterials && !picker) return null;
-  return <div ref={rowRef} className={`ai-materials${hasMaterials ? '' : ' is-empty'}`}>{picker ? picker({
-    materials: draft.materials,
-    onChange: materials => patch({materials, rewriteSource: undefined}),
-    disabled,
-    children: controls,
-  }) : controls}</div>;
+  return <div ref={rowRef} className="ai-materials" hidden={!hasMaterials}>{controls}</div>;
 }
 
 export function ChatHistorySelector({state, disabled}: {

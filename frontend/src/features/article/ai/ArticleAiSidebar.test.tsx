@@ -1,7 +1,9 @@
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {ConfigProvider} from 'antd';
 import type {ComponentProps} from 'react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import BusinessChatPanel from '@/features/ai/BusinessChatPanel';
+import {ChatAttachmentMenu} from '@/features/ai/ChatImageUploads';
 import {type ChatMediaOption, type ChatModelOption, type ConversationResponse, discoverChatOptions, getConversation} from '@/services/arte-ai';
 import {type ArticleAiLink, articleChatWindow, articleConversationOrigin} from '@/services/arte-article/ai';
 import {getWorkspace} from '@/services/platform/workspace';
@@ -74,6 +76,33 @@ it('核实关联后将视觉和生图选项交给同一文章聊天入口', asyn
   expect(vi.mocked(BusinessChatPanel).mock.calls.some(([value]) => value.options[0]?.imageInputSupported === true
     && value.mediaOptions?.[0]?.binding.id === media.binding.id && value.presentation?.publicSend === true
     && value.context.scope.workspaceId === scope.workspaceId && value.conversation.conversationId === conversation.conversationId)).toBe(true);
+});
+
+it('从添加菜单引用当前文章的固定选区', async () => {
+  const capture = vi.fn(() => ({
+    base: props.base, range: {nodeId: 'paragraph', from: 2, to: 5}, text: '选中文字', before: '', after: '',
+  }));
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  render(<ArticleAiSidebar {...props} capture={capture}/>);
+  await screen.findByText('已打开文章聊天');
+  const picker = vi.mocked(BusinessChatPanel).mock.lastCall?.[0].presentation?.renderMaterialPicker;
+  expect(picker).toBeDefined();
+  const onChange = vi.fn();
+  render(<ConfigProvider theme={{token: {motion: false}}}>
+    <ChatAttachmentMenu unavailable={{}} onFiles={vi.fn()}
+      renderMaterials={onClose => picker?.({materials: [], onChange, disabled: false, onClose})}/>
+  </ConfigProvider>);
+  const add = screen.getByRole('button', {name: '添加附件或资料'});
+  fireEvent.click(add);
+  fireEvent.click(await screen.findByRole('button', {name: '引用资料'}));
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '添加本次资料'}));
+  fireEvent.click(await screen.findByText('当前选区'));
+  fireEvent.click(screen.getByRole('button', {name: '添加资料'}));
+  expect(capture).toHaveBeenCalledOnce();
+  expect(onChange).toHaveBeenCalledWith([{
+    label: '正文选区', selection: {resourceType: 'article', resourceId: target.articleId, version: '1', rangeRef: 'paragraph:2:5'},
+  }]);
+  expect(add).toHaveAttribute('aria-expanded', 'false');
 });
 
 it('拒绝使用来自另一篇文章的会话进入图片或媒体聊天', async () => {

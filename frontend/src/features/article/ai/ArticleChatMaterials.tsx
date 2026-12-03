@@ -1,6 +1,5 @@
-import {Alert, Button, Flex, Popover, Select} from 'antd';
-import {PlusOutlined} from '@ant-design/icons';
-import {type ReactNode, useEffect, useState} from 'react';
+import {Alert, Button, Flex, Select} from 'antd';
+import {useEffect, useState} from 'react';
 import type {ComposerMaterial} from '@/features/ai/chatComposerDraft';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
 import {type ArticleSummary, type ArticleTarget, listWritingArticles} from '@/services/arte-article/writing';
@@ -18,7 +17,7 @@ export default function ArticleChatMaterials({
                                                clean,
                                                chapters,
                                                capture,
-                                               children,
+                                               onClose,
                                              }: {
   materials: ComposerMaterial[];
   onChange: (materials: ComposerMaterial[]) => void;
@@ -29,7 +28,7 @@ export default function ArticleChatMaterials({
   clean: boolean;
   chapters: { id: string; title: string }[];
   capture: () => CapturedRange;
-  children: ReactNode;
+  onClose: () => void;
 }) {
   const [kind, setKind] = useState<Kind>();
   const [chosen, setChosen] = useState<string>();
@@ -38,7 +37,6 @@ export default function ArticleChatMaterials({
   const [nextCursor, setNextCursor] = useState<string | null>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [open, setOpen] = useState(false);
   useEffect(() => {
     if (kind !== 'reference' || !active) return;
     const controller = new AbortController();
@@ -93,18 +91,13 @@ export default function ArticleChatMaterials({
         return;
       }
       onChange([...materials, item]);
-      setKind(undefined);
-      setChosen(undefined);
-      setOpen(false);
+      onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '当前资料无法选取。');
     }
   }
 
-  return <>
-    {children}
-    <Popover open={open} onOpenChange={setOpen} trigger="click" placement="topLeft"
-             content={<Flex vertical gap={8} className="ai-material-picker">
+  return <Flex vertical gap={8} className="ai-material-picker">
       <Select size="small" aria-label="添加本次资料" placeholder="添加本次资料" allowClear value={kind}
               disabled={disabled || materials.length >= 16}
               options={[
@@ -137,13 +130,9 @@ export default function ArticleChatMaterials({
       {kind === 'reference' && nextCursor &&
         <Button size="small" disabled={loading} onClick={() => setCursor(nextCursor)}>加载更多</Button>}
       {kind && <Button size="small" disabled={disabled || ((kind === 'reference' || kind === 'chapter') && !chosen)}
-                       onMouseDown={event => event.preventDefault()} onClick={add}>添加</Button>}
+                       onMouseDown={event => event.preventDefault()} onClick={add}>添加资料</Button>}
       {!!materials.length &&
         <Button size="small" disabled={disabled} onClick={() => onChange([])}>清除本轮资料</Button>}
-               {error && <Alert type="warning" title={error}/>}
-             </Flex>}>
-      <Button className="ai-material-add" shape="circle" type="text" aria-label="添加资料" disabled={disabled}
-              icon={<PlusOutlined/>}/>
-    </Popover>
-  </>;
+      {error && <Alert type="warning" title={error}/>}
+  </Flex>;
 }

@@ -12,6 +12,7 @@ import {
 import {AiApiError} from '@/services/arte-ai/request';
 import {referenceKey, toolBindingReference, useChatSelectionDirectory} from './ChatComposer';
 import {type BrowserContext, readValue, removeValue, storageKey, writeValue} from './storage';
+import {ACTION_SUCCESS_NOTICE_MS, useActionNotice} from './useActionNotice';
 
 interface PendingDefaults {
   key: string;
@@ -39,7 +40,7 @@ export default function ChatConversationDefaults({context, conversationId, writa
   const [saved, setSaved] = useState(() => readPendingDefaults(target));
   const [confirmed, setConfirmed] = useState<Awaited<ReturnType<typeof getConfirmedChatScope>>>(null);
   const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useActionNotice();
   const requests = useRef<AbortController | null>(null);
   const mounted = useRef<AbortController | null>(null);
   const run = async (action: (signal: AbortSignal) => Promise<void>) => {
@@ -115,7 +116,7 @@ export default function ChatConversationDefaults({context, conversationId, writa
         signal.throwIfAborted();
         setApplied(result);
         setDraft(null);
-        setNotice('会话默认值已保存，两个入口共用。');
+        setNotice('会话默认值已保存，两个入口共用。', ACTION_SUCCESS_NOTICE_MS);
         window.dispatchEvent(new CustomEvent(CHAT_DEFAULTS_CHANGED, {detail: target}));
       } catch (error) {
         if (!(error instanceof AiApiError && error.httpStatus >= 400 && error.httpStatus < 500)) throw error;
@@ -183,7 +184,11 @@ export default function ChatConversationDefaults({context, conversationId, writa
           const revoked = await revokeConfirmedChatScope(query, confirmed.version, {signal});
           signal.throwIfAborted();
           await read(signal);
-          setNotice(revoked ? '已撤回沿用授权。' : '该确认范围已变更，请核对当前授权。');
+          if (revoked) {
+            setNotice('已撤回沿用授权。', ACTION_SUCCESS_NOTICE_MS);
+          } else {
+            setNotice('该确认范围已变更，请核对当前授权。');
+          }
         })}>撤回沿用授权</Button>
       </div>
     </details>}

@@ -2,6 +2,26 @@
 
 .ai-images, .ai-image-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
+.ai-attachment-menu {
+  inline-size: min(16rem, calc(100vw - 40px));
+  outline: none;
+}
+
+.ai-attachment-menu .ant-btn {
+  justify-content: flex-start;
+}
+
+.ai-attachment-menu .ant-btn[aria-disabled="true"] {
+  color: var(--ant-color-text-disabled, GrayText);
+  cursor: not-allowed;
+}
+
+.ai-attachment-reason {
+  display: block;
+  padding: 0 12px 6px;
+  font-size: 12px;
+}
+
 .ai-image-button {
   background: transparent;
   border: 1px solid currentColor;
