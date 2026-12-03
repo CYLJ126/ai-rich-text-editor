@@ -43,12 +43,6 @@ public class OnlineServiceImpl extends AbstractSecurityService implements Online
     }
 
     @Override
-    public Mono<Void> ensureSingleOnline(Authentication authentication, String token) {
-        var session = ((JwtUserDto) authentication.getPrincipal()).userOnlineInfo();
-        return onlineSessions.revokeOtherSessions(token, session.getId(), session.getAccountCreatedAt());
-    }
-
-    @Override
     public Mono<UserOnlineInfo> getOnlineInfo(String token) {
         return onlineSessions.find(token).flatMap(userService::refreshSessionPermissions);
     }

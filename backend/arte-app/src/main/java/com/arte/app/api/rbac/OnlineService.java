@@ -22,14 +22,6 @@ public interface OnlineService extends SecurityService {
     Mono<Void> saveOnlineInfo(Authentication authentication, String token, String userAgent);
 
     /**
-     * 登录时保证单点登录，踢掉其他在线登录
-     *
-     * @param authentication 认证信息
-     * @param currentToken   当前活跃 token，这个不踢
-     */
-    Mono<Void> ensureSingleOnline(Authentication authentication, String currentToken);
-
-    /**
      * 根据会话令牌读取在线信息，并从当前账号复核角色、菜单和操作权限。
      *
      * @param token Token

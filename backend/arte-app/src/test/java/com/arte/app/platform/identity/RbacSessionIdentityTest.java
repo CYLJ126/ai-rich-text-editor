@@ -3,6 +3,7 @@ package com.arte.app.platform.identity;
 import com.arte.app.api.rbac.OnlineService;
 import com.arte.app.api.rbac.UserService;
 import com.arte.app.config.bean.WebSecurityProperties;
+import com.arte.app.config.bean.LoginProperties;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.rbac.OnlineServiceImpl;
 import com.arte.app.service.rbac.ReactiveOnlineSessions;
@@ -11,10 +12,12 @@ import com.arte.app.web.controller.rbac.AuthorizationController;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.UserOnlineInfo;
+import com.arte.core.serialize.SerializerFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RBucketReactive;
 import org.redisson.api.RedissonReactiveClient;
+import org.redisson.client.codec.StringCodec;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Mono;
@@ -41,15 +44,17 @@ class RbacSessionIdentityTest {
         online = new OnlineServiceImpl();
         users = subclassMock(UserService.class);
         var redis = subclassMock(RedissonReactiveClient.class);
-        RBucketReactive<Object> bucket = subclassMock(RBucketReactive.class);
-        session = new UserOnlineInfo().setId(1L).setUserName("alice").setStatus(StatusEnum.DOING);
+        RBucketReactive<String> bucket = subclassMock(RBucketReactive.class);
+        session = new UserOnlineInfo().setId(1L).setUserName("alice").setStatus(StatusEnum.DOING).setSecurityEpoch(0L);
         session.setAccountCreatedAt(LocalDateTime.of(2026, 10, 10, 10, 0));
-        when(redis.getBucket("online:token")).thenReturn(bucket);
-        when(bucket.get()).thenAnswer(ignored -> Mono.just(session));
+        String digest = cn.hutool.crypto.digest.DigestUtil.sha256Hex("token");
+        when(redis.<String>getBucket("online:v2:token:" + digest, StringCodec.INSTANCE)).thenReturn(bucket);
+        var json = SerializerFactory.buildJsonMapperWithoutTypeProperty();
+        when(bucket.get()).thenAnswer(ignored -> Mono.just("0".repeat(19) + digest + json.writeValueAsString(session)));
         var properties = new WebSecurityProperties();
         properties.setOnlineKey("online:");
         ReflectionTestUtils.setField(online, "userService", users);
-        ReflectionTestUtils.setField(online, "onlineSessions", new ReactiveOnlineSessions(redis, properties));
+        ReflectionTestUtils.setField(online, "onlineSessions", new ReactiveOnlineSessions(redis, properties, new LoginProperties()));
     }
 
     @Test

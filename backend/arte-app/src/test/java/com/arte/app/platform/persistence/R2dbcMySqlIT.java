@@ -887,7 +887,9 @@ class R2dbcMySqlIT {
         properties.setHeader("Authorization");
         properties.setTokenStartWith("Bearer");
         properties.setSessionTtl(Duration.ofMinutes(3));
-        var sessions = new com.arte.app.service.rbac.ReactiveOnlineSessions(client.reactive(), properties);
+        var login = new com.arte.app.config.bean.LoginProperties();
+        login.setSingleLogin(true);
+        var sessions = new com.arte.app.service.rbac.ReactiveOnlineSessions(client.reactive(), properties, login);
         var online = new com.arte.app.service.rbac.OnlineServiceImpl();
         ReflectionTestUtils.setField(online, "userService", users);
         ReflectionTestUtils.setField(online, "onlineSessions", sessions);
@@ -901,8 +903,6 @@ class R2dbcMySqlIT {
         var pair = com.arte.core.utils.crypto.Sm2Util.generateKeyPair();
         ReflectionTestUtils.setField(tokens, "privateKey", pair.privateKey());
         ReflectionTestUtils.setField(tokens, "publicKey", pair.publicKey());
-        var login = new com.arte.app.config.bean.LoginProperties();
-        login.setSingleLogin(true);
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
         var manager = new com.arte.app.config.WebConfig().reactiveAuthenticationManager(users, encoder);
         var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
@@ -945,7 +945,8 @@ class R2dbcMySqlIT {
             } finally {
                 db.sql("UPDATE arte_rbac_role SET status = '1' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
             }
-            var bucket = client.reactive().getBucket(properties.getOnlineKey() + token);
+            var bucket = client.reactive().getBucket(properties.getOnlineKey() + "v2:account:" + account.getId()
+                    + ":" + account.getAccountCreatedAt(), org.redisson.client.codec.StringCodec.INSTANCE);
             assertTrue(bucket.expire(Duration.ofSeconds(5)).block(DEADLINE));
             assertTrue(tokens.renewal(token).block(DEADLINE));
             assertTrue(bucket.remainTimeToLive().block(DEADLINE) > 60_000);

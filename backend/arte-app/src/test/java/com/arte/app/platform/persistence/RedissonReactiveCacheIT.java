@@ -288,11 +288,14 @@ class RedissonReactiveCacheIT {
         var tokens = mock(TokenService.class, withSettings().mockMaker(MockMakers.PROXY));
         var request = new HttpHeaders();
         when(tokens.getToken(request)).thenReturn("token");
+        when(tokens.verifyToken("token")).thenReturn(true);
         var redis = client.reactive();
+        var sessions = new ReactiveOnlineSessions(redis, properties, new com.arte.app.config.bean.LoginProperties());
         ReflectionTestUtils.setField(controller, "tokenService", tokens);
-        ReflectionTestUtils.setField(controller, "onlineSessions", new ReactiveOnlineSessions(redis, properties));
-        var session = redis.getBucket(properties.getOnlineKey() + "token", StringCodec.INSTANCE);
-        session.set("test session", Duration.ofSeconds(30)).block(DEADLINE);
+        ReflectionTestUtils.setField(controller, "onlineSessions", sessions);
+        sessions.save("token", sessionAccount(1, 0)).block(DEADLINE);
+        var session = redis.getBucket(properties.getOnlineKey() + "v2:token:"
+                + cn.hutool.crypto.digest.DigestUtil.sha256Hex("token"), StringCodec.INSTANCE);
         var logout = controller.logout(request, java.util.Locale.ROOT);
         assertTrue(session.isExists().block(DEADLINE));
         assertNotNull(logout.block(DEADLINE));
@@ -305,19 +308,21 @@ class RedissonReactiveCacheIT {
         properties.setOnlineKey(PREFIX + ":session:");
         assertEquals(Duration.ofHours(2), properties.getSessionTtl());
         properties.setSessionTtl(Duration.ofSeconds(30));
-        var sessions = new ReactiveOnlineSessions(client.reactive(), properties);
-        var birth = LocalDateTime.of(2026, 11, 19, 9, 0);
-        var account = new UserOnlineInfo().setId(Long.MAX_VALUE).setUserName("alice")
-                .setAccountCreatedAt(birth).setPassword("transient-password-hash")
+        var login = new com.arte.app.config.bean.LoginProperties();
+        var sessions = new ReactiveOnlineSessions(client.reactive(), properties, login);
+        var account = sessionAccount(Long.MAX_VALUE, 0).setPassword("transient-password-hash")
                 .setRoles(List.of("reader"));
-        var current = client.<UserOnlineInfo>getBucket(properties.getOnlineKey() + "current");
+        var legacy = client.<UserOnlineInfo>getBucket(properties.getOnlineKey() + "current");
+        legacy.set(sessionAccount(Long.MAX_VALUE, 0), Duration.ofSeconds(30));
+        var current = client.<String>getBucket(properties.getOnlineKey() + "v2:token:"
+                + cn.hutool.crypto.digest.DigestUtil.sha256Hex("current"), StringCodec.INSTANCE);
         var write = sessions.save("current", account);
         assertNull(sessions.find("current").block(DEADLINE));
         write.block(DEADLINE);
-        var legacyRead = current.get();
-        assertEquals(Long.MAX_VALUE, legacyRead.getId());
-        assertEquals(birth, legacyRead.getAccountCreatedAt());
-        assertNull(legacyRead.getPassword());
+        var stored = sessions.find("current").block(DEADLINE);
+        assertEquals(Long.MAX_VALUE, stored.getId());
+        assertEquals(account.getAccountCreatedAt(), stored.getAccountCreatedAt());
+        assertNull(stored.getPassword());
         assertEquals("transient-password-hash", account.getPassword());
         assertEquals(List.of("reader"), sessions.find("current").block(DEADLINE).getRoles());
         long ttl = current.remainTimeToLive();
@@ -327,18 +332,37 @@ class RedissonReactiveCacheIT {
         long renewedTtl = current.remainTimeToLive();
         assertTrue(renewedTtl > 2_000 && renewedTtl <= 30_000);
 
-        sessions.save("old", account).then(sessions.save("different-lifetime",
-                new UserOnlineInfo().setId(account.getId()).setUserName("alice").setAccountCreatedAt(birth.minusYears(1))))
-                .then(sessions.save("other-account",
-                        new UserOnlineInfo().setId(2L).setUserName("alice").setAccountCreatedAt(birth)))
-                .then(sessions.revokeOtherSessions("current", account.getId(), birth)).block(DEADLINE);
-        assertNull(sessions.find("old").block(DEADLINE));
-        assertNotNull(sessions.find("different-lifetime").block(DEADLINE));
-        assertNotNull(sessions.find("other-account").block(DEADLINE));
-        assertNotNull(sessions.find("current").block(DEADLINE));
+        sessions.save("second", account).block(DEADLINE);
         assertTrue(sessions.revoke("current").block(DEADLINE));
         assertFalse(sessions.renew("current").block(DEADLINE));
         assertNull(sessions.find("current").block(DEADLINE));
+        assertNotNull(sessions.find("second").block(DEADLINE));
+        assertTrue(legacy.isExists());
+
+        login.setSingleLogin(true);
+        long epoch = 9_007_199_254_740_993L;
+        var newest = sessionAccount(Long.MAX_VALUE, epoch);
+        String first = sessionToken(newest, "a");
+        String second = sessionToken(newest, "b");
+        var delayed = sessionAccount(Long.MAX_VALUE, epoch - 1);
+        String old = sessionToken(delayed, "c");
+        sessions.save(first, newest).then(sessions.save(second, newest)).block(DEADLINE);
+        assertNull(sessions.find(first).block(DEADLINE));
+        assertFalse(sessions.revoke(first).block(DEADLINE));
+        assertFalse(sessions.renew(first).block(DEADLINE));
+        assertThrows(IllegalStateException.class, () -> sessions.save(old, delayed).block(DEADLINE));
+        assertEquals(epoch, sessions.find(second).block(DEADLINE).getSecurityEpoch());
+    }
+
+    private static UserOnlineInfo sessionAccount(long id, long epoch) {
+        return new UserOnlineInfo().setId(id).setUserName("alice").setSecurityEpoch(epoch)
+                .setAccountCreatedAt(LocalDateTime.of(2026, 11, 19, 9, 0));
+    }
+
+    private static String sessionToken(UserOnlineInfo account, String id) {
+        return cn.hutool.jwt.JWT.create().setPayload("accountId", account.getId().toString())
+                .setPayload("accountCreatedAt", account.getAccountCreatedAt().toString())
+                .setPayload("jti", id).setKey(new byte[32]).sign();
     }
 
     private static WebsiteInfoDto website(String name, int order) {

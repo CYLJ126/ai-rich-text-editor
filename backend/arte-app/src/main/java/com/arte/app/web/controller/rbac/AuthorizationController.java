@@ -6,7 +6,6 @@ import cn.hutool.core.text.CharSequenceUtil;
 import com.arte.app.api.rbac.OnlineService;
 import com.arte.app.api.rbac.TokenService;
 import com.arte.app.api.rbac.UserService;
-import com.arte.app.config.bean.LoginProperties;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.UserPo;
 import com.arte.app.pojo.rbac.param.UserParam;
@@ -45,9 +44,6 @@ import java.util.Locale;
 public class AuthorizationController {
 
     @Resource
-    private LoginProperties loginProperties;
-
-    @Resource
     private ReactiveOnlineSessions onlineSessions;
 
     @Resource
@@ -67,12 +63,8 @@ public class AuthorizationController {
     public Mono<ResultContext<String>> login(@RequestBody UserPo param, @RequestHeader HttpHeaders headers, Locale locale) {
         return authenticate(param.getUserName(), param.getPassword()).filterWhen(userService::confirmLogin).flatMap(authentication -> {
                     String token = tokenService.createToken(authentication);
-                    Mono<Void> store = onlineService.saveOnlineInfo(authentication, token, headers.getFirst(HttpHeaders.USER_AGENT));
-                    if (loginProperties.isSingleLogin()) {
-                        store = store.then(Mono.defer(() -> onlineService.ensureSingleOnline(authentication, token)))
-                                .onErrorResume(error -> onlineSessions.revoke(token).onErrorComplete().then(Mono.error(error)));
-                    }
-                    return store.thenReturn(ResultContext.success(token, ResultCodeEnum.SUCCESS, locale));
+                    return onlineService.saveOnlineInfo(authentication, token, headers.getFirst(HttpHeaders.USER_AGENT))
+                            .thenReturn(ResultContext.success(token, ResultCodeEnum.SUCCESS, locale));
                 }).defaultIfEmpty(ResultContext.fail(ResultCodeEnum.FAIL_AUTH, locale))
                 .onErrorResume(error -> {
                     log.warn("Login failed, type={}", error.getClass().getSimpleName());
@@ -83,7 +75,8 @@ public class AuthorizationController {
     @PostMapping("/logout")
     @AnonymousAccess
     public Mono<ResultContext<Void>> logout(@RequestHeader HttpHeaders headers, Locale locale) {
-        return onlineSessions.revoke(tokenService.getToken(headers))
+        String token = tokenService.getToken(headers);
+        return Mono.defer(() -> tokenService.verifyToken(token) ? onlineSessions.revoke(token) : Mono.just(false))
                 .map(deleted -> deleted ? ResultContext.success(null, ResultCodeEnum.SUCCESS, locale)
                         : ResultContext.fail(ResultCodeEnum.FAIL, "error.auth.logout", locale));
     }
