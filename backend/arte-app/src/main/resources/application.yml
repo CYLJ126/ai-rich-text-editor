@@ -86,7 +86,7 @@ jwt:
   header: @jwt.header@
   # 令牌前缀
   token-start-with: @jwt.token-start-with@
-  base64-secret-key: "${JWT_BASE64_SECRET_KEY:}"
+  base64-secret-key: "@jwt.base64-secret-key@"
   # 在线用户缓存键
   online-key: @jwt.online-key@
   default-password: "${JWT_DEFAULT_PASSWORD:}"

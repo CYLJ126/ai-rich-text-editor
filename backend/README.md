@@ -20,6 +20,9 @@ ARTE 后端使用 Java 21、Spring Boot WebFlux 和 R2DBC。`arte-app` 负责启
   `backend/profile/app.properties`，配置已初始化的 MySQL、Redis 和
   Elasticsearch。全新数据库使用[当前初始化清单](../deploy/mysql/sql/arte-current-schema.sql)
   ，运行参数见 [应用配置](arte-app/src/main/resources/application.yml)。
+- JWT 密钥可配置在 `backend/profile/app.properties` 的 `jwt.base64-secret-key` 中，修改后需重新执行 Maven
+  资源过滤并重启。该值会写入构建产物；也可在启动时通过环境变量 `JWT_BASE64_SECRET_KEY`、外置 Spring
+  配置或参数 `--jwt.base64-secret-key=...` 提供并覆盖构建值。
 - 从仓库根目录运行以下打包命令，制品位于 `backend/arte-app/target/arte-app-boot.jar`。调试配置经 Maven
   过滤写入构建资源，本地制品按本机配置管理。发布镜像构建见 [Docker 源码构建](../deploy/readme.md#从当前源码构建)。
 

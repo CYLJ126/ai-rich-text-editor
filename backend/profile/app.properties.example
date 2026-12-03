@@ -25,8 +25,11 @@ elasticsearch.password=your-elasticsearch-password-here
 # ============= 安全与 JWT 配置 start =============
 security.sm2.privateKey=your-sm2-private-key-here
 security.sm2.publicKey=your-sm2-public-key-here
-# 直接运行 JAR 时，在运行目录的 config/application.properties 配置以下运行时属性。
-# jwt.base64-secret-key 使用 openssl rand 64 | openssl base64 -A 生成，也可由 JWT_BASE64_SECRET_KEY 注入。
+# 本地构建默认值；使用 openssl rand 64 | openssl base64 -A 生成，留空则必须在启动时提供。
+# 此值会进入构建产物，请勿将包含真实密钥的制品发布或分享。
+jwt.base64-secret-key=
+# 也可在运行目录的 config/application.properties、环境变量 JWT_BASE64_SECRET_KEY
+# 或启动参数 --jwt.base64-secret-key=... 中提供，启动时配置优先于构建默认值。
 # jwt.default-password 仅在创建新用户时需要，也可由 JWT_DEFAULT_PASSWORD 注入。
 # jwt.session-ttl 默认 2h，可在同一外置配置文件中覆盖。
 # ============= 安全与 JWT 配置 end =============
