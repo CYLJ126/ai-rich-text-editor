@@ -1,0 +1,25 @@
+# 本次试跑参数。连接地址、数据库账号及密码通过配置示例中的环境变量传入。
+configVersion: 1
+source:
+  sourceId: "arte-cloud-legacy"
+  database: "arte"
+target:
+  database: "migration_test"
+  accountIdentityTimeZone: "Asia/Shanghai"
+articles:
+  # 本次测试库已确认保留不兼容的旧地址为链接或文字。
+  legacyUrlFallback: "preserve_text"
+users:
+  selection:
+    usernames: ["zhangsc", "luohb", "chengwy", "chengwy_userTest"]
+spaces:
+  public:
+    enabled: true
+    organizationName: "ARTE"
+    workspaceName: "ARTE 公共空间"
+    ownerUsername: "zhangsc"
+    adminUsernames: ["chengwy"]
+    memberUsernames: ["luohb"]
+exclude:
+  arte_rt_article:
+    ids: ["12", "27", "28", "30", "40", "41", "46", "59", "108", "117", "190"]

@@ -16,6 +16,8 @@ target:
   database: "replace_with_target_database"
   usernameEnv: "ARTE_MIGRATION_TARGET_USER"
   passwordEnv: "ARTE_MIGRATION_TARGET_PASSWORD"
+  # 与目标应用的 R2DBC 会话时区一致，用于核对账号与已绑定的稳定主体。
+  accountIdentityTimeZone: "UTC"
 
 modules:
   users: true
@@ -26,6 +28,8 @@ modules:
   directories: true
   articleShares: true
   websiteInfo: false
+  personalTags: false
+  stickyNotes: false
 
 users:
   selection:
@@ -64,12 +68,20 @@ articles:
   dropLegacyCommentMarks: true
   keepReferencedDirectoriesOnly: true
   mediaLinks: "keep_original_url"
+  # 经确认后可设为 preserve_text，按当前校验结果保留原地址为链接或文字。
+  legacyUrlFallback: "fail"
+  # 可填相对于本配置的 YAML，逐篇声明已经核实的封面或链接修正。
+  overridesFile: ""
 
 sharing:
   expandLegacyRoleRecipients: true
   recipients: "migrated_or_explicitly_mapped_users"
   maximumArticlePermission: "EDIT"
   missingMembership: "wait_for_acceptance"
+
+personalData:
+  # 目标已有相同数字 ID 时，可用此文件显式指定旧 ID 到目标 ID 的映射。
+  idMappingsFile: ""
 
 # 主键排除发生在源库；ids 与 file 可以同时填写。
 exclude:
@@ -86,4 +98,10 @@ exclude:
   arte_rt_share:
     ids: []
   arte_home_website_info:
+    ids: []
+  arte_base_tag:
+    ids: []
+  arte_dw_sticky:
+    ids: []
+  arte_base_tag_relation:
     ids: []

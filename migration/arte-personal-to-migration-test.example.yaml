@@ -1,0 +1,19 @@
+# 在已完成账号迁移的测试库单独补迁个人标签和便笺。
+configVersion: 1
+source:
+  sourceId: "arte-cloud-legacy"
+  database: "arte"
+target:
+  database: "migration_test"
+  accountIdentityTimeZone: "Asia/Shanghai"
+modules:
+  articles: false
+  directories: false
+  articleShares: false
+  personalTags: true
+  stickyNotes: true
+users:
+  selection:
+    usernames: ["zhangsc", "luohb", "chengwy", "chengwy_userTest"]
+spaces:
+  initializePersonalDefault: false
