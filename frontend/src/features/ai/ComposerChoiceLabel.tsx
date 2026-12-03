@@ -22,3 +22,12 @@ export function ComposerChoiceLabel({icon, children, title}: {
     <span className="ai-choice-text">{children}</span>
   </span>;
 }
+
+export function ModelPickerLabel({name, capabilities}: {name: string; capabilities: string[]}) {
+  return <span className="ai-model-option">
+    <ComposerChoiceLabel icon={modelIconName(name)} title={name}>{name}</ComposerChoiceLabel>
+    <span className="ai-model-capabilities">
+      {capabilities.map(feature => <span key={feature}>{feature}</span>)}
+    </span>
+  </span>;
+}

@@ -419,9 +419,11 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
   return {items, add, remove, retry: drive, resumeFile, refreshSent, notice};
 }
 
-export function ChatImageDrafts({images, disabled}: {images: ReturnType<typeof useChatImages>; disabled?: boolean}) {
+export function ChatImageDrafts({images, disabled, allowAdd = true}: {
+  images: ReturnType<typeof useChatImages>; disabled?: boolean; allowAdd?: boolean;
+}) {
   return <div className="ai-images">
-    {!disabled && <ChatImagePicker onFiles={images.add} disabled={images.items.length >= MAX_FILES}/>}
+    {!disabled && allowAdd && <ChatImagePicker onFiles={images.add} disabled={images.items.length >= MAX_FILES}/>}
     {images.items.length > 0 && <ul className="ai-image-list">
       {images.items.map(item => <li className="ai-image-item" key={item.clientId}>
         {item.preview && <a href={item.preview} target="_blank" rel="noopener noreferrer" aria-label={`预览 ${item.name}`}>

@@ -121,6 +121,7 @@ export function ChatComposer({
                                busy,
                                reason,
                                onSend,
+                               placeholder = '输入问题，Enter 发送，Shift+Enter 换行',
                                beforeInput,
                                onImageFiles,
                                hasImageInput = false,
@@ -147,6 +148,7 @@ export function ChatComposer({
   busy: boolean;
   reason: string;
   onSend: () => void;
+  placeholder?: string;
   beforeInput?: React.ReactNode;
   onImageFiles?: (files: File[]) => void;
   hasImageInput?: boolean;
@@ -279,7 +281,7 @@ export function ChatComposer({
     </div>}
     {beforeInput}
     <div ref={textAreaContainer} className="ai-composer-text">
-    <Input.TextArea ref={inputRef} aria-label="输入问题" placeholder="输入问题，Enter 发送，Shift+Enter 换行"
+    <Input.TextArea ref={inputRef} aria-label="输入问题" placeholder={placeholder}
                     className="ai-composer-input tiny-scrollbar" autoSize={{minRows: 2}}
                     style={{maxHeight: maxInputHeight}} maxLength={1_000_000}
                     value={value} onChange={event => {
@@ -313,9 +315,9 @@ export function ChatComposer({
       {historyControl}
       {compact ? <>
         {!tight && <div className="ai-compact-primary">{compactPrimary}</div>}
-        {!tight && <div className="ai-compact-model">{modelControl}</div>}
+        {modelControl && <div className="ai-compact-model">{modelControl}</div>}
         <Popover trigger="click" placement="topLeft" content={<Flex vertical gap={8}
-                                                                    className="ai-compose-overflow">{hideExample && exampleAction}{tight && <>{compactPrimary}{modelControl}</>}{compactControls ?? controls}{modelActions}</Flex>}>
+                                                                    className="ai-compose-overflow">{hideExample && exampleAction}{tight && compactPrimary}{compactControls ?? controls}{modelActions}</Flex>}>
           <Button aria-label={overflowActive ? '更多配置，有已启用的配置' : '更多配置'} shape="circle" size="small"
                   color="default" variant="outlined"
                   className={`ai-composer-control${overflowActive ? ' ai-overflow-active' : ''}`}

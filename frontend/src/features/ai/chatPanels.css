@@ -1164,6 +1164,27 @@
   text-overflow: ellipsis;
 }
 
+.ai-model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ai-model-capabilities {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.ai-model-capabilities > span {
+  border-radius: 4px;
+  background: #dff2e6;
+  color: #176b43;
+  font-size: 11px;
+  padding: 1px 5px;
+}
+
 .ai-send-icon {
   display: block;
   width: 19px;

@@ -251,7 +251,7 @@ it.each([false, true])('hides examples when opening a conversation with existing
   expect(screen.queryByRole('button', {name: '示例问题'})).not.toBeInTheDocument();
 });
 
-it('shows only the model name in the composer and full binding details in the menu', async () => {
+it('shows the model icon and name in the composer and capability labels in the menu', async () => {
   const option: api.ChatModelOption = {
     displayName: 'qwen4-max', binding: request.binding, capability: request.capability,
     contextWindowTokens: 65536, toolCallsSupported: true, budgetRefs: ['budget'],
@@ -275,7 +275,10 @@ it('shows only the model name in the composer and full binding details in the me
   expect(within(control).getByText('qwen4-max')).toBeInTheDocument();
   expect(within(control).queryByText(/binding@v1/)).not.toBeInTheDocument();
   fireEvent.mouseDown(select);
-  expect(await screen.findByText('qwen4-max · binding@v1 · 支持工具调用')).toBeInTheDocument();
+  const label = await screen.findByText('qwen4-max', {selector: '.ai-model-option .ai-choice-text'});
+  const row = label.closest('.ai-model-option') as HTMLElement;
+  expect(within(row).getByText('工具')).toBeInTheDocument();
+  expect(row).not.toHaveTextContent('binding@v1');
 });
 
 describe('browser recovery uses original operations', () => {
@@ -518,6 +521,65 @@ it.each([
   }, expect.any(String), expect.anything());
   expect(await screen.findByText('核对原发送')).toBeInTheDocument();
   expect(input).toHaveValue('检查正文');
+});
+
+it.each(['返回编辑', '确认生图'])('keeps the prompt when selecting a media model and handles %s', async action => {
+  const media: api.ChatMediaOption = {
+    displayName: 'qwen-image-3.0',
+    binding: {type: 'binding', id: 'qwen-image', version: '1'},
+    capability: {type: 'capability', id: 'media', version: '1'},
+    budgetRefs: ['image-budget'],
+    image: {size: '1024x1024', quality: 'standard', outputFormat: 'png'},
+  };
+  const settings = {assistant: null, tools: []};
+  vi.mocked(publicChat.getChatDefaults).mockResolvedValue({version: 7, settings});
+  vi.mocked(publicChat.getChatCommandStatus).mockResolvedValue(null);
+  vi.mocked(publicChat.getRecentChatCommands).mockResolvedValue([]);
+  vi.mocked(publicChat.preflightChat).mockResolvedValue({
+    confirmation: 'image-preview-token', effective: settings, kind: 'INVOCATION', fees: [{currency: 'CNY', amount: '0.18'}],
+    inputTokens: 0, maxInputTokens: 0, maxOutputTokens: 0, historyTurnIds: [], materials: null,
+    expiresAt: '2099-11-14T10:00:00Z', canReuse: false, canRemember: false, accountRefs: ['image-budget'],
+    requiresImageConfirmation: true,
+  });
+  vi.mocked(publicChat.sendChatCommand).mockImplementation(async (_, operationKey) => ({
+    conversationId: conversation.conversationId, operationKey, kind: 'INVOCATION',
+    state: 'PENDING', deadline: '2099-11-14T10:00:00Z',
+  }));
+  function Chat() {
+    const [selected, setSelected] = useState<api.ChatMediaOption>();
+    return <BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                              presentation={{workArea: 'chat', publicSend: true}}
+                              mediaOptions={[media]} selectedMediaKey={selected ? JSON.stringify([selected.binding.id, selected.binding.version]) : undefined}
+                              onChooseMedia={setSelected} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()}
+                              onChooseModel={vi.fn()} onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>;
+  }
+  render(<Chat/>);
+  const input = screen.getByLabelText('输入问题');
+  fireEvent.change(input, {target: {value: '一座红色灯塔'}});
+  const picker = screen.getByRole('combobox', {name: '当前发送模型'});
+  await waitFor(() => expect(picker).not.toBeDisabled());
+  fireEvent.mouseDown(picker);
+  fireEvent.click(await screen.findByText(media.displayName, {selector: '.ai-model-option .ai-choice-text'}));
+  expect(input).toHaveValue('一座红色灯塔');
+  expect(input).toHaveAttribute('placeholder', '描述你想生成的图片');
+  const send = screen.getByRole('button', {name: '发送'});
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await screen.findByRole('button', {name: '确认生图'});
+  expect(screen.getByText('本轮费用上限 0.18 CNY。')).toBeInTheDocument();
+  expect(publicChat.sendChatCommand).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: action}));
+  if (action === '返回编辑') {
+    await waitFor(() => expect(send).toBeEnabled());
+    expect(publicChat.sendChatCommand).not.toHaveBeenCalled();
+    expect(input).toHaveValue('一座红色灯塔');
+    return;
+  }
+  await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+  expect(publicChat.sendChatCommand).toHaveBeenCalledWith(expect.objectContaining({
+    intent: expect.objectContaining({mode: 'IMAGE_GENERATION', binding: media.binding, modelBudgetRef: 'image-budget'}),
+    confirmation: 'image-preview-token',
+  }), expect.any(String), expect.anything());
 });
 
 it('collapses chat operations to one expand button and preserves the draft without submitting', async () => {

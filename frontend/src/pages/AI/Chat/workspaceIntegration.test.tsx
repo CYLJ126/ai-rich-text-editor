@@ -264,22 +264,27 @@ it.each(['text', 'image'] as const)('prepares a personal budget only after choos
   await chooseConversation();
   const composer = screen.getByRole('combobox', {name: '当前发送模型'});
   expect(modelUsage.prepareModelUsage).not.toHaveBeenCalled();
-  const selector = mode === 'image' ? await screen.findByRole('combobox', {name: '聊天方式'}) : composer;
-  await waitFor(() => expect(selector).not.toBeDisabled());
-  fireEvent.mouseDown(selector);
-  const option = await screen.findByText(
-    mode === 'image' ? '生图 · ' + media.displayName : 'Pro 模型 · pro@v1',
-    {selector: '.ant-select-item-option-content'}
-  );
+  await waitFor(() => expect(composer).not.toBeDisabled());
+  fireEvent.mouseDown(composer);
+  const option = await screen.findByText(chosen.displayName, {selector: '.ai-model-option .ai-choice-text'});
   const discoveryReads = vi.mocked(api.discoverChatOptions).mock.calls.length;
   expect(modelUsage.prepareModelUsage).not.toHaveBeenCalled();
+  if (mode === 'image') {
+    expect(within(option.closest('.ai-model-option') as HTMLElement).getByText('生图')).toBeInTheDocument();
+  }
   fireEvent.click(option);
   await waitFor(() => expect(modelUsage.prepareModelUsage).toHaveBeenCalledExactlyOnceWith(
     {scope, resourceId: chosen.resourceId, binding: chosen.binding}, expect.any(String)));
   if (mode === 'image') {
+    await screen.findByPlaceholderText('描述你想生成的图片');
     await waitFor(() => expect(vi.mocked(api.discoverChatOptions).mock.calls.length).toBeGreaterThan(discoveryReads));
-    await waitFor(() => expect(screen.getByRole('combobox', {name: '聊天方式'})).not.toBeDisabled());
+    await waitFor(() => expect(composer).not.toBeDisabled());
+    expect(screen.queryByRole('combobox', {name: '聊天方式'})).not.toBeInTheDocument();
     expect(screen.queryByRole('button', {name: '准备此模型用于聊天'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: '工具使用方式'})).not.toBeInTheDocument();
+    fireEvent.mouseDown(composer);
+    fireEvent.click(await screen.findByText(model.displayName, {selector: '.ai-model-option .ai-choice-text'}));
+    await screen.findByPlaceholderText('输入问题，Enter 发送，Shift+Enter 换行');
     expect(modelUsage.prepareModelUsage).toHaveBeenCalledOnce();
     return;
   }

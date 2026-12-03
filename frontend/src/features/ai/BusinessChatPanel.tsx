@@ -85,7 +85,7 @@ import ChatResultActions from './ChatResultActions';
 import {ThinkingControl} from './ThinkingControls';
 import ChatExamples from './ChatExamples';
 import {ThinkingPanel} from './ThinkingPanel';
-import {ComposerChoiceLabel, modelIconName} from './ComposerChoiceLabel';
+import {ComposerChoiceLabel, ModelPickerLabel, modelIconName} from './ComposerChoiceLabel';
 import {generationFailure} from './generationFailure';
 
 const messageText = (message: ChatMessage) => message.content.map(part => 'text' in part ? part.text : `[${part.modality}]`).join('\n');
@@ -202,6 +202,16 @@ export default function BusinessChatPanel({
   const chosenMediaBudget = mediaBudgetChoice?.modelKey === selectedMediaKey ? mediaBudgetChoice?.budget : undefined;
   const mediaBudget = selectedMedia?.budgetRefs.find(value => value === chosenMediaBudget) ?? selectedMedia?.budgetRefs[0];
   const activeTextKey = config ? modelOptionKey({binding: {type: 'binding', id: config.bindingId, version: config.bindingVersion}}) : undefined;
+  const pickerOptions = [
+    ...options.map(model => ({
+      value: modelOptionKey(model), label: model.displayName, media: undefined,
+      capabilities: [model.imageInputSupported && '读图', model.thinking && '思考', model.toolCallsSupported && '工具']
+        .filter((feature): feature is string => typeof feature === 'string'),
+    })),
+    ...(publicSend && onChooseMedia ? mediaOptions.map(media => ({
+      value: `media:${modelOptionKey(media)}`, label: media.displayName, media, capabilities: ['生图'],
+    })) : []),
+  ];
   const mediaId = chat.executionState?.activeMediaInvocationId;
   const lastMediaId = useRef<string | null>(null);
   const mediaRefresh = useRef(chat.refreshExecutionState);
@@ -1185,6 +1195,7 @@ export default function BusinessChatPanel({
       </Tooltip>}
     </Flex>
     <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
+                  placeholder={imageMode ? '描述你想生成的图片' : undefined}
                   scrollActions={presentation?.scrollComposerActions}
                   blocked={imageMode ? mediaBlocked : blocked || tooLarge || imageBlocked || documentBlocked || (publicSend && !sendConfigurationReady)}
                   hasImageInput={!imageMode && (hasImages || hasDocuments) && !imageBlocked && !documentBlocked}
@@ -1205,14 +1216,7 @@ export default function BusinessChatPanel({
                     <Button loading={chat.stopping} disabled={chat.stopRequested === chat.activeIds[0]}
                             onClick={() => void chat.stop(chat.activeIds[0])}>{chat.stopRequested ? '正在请求停止' : '停止生成'}</Button>}
                   beforeInput={<>
-                    {(mediaId || imageMode || publicSend && onChooseMedia && mediaOptions.length > 0) && <Flex align="center" gap={8} wrap>
-                      {publicSend && onChooseMedia && mediaOptions.length > 0 &&
-                        <Select aria-label="聊天方式" size="small" value={imageMode ? selectedMediaKey : ''}
-                                disabled={!writable || modelSelectionDisabled || command.busy}
-                                onSelect={key => onChooseMedia(mediaOptions.find(model => modelOptionKey(model) === key))}
-                                options={[{value: '', label: '聊天'}, ...mediaOptions.map(model => ({
-                                  value: modelOptionKey(model), label: '生图 · ' + model.displayName,
-                                }))]}/>}
+                    {(mediaId || imageMode) && <Flex align="center" gap={8} wrap>
                       {selectedMedia && selectedMedia.budgetRefs.length > 1 &&
                         <Select aria-label="生图预算" size="small" value={mediaBudget}
                                 onChange={budget => setMediaBudgetChoice({modelKey: modelOptionKey(selectedMedia), budget})}
@@ -1241,7 +1245,7 @@ export default function BusinessChatPanel({
                       <Button type="link" size="small" onClick={() => setSelectedImage(undefined)}>移除</Button>
                     </Flex>}
                     {imageCount > 4 && <Typography.Text type="warning">每轮最多使用 4 张图片。</Typography.Text>}
-                    <ChatImageDrafts images={images} disabled={!writable || !!location}/>
+                    <ChatImageDrafts images={images} disabled={!writable || !!location} allowAdd={!imageMode}/>
                     {publicSend && <ChatMaterials state={draftState} picker={imageMode ? undefined : presentation?.renderMaterialPicker}
                                    disabled={!writable}/>}
                   </>}
@@ -1337,20 +1341,26 @@ export default function BusinessChatPanel({
                                    disabled={!writable || !!currentChoices.rewriteSource}
                                    onToolsSettings={showToolSettings}/> : undefined}
                   overflowActive={!imageMode && (effectiveTools.length > 0 || !!thinkingEffort)}
-                  modelControl={<Select className={`ai-composer-select${config ? ' ai-composer-choice' : ''}`}
+                  modelControl={<Select className={`ai-composer-select${imageMode || config ? ' ai-composer-choice' : ''}`}
                                         size="small" variant="outlined" suffixIcon={null} aria-label="当前发送模型"
                                         placeholder="选择模型"
                                         popupMatchSelectWidth={false}
                                         virtual={false}
                                         disabled={!writable || modelSelectionDisabled || command.busy}
                                         classNames={{popup: {root: 'ai-model-popup'}}}
-                                        labelRender={({label}) => <ComposerChoiceLabel
-                                          icon={modelIconName(option?.displayName)}
-                                          title={option?.displayName}>{option?.displayName ?? label}</ComposerChoiceLabel>}
-                                        value={activeTextKey} options={options.map(item => ({
-          value: modelOptionKey(item),
-          label: `${item.displayName} · ${item.binding.id}@${item.binding.version}${item.toolCallsSupported ? ' · 支持工具调用' : ''}`
-                  }))} onChange={onChooseModel}/>} modelActions={!imageMode && thinkingCapability &&
+                                        labelRender={({label}) => {
+                                          const name = imageMode ? selectedMedia?.displayName ?? '生图模型' : option?.displayName;
+                                          return <ComposerChoiceLabel icon={modelIconName(name)} title={name}>{name ?? label}</ComposerChoiceLabel>;
+                                        }}
+                                        optionRender={({data}) => <ModelPickerLabel name={data.label} capabilities={data.capabilities}/>}
+                                        value={imageMode ? `media:${selectedMediaKey}` : activeTextKey}
+                                        options={pickerOptions} onSelect={(key, item) => {
+                                          if (item.media) {
+                                            onChooseMedia?.(item.media);
+                                          } else {
+                                            onChooseModel(key);
+                                          }
+                                        }}/>} modelActions={!imageMode && thinkingCapability &&
       <ThinkingControl key={thinkingModel} capability={thinkingCapability}
                                                               value={thinkingValue ?? thinkingCapability.defaultValue}
                                                               disabled={!writable || dirty}

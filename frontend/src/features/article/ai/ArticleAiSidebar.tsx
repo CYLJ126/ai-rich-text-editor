@@ -356,13 +356,14 @@ export default function ArticleAiSidebar(props: Props) {
     className={key === 'messages' || key === 'directory' ? 'article-ai-fill' : 'article-ai-scroll'}>{child}</div>;
   return <section ref={sidebar} className="article-ai-sidebar" aria-label="文章 AI" tabIndex={-1} style={{height}}>
     <Flex vertical gap={6} className="article-ai-model">
-      <Select aria-label="文章 AI 可用模型" placeholder="选择文章 AI 模型" value={model} loading={loading}
+      {tab !== 'images' && (tab !== 'messages' || !conversation) &&
+        <Select aria-label="文章 AI 可用模型" placeholder="选择文章 AI 模型" value={model} loading={loading}
               showSearch={{optionFilterProp: 'label'}} onSelect={chooseModel} disabled={budgetUnsafe || loading}
               options={options.map(item => ({
                 value: modelOptionKey(item),
                 label: `${item.displayName} · ${item.binding.version}${item.budgetRefs.length ? '' : ' · 预算待准备'}`
-              }))}/>
-      {compatibleBudgets.length > 1 &&
+              }))}/>}
+      {tab !== 'images' && (tab !== 'messages' || !selectedMediaKey) && compatibleBudgets.length > 1 &&
         <Select aria-label="文章 AI 兼容预算" placeholder="选择兼容预算" value={budget}
                 disabled={budgetUnsafe || loading} onChange={value => {
           setBudgetChoice(value);

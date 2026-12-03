@@ -1,6 +1,7 @@
 import {Alert, Button, Input, Modal, Select} from 'antd';
 import {useEffect, useState} from 'react';
 import {HistoricalChatImage} from '@/features/ai/ChatImageUploads';
+import {ComposerChoiceLabel, ModelPickerLabel, modelIconName} from '@/features/ai/ComposerChoiceLabel';
 import {modelOptionKey} from '@/features/ai/config';
 import type {BrowserContext} from '@/features/ai/storage';
 import {useChatCommands} from '@/features/ai/useChatCommands';
@@ -198,6 +199,8 @@ function ArticleImageTask({active, editable, canInsert, context, conversationId,
               onChooseModel?.(model);
             }}
             disabled={!editable || command.busy || modelSelectionDisabled}
+            optionRender={({data}) => <ModelPickerLabel name={data.label} capabilities={['生图']}/>}
+            labelRender={({label}) => <ComposerChoiceLabel icon={modelIconName(selectedModel?.displayName)}>{label}</ComposerChoiceLabel>}
             options={models.map(model => ({value: modelOptionKey(model), label: model.displayName, model}))}/>
     {selectedModel && selectedModel.budgetRefs.length > 1 &&
       <Select aria-label="文章生图预算" value={budget} onChange={setChosenBudget}

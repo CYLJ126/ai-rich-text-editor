@@ -189,6 +189,7 @@ it('keeps non-default history visible in the lower toolbar when the composer nar
   expect(history.closest('.ant-select')?.querySelector('.anticon-clock-circle')).toHaveAttribute('aria-hidden', 'true');
   expect(screen.getByText('不使用历史')).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '助手'})).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '模型'}).closest('.ai-compose-actions')).not.toBeNull();
   fireEvent.click(screen.getByRole('button', {name: '更多配置'}));
   expect(screen.getByRole('button', {name: '助手'})).toBeInTheDocument();
   expect(screen.getByRole('combobox', {name: '历史资料使用方式'})).toBeInTheDocument();
