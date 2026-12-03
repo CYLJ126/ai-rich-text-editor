@@ -4,6 +4,7 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.lang.Assert;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.arte.app.api.rbac.OnlineService;
+import com.arte.app.api.rbac.PasswordChangeUnavailable;
 import com.arte.app.api.rbac.TokenService;
 import com.arte.app.api.rbac.UserService;
 import com.arte.app.pojo.rbac.JwtUserDto;
@@ -20,6 +21,8 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.UserOnlineInfo;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.bouncycastle.crypto.InvalidCipherTextException;
+import org.bouncycastle.util.encoders.DecoderException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.ReactiveAuthenticationManager;
@@ -109,25 +112,39 @@ public class AuthorizationController {
         Assert.notBlank(param.getOldPassword(), MessageUtils.get(locale, "error.field.oldPasswordRequired"));
         Assert.notBlank(param.getNewPassword(), MessageUtils.get(locale, "error.field.newPasswordRequired"));
         String operationId = PlatformHttpContext.traceId(exchange);
-        if (!(current.getPrincipal() instanceof JwtUserDto session) || session.userOnlineInfo().getSecurityEpoch() == null) {
+        if (current == null || !(current.getPrincipal() instanceof JwtUserDto session) || session.userOnlineInfo().getSecurityEpoch() == null) {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.UNAUTHENTICATED, operationId));
         }
         if (!current.getName().equals(param.getUserName())) {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId));
         }
-        return authenticate(current.getName(), param.getOldPassword())
+        return passwordInput(param.getOldPassword(), operationId)
+                .flatMap(password -> authenticateDecoded(current.getName(), password))
                 .onErrorMap(error -> error instanceof BadCredentialsException || error instanceof UsernameNotFoundException,
                         error -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId))
                 .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId)))
-                .flatMap(verified -> decrypt(param.getNewPassword())
+                .onErrorMap(PasswordChangeUnavailable::isAvailabilityFailure, error -> new PasswordChangeUnavailable(error, false))
+                .flatMap(verified -> passwordInput(param.getNewPassword(), operationId)
+                        .onErrorMap(PasswordChangeUnavailable::isAvailabilityFailure, error -> new PasswordChangeUnavailable(error, false))
                         .flatMap(password -> userService.changePassword(current, verified, password, operationId)))
                 .thenReturn(ResultContext.success(true, ResultCodeEnum.SUCCESS, locale));
     }
 
     private Mono<Authentication> authenticate(String username, String password) {
-        return decrypt(password).flatMap(plain -> authenticationManager
-                .authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, plain)))
+        return decrypt(password).flatMap(plain -> authenticateDecoded(username, plain));
+    }
+
+    private Mono<Authentication> authenticateDecoded(String username, String password) {
+        return authenticationManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, password))
                 .filter(Authentication::isAuthenticated);
+    }
+
+    private Mono<String> passwordInput(String encrypted, String operationId) {
+        return decrypt(encrypted).filter(CharSequenceUtil::isNotBlank)
+                .onErrorMap(error -> error instanceof IllegalArgumentException || error.getCause() instanceof IllegalArgumentException
+                                || error.getCause() instanceof InvalidCipherTextException || error.getCause() instanceof DecoderException,
+                        error -> new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, operationId))
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, operationId)));
     }
 
     private Mono<String> decrypt(String password) {

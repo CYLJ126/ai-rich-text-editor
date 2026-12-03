@@ -920,7 +920,8 @@ class R2dbcMySqlIT {
             web.getBeanFactory().registerSingleton("onlineSessions", sessions);
             web.getBeanFactory().registerSingleton("userService", users);
             web.register(ReactiveSecurityFixture.class, com.arte.app.config.ReactiveWebSecurityConfig.class, ReactiveSecurityEndpoints.class,
-                    com.arte.app.web.controller.rbac.AuthorizationController.class);
+                    com.arte.app.web.controller.rbac.AuthorizationController.class,
+                    com.arte.app.web.advice.PlatformExceptionHandler.class);
             web.refresh();
             var http = org.springframework.test.web.reactive.server.WebTestClient.bindToApplicationContext(web)
                     .configureClient().responseTimeout(DEADLINE).build();
@@ -928,6 +929,8 @@ class R2dbcMySqlIT {
             http.get().uri("/r6-probe/role").exchange().expectStatus().isUnauthorized()
                     .expectBody().jsonPath("$.code").isEqualTo("PLATFORM_UNAUTHENTICATED");
             http.post().uri("/r6-probe/open").exchange().expectStatus().isUnauthorized();
+            http.post().uri("/auth/changePassword").exchange().expectStatus().isUnauthorized()
+                    .expectBody().jsonPath("$.code").isEqualTo("PLATFORM_UNAUTHENTICATED");
             assertTrue(tokens.verifyToken(token));
             assertNull(tokens.getUserDetailsByToken(token).block(DEADLINE));
             sessions.save(token, account).block(DEADLINE);
@@ -979,6 +982,12 @@ class R2dbcMySqlIT {
                         assertNull(sessions.find(second).block(DEADLINE).getPassword());
                         http.post().uri("/auth/onlineInfo").headers(headers -> headers.setBearerAuth(second))
                                 .exchange().expectStatus().isOk().expectBody().jsonPath("$.data.userName").isEqualTo(ACTOR);
+                        http.post().uri("/auth/changePassword").headers(headers -> headers.setBearerAuth(second))
+                                .bodyValue(Map.of("userName", ACTOR, "oldPassword", "invalid", "newPassword", tokens.encrypt("replacement")))
+                                .exchange().expectStatus().isBadRequest().expectBody().jsonPath("$.code").isEqualTo("PLATFORM_INVALID_ARGUMENT");
+                        http.post().uri("/auth/changePassword").headers(headers -> headers.setBearerAuth(second))
+                                .bodyValue(Map.of("userName", ACTOR, "oldPassword", tokens.encrypt("wrong-password"), "newPassword", tokens.encrypt("replacement")))
+                                .exchange().expectStatus().isForbidden().expectBody().jsonPath("$.code").isEqualTo("PLATFORM_ACCESS_DENIED");
                         http.post().uri("/auth/logout").headers(headers -> headers.setBearerAuth(second))
                                 .exchange().expectStatus().isOk().expectBody().jsonPath("$.success").isEqualTo(true);
                         assertNull(sessions.find(second).block(DEADLINE));

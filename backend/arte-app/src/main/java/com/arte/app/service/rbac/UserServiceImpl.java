@@ -2,6 +2,7 @@ package com.arte.app.service.rbac;
 
 import cn.hutool.core.text.CharSequenceUtil;
 import com.arte.app.api.rbac.RbacRelationService;
+import com.arte.app.api.rbac.PasswordChangeUnavailable;
 import com.arte.app.api.rbac.UserService;
 import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.common.enums.TagTypeEnum;
@@ -37,6 +38,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 /**
@@ -199,7 +201,9 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId));
         }
         if (!session.getSecurityEpoch().equals(account.getSecurityEpoch())) return Mono.error(conflict(operationId));
-        return Mono.fromCallable(() -> bCryptPasswordEncoder.encode(newPassword))
+        return Mono.defer(() -> {
+            var commitMayHaveStarted = new AtomicBoolean();
+            return Mono.fromCallable(() -> bCryptPasswordEncoder.encode(newPassword))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(newHash -> publicTransactionRunner.required(() -> lockSession(session)
                         .switchIfEmpty(Mono.error(() -> conflict(operationId)))
@@ -210,7 +214,10 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
                                     ? Mono.error(conflict(operationId))
                                     : accountSecurity.record(subject, "rbac.account.password.changed", operationId, target, epoch)
                                             .then(userUpdated(updated)));
-                        })))).then();
+                        })).doOnSuccess(ignored -> commitMayHaveStarted.set(true))))
+                    .onErrorMap(PasswordChangeUnavailable::isAvailabilityFailure,
+                            error -> new PasswordChangeUnavailable(error, commitMayHaveStarted.get())).then();
+        });
     }
 
     private Mono<Long> lockSession(UserOnlineInfo session) {

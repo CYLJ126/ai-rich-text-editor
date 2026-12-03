@@ -1157,6 +1157,18 @@ export default {
   'app.account.components.binding.e992c0d8': '綁定支付寶',
 
   // pages/account/settings/components/ChangePasswordModal.tsx
+  'app.account.passwordChange.expired':
+    '工作階段已失效，請重新登入。',
+  'app.account.passwordChange.invalid':
+    '提交的資料無效，請檢查後再試。',
+  'app.account.passwordChange.denied':
+    '無法驗證目前帳號或舊密碼。',
+  'app.account.passwordChange.conflict':
+    '帳號狀態已變更，請重新登入後再修改密碼。',
+  'app.account.passwordChange.unavailable':
+    '本次密碼未修改，服務恢復後可重新操作。',
+  'app.account.passwordChange.unknown':
+    '密碼修改結果未確認，請嘗試使用新密碼登入核對。',
   'app.account.components.changepasswordmodal.01a20a77': '確認修改',
   'app.account.components.changepasswordmodal.07487ab2':
     '密碼修改成功，請重新登錄',

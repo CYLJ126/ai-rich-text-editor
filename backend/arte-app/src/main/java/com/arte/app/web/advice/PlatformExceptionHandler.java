@@ -1,6 +1,8 @@
 package com.arte.app.web.advice;
 
+import com.arte.app.api.rbac.PasswordChangeUnavailable;
 import com.arte.app.web.controller.platform.*;
+import com.arte.app.web.controller.rbac.AuthorizationController;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.core.diagnostics.SafeExceptionDiagnostics;
 import com.arte.core.enums.ResultCodeEnum;
@@ -40,12 +42,15 @@ import java.util.concurrent.RejectedExecutionException;
 @RestControllerAdvice(assignableTypes = {WorkspaceController.class, WorkspaceLifecycleController.class, TenantDirectoryController.class, WorkspaceAccessController.class, MembershipGovernanceController.class,
         WorkspaceAiConfigurationController.class, ResourceAccessController.class, ResourceTagController.class, ModelResourceController.class,
         ModelDraftController.class, ModelPublicationController.class, ReviewedModelPlanController.class, ModelSharingController.class,
-        ModelUsagePreparationController.class, AssistantManagementController.class, AssistantTrialController.class})
+        ModelUsagePreparationController.class, AssistantManagementController.class, AssistantTrialController.class, AuthorizationController.class})
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @Slf4j
 public class PlatformExceptionHandler {
 
     public record ErrorDetails(String traceId, boolean retryableWithSameKey) {
+    }
+
+    public record PasswordChangeErrorDetails(String traceId, boolean retryableWithSameKey, String commitStatus) {
     }
 
     @ExceptionHandler(Exception.class)
@@ -67,6 +72,10 @@ public class PlatformExceptionHandler {
         IResult body;
         if (request.getRequest().getPath().value().endsWith("/listAccessibleWorkspaces")) {
             body = PageView.fail(ResultCodeEnum.FAIL, description, locale).setCode(code);
+        } else if (request.getRequest().getPath().pathWithinApplication().value().equals("/auth/changePassword")) {
+            String commitStatus = exception instanceof PasswordChangeUnavailable unavailable ? unavailable.commitStatus() : null;
+            body = ResultContext.<PasswordChangeErrorDetails>fail(ResultCodeEnum.FAIL, description, locale).setCode(code)
+                    .setData(new PasswordChangeErrorDetails(traceId, false, commitStatus));
         } else {
             body = ResultContext.<ErrorDetails>fail(ResultCodeEnum.FAIL, description, locale).setCode(code)
                     .setData(new ErrorDetails(traceId, error == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
@@ -85,6 +94,7 @@ public class PlatformExceptionHandler {
 
     private static PlatformErrorCodeEnum errorCode(Exception exception) {
         if (exception instanceof PlatformException platform) return platform.getCode();
+        if (exception instanceof PasswordChangeUnavailable) return PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
         if (exception instanceof AuthenticationException) return PlatformErrorCodeEnum.UNAUTHENTICATED;
         if (exception instanceof AccessDeniedException) return PlatformErrorCodeEnum.ACCESS_DENIED;
         if (exception instanceof MethodArgumentNotValidException || exception instanceof HttpMessageNotReadableException

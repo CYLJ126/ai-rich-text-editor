@@ -1157,6 +1157,18 @@ export default {
   'app.account.components.binding.e992c0d8': '绑定支付宝',
 
   // pages/account/settings/components/ChangePasswordModal.tsx
+  'app.account.passwordChange.expired':
+    '会话已失效，请重新登录。',
+  'app.account.passwordChange.invalid':
+    '提交的数据无效，请检查后重试。',
+  'app.account.passwordChange.denied':
+    '无法验证当前账号或旧密码。',
+  'app.account.passwordChange.conflict':
+    '账号状态已变化，请重新登录后再修改密码。',
+  'app.account.passwordChange.unavailable':
+    '本次密码未修改，服务恢复后可重新操作。',
+  'app.account.passwordChange.unknown':
+    '密码修改结果未确认，请尝试使用新密码登录核对。',
   'app.account.components.changepasswordmodal.01a20a77': '确认修改',
   'app.account.components.changepasswordmodal.07487ab2':
     '密码修改成功，请重新登录',

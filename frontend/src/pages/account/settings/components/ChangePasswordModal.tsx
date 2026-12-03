@@ -1,10 +1,11 @@
 import {i18nText} from '@/utils/i18n';
-import React, {useState} from "react";
+import React, {useRef, useState} from "react";
 import {Form, Input, message, Modal} from "antd";
-import {changePassword} from "@/services/ant-design-pro/base";
+import {clearAccountSession} from '@/features/ai/storage';
 import {history} from "@@/core/history";
 import {useModel} from "@@/exports";
 import {GMCrypto} from "@/utils/crypto/gmCrypto";
+import {changeAccountPassword} from './changePasswordService';
 
 /** 修改密码弹窗 */
 const ChangePasswordModal: React.FC<{
@@ -13,52 +14,69 @@ const ChangePasswordModal: React.FC<{
 }> = ({open, onCancel}) => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
-  const {initialState} = useModel('@@initialState');
+  const submitting = useRef(false);
+  const [resultUnknown, setResultUnknown] = useState(false);
+  const {initialState, setInitialState} = useModel('@@initialState');
   const {currentUser} = initialState ?? {};
 
   const handleOk = async () => {
+    if (submitting.current || resultUnknown) return;
+    submitting.current = true;
     try {
       const values = await form.validateFields();
       setLoading(true);
 
-      let pubKey = localStorage.getItem('platform-public-key');
+      const pubKey = localStorage.getItem('platform-public-key');
       if (!pubKey) {
         message.error(i18nText("app.account.components.changepasswordmodal.192f052e")).then();
         return;
       }
-      if (!currentUser?.userName) {
+      if (!currentUser || !('userName' in currentUser) || typeof currentUser.userName !== 'string' || !currentUser.userName) {
         message.error(i18nText("app.account.components.changepasswordmodal.6daa422a")).then();
         return;
       }
 
-      const result = await changePassword({
-        userName: currentUser?.userName,
+      const result = await changeAccountPassword({
+        userName: currentUser.userName,
         oldPassword: GMCrypto.sm2Encrypt(values.oldPassword, pubKey),
         newPassword: GMCrypto.sm2Encrypt(values.newPassword, pubKey),
       });
 
-      if (result === true) {
-        message.success(i18nText("app.account.components.changepasswordmodal.07487ab2"));
+      if (result === 'committed' || result === 'expired') {
+        const accountId = currentUser.id ?? currentUser.userid;
+        if (accountId != null) clearAccountSession(String(accountId));
         localStorage.removeItem('user_token');
-        onCancel();
-        history.push('/user/login');
+        setInitialState((state) => ({...state, currentUser: undefined}));
+        handleCancel();
+        if (result === 'committed') {
+          message.success(i18nText('app.account.components.changepasswordmodal.07487ab2'));
+        } else {
+          message.warning(i18nText('app.account.passwordChange.expired'));
+        }
+        history.replace('/user/login');
       } else {
-        message.error(i18nText("app.account.components.changepasswordmodal.254b3180"));
+        if (result === 'unknown') {
+          form.resetFields();
+          setResultUnknown(true);
+        }
+        message.error(i18nText(`app.account.passwordChange.${result}`));
       }
     } catch (error) {
       // 表单校验失败或接口异常，不处理弹窗关闭
-      if (error && (error as any).errorFields) {
+      if (typeof error === 'object' && error !== null && 'errorFields' in error) {
         // 表单校验错误，antd 自动展示，无需额外处理
         return;
       }
       message.error(i18nText("app.account.components.changepasswordmodal.d005f2ab"));
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   };
 
   const handleCancel = () => {
     form.resetFields();
+    setResultUnknown(false);
     onCancel();
   };
 
@@ -71,6 +89,7 @@ const ChangePasswordModal: React.FC<{
       okText={i18nText("app.account.components.changepasswordmodal.01a20a77")}
       cancelText={i18nText("app.account.components.changepasswordmodal.df6b77ee")}
       confirmLoading={loading}
+      okButtonProps={{disabled: resultUnknown}}
       destroyOnHidden={true}
     >
       <Form

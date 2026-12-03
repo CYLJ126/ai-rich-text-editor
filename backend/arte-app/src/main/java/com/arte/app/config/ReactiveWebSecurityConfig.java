@@ -138,8 +138,14 @@ public class ReactiveWebSecurityConfig {
         response.setStatusCode(status);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         response.getHeaders().setCacheControl("no-store");
-        byte[] body = SECURITY_JSON.writeValueAsBytes(Map.of(
-                "success", false, "code", "PLATFORM_" + code.name(), "desc", code.getDescription()));
+        Map<String, Object> payload = Map.of("success", false, "code", "PLATFORM_" + code.name(), "desc", code.getDescription());
+        var request = exchange.getRequest();
+        if (code == AUTHORITY_UNAVAILABLE && request.getMethod() == HttpMethod.POST
+                && "/auth/changePassword".equals(request.getPath().pathWithinApplication().value())) {
+            payload = Map.of("success", false, "code", "PLATFORM_" + code.name(), "desc", code.getDescription(),
+                    "data", Map.of("commitStatus", "NOT_COMMITTED", "retryableWithSameKey", false));
+        }
+        byte[] body = SECURITY_JSON.writeValueAsBytes(payload);
         return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
     }
 }

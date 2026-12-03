@@ -1198,6 +1198,18 @@ export default {
   'app.account.components.binding.e992c0d8': 'Bind Alipay',
 
   // pages/account/settings/components/ChangePasswordModal.tsx
+  'app.account.passwordChange.expired':
+    'Your session has expired. Sign in again.',
+  'app.account.passwordChange.invalid':
+    'Check the submitted data and try again.',
+  'app.account.passwordChange.denied':
+    'The current account or old password could not be verified.',
+  'app.account.passwordChange.conflict':
+    'The account has changed. Sign in again before changing your password.',
+  'app.account.passwordChange.unavailable':
+    'Your password was not changed. Try again when the service is available.',
+  'app.account.passwordChange.unknown':
+    'The password change could not be confirmed. Try signing in with the new password to check.',
   'app.account.components.changepasswordmodal.01a20a77': 'Confirm Changes',
   'app.account.components.changepasswordmodal.07487ab2':
     'Password changed successfully. Please sign in again.',
