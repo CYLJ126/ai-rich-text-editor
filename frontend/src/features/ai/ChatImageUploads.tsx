@@ -509,18 +509,20 @@ export function DocumentDownload({context, conversationId, link}: {
   </span>;
 }
 
-export function HistoricalChatImage({target, id, version, mediaType}: {
+export function HistoricalChatImage({target, id, version, mediaType, onPreview, enlarged = false}: {
   target: ChatImageTarget; id: string; version: string; mediaType: string;
+  onPreview?: () => void;
+  enlarged?: boolean;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(enlarged);
   const [retry, setRetry] = useState(0);
   const [preview, setPreview] = useState<string>();
   const [failed, setFailed] = useState(false);
   const {tenantId, workspaceId} = target.scope;
   const {conversationId} = target;
   useEffect(() => {
-    if (!anchor.current || typeof IntersectionObserver === 'undefined') {
+    if (enlarged || !anchor.current || typeof IntersectionObserver === 'undefined') {
       setVisible(true);
       return;
     }
@@ -532,7 +534,7 @@ export function HistoricalChatImage({target, id, version, mediaType}: {
     });
     observer.observe(anchor.current);
     return () => observer.disconnect();
-  }, []);
+  }, [enlarged]);
   useEffect(() => {
     if (!visible) {
       return;
@@ -563,9 +565,16 @@ export function HistoricalChatImage({target, id, version, mediaType}: {
       }
     };
   }, [tenantId, workspaceId, conversationId, id, version, mediaType, visible, retry]);
-  return preview ? <a href={preview} target="_blank" rel="noopener noreferrer" aria-label="查看聊天图片">
-    <img className="ai-history-image" src={preview} alt="聊天图片"/>
-  </a> : <span ref={anchor}>
+  if (preview) {
+    const image = <img className={enlarged ? 'ai-enlarged-chat-image' : 'ai-history-image'} src={preview} alt="聊天图片"/>;
+    if (enlarged) {
+      return image;
+    }
+    return onPreview ? <button type="button" className="ai-history-image-trigger" aria-label="查看聊天图片大图"
+                              onClick={onPreview}>{image}</button>
+      : <a href={preview} target="_blank" rel="noopener noreferrer" aria-label="查看聊天图片">{image}</a>;
+  }
+  return <span ref={anchor}>
     {failed ? <button type="button" onClick={() => setRetry(value => value + 1)}>图片不可用，重试</button>
       : <span role="status">{visible ? '正在读取图片…' : '聊天图片'}</span>}
   </span>;

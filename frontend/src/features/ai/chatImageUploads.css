@@ -45,3 +45,37 @@
   border-radius: 8px;
   object-fit: contain;
 }
+
+.ai-history-image-trigger {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+
+.ai-chat-image-preview {
+  display: grid;
+  gap: 12px;
+  outline: none;
+}
+
+.ai-chat-image-preview-stage {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  min-height: 7rem;
+  touch-action: pan-y pinch-zoom;
+}
+
+.ai-chat-image-preview-count { min-inline-size: 10rem; }
+.ai-chat-image-preview-count .ant-tag { margin-inline-end: 0; }
+
+.ai-enlarged-chat-image {
+  display: block;
+  max-width: 100%;
+  max-height: 65dvh;
+  object-fit: contain;
+}

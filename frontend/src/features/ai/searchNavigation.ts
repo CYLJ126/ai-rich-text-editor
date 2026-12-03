@@ -16,6 +16,7 @@ import type {
 import {SearchTargetUnavailable} from './useConversationSearch';
 import {getRunResult, turnCandidates} from '@/services/arte-ai/toolChat';
 import type {InvocationView} from './useChatSession';
+import {readMediaHistory} from './chatMediaHistory';
 
 export interface LocatedHistory {
   id: string;
@@ -60,6 +61,9 @@ export async function historyViews(scope: AiScope, page: ConversationTurnsAround
       views[id] = {error};
     }
   }));
+  await readMediaHistory(page.records, views, signal, async (id, turn) => {
+    views[id] = validateSnapshot(await getInvocationSnapshot({scope, invocationId: id}, {signal}), turn, id);
+  });
   return views;
 }
 

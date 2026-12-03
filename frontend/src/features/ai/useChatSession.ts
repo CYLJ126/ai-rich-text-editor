@@ -34,6 +34,7 @@ import {
   writeValue
 } from './storage';
 import {type ConfigurationRejected, invalidatesChatConfiguration} from './configurationInvalidation';
+import {readMediaHistory} from './chatMediaHistory';
 
 export const HISTORY_PAGE_SIZE = 10;
 /** SSE 不可用时的恢复查询间隔；正常连接不循环查询状态。 */
@@ -904,6 +905,7 @@ export function useChatSession(
           watch(active);
           recoveryPaused.current = false;
           setHistoryLoaded(true);
+          void readMediaHistory(history.records, views.current, controller.signal, id => readInvocation(id, controller.signal));
           return;
         } catch (error) {
           if (!controller.signal.aborted && alive.current && revision !== historyRevision.current &&

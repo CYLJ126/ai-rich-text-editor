@@ -87,6 +87,8 @@ import ChatExamples from './ChatExamples';
 import {ThinkingPanel} from './ThinkingPanel';
 import {ComposerChoiceLabel, ModelPickerLabel, modelIconName} from './ComposerChoiceLabel';
 import {generationFailure} from './generationFailure';
+import {type ChatImageArtifact, successfulImageVersions} from './chatMediaHistory';
+import ChatImagePreview from './ChatImagePreview';
 
 const messageText = (message: ChatMessage) => message.content.map(part => 'text' in part ? part.text : `[${part.modality}]`).join('\n');
 
@@ -196,6 +198,13 @@ export default function BusinessChatPanel({
     artifactId: string;
     version: number;
     allowConversion: boolean
+  }>();
+  const [imagePreview, setImagePreview] = useState<{
+    turnId: string;
+    source: 'generated' | 'message';
+    versionId: string;
+    artifactId: string;
+    artifactVersion: string;
   }>();
   const imageMode = publicSend && !!selectedMediaKey;
   const selectedMedia = imageMode ? mediaOptions.find(model => modelOptionKey(model) === selectedMediaKey) : undefined;
@@ -343,17 +352,12 @@ export default function BusinessChatPanel({
       if (mediaBlocked || !selectedMedia || !mediaBudget || !imagePrompt || !chat.executionState || !draftState.persist()) {
         return;
       }
+      // 点击发送即确认本轮生图，仍使用预检返回的一次性费用票据。
       void command.start({
         mode: 'IMAGE_GENERATION', conversationId, conversationVersion: chat.executionState.version,
         prompt: imagePrompt, binding: selectedMedia.binding, capability: selectedMedia.capability,
         modelBudgetRef: mediaBudget, ...selectedMedia.image,
-      }, currentChoices.revision, async plan => await confirmation.confirm({
-        title: '确认生成一张图片',
-        content: <><p>{selectedMedia.displayName} · {selectedMedia.image.size} · PNG</p>
-          <p>本轮费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>
-          {plan.mediaExecutionSeconds && <p>后台执行期限 {Math.ceil(plan.mediaExecutionSeconds / 60)} 分钟。</p>}</>,
-        okText: '确认生图', cancelText: '返回编辑', focusable: {autoFocusButton: 'cancel'},
-      }));
+      }, currentChoices.revision, async plan => !plan.requiresDocumentConfirmation);
       return;
     }
     if (configurationUnavailable || imageBlocked || documentBlocked) {
@@ -450,6 +454,26 @@ export default function BusinessChatPanel({
       maxConcurrentTools: toolChoice.maxConcurrentTools,
       budgetLimits: toolChoice.budgetLimits
     }, !!toolChoice.readOnly);
+  }
+
+  function useGeneratedImage(artifact: ChatImageArtifact) {
+    const converted = artifact.byteSize > 8 * 1024 * 1024;
+    const use = () => {
+      setSelectedImage({artifactId: artifact.artifactId, version: Number(artifact.version), allowConversion: converted});
+      onChooseMedia?.();
+    };
+    if (converted) {
+      confirmation.confirm({
+        title: '转换这张图片用于下一轮？',
+        content: '原图超过单张上传上限。下一轮使用受限的规范化版本。',
+        okText: '使用规范化图片',
+        cancelText: '取消',
+        onOk: use,
+        focusable: {autoFocusButton: 'cancel'},
+      });
+    } else {
+      use();
+    }
   }
 
   function prepareRun(value: RunPreparation) {
@@ -621,6 +645,13 @@ export default function BusinessChatPanel({
     !chat.submitting && !chat.recoveryBlocked && !chat.invocationId && !chat.executionState?.activeExecution &&
     !chat.activeIds.length && !acceptedRun && !toolCommand.saved?.acceptedId;
   const visibleViews = located.active ? located.views : chat.invocations;
+  const previewTurn = imagePreview && allTurns.find(turn => turn.turnId === imagePreview.turnId);
+  const previewVersions = !previewTurn || !imagePreview ? [] : imagePreview.source === 'generated'
+    ? successfulImageVersions(previewTurn, visibleViews)
+    : [{id: previewTurn.userMessage.messageId, artifacts: previewTurn.userMessage.content.flatMap(part =>
+      'modality' in part && part.modality === 'IMAGE' ? [part.reference] : [])}];
+  const previewImageIndex = imagePreview ? previewVersions.find(version => version.id === imagePreview.versionId)?.artifacts
+    .findIndex(artifact => artifact.artifactId === imagePreview.artifactId && artifact.version === imagePreview.artifactVersion) ?? -1 : -1;
   const streamFollowing = !located.active && !chat.historyLoading
     && chat.page === Math.max(1, Math.ceil(chat.total / HISTORY_PAGE_SIZE))
     && (chat.activeIds.length > 0 || runBusy);
@@ -817,6 +848,13 @@ export default function BusinessChatPanel({
 
   return <Flex component="section" vertical className="ai-chat" aria-label="聊天内容">
     {confirmationContext}
+    {imagePreview && <ChatImagePreview target={{scope: context.scope, conversationId}} versions={previewVersions}
+      versionId={imagePreview.versionId} imageIndex={previewImageIndex} onClose={() => setImagePreview(undefined)}
+      onUse={imagePreview.source === 'generated' && publicSend && writable && !located.active ? artifact => {
+        setImagePreview(undefined);
+        useGeneratedImage(artifact);
+      } : undefined}
+      useDisabled={images.items.length >= 4}/>}
     {located.active && <Alert type="info" title="正在浏览定位的历史消息" action={<Button onClick={() => {
       located.dismiss();
       onReturnLatest?.();
@@ -894,8 +932,12 @@ export default function BusinessChatPanel({
         const selected = turn.selectedCandidate ?? candidates.find(c => c.executionId === turn.selectedInvocationId) ?? latestCandidate;
         const viewedKey = viewed[turn.turnId] ?? (located.active && located.viewed[turn.turnId] ? `INVOCATION:${located.viewed[turn.turnId]}` : undefined);
         const latestStatus = latestCandidate?.kind === 'INVOCATION' ? visibleViews[latestCandidate.executionId]?.status : undefined;
+        const mediaVersions = successfulImageVersions(turn, visibleViews);
+        const latestImageVersion = mediaVersions.at(-1);
+        const mediaTurn = latestStatus?.kind === 'MEDIA' || !!latestImageVersion
+          || (selected?.kind === 'INVOCATION' && visibleViews[selected.executionId]?.status?.kind === 'MEDIA');
         const activeCandidate = latestRun && !runTerminal(runStates[latestRun.executionId]?.status?.state ?? 'ACCEPTED')
-          ? latestRun : latestStatus && isActive(latestStatus) ? latestCandidate : selected;
+          ? latestRun : latestStatus && (isActive(latestStatus) || mediaTurn) ? latestCandidate : selected;
         const candidate = candidates.find(c => candidateKey(c) === viewedKey || c.executionId === viewedKey)
           ?? (located.active && location?.turnId === turn.turnId && location.candidate ? location.candidate : activeCandidate);
         const runCandidate = candidate?.kind === 'TOOL_CHAT_RUN' ? candidate : null;
@@ -904,7 +946,7 @@ export default function BusinessChatPanel({
         const id = (located.active ? located.viewed[turn.turnId] : candidate?.kind === 'INVOCATION' ? candidate.executionId : undefined) ?? (latest && isActive(latest) ? latestId : turn.selectedInvocationId ?? latestId);
         const invocation = id ? visibleViews[id] : undefined;
         const result = invocation?.result?.kind === 'GENERATION' ? invocation.result.result.value : null;
-        const mediaResult = invocation?.result?.kind === 'MEDIA' ? invocation.result.result.value : undefined;
+        const mediaArtifacts = latestImageVersion?.artifacts ?? [];
         const mediaTerminal = invocation?.status?.kind === 'MEDIA' && !isActive(invocation.status);
         const text = result ? result.outputs.map(messageText).join('\n\n') : invocation?.streamText ?? '';
         const thinkingUsedOutputLimit = invocation?.status?.thinkingEnabled === true && result?.finishReason === 'LENGTH'
@@ -925,6 +967,38 @@ export default function BusinessChatPanel({
           && turn.userMessage.toolCalls.length === 0 && !turn.userMessage.toolCallId
           && !!invocation?.status && invocation.status.kind === 'GENERATION';
         const waitingForReply = !invocation?.status ? chat.historyLoading : isActive(invocation.status);
+        const canUseGeneratedImage = publicSend && writable && !located.active;
+        function openImageVersion(artifact: ChatImageArtifact) {
+          if (latestImageVersion) {
+            setImagePreview({
+              turnId: turn.turnId, source: 'generated', versionId: latestImageVersion.id, artifactId: artifact.artifactId,
+              artifactVersion: artifact.version,
+            });
+          }
+        }
+        const regenerateImageAction = publicSend && mediaTerminal && id && turn.sequence === chat.total && !located.active &&
+          <Button type="link" size="small"
+                  disabled={!writable || !!mediaId || command.busy || !command.ready || originalPublicSend}
+                  onClick={() => {
+                    const version = chat.executionState?.version;
+                    if (version === undefined) {
+                      return;
+                    }
+                    void command.start({
+                        mode: 'REGENERATE',
+                        conversationId,
+                        conversationVersion: version,
+                        originalInvocationId: id
+                      },
+                      currentChoices.revision, async plan => await confirmation.confirm({
+                        title: '确认重新生图',
+                        content: <>
+                          <p>原提示词和模型保持一致，新生成费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>
+                          {invocation?.status?.state === 'UNKNOWN' &&
+                            <p>原调用结果和费用尚待核对，新生成可能再次收费。</p>}</>,
+                        okText: '确认重新生图', cancelText: '返回', focusable: {autoFocusButton: 'cancel'},
+                      }));
+                  }}>重新生图</Button>;
 
         return <Flex component="article" vertical className="ai-turn" key={turn.turnId} data-turn-id={turn.turnId}>
           <MessageRow role="user">
@@ -937,7 +1011,11 @@ export default function BusinessChatPanel({
                   <HistoricalChatImage key={`${part.reference.artifactId}:${part.reference.version}`}
                                        target={{scope: context.scope, conversationId}} id={part.reference.artifactId}
                                        version={part.reference.version}
-                                       mediaType={part.reference.mediaType}/> : null)}
+                                       mediaType={part.reference.mediaType}
+                                       onPreview={() => setImagePreview({
+                                         turnId: turn.turnId, source: 'message', versionId: turn.userMessage.messageId,
+                                         artifactId: part.reference.artifactId, artifactVersion: part.reference.version,
+                                       })}/> : null)}
               {historyDocuments.filter(link => link.turnId === turn.turnId).map(link =>
                 <DocumentDownload key={link.artifactId} context={context} conversationId={conversationId} link={link}/>)}
             </Flex>
@@ -949,7 +1027,7 @@ export default function BusinessChatPanel({
               {invocation?.status &&
                 <Tag>{t(isUserStoppedGeneration(invocation.status) ? 'stoppedGeneration' : `execution.${invocation.status.state}`)}</Tag>}
               {result && !result.complete && <Tag color="orange">部分回复</Tag>}
-              {candidates.length > 1 && <Select aria-label={`浏览第 ${turn.sequence} 轮候选回复`}
+              {!mediaTurn && candidates.length > 1 && <Select aria-label={`浏览第 ${turn.sequence} 轮候选回复`}
                                                 value={candidate ? candidateKey(candidate) : id}
                                                 options={candidates.map((candidate, index) => ({
                                                   value: candidateKey(candidate),
@@ -993,40 +1071,32 @@ export default function BusinessChatPanel({
               {failureMessage && invocation?.status?.kind !== 'MEDIA' &&
                 <Alert type="warning" showIcon title={failureMessage}/>}
               {id && invocation?.status?.thinkingEnabled && renderThinking(id, isActive(invocation.status), !!text)}
-              {mediaResult ? mediaResult.artifacts.map(artifact => <div key={artifact.artifactId}>
+              {mediaArtifacts.length ? mediaArtifacts.map((artifact, index) => <div key={`${artifact.artifactId}:${artifact.version}`}>
                   <HistoricalChatImage target={{scope: context.scope, conversationId}} id={artifact.artifactId}
-                                       version={artifact.version} mediaType={artifact.mediaType}/>
-                  {publicSend && writable && !located.active &&
-                    <Button type="link" size="small" disabled={images.items.length >= 4}
-                            onClick={() => {
-                              const converted = artifact.byteSize > 8 * 1024 * 1024;
-                              const use = () => {
-                                setSelectedImage({
-                                  artifactId: artifact.artifactId,
-                                  version: Number(artifact.version),
-                                  allowConversion: converted
-                                });
-                                onChooseMedia?.();
-                              };
-                              if (converted) {
-                                confirmation.confirm({
-                                  title: '转换这张图片用于下一轮？',
-                                  content: '原图超过单张上传上限。下一轮使用受限的规范化版本。',
-                                  okText: '使用规范化图片',
-                                  cancelText: '取消',
-                                  onOk: use,
-                                  focusable: {autoFocusButton: 'cancel'}
-                                });
-                              } else {
-                                use();
-                              }
-                            }}>{artifact.byteSize > 8 * 1024 * 1024 ? '转换后用于下一轮' : '用于下一轮提问'}</Button>}
+                                       version={artifact.version} mediaType={artifact.mediaType}
+                                       onPreview={() => openImageVersion(artifact)}/>
+                  {(canUseGeneratedImage || index === 0 && (regenerateImageAction || mediaVersions.length > 1)) &&
+                    <Flex align="center" gap={4} wrap>
+                    {canUseGeneratedImage && <Button type="link" size="small" disabled={images.items.length >= 4}
+                            onClick={() => useGeneratedImage(artifact)}>
+                      {artifact.byteSize > 8 * 1024 * 1024 ? '转换后用于下一轮' : '用于下一轮提问'}
+                    </Button>}
+                    {index === 0 && regenerateImageAction}
+                    {index === 0 && mediaVersions.length > 1 &&
+                      <Button type="link" size="small" onClick={() => openImageVersion(artifact)}>
+                        查看 {mediaVersions.length} 个版本
+                      </Button>}
+                  </Flex>}
                 </div>)
                 : invocation?.status?.kind === 'MEDIA' ?
-                  <Typography.Text role="status">{invocation.status.state === 'UNKNOWN'
-                    ? '生成结果和费用待核对' : invocation.status.error?.code === 'MEDIA_RESULT_UNAVAILABLE'
-                      ? '图片未能保存，费用按供应商实际用量结算' : invocation.status.state === 'TIMED_OUT'
-                        ? '排队超时，未发送至供应商' : isActive(invocation.status) ? '图片生成中' : '图片暂不可用'}</Typography.Text>
+                  <Flex align="center" gap={8} className="ai-reply-placeholder" role="status">
+                    {!mediaTerminal && <Spin size="small" aria-hidden="true"/>}
+                    <Typography.Text>{invocation.status.state === 'UNKNOWN'
+                      ? '生成结果和费用待核对' : invocation.status.error?.code === 'MEDIA_RESULT_UNAVAILABLE'
+                        ? '图片未能保存，费用按供应商实际用量结算' : invocation.status.state === 'TIMED_OUT'
+                          ? '排队超时，未发送至供应商' : !mediaTerminal ? '图片生成中' : '图片暂不可用'}
+                    </Typography.Text>
+                  </Flex>
                   : result ? result.outputs.map(message => <div key={message.messageId}
                                                                 data-message-id={message.messageId}
                                                          className={highlight === message.messageId ? 'is-search-target' : undefined}>
@@ -1040,29 +1110,14 @@ export default function BusinessChatPanel({
               {thinkingUsedOutputLimit && <Typography.Paragraph type="warning" role="status">
                 {t('recovery.qwenThinkingOutputLimit')}
               </Typography.Paragraph>}
-              {publicSend && mediaTerminal && id && turn.sequence === chat.total && !located.active &&
-                <Button type="link" size="small"
-                        disabled={!writable || !!mediaId || command.busy || !command.ready || originalPublicSend}
-                        onClick={() => {
-                          const version = chat.executionState?.version;
-                          if (version === undefined) {
-                            return;
-                          }
-                          void command.start({
-                              mode: 'REGENERATE',
-                              conversationId,
-                              conversationVersion: version,
-                              originalInvocationId: id
-                            },
-                            currentChoices.revision, async plan => await confirmation.confirm({
-                              title: '确认重新生图',
-                              content: <>
-                                <p>原提示词和模型保持一致，新生成费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>
-                                {invocation?.status?.state === 'UNKNOWN' &&
-                                  <p>原调用结果和费用尚待核对，新生成可能再次收费。</p>}</>,
-                              okText: '确认重新生图', cancelText: '返回', focusable: {autoFocusButton: 'cancel'},
-                            }));
-                        }}>重新生图</Button>}
+              {!mediaArtifacts.length && regenerateImageAction}
+              {!!mediaArtifacts.length && latestStatus?.kind === 'MEDIA' && latestImageVersion?.id !== latestStatus.invocationId &&
+                (isActive(latestStatus)
+                  ? <Flex align="center" gap={8} role="status"><Spin size="small" aria-hidden="true"/>正在生成新版本</Flex>
+                  : latestStatus.state === 'UNKNOWN'
+                    ? <Typography.Text role="status">新版本结果和费用待核对</Typography.Text>
+                    : latestStatus.state !== 'SUCCEEDED' &&
+                      <Typography.Text role="status">新版本生成未完成，仍显示上一张成功图片</Typography.Text>)}
             {!result && text && <Typography.Paragraph type="secondary"
                                                       className="ai-muted">流式预览；最终结果以服务器记录为准。</Typography.Paragraph>}
               {!failureMessage && invocation?.status?.state === 'UNKNOWN' && invocation.status.blocksConversation === false &&
@@ -1222,13 +1277,15 @@ export default function BusinessChatPanel({
                                 onChange={budget => setMediaBudgetChoice({modelKey: modelOptionKey(selectedMedia), budget})}
                                 disabled={command.busy || !writable}
                                 options={selectedMedia.budgetRefs.map(value => ({value, label: value}))}/>}
-                      {mediaId && <Typography.Text role="status" type="secondary">
-                        {({
+                      {mediaId && <Flex align="center" gap={8} role="status">
+                        {chat.executionState?.activeMediaStage !== 'REMOTE_RECONCILING' &&
+                          <Spin size="small" aria-hidden="true"/>}
+                        <Typography.Text type="secondary">{({
                             QUEUED: '图片排队中', REMOTE_PENDING: '远端已受理，等待生成', REMOTE_RUNNING: '远端正在生图',
                             SAVING: '正在保存图片', REMOTE_RECONCILING: '远端结果待核对'
                           } as Record<string, string>)[chat.executionState?.activeMediaStage ?? '']
-                          ?? '图片生成中'}
-                      </Typography.Text>}
+                          ?? '图片生成中'}</Typography.Text>
+                      </Flex>}
                       {mediaId && writable && chat.executionState?.activeMediaStage === 'QUEUED' &&
                         <Button type="link" size="small" onClick={() => {
                           void cancelInvocation({scope: context.scope, invocationId: mediaId}, crypto.randomUUID())

@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Modal} from 'antd';
+import {ConfigProvider, Modal} from 'antd';
 import {act, cleanup, fireEvent, render, renderHook, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as api from '@/services/arte-ai';
@@ -14,6 +14,7 @@ import {discoverToolChat, submitToolChat} from '@/services/arte-ai/toolChat';
 import {listToolBindings} from '@/services/arte-ai/tool';
 import * as publicChat from '@/services/arte-ai/chatCommands';
 import {availableToolBudgets} from '@/services/arte-ai/toolInvocation';
+import {readImageContent} from '@/services/arte-ai/images';
 
 vi.mock('@/services/arte-ai/chatCommands', async original => ({
   ...await original<typeof import('@/services/arte-ai/chatCommands')>(),
@@ -21,6 +22,9 @@ vi.mock('@/services/arte-ai/chatCommands', async original => ({
   preflightChat: vi.fn(), sendChatCommand: vi.fn(),
 }));
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
+vi.mock('@/services/arte-ai/images', async original => ({
+  ...await original<typeof import('@/services/arte-ai/images')>(), readImageContent: vi.fn(),
+}));
 vi.mock('@/services/arte-ai/toolChat', async original => ({
   ...(await original<typeof import('@/services/arte-ai/toolChat')>()),
   discoverToolChat: vi.fn(),
@@ -93,6 +97,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   sessionStorage.clear();
   localStorage.clear();
+  vi.mocked(readImageContent).mockResolvedValue(new Blob([], {type: 'image/png'}));
   vi.mocked(api.getInvocationSnapshot).mockImplementation(async (query, options) => {
     const status = (await api.getInvocationStatus(query, options)).body.data;
     const result = status.resultAvailable && query.knownResultVersion !== status.version && !['ACCEPTED', 'QUEUED', 'RUNNING'].includes(status.state)
@@ -134,6 +139,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   Modal.destroyAll();
+  vi.unstubAllGlobals();
 });
 
 it.each([11, 20, 21])('loads the latest ten turns first and can load all earlier turns (%i total)', async total => {
@@ -523,7 +529,7 @@ it.each([
   expect(input).toHaveValue('检查正文');
 });
 
-it.each(['返回编辑', '确认生图'])('keeps the prompt when selecting a media model and handles %s', async action => {
+it.each(['chat', 'article:a1'])('submits a fresh image request directly from %s with the preflight ticket', async workArea => {
   const media: api.ChatMediaOption = {
     displayName: 'qwen-image-3.0',
     binding: {type: 'binding', id: 'qwen-image', version: '1'},
@@ -548,7 +554,7 @@ it.each(['返回编辑', '确认生图'])('keeps the prompt when selecting a med
   function Chat() {
     const [selected, setSelected] = useState<api.ChatMediaOption>();
     return <BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
-                              presentation={{workArea: 'chat', publicSend: true}}
+                              presentation={{workArea, publicSend: true}}
                               mediaOptions={[media]} selectedMediaKey={selected ? JSON.stringify([selected.binding.id, selected.binding.version]) : undefined}
                               onChooseMedia={setSelected} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()}
                               onChooseModel={vi.fn()} onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>;
@@ -565,21 +571,157 @@ it.each(['返回编辑', '确认生图'])('keeps the prompt when selecting a med
   const send = screen.getByRole('button', {name: '发送'});
   await waitFor(() => expect(send).toBeEnabled());
   fireEvent.click(send);
-  await screen.findByRole('button', {name: '确认生图'});
-  expect(screen.getByText('本轮费用上限 0.18 CNY。')).toBeInTheDocument();
-  expect(publicChat.sendChatCommand).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', {name: action}));
-  if (action === '返回编辑') {
-    await waitFor(() => expect(send).toBeEnabled());
-    expect(publicChat.sendChatCommand).not.toHaveBeenCalled();
-    expect(input).toHaveValue('一座红色灯塔');
+  await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+  expect(publicChat.preflightChat).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(publicChat.sendChatCommand).toHaveBeenCalledWith(expect.objectContaining({
+    intent: expect.objectContaining({mode: 'IMAGE_GENERATION', prompt: '一座红色灯塔', binding: media.binding, modelBudgetRef: 'image-budget'}),
+    confirmation: 'image-preview-token', mode: 'ONCE',
+  }), expect.any(String), expect.anything());
+});
+
+it.each([
+  {state: 'RUNNING', message: '图片生成中', spinning: true},
+  {state: 'UNKNOWN', message: '生成结果和费用待核对', spinning: false},
+  {state: 'SUCCEEDED', message: '用于下一轮提问', spinning: false},
+] as const)('renders media status and image actions ($state)', async ({state, message, spinning}) => {
+  const invocationId = 'image-invocation';
+  const hasImage = state === 'SUCCEEDED';
+  vi.mocked(api.queryTurnsOfConversation).mockResolvedValue(page([{
+    turnId: 'image-turn', conversationId: conversation.conversationId, sequence: 1, parentTurnId: null, supersedesTurnId: null,
+    selectedInvocationId: invocationId, invocationIds: [invocationId], version: 1,
+    userMessage: {messageId: 'image-question', role: 'USER', content: [{text: '一座红色灯塔'}], toolCalls: [], toolCallId: null},
+    createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+  }]));
+  vi.mocked(api.getInvocationSnapshot).mockResolvedValue({
+    invocationId, missing: false,
+    result: hasImage ? {
+      invocationId, kind: 'MEDIA', result: {value: {
+        artifacts: [{artifactId: 'lighthouse', version: '1', mediaType: 'image/png', byteSize: 465}],
+        usage: {basis: 'PROVIDER_REPORTED', inputTokens: 0, outputTokens: 0, totalTokens: 0},
+      }},
+    } : null,
+    status: {
+      invocationId, kind: 'MEDIA', state, blocksConversation: false, version: 1,
+      conversation: {conversationId: conversation.conversationId, conversationVersion: 3, turnId: 'image-turn'},
+      activeAttemptId: null, budgetState: hasImage ? 'SETTLED' : spinning ? 'RESERVED' : 'PENDING_RECONCILIATION',
+      resultAvailable: hasImage, partial: null, error: null,
+      acceptedAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+    },
+  });
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                            presentation={{workArea: 'chat', publicSend: true}}
+                            onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>);
+  if (hasImage) {
+    const useImage = await screen.findByRole('button', {name: message});
+    const regenerate = screen.getByRole('button', {name: '重新生图'});
+    expect(useImage.parentElement).toHaveClass('ant-flex');
+    expect(useImage.nextElementSibling).toBe(regenerate);
     return;
   }
-  await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
-  expect(publicChat.sendChatCommand).toHaveBeenCalledWith(expect.objectContaining({
-    intent: expect.objectContaining({mode: 'IMAGE_GENERATION', binding: media.binding, modelBudgetRef: 'image-budget'}),
-    confirmation: 'image-preview-token',
-  }), expect.any(String), expect.anything());
+  const status = (await screen.findByText(message)).closest('[role="status"]');
+  expect(status).not.toBeNull();
+  expect(status?.querySelector('.ant-spin') !== null).toBe(spinning);
+  if (state === 'UNKNOWN') {
+    expect(screen.getByRole('button', {name: '重新生图'})).toBeInTheDocument();
+  }
+});
+
+it('keeps the latest successful image in the chat and preserves the open gallery selection across regeneration', async () => {
+  const turnId = 'image-turn';
+  const invocationIds = ['original', 'second', 'latest'];
+  let latestReady = false;
+  let failedRerun = false;
+  vi.stubGlobal('IntersectionObserver', undefined);
+  const blobUrls = new WeakMap<Blob, string>();
+  vi.mocked(readImageContent).mockImplementation(async (_target, id) => {
+    const image = new Blob([], {type: 'image/png'});
+    blobUrls.set(image, `blob:${id}`);
+    return image;
+  });
+  const objectUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation(blob => blobUrls.get(blob as Blob) ?? '');
+  vi.mocked(api.getConversationExecutionState).mockImplementation(async () => result({
+    conversationId: conversation.conversationId, version: conversation.version, activeExecution: null,
+    activeMediaInvocationId: latestReady ? null : 'latest', observedAt: conversation.updatedAt,
+  }));
+  vi.mocked(api.queryTurnsOfConversation).mockImplementation(async () => page([{
+    turnId, conversationId: conversation.conversationId, sequence: 1, parentTurnId: null, supersedesTurnId: null,
+    selectedInvocationId: 'original', invocationIds: failedRerun ? [...invocationIds, 'failed'] : invocationIds, version: 3,
+    userMessage: {messageId: 'image-question', role: 'USER', content: [{text: '一座红色灯塔'}], toolCalls: [], toolCallId: null},
+    createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+  }]));
+  vi.mocked(api.getInvocationSnapshot).mockImplementation(async ({invocationId}) => {
+    const state = invocationId === 'failed' ? 'FAILED' : invocationId === 'latest' && !latestReady ? 'RUNNING' : 'SUCCEEDED';
+    const success = state === 'SUCCEEDED';
+    const artifact = {artifactId: invocationId, version: '1', mediaType: 'image/png', byteSize: 465};
+    return {
+      invocationId, missing: false,
+      status: {
+        invocationId, kind: 'MEDIA', state, blocksConversation: false, version: success ? 2 : 1,
+        conversation: {conversationId: conversation.conversationId, conversationVersion: 3, turnId},
+        activeAttemptId: null, budgetState: success ? 'SETTLED' : state === 'FAILED' ? 'RELEASED' : 'RESERVED', resultAvailable: success,
+        partial: null, error: null, acceptedAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+      },
+      result: success ? {invocationId, kind: 'MEDIA', result: {value: {
+        artifacts: invocationId === 'original'
+          ? [artifact, {...artifact, artifactId: 'original-extra', byteSize: 9 * 1024 * 1024}]
+          : [artifact],
+        usage: {basis: 'PROVIDER_REPORTED', inputTokens: 0, outputTokens: 0, totalTokens: 0},
+      }}} : null,
+    };
+  });
+  const panel = <ConfigProvider theme={{token: {motion: false}}}>
+    <BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                       presentation={{workArea: 'chat', publicSend: true}}
+                       onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
+                       onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>
+  </ConfigProvider>;
+
+  try {
+    const mounted = render(panel);
+    await screen.findByRole('button', {name: '查看 2 个版本'});
+    expect(screen.getByText('正在生成新版本')).toBeVisible();
+    const thumbnail = await screen.findByRole('button', {name: '查看聊天图片大图'});
+    expect(within(thumbnail).getByRole('img')).toHaveAttribute('src', 'blob:second');
+    expect(thumbnail.closest('a')).toBeNull();
+    fireEvent.click(thumbnail);
+    const title = await screen.findByText('图片预览');
+    const dialog = within(title.closest<HTMLElement>('[role="dialog"]')!);
+    await waitFor(() => expect(dialog.getByText('第 2 版 / 共 2 版')).toBeVisible());
+    const previous = dialog.getByRole('button', {name: '上一版本'});
+    fireEvent.keyDown(previous, {key: 'ArrowLeft'});
+    fireEvent.keyDown(dialog.getByRole('button', {name: '下一张图片'}), {key: 'ArrowDown'});
+    expect(await dialog.findByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra');
+
+    latestReady = true;
+    const newVersion = await dialog.findByRole('button', {name: '新版本已生成，查看'}, {timeout: 7000});
+    expect(dialog.getByText('第 1 版 / 共 3 版')).toBeVisible();
+    expect(dialog.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra');
+    fireEvent.click(newVersion);
+    expect(dialog.getByText('第 3 版 / 共 3 版')).toBeVisible();
+    expect(await dialog.findByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:latest');
+
+    const stage = dialog.getByRole('img', {name: '聊天图片'}).parentElement!;
+    fireEvent.touchStart(stage, {touches: [{clientX: 30, clientY: 30}]});
+    fireEvent.touchEnd(stage, {touches: [], changedTouches: [{clientX: 100, clientY: 31}]});
+    expect(dialog.getByText('第 2 版 / 共 3 版')).toBeVisible();
+    fireEvent.click(dialog.getByRole('button', {name: '上一版本'}));
+    fireEvent.click(dialog.getByRole('button', {name: '下一张图片'}));
+    fireEvent.click(dialog.getByRole('button', {name: '用于下一轮提问'}));
+    fireEvent.click(await screen.findByRole('button', {name: '使用规范化图片'}));
+    expect(await screen.findByText('已选本会话生成图片')).toBeVisible();
+
+    mounted.unmount();
+    failedRerun = true;
+    render(panel);
+    expect(await screen.findByText('新版本生成未完成，仍显示上一张成功图片')).toBeVisible();
+    await screen.findByRole('button', {name: '查看 3 个版本'});
+    expect(within(await screen.findByRole('button', {name: '查看聊天图片大图'})).getByRole('img'))
+      .toHaveAttribute('src', 'blob:latest');
+  } finally {
+    objectUrl.mockRestore();
+  }
 });
 
 it('collapses chat operations to one expand button and preserves the draft without submitting', async () => {
