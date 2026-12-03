@@ -123,6 +123,16 @@ public class AiImageController {
                 .flatMap(row -> draft(row, false).map(value -> success(value, locale)));
     }
 
+    @PostMapping("/{id}/retire")
+    public Mono<ResultContext<Boolean>> retire(Authentication auth, @PathVariable @Pattern(regexp = UUID) String id,
+                                               @Valid @RequestBody Retire request,
+                                               @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 256) String key,
+                                               Locale locale) {
+        return access(auth, request.scope, request.conversationId, key, false,
+                owner -> uploads.retire(owner, request.conversationId, id, request.contentVersion, request.turnId))
+                .thenReturn(success(true, locale));
+    }
+
     @PostMapping("/documents/history")
     public Mono<ResultContext<List<R2dbcAiImages.DocumentLink>>> documents(Authentication auth, @Valid @RequestBody History request,
                                                                           Locale locale) {
@@ -225,6 +235,15 @@ public class AiImageController {
     private static <T> ResultContext<T> success(T data, Locale locale) {
         return ResultContext.success(data, ResultCodeEnum.SUCCESS, locale);
     }
+
+    /**
+     * 退役某一历史轮次对指定附件版本的引用。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 19:15 ✾
+     */
+    public record Retire(@Valid @NotNull Scope scope, @NotBlank @Size(max = 256) String conversationId,
+                         @NotBlank @Size(max = 256) String turnId, @Positive long contentVersion) {}
 
     /**
      * 登记会话内附件草稿时使用的原文件声明。

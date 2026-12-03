@@ -86,6 +86,7 @@ final class AiQiniuImages {
             }
             MultipartBody multipart = new MultipartBody.Builder().setType(MultipartBody.FORM)
                     .addFormDataPart("token", token).addFormDataPart("key", key)
+                    .addFormDataPart("cacheControl", "no-store")
                     .addFormDataPart("file", "image", RequestBody.create(source.toFile(), MediaType.get("application/octet-stream")))
                     .build();
             try (Response response = dataClient.newCall(new Request.Builder().url(endpoint).post(multipart).build()).execute()) {
@@ -138,7 +139,16 @@ final class AiQiniuImages {
             if (ex.code() != 612) {
                 throw AiUploadFailure.storage();
             }
+            return;
         }
+        try {
+            buckets.stat(bucket, key);
+        } catch (QiniuException ex) {
+            if (ex.code() == 612) {
+                return;
+            }
+        }
+        throw AiUploadFailure.storage();
     }
 
     private synchronized boolean verifyBucket() {

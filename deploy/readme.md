@@ -131,6 +131,12 @@ Elasticsearch 后再启动应用。默认开启的文章投影和检索需要外
    回填 DDL 会先提交，标签和代次回填在一个事务内提交。回填失败时修复报错后可在停写期间重试。新版开始写入后，如需回滚，请使用升级前的备份和恢复方案，
    旧表中的数据不会随新写入同步。
 
+## 附件保留升级与隔离恢复
+
+已有数据库升级时先执行[附件保留增量 SQL](../backend/arte-ai/scripts/arte-ai-attachment-retention-migration.sql)，再启动新版后端。新装由基线执行该脚本。
+
+恢复旧备份时使用独立的数据库、媒体卷和 Compose 项目。完成 MySQL 日志重放后，用 `docker-compose.recovery.yml` 覆盖文件启动单个校验后端，并通过 `ARTE_RECOVERY_CHECKPOINT_FILE` 提供独立归档的可信检查点。证据缺失、数据库身份不符或日志未重放到检查点时，校验后端拒绝启动。校验和批准完成后才切换入口。[图片保留、检查点与重放契约](../docs/design/ai/ARTE%20AI%20多模态与图片生成.md#47-图片元数据与备份的保留和删除)
+
 ## 可选 Kibana
 
     .\compose-up.ps1 -Observability

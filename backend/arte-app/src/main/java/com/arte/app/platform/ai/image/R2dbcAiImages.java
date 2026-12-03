@@ -29,6 +29,20 @@ final class R2dbcAiImages {
     static final long INGEST_LEASE = Duration.ofMinutes(3).toMillis();
     static final long WORK_LEASE = Duration.ofMinutes(3).toMillis();
     static final long RETRY_DELAY = Duration.ofSeconds(15).toMillis();
+    private static final String NO_REFERENCES = """
+            AND NOT EXISTS (SELECT 1 FROM arte_ai_image_link l
+                WHERE l.artifact_id IN (i.artifact_id, i.derivative_id) AND l.retired_at IS NULL)
+            """;
+    private static final String IN_FLIGHT = """
+            JSON_ARRAY(c.active_invocation, c.active_media_invocation,
+                (SELECT pending.execution_key FROM arte_ai_chat_command pending WHERE pending.active_key = c.id_key))
+            """;
+    private static final String NO_RETAINED_INVOCATIONS = """
+            COALESCE(JSON_CONTAINS(i.retention_holds, JSON_QUOTE(c.active_invocation)), 0) = 0
+            AND COALESCE(JSON_CONTAINS(i.retention_holds, JSON_QUOTE(c.active_media_invocation)), 0) = 0
+            AND NOT EXISTS (SELECT 1 FROM arte_ai_chat_command pending WHERE pending.active_key = c.id_key
+                AND JSON_CONTAINS(i.retention_holds, JSON_QUOTE(pending.execution_key)) = 1)
+            """;
 
     private final DatabaseClient database;
     private final TransactionalOperator tx;
@@ -292,6 +306,65 @@ final class R2dbcAiImages {
                 """).bind("now", now).fetch().rowsUpdated().then();
     }
 
+    Mono<Void> retire(ExecutionOwner owner, String chat, String id, long version, String turn, long now) {
+        String chatKey = key(chat);
+        Mono<Void> work = lockConversation(chatKey).then(read(database.sql("""
+                SELECT * FROM arte_ai_image WHERE artifact_id = :id AND owner_key = :owner AND conversation_key = :chat
+                    AND content_version = :version AND purpose IN ('UPLOAD','GENERATED') AND state IN ('BOUND','REMOVED') FOR UPDATE
+                """).bind("id", id).bind("owner", ownerKey(owner)).bind("chat", chatKey).bind("version", version)))
+                .switchIfEmpty(Mono.error(AiUploadFailure.notFound())).flatMap(row -> database.sql("""
+                        SELECT 1 FROM arte_ai_image_link WHERE artifact_id = :id AND content_version = :version
+                            AND conversation_key = :chat AND turn_id = :turn LIMIT 1
+                        """).bind("id", id).bind("version", version).bind("chat", chatKey).bind("turn", turn)
+                        .mapValue(Integer.class).one().switchIfEmpty(Mono.error(AiUploadFailure.notFound()))
+                        .then(database.sql("""
+                                UPDATE arte_ai_image_link SET retired_at = :now
+                                WHERE ((artifact_id = :id AND content_version = :version) OR artifact_id = :derived)
+                                    AND conversation_key = :chat AND turn_id = :turn AND retired_at IS NULL
+                                """).bind("id", id).bind("derived", row.derived == null ? "" : row.derived)
+                                .bind("chat", chatKey).bind("turn", turn).bind("version", version).bind("now", now)
+                                .fetch().rowsUpdated())
+                        .then(database.sql("""
+                                UPDATE arte_ai_image i JOIN arte_ai_conversation c ON c.id_key = i.conversation_key
+                                SET i.purge_at = :now, i.retention_holds =
+                                """ + IN_FLIGHT + """
+                                WHERE i.artifact_id = :id AND i.state = 'BOUND' AND i.purge_at IS NULL
+                                """ + NO_REFERENCES).bind("id", id).bind("now", now).fetch().rowsUpdated())
+                        .then(scheduleRetired(row, now)));
+        return tx.transactional(work);
+    }
+
+    Mono<Void> scheduleUnreferenced(long now) {
+        return database.sql("""
+                SELECT i.* FROM arte_ai_image i JOIN arte_ai_conversation c ON c.id_key = i.conversation_key
+                WHERE i.purpose IN ('UPLOAD','GENERATED') AND i.state = 'BOUND' AND i.purge_at <= :now AND
+                """ + NO_RETAINED_INVOCATIONS + NO_REFERENCES + """
+                ORDER BY i.purge_at, i.artifact_id LIMIT 32
+                """).bind("now", now).map(R2dbcAiImages::row).all().concatMap(row ->
+                tx.transactional(lockConversation(row.chatKey).then(scheduleRetired(row, now))), 1).then();
+    }
+
+    private Mono<Integer> lockConversation(String chatKey) {
+        return database.sql("SELECT 1 FROM arte_ai_conversation WHERE id_key = :chat FOR UPDATE")
+                .bind("chat", chatKey).mapValue(Integer.class).one().switchIfEmpty(Mono.error(AiUploadFailure.notFound()));
+    }
+
+    private Mono<Void> scheduleRetired(Image row, long now) {
+        return database.sql("""
+                UPDATE arte_ai_image i JOIN arte_ai_conversation c ON c.id_key = i.conversation_key
+                SET i.state = 'REMOVED', i.row_version = i.row_version + 1, i.unreferenced_at = :now,
+                    i.purge_at = :now, i.retention_holds = NULL
+                WHERE i.artifact_id = :id AND i.state = 'BOUND' AND i.purge_at <= :now AND
+                """ + NO_RETAINED_INVOCATIONS + NO_REFERENCES)
+                .bind("id", row.id).bind("now", now).fetch().rowsUpdated().then();
+    }
+
+    Mono<Boolean> retentionOverdue(long now) {
+        return database.sql("""
+                SELECT 1 FROM arte_ai_image WHERE unreferenced_at <= :deadline AND purged_at IS NULL LIMIT 1
+                """).bind("deadline", now - Duration.ofDays(7).toMillis()).mapValue(Integer.class).one().hasElement();
+    }
+
     Flux<Image> purgeDue(long now) {
         return database.sql("""
                 SELECT * FROM arte_ai_image WHERE purpose IN ('UPLOAD','GENERATED') AND state IN ('EXPIRED','REMOVED','FAILED')
@@ -344,9 +417,8 @@ final class R2dbcAiImages {
 
     Mono<Boolean> referenced(String id, long contentVersion) {
         return database.sql("""
-                SELECT 1 FROM arte_ai_image_link l JOIN arte_ai_image i ON i.artifact_id = l.artifact_id
-                WHERE l.artifact_id = :id AND l.content_version = :version AND l.retired_at IS NULL
-                  AND (i.purpose <> 'GENERATED' OR l.role = 'OUTPUT') LIMIT 1
+                SELECT 1 FROM arte_ai_image_link WHERE artifact_id = :id AND content_version = :version
+                    AND retired_at IS NULL LIMIT 1
                 """).bind("id", id).bind("version", contentVersion).mapValue(Integer.class).one().hasElement();
     }
 
@@ -356,8 +428,7 @@ final class R2dbcAiImages {
                             AND i.owner_key = :owner AND i.conversation_key = :chat
                         AND i.purpose IN ('UPLOAD','GENERATED') AND i.state = 'BOUND'
                             AND EXISTS (SELECT 1 FROM arte_ai_image_link l WHERE l.artifact_id = i.artifact_id
-                            AND l.content_version = i.content_version AND l.retired_at IS NULL
-                            AND (i.purpose <> 'GENERATED' OR l.role = 'OUTPUT'))
+                            AND l.content_version = i.content_version AND l.retired_at IS NULL)
                         """).bind("ids", artifacts).bind("owner", ownerKey(owner)).bind("chat", key(chat))
                 .map(R2dbcAiImages::row).all();
     }
@@ -430,7 +501,8 @@ final class R2dbcAiImages {
     }
 
     private static Image row(Row row, io.r2dbc.spi.RowMetadata ignored) {
-        return new Image(row.get("artifact_id", String.class), row.get("state", String.class), row.get("row_version", Long.class),
+        return new Image(row.get("artifact_id", String.class), row.get("conversation_key", String.class),
+                row.get("state", String.class), row.get("row_version", Long.class),
                 row.get("content_version", Long.class), row.get("file_name", String.class), row.get("media_type", String.class),
                 row.get("byte_size", Long.class), row.get("expires_at", Long.class), row.get("backend", String.class),
                 row.get("object_key", String.class), row.get("attempt_id", String.class), row.get("lease_until", Long.class),
@@ -462,7 +534,7 @@ final class R2dbcAiImages {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/12/3 12:00 ✾
      */
-    record Image(String id, String state, long version, long contentVersion, String name, String type, long size,
+    record Image(String id, String chatKey, String state, long version, long contentVersion, String name, String type, long size,
                  long expires, String backend, String object, String attempt, Long leaseUntil, String digest, String ticket,
                  String derived, Integer width, Integer height, Integer frames, String createDigest, String contentKey,
                  String removeKey, Long removeVersion, String failure, int processingAttempts) {}

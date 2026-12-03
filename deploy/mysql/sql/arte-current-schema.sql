@@ -11,6 +11,7 @@ SOURCE /arte-schema/app/arte-ai-dml-mysql.sql;
 
 SOURCE /arte-schema/ai/arte-ai-ddl-mysql.sql;
 SOURCE /arte-schema/ai/arte-ai-image-upload-migration.sql;
+SOURCE /arte-schema/ai/arte-ai-attachment-retention-migration.sql;
 SOURCE /arte-schema/ai/arte-ai-search-sync-migration.sql;
 SOURCE /arte-schema/ai/arte-ai-action-configuration-migration.sql;
 SOURCE /arte-schema/ai/arte-ai-action-preparation-migration.sql;

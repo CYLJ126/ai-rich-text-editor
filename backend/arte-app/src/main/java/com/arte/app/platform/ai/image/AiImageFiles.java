@@ -62,9 +62,13 @@ final class AiImageFiles {
     }
 
     static void requireObjectKey(String key) {
-        if (key == null || !key.matches("arte-ai/images/v1/[0-9a-f-]{36}/[0-9a-f-]{36}/(original|normalized)")) {
+        if (!validObjectKey(key)) {
             throw new IllegalArgumentException("Invalid AI image object key");
         }
+    }
+
+    static boolean validObjectKey(String key) {
+        return key != null && key.matches("arte-ai/images/v1/[0-9a-f-]{36}/[0-9a-f-]{36}/(original|normalized)");
     }
 
     static MessageDigest sha256() {

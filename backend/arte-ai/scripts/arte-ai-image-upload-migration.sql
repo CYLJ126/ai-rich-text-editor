@@ -23,6 +23,8 @@ create table if not exists arte_ai_image
     lease_until         bigint                                         null comment '处理租约截止或下次可领取时间，UTC Unix 毫秒，0 表示可立即领取',
     expires_at          bigint                                         not null comment '草稿及其派生图的到期时间，UTC Unix 毫秒',
     purge_at            bigint                                         null comment '下次允许领取物理回收的时间，UTC Unix 毫秒',
+    unreferenced_at     bigint                                         null comment '最后有效引用退役且在途保护结束后登记的回收起算时间，UTC Unix 毫秒',
+    retention_holds     json                                           null comment '最后引用退役时正在执行或待受理的调用 ID 哈希，进入物理回收后清空',
     purged_at           bigint                                         null comment '确认完成主存储物理回收的时间，UTC Unix 毫秒',
     created_at          bigint                                         not null comment '记录创建时间，UTC Unix 毫秒',
     file_name           varchar(200)                                   null comment '用于展示的已清理文件名',
@@ -47,7 +49,8 @@ create table if not exists arte_ai_image
     key idx_ai_image_workspace (workspace_key, purpose, reserved_bytes),
     key idx_ai_image_expiry (purpose, expires_at, state),
     key idx_ai_image_work (purpose, state, lease_until),
-    key idx_ai_image_purge (purge_at)
+    key idx_ai_image_purge (purge_at),
+    key idx_ai_image_retention (purged_at, unreferenced_at)
     ) engine = InnoDB
     default charset = utf8mb4 comment ='AI 图片产物元数据，管理上传草稿、派生图及存储生命周期';
 

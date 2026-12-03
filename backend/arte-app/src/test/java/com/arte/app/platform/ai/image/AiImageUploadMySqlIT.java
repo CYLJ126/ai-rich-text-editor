@@ -181,6 +181,70 @@ class AiImageUploadMySqlIT {
     }
 
     @Test
+    void finalReferenceWaitsForOriginalWorkAndPurgesBothObjectsDespiteLaterUnrelatedWork() throws Exception {
+        Instant now = Instant.now();
+        String chatKey = com.arte.ai.serialization.CanonicalJson.key(chat);
+        db.sql("""
+                INSERT INTO arte_ai_conversation (id_key, owner_key, version_no, active_media_invocation, workspace_snapshot)
+                VALUES (:chat, :owner, 0, :active, '{}')
+                """).bind("chat", chatKey).bind("owner", "a".repeat(64)).bind("active", "b".repeat(64))
+                .fetch().rowsUpdated().block(WAIT);
+        AiQiniuImages qiniu = mock(AiQiniuImages.class);
+        AiImageUploads uploads = service("local", now, qiniu);
+        byte[] bytes = png();
+        Image draft = uploads.create(owner, chat, "test.png", "image/png", bytes.length, "register").block(WAIT);
+        uploads.upload(owner, chat, draft.id(), draft.ticket(), "upload", parts(bytes), Mono::empty).block(WAIT);
+        uploads.tick().block(WAIT);
+        Image original = store.internal(draft.id()).block(WAIT);
+        Image derivative = store.derivative(original).block(WAIT);
+        transaction.transactional(store.bind(original, derivative, chat, "first", "candidate-a", 0)).block(WAIT);
+        db.sql("""
+                INSERT INTO arte_ai_image_link
+                    (artifact_id, content_version, conversation_key, turn_id, candidate_id, role, position_no)
+                SELECT artifact_id, content_version, conversation_key, 'second', 'candidate-b', role, position_no
+                FROM arte_ai_image_link WHERE artifact_id IN (:id, :derived) AND turn_id = 'first'
+                """).bind("id", original.id()).bind("derived", derivative.id()).fetch().rowsUpdated().block(WAIT);
+
+        assertThrows(AiUploadFailure.class, () -> uploads.retire(owner, chat, draft.id(), 2, "first").block(WAIT));
+        assertThrows(AiUploadFailure.class, () -> uploads.retire(owner, chat, draft.id(), 1, "another-turn").block(WAIT));
+        uploads.retire(owner, chat, draft.id(), 1, "first").block(WAIT);
+        uploads.cleanup().block(WAIT);
+        assertEquals("BOUND", uploads.preview(owner, chat, draft.id(), 1).block(WAIT).state());
+        uploads.retire(owner, chat, draft.id(), 1, "second").block(WAIT);
+        uploads.cleanup().block(WAIT);
+        assertThrows(AiUploadFailure.class, () -> uploads.preview(owner, chat, draft.id(), 1).block(WAIT));
+        assertTrue(Files.exists(files.resolve(original.object())));
+        assertTrue(Files.exists(files.resolve(derivative.object())));
+
+        db.sql("""
+                UPDATE arte_ai_conversation SET active_media_invocation = NULL, active_invocation = :unrelated
+                WHERE id_key = :chat
+                """).bind("chat", chatKey).bind("unrelated", "c".repeat(64)).fetch().rowsUpdated().block(WAIT);
+        Path failedObject = files.resolve(derivative.object());
+        Files.delete(failedObject);
+        Files.createDirectory(failedObject);
+        Path blocker = Files.writeString(failedObject.resolve("undeletable-fixture"), "test");
+        service("local", now.plus(Duration.ofMinutes(5)), qiniu).cleanup().block(WAIT);
+        long started = db.sql("SELECT unreferenced_at FROM arte_ai_image WHERE artifact_id = :id AND purged_at IS NULL")
+                .bind("id", draft.id()).mapValue(Long.class).one().block(WAIT);
+        assertTrue(Files.exists(blocker));
+        Files.delete(blocker);
+        Files.delete(failedObject);
+        Files.write(failedObject, bytes);
+
+        AiImageUploads restarted = service("local", now.plus(Duration.ofMinutes(9)), qiniu);
+        restarted.cleanup().block(WAIT);
+        restarted.retire(owner, chat, draft.id(), 1, "second").block(WAIT);
+        assertFalse(Files.exists(files.resolve(original.object())));
+        assertFalse(Files.exists(files.resolve(derivative.object())));
+        assertEquals(1, db.sql("""
+                SELECT CASE WHEN unreferenced_at = :started AND purged_at >= unreferenced_at AND object_key IS NULL
+                    AND file_name IS NULL THEN 1 ELSE 0 END
+                FROM arte_ai_image WHERE artifact_id = :id
+                """).bind("id", draft.id()).bind("started", started).mapValue(Integer.class).one().block(WAIT));
+    }
+
+    @Test
     void stagesPersistentlyOnLocalThenAnotherWorkerPublishesAndCleans() throws Exception {
         AiQiniuImages qiniu = mock(AiQiniuImages.class);
         AiImageUploads before = service("local", initial, qiniu);

@@ -1,5 +1,6 @@
 package com.arte.app.platform.ai.image;
 
+import com.qiniu.common.QiniuException;
 import com.qiniu.storage.BucketManager;
 import com.qiniu.storage.model.BucketInfo;
 import org.junit.jupiter.api.Test;
@@ -105,10 +106,15 @@ class AiImageStorageTest {
             } else {
                 assertNull(url.getRawQuery());
             }
-            qiniu.delete(key);
             BucketManager manager = managers.constructed().getFirst();
+            assertEquals(503, assertThrows(AiUploadFailure.class, () -> qiniu.delete(key)).status);
+            QiniuException missing = mock(QiniuException.class);
+            when(missing.code()).thenReturn(612);
+            when(manager.stat("test-bucket", key)).thenThrow(missing);
+            qiniu.delete(key);
             verify(manager).domainList("test-bucket");
-            verify(manager).delete("test-bucket", key);
+            verify(manager, times(2)).delete("test-bucket", key);
+            verify(manager, times(2)).stat("test-bucket", key);
         }
     }
 

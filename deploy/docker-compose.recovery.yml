@@ -1,0 +1,13 @@
+# 恢复期间使用隔离的 Compose 项目、数据库及卷。在批准发布前不要接入入口代理。
+services:
+  backend:
+    environment:
+      ARTE_RECOVERY_ENABLED: "true"
+      ARTE_RECOVERY_CHECKPOINT: /app/recovery/checkpoint.properties
+    volumes:
+      - type: bind
+        source: ${ARTE_RECOVERY_CHECKPOINT_FILE:?Provide the independently retained recovery checkpoint}
+        target: /app/recovery/checkpoint.properties
+        read_only: true
+        bind:
+          create_host_path: false

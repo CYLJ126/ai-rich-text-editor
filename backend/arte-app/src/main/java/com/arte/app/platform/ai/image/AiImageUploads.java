@@ -169,6 +169,10 @@ final class AiImageUploads {
         return images.find(owner, chat, id).flatMap(row -> images.remove(row, operation, version, now()));
     }
 
+    Mono<Void> retire(ExecutionOwner owner, String chat, String id, long version, String turn) {
+        return images.retire(owner, chat, id, version, turn, now());
+    }
+
     Mono<Image> preview(ExecutionOwner owner, String chat, String id, long version) {
         return images.findPreview(owner, chat, id)
                 .filter(row -> row.contentVersion() == version)
@@ -210,8 +214,14 @@ final class AiImageUploads {
     @Scheduled(fixedDelayString = "${arte.ai.images.cleanup-delay-ms:900000}")
     public Mono<Void> cleanup() {
         return Mono.defer(() -> images.expire(now())
+                        .then(images.scheduleUnreferenced(now()))
                         .thenMany(images.purgeDue(now()).concatMap(row -> images.claimPurge(row, now())
                                 .flatMap(this::purge).onErrorResume(error -> workerError("purge", row.id(), error)), 1))
+                        .then(images.retentionOverdue(now()).doOnNext(overdue -> {
+                            if (overdue) {
+                                log.error("AI_MEDIA_RETENTION_OVERDUE: unreferenced attachment remains in primary storage after seven days");
+                            }
+                        }))
                         .then(images.forgetExpired(now()))
                         .then(removeAbandonedTemporaryFiles()))
                 .onErrorResume(error -> workerError("cleanup-scan", "-", error));
