@@ -126,6 +126,51 @@ it('文章生图页签使用独立任务和显式插入回调', async () => {
     && received.models[0]?.binding.id === media.binding.id && received.onInsert === insert)).toBe(true));
 });
 
+it('侧栏收窄时缩小间距并切换图标，放宽后恢复文字', async () => {
+  let width = 500;
+  const callbacks: ResizeObserverCallback[] = [];
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const measured = this.classList.contains('article-ai-sidebar') ? width
+      : this.parentElement?.classList.contains('article-ai-tab-measure') ? 56 : undefined;
+    return measured === undefined ? originalRect.call(this) : {width: measured, height: 20, top: 0, left: 0,
+      right: measured, bottom: 20, x: 0, y: 0, toJSON: () => ({})};
+  });
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) { callbacks.push(callback); }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  try {
+    render(<ArticleAiSidebar {...props} initialConversationId={undefined} onInsertImage={vi.fn()}/>);
+    const tab = screen.getByRole('tab', {name: '写作任务'});
+    expect(tab.querySelector('svg')).toBeNull();
+    const resize = (next: number) => {
+      width = next;
+      act(() => callbacks.forEach(callback => callback([], {} as ResizeObserver)));
+    };
+    resize(350);
+    expect(tab.querySelector('svg')).toBeNull();
+    expect(screen.getByRole('tab', {name: '会话列表'}).parentElement).toHaveStyle({marginInlineStart: '13.5px'});
+    resize(330);
+    const iconTab = screen.getByRole('tab', {name: '写作任务'});
+    expect(iconTab.querySelector('svg')).not.toBeNull();
+    expect(iconTab.closest('.ant-tabs')).toHaveStyle({'--article-ai-icon-width': '62px'});
+    expect(parseFloat(screen.getByRole('tab', {name: '会话列表'}).parentElement!.style.marginInlineStart)).toBe(0);
+    resize(180);
+    expect(iconTab.closest('.ant-tabs')).toHaveStyle({'--article-ai-icon-width': '36px'});
+    resize(340);
+    expect(screen.getByRole('tab', {name: '写作任务'}).querySelector('svg')).not.toBeNull();
+    resize(350);
+    expect(screen.getByRole('tab', {name: '写作任务'}).querySelector('svg')).toBeNull();
+  } finally {
+    cleanup();
+    rect.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(['聊天', '插图'] as const)('文章%s主动选用生图模型后才自动准备本人预算', async surface => {
   const unprepared = {...media, resourceId: 'image-resource', budgetRefs: []};
   const preparable: modelUsage.ModelUsagePreparation = {

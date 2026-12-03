@@ -2398,10 +2398,14 @@ describe('原版文章内容页', () => {
       editor.commands.insertContent('/');
     });
     expect(editor.getText()).toBe('原来的正文/');
+    const menu = (await screen.findByText('在正文中提问或生成内容')).closest('.tiny-scrollbar')?.parentElement;
+    expect(menu).toHaveStyle({visibility: 'hidden'});
     expect(fireEvent.keyDown(area, {key: '/'})).toBe(false);
     expect(editor.getText()).toBe('原来的正文');
     const panel = within(await screen.findByRole('dialog', {name: '行内补全'}));
     expect(panel.getByRole('alert')).toHaveTextContent('请在文章 AI 侧栏选择可用模型和兼容预算。');
+    await new Promise(resolve => setTimeout(resolve, 250));
+    expect(menu).not.toBeInTheDocument();
     fireEvent.keyDown(area, {key: 'Escape'});
     expect(screen.queryByRole('dialog', {name: '行内补全'})).not.toBeInTheDocument();
     act(() => {

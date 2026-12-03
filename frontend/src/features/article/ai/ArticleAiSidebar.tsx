@@ -1,4 +1,5 @@
-import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, Typography} from 'antd';
+import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, Tooltip, Typography} from 'antd';
+import {FilePenLine, Image as ImageIcon, MessagesSquare, Settings2, MessageSquareText} from 'lucide-react';
 import {history} from '@umijs/max';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
@@ -37,6 +38,10 @@ import ArticleImageGeneration, {type ArticleImageResult} from './ArticleImageGen
 import './articleAiSidebar.css';
 
 type Tab = 'tasks' | 'images' | 'directory' | 'settings' | 'messages';
+const tabLabels: Record<Tab, string> = {
+  tasks: '写作任务', images: '文章生图', directory: '会话列表', settings: '会话配置', messages: '消息列表',
+};
+const tabIcons = {tasks: FilePenLine, images: ImageIcon, directory: MessagesSquare, settings: Settings2, messages: MessageSquareText};
 type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'sharedConfig'> & {
   active: boolean;
   focusRequest: number;
@@ -69,6 +74,34 @@ function defaultConversationTitle(title: string) {
 export default function ArticleAiSidebar(props: Props) {
   const {target, active, focusRequest} = props;
   const sidebar = useRef<HTMLElement>(null);
+  const tabMeasure = useRef<HTMLDivElement>(null);
+  const [tabLayout, setTabLayout] = useState({icons: false, gap: 32, iconWidth: 36});
+  const hasImageTab = !!props.onInsertImage;
+  useLayoutEffect(() => {
+    const section = sidebar.current;
+    const measure = tabMeasure.current;
+    if (!active || !section || !measure) return;
+    const update = () => {
+      const width = section.getBoundingClientRect().width;
+      const labels = Array.from(measure.children, child => child.getBoundingClientRect().width);
+      if (!width || labels.some(value => !value)) return;
+      const available = width - 16;
+      const textWidth = labels.reduce((sum, value) => sum + value, 0);
+      const minimum = textWidth + (labels.length - 1) * 10;
+      setTabLayout(previous => {
+        const icons = previous.icons ? available < minimum + 8 : available < minimum;
+        const gap = icons ? 0 : Math.max(10, Math.min(32, (available - textWidth) / (labels.length - 1)));
+        const iconWidth = icons ? Math.max(36, Math.floor(available / labels.length)) : 36;
+        return previous.icons === icons && Math.abs(previous.gap - gap) < 0.1 && previous.iconWidth === iconWidth
+          ? previous : {icons, gap, iconWidth};
+      });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(section);
+    Array.from(measure.children).forEach(child => observer.observe(child));
+    return () => observer.disconnect();
+  }, [active, hasImageTab]);
   const [sidebarTop, setSidebarTop] = useState(0);
   const height = useComponentHeight(sidebarTop, 0);
   const lastFocusRequest = useRef(0);
@@ -355,7 +388,18 @@ export default function ArticleAiSidebar(props: Props) {
 
   const pane = (key: Tab, child: React.ReactNode) => <div
     className={key === 'messages' || key === 'directory' ? 'article-ai-fill' : 'article-ai-scroll'}>{child}</div>;
+  const tabLabel = (key: Tab) => {
+    if (!tabLayout.icons) return tabLabels[key];
+    const Icon = tabIcons[key];
+    return <Tooltip title={tabLabels[key]}><span className="article-ai-tab-icon" title={tabLabels[key]}>
+      <Icon size={16} aria-hidden="true"/><span className="article-ai-sr-only">{tabLabels[key]}</span>
+    </span></Tooltip>;
+  };
   return <section ref={sidebar} className="article-ai-sidebar" aria-label="文章 AI" tabIndex={-1} style={{height}}>
+    <div ref={tabMeasure} className="article-ai-tab-measure" aria-hidden="true">
+      {(['tasks', ...(hasImageTab ? ['images'] : []), 'directory', 'settings', 'messages'] as Tab[])
+        .map(key => <span key={key}>{tabLabels[key]}</span>)}
+    </div>
     <Flex vertical gap={6} className="article-ai-model">
       {tab !== 'images' && (tab !== 'messages' || !conversation) &&
         <Select aria-label="文章 AI 可用模型" placeholder="选择文章 AI 模型" value={model} loading={loading}
@@ -398,19 +442,20 @@ export default function ArticleAiSidebar(props: Props) {
       {routeError && <Alert type="warning" title={routeError}/>}
       {notice && <Typography.Text role="status">{notice}</Typography.Text>}
     </Flex>
-    <Tabs className="article-ai-tabs" classNames={{body: 'article-ai-tabs-body', content: 'article-ai-tab-content'}}
-          size="small" activeKey={tab} onChange={value => setTab(value as Tab)}
+    <Tabs className="article-ai-tabs" style={{'--article-ai-icon-width': `${tabLayout.iconWidth}px`} as React.CSSProperties}
+          classNames={{body: 'article-ai-tabs-body', content: 'article-ai-tab-content'}}
+          size="small" tabBarGutter={tabLayout.gap} activeKey={tab} onChange={value => setTab(value as Tab)}
           destroyOnHidden={false} items={[
       {
         key: 'tasks',
-        label: '写作任务',
+        label: tabLabel('tasks'),
         disabled: creating,
         children: pane('tasks', visited && <ArticleAiPanel {...props} close={() => undefined}
                                                            inlineTasks open sharedConfig={dirty ? null : config}/>)
       },
       ...(props.onInsertImage ? [{
         key: 'images',
-        label: '文章生图',
+        label: tabLabel('images'),
         disabled: creating,
         children: pane('images', <ArticleImageGeneration key={JSON.stringify([context.userId, target.scope, target.articleId])}
           active={active && tab === 'images'} editable={props.editable && writable}
@@ -421,7 +466,7 @@ export default function ArticleAiSidebar(props: Props) {
       }] : []),
       {
         key: 'directory',
-        label: '会话列表',
+        label: tabLabel('directory'),
         disabled: creating,
         children: pane('directory', <ConversationDirectorySidebar
           directory={{...directory, hasPendingCreate: pendingCreate}} writable={writable}
@@ -446,7 +491,7 @@ export default function ArticleAiSidebar(props: Props) {
         />)
       },
       {
-        key: 'settings', label: '会话配置', children: <ConfigProvider theme={articleAiCompactControlsTheme}>
+        key: 'settings', label: tabLabel('settings'), children: <ConfigProvider theme={articleAiCompactControlsTheme}>
           {pane('settings', creation ?
           <CreateArticleChat target={target} context={context} title={props.title} writable={writable} busy={creating}
                              autoSubmit={startImageCreate}
@@ -500,7 +545,7 @@ export default function ArticleAiSidebar(props: Props) {
       },
       {
         key: 'messages',
-        label: '消息列表',
+        label: tabLabel('messages'),
         disabled: creating,
         forceRender: !!conversation,
         children: pane('messages', conversation

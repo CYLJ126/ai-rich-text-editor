@@ -385,6 +385,7 @@ const getSuggestions = (onImage?: (range: Range) => void,
     render: () => {
       let component: ReactRenderer<SuggestionListHandle, SuggestionListProps>;
       let initialPositionFrame: number | undefined;
+      let showTimer: ReturnType<typeof setTimeout> | undefined;
 
       const setInitialPosition = (editor: Editor, element: HTMLElement) => {
         if (!element.isConnected) {
@@ -425,10 +426,13 @@ const getSuggestions = (onImage?: (range: Range) => void,
             element.style.top = '0';
             element.style.left = '0';
             document.body.appendChild(element);
-            // 等 React 渲染完成，offsetHeight 有值后再定位
-            initialPositionFrame = requestAnimationFrame(() => {
-              setInitialPosition(props.editor, element);
-            });
+            // 短暂等待第二个斜杠，避免快速触发行内补全时菜单闪现。
+            showTimer = setTimeout(() => {
+              showTimer = undefined;
+              initialPositionFrame = requestAnimationFrame(() => {
+                setInitialPosition(props.editor, element);
+              });
+            }, 200);
           }
         },
 
@@ -449,6 +453,10 @@ const getSuggestions = (onImage?: (range: Range) => void,
 
         onExit() {
           // popup?.destroy();
+          if (showTimer !== undefined) {
+            clearTimeout(showTimer);
+            showTimer = undefined;
+          }
           if (initialPositionFrame !== undefined) {
             cancelAnimationFrame(initialPositionFrame);
             initialPositionFrame = undefined;
