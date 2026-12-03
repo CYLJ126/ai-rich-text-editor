@@ -121,6 +121,13 @@ arte.ai.enabled=true
 arte.ai.release-ref=example-release-v1
 # ============= AI 数据库模式配置 end =============
 
+# ============= AI 聊天图片配置 start =============
+arte.ai.vision.enabled=false
+arte.ai.image-generation.enabled=false
+# local 使用本地持久目录，qiniu 默认复用文章附件的七牛配置。
+arte.ai.images.storage=local
+# ============= AI 聊天图片配置 end =============
+
 # ============= AI 自动化配置 start =============
 # 启用 AI 自动化后，文章写作入口可使用工作流。
 arte.ai.automation.enabled=false
