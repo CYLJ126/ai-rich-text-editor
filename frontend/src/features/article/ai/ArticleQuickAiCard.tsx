@@ -230,7 +230,7 @@ export default function ArticleQuickAiCard({
       <Input.TextArea aria-label="本次要求" autoFocus disabled={busy}
                       value={instruction} onChange={event => setInstruction(event.target.value)}
                       maxLength={4096} rows={2}/>
-      {inputMode && <details>
+      {inputMode && <details open>
         <summary>资料配置</summary>
         {!question && entry.questionRange && <label className="flex items-center gap-2">
           任务

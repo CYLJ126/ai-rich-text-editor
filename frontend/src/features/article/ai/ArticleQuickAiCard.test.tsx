@@ -12,7 +12,7 @@ it('正文写作默认附前文，也可以取消', () => {
     busy: false, unavailableTasks: [], execute,
   } as unknown as ReturnType<typeof useArticleQuickAi>;
   render(<ArticleQuickAiCard ai={ai} language="英文" openSidebar={vi.fn()} onExit={vi.fn()} canAsk/>);
-  fireEvent.click(screen.getByText('资料配置'));
+  expect(screen.getByText('资料配置').closest('details')).toHaveAttribute('open');
   const before = screen.getByRole('checkbox', {name: '附前文'});
   expect(before).toBeChecked();
   fireEvent.change(screen.getByRole('textbox', {name: '本次要求'}), {target: {value: '续写'}});
