@@ -297,7 +297,10 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                     .doAfterRequest((request, connection) -> request.currentContextView().<InvocationTiming>getOrEmpty(InvocationTiming.class)
                             .ifPresent(timing -> timing.mark("PROVIDER_REQUEST_SENT")));
             String base = definition.endpoint().toString();
-            URI uri = mode != Mode.MODEL ? definition.endpoint() : URI.create((base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + "/chat/completions");
+            String modelPath = OpenAiResponsesProtocolAdapter.DEFINITION.equals(definition.protocol())
+                    ? OpenAiResponsesProtocolAdapter.PATH : "/chat/completions";
+            URI uri = mode != Mode.MODEL ? definition.endpoint()
+                    : URI.create((base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + modelPath);
             WebClient client = WebClient.builder().clientConnector(new ReactorClientHttpConnector(http))
                     .codecs(codecs -> {
                         codecs.defaultCodecs().maxInMemorySize(options.maxInMemoryBytes());

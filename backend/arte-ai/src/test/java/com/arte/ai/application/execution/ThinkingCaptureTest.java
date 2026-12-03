@@ -18,6 +18,15 @@ class ThinkingCaptureTest {
     }
 
     @Test
+    void providerSummaryKeepsItsKindInTheCheckpoint() {
+        var capture = new ThinkingCapture("invocation", "attempt");
+        capture.append("摘要", ThinkingContracts.BlockKind.SUMMARY);
+        var block = capture.checkpoint(Completeness.COMPLETE).snapshot().blocks().getFirst();
+        assertEquals(ThinkingContracts.BlockKind.SUMMARY, block.kind());
+        assertEquals("摘要", block.text());
+    }
+
+    @Test
     void truncationPreservesTheDisplayPrefixAndNeverSplitsASupplementaryCharacter() {
         var capture = new ThinkingCapture("invocation", "attempt");
         String prefix = "a".repeat(ThinkingContracts.MAX_VISIBLE_CHARS - 1);

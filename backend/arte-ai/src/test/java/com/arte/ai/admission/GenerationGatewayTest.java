@@ -10,6 +10,7 @@ import com.arte.ai.infrastructure.http.*;
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekWire;
 import com.arte.ai.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
+import com.arte.ai.infrastructure.provider.openai.OpenAiResponsesProviderAdapter;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.control.ResolvedBinding;
@@ -280,6 +281,11 @@ public class GenerationGatewayTest {
 
         Rig(int responseLimit, int frameLimit, boolean toolSupport, boolean tightenAtSend, int bufferLimit,
             boolean revokeEgressAtSend, boolean thinking) throws Exception {
+            this(responseLimit, frameLimit, toolSupport, tightenAtSend, bufferLimit, revokeEgressAtSend, thinking, false);
+        }
+
+        Rig(int responseLimit, int frameLimit, boolean toolSupport, boolean tightenAtSend, int bufferLimit,
+            boolean revokeEgressAtSend, boolean thinking, boolean responses) throws Exception {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.setExecutor(workers);
             server.createContext("/", exchange -> {
@@ -311,7 +317,8 @@ public class GenerationGatewayTest {
             var origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
             var base = AdmissionFixture.properties();
             var old = base.connections().getFirst();
-            connection = new ConnectionDefinition(old.definition(), "deepseek", ChatCompletionsSseProtocolAdapter.DEFINITION,
+            var protocol = responses ? OpenAiResponsesProtocolAdapter.DEFINITION : ChatCompletionsSseProtocolAdapter.DEFINITION;
+            connection = new ConnectionDefinition(old.definition(), responses ? "openai" : "deepseek", protocol,
                     URI.create(origin + "/v1"), old.credential(), old.state(), old.connectTimeout(), old.responseTimeout(), responseLimit);
             var binding = base.bindings().getFirst();
             var capability = binding.capability();
@@ -322,9 +329,10 @@ public class GenerationGatewayTest {
                 capability = new CapabilityDescriptor(capability.definition(), capability.kind(), capability.inputSchema(), capability.outputSchema(),
                         features, capability.sideEffect(), capability.availability());
             }
+            String model = responses ? OpenAiResponsesProviderAdapter.MODEL : thinking ? "deepseek-flash" : "deepseek-chat";
             properties = new TestAiConfiguration(true, base.releaseRef(), base.limits(),
                     base.grants(), List.of(capability), List.of(new ResolvedBinding(binding.definition(), capability, binding.connection(),
-                    thinking ? "deepseek-flash" : "deepseek-chat", binding.contextWindowTokens(), binding.rate())), List.of(connection), base.rates(), base.budgets());
+                    model, binding.contextWindowTokens(), binding.rate())), List.of(connection), base.rates(), base.budgets());
             generation = new com.arte.ai.config.ChatCompletionsSseOptions(frameLimit, 65536, null);
             var clock = Clock.systemUTC();
             var resolver = new TestAuthorizationResolver(properties);
@@ -788,7 +796,7 @@ public class GenerationGatewayTest {
                 boolean enabled = !effort.equals("off");
                 int max = enabled ? 262_144 : 131_072;
                 var options = new GenerationOptions(max, null, null, List.of(), effort);
-                var call = withQwen4Options(base, binding, options);
+                var call = withGenerationOptions(base, binding, options);
                 var request = json.valueToTree(provider.mapRequest(call));
                 assertEquals(enabled, request.path("enable_thinking").asBoolean());
                 assertEquals(enabled, request.has("reasoning_effort"));
@@ -798,7 +806,7 @@ public class GenerationGatewayTest {
                 assertEquals(max, request.path("max_completion_tokens").asInt());
                 assertFalse(request.has("max_tokens") || request.has("thinking_budget"));
                 assertEquals("UNSUPPORTED_GENERATION_FEATURE", assertThrows(GenerationException.class, () ->
-                        provider.mapRequest(withQwen4Options(base, binding, new GenerationOptions(max + 1, null, null, List.of(), effort)))).getMessage());
+                        provider.mapRequest(withGenerationOptions(base, binding, new GenerationOptions(max + 1, null, null, List.of(), effort)))).getMessage());
             }
             var options = new GenerationOptions(256, null, null, List.of(), "low");
             assertFalse(gateway.supportsThinkingToolChat(binding, connection, options));
@@ -807,7 +815,7 @@ public class GenerationGatewayTest {
         }
     }
 
-    private static GatewayCall<GenerationRequest> withQwen4Options(GatewayCall<GenerationRequest> base, ResolvedBinding binding,
+    private static GatewayCall<GenerationRequest> withGenerationOptions(GatewayCall<GenerationRequest> base, ResolvedBinding binding,
                                                                    GenerationOptions generation) {
         var request = base.request();
         var input = request.input();
@@ -878,6 +886,106 @@ public class GenerationGatewayTest {
             rig.runtime.release(second).block(WAIT);
             result(rig.run());
         }
+    }
+
+    @Test
+    void openAiResponsesUsesControlledPostAndSeparatesSummaryFromAnswerAndBilling() throws Exception {
+        try (var rig = new Rig(65536, 65536, false, false, 65536, false, true, true)) {
+            var base = rig.call();
+            var provider = new OpenAiResponsesProviderAdapter(GenerationJson.mapper(65536));
+            var protocol = new OpenAiResponsesProtocolAdapter(GenerationJson.mapper(65536), rig.generation);
+            var call = withGenerationOptions(base, base.binding(), new GenerationOptions(256, null, null, List.of(), "low"));
+            var canonical = new ConnectionDefinition(rig.connection.definition(), "openai", protocol.definition(), OpenAiResponsesProviderAdapter.ENDPOINT,
+                    rig.connection.credential(), rig.connection.state(), rig.connection.connectTimeout(), rig.connection.responseTimeout(), rig.connection.maxResponseBytes());
+            assertTrue(provider.supportsBinding(call.binding(), canonical));
+            assertFalse(provider.supportsBinding(call.binding(), rig.connection));
+            assertFalse(provider.supportsThinking(call.binding(), call.request().input().options(), true));
+            assertThrows(GenerationException.class, () -> provider.mapRequest(withGenerationOptions(base, base.binding(),
+                    new GenerationOptions(256, BigDecimal.ONE, null, List.of(), "low"))));
+            assertThrows(GenerationException.class, () -> provider.mapRequest(withGenerationOptions(base, base.binding(),
+                    new GenerationOptions(15, null, null, List.of()))));
+            assertThrows(GenerationException.class, () -> provider.mapRequest(withGenerationOptions(base, base.binding(),
+                    new GenerationOptions(256, null, null, List.of(), "bogus"))));
+
+            rig.reply.set(Reply.sse(responsesDelta("response.reasoning_text.delta", "private")
+                    + responsesDelta("response.reasoning_summary_text.delta", "摘要")
+                    + responsesDelta("response.output_text.delta", "答")
+                    + responsesTerminal("completed", null, "答案", true)));
+            var lease = rig.runtime.acquire(rig.connection, call.runtime()).block(WAIT);
+            List<GenerationSignal> signals;
+            try {
+                signals = provider.mapStream(protocol.exchange(provider.mapRequest(call), lease, call), call).collectList().block(WAIT);
+            } finally {
+                rig.runtime.release(lease).block(WAIT);
+            }
+            var summaries = signals.stream().filter(GenerationSignal.ThinkingText.class::isInstance)
+                    .map(GenerationSignal.ThinkingText.class::cast).toList();
+            assertEquals(List.of(new GenerationSignal.ThinkingText("摘要", com.arte.ai.pojo.thinking.ThinkingContracts.BlockKind.SUMMARY)), summaries);
+            var result = result(signals.stream().filter(signal -> !(signal instanceof GenerationSignal.ThinkingText)).toList());
+            assertEquals("答案", text(result));
+            assertEquals(new Usage(Usage.Basis.PROVIDER_REPORTED, 3L, 5L, 8L), result.usage());
+            var payload = GenerationJson.mapper(65536).readTree(rig.requestBody.get());
+            assertEquals("/v1/responses", rig.requestPath.get());
+            assertEquals("Bearer test-token-one", rig.requestAuth.get());
+            assertEquals(OpenAiResponsesProviderAdapter.MODEL, payload.path("model").asString());
+            assertEquals(256, payload.path("max_output_tokens").asInt());
+            assertEquals("auto", payload.path("reasoning").path("summary").asString());
+            assertEquals("low", payload.path("reasoning").path("effort").asString());
+            assertFalse(payload.path("store").asBoolean());
+            assertFalse(payload.has("previous_response_id") || payload.has("tools") || payload.has("include"));
+            assertEquals(1, rig.requests.get());
+        }
+    }
+
+    @Test
+    void openAiResponsesRequiresTerminalEvidenceAndKeepsMissingUsageUnknown() throws Exception {
+        try (var rig = new Rig(65536, 65536, false, false, 65536, false, true, true)) {
+            var base = rig.call();
+            var provider = new OpenAiResponsesProviderAdapter(GenerationJson.mapper(65536));
+            var call = withGenerationOptions(base, base.binding(), new GenerationOptions(256, null, null, List.of()));
+            assertEquals("none", provider.mapRequest(call).reasoning().effort());
+            assertNull(provider.mapRequest(call).reasoning().summary());
+            var delta = new SseFrame.Data("{\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}");
+            var disconnected = failed(provider.mapStream(Flux.just(delta, new SseFrame.Done()), call).collectList().block(WAIT),
+                    "MISSING_GENERATION_TERMINAL");
+            assertEquals(ExecutionError.Certainty.UNKNOWN, disconnected.error().certainty());
+            assertEquals("partial", text(disconnected.partialResult()));
+            var incomplete = result(provider.mapStream(Flux.just(responseFrame("incomplete", "max_output_tokens", "partial", true)), call)
+                    .collectList().block(WAIT));
+            assertEquals(ModelResult.FinishReason.LENGTH, incomplete.finishReason());
+            assertFalse(incomplete.complete());
+            assertEquals(5L, incomplete.usage().outputTokens());
+            var completed = provider.mapStream(Flux.just(responseFrame("completed", null, "final", false)), call).collectList().block(WAIT);
+            assertTrue(result(completed).complete());
+            assertEquals(Usage.unknown(), result(completed).usage());
+            assertTrue(completed.stream().noneMatch(GenerationSignal.ThinkingText.class::isInstance));
+            var retryable = provider.mapStream(Flux.error(GenerationException.http(429)), call).collectList().block(WAIT);
+            assertTrue(failed(retryable, "PROVIDER_HTTP_429").error().retryable());
+            var afterSend = provider.mapStream(Flux.error(GenerationException.http(500)), call).collectList().block(WAIT);
+            assertEquals(ExecutionError.Certainty.UNKNOWN, failed(afterSend, "PROVIDER_HTTP_500").error().certainty());
+        }
+    }
+
+    private static String responsesDelta(String type, String text) {
+        return "data: " + GenerationJson.mapper(65536).writeValueAsString(Map.of("type", type, "delta", text)) + "\n\n";
+    }
+
+    private static String responsesTerminal(String status, String reason, String text, boolean withUsage) {
+        return "data: " + responseFrame(status, reason, text, withUsage).json() + "\n\n";
+    }
+
+    private static SseFrame.Data responseFrame(String status, String reason, String text, boolean withUsage) {
+        var response = new java.util.HashMap<String, Object>();
+        response.put("id", "resp_fixture");
+        response.put("model", OpenAiResponsesProviderAdapter.MODEL);
+        response.put("status", status);
+        response.put("output", List.of(
+                Map.of("type", "reasoning", "summary", List.of(Map.of("type", "summary_text", "text", "摘要"))),
+                Map.of("type", "message", "role", "assistant", "content", List.of(Map.of("type", "output_text", "text", text)))));
+        if (reason != null) response.put("incomplete_details", Map.of("reason", reason));
+        if (withUsage) response.put("usage", Map.of("input_tokens", 3, "output_tokens", 5, "total_tokens", 8,
+                "output_tokens_details", Map.of("reasoning_tokens", 4)));
+        return new SseFrame.Data(GenerationJson.mapper(65536).writeValueAsString(Map.of("type", "response." + status, "response", response)));
     }
 
     @Test

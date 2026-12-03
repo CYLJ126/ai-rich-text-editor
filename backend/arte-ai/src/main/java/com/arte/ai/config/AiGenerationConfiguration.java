@@ -8,6 +8,8 @@ import com.arte.ai.application.gateway.DefaultModelGateway;
 import com.arte.ai.infrastructure.http.*;
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekWire;
+import com.arte.ai.infrastructure.provider.openai.OpenAiResponsesProviderAdapter;
+import com.arte.ai.infrastructure.provider.openai.OpenAiResponsesWire;
 import com.arte.ai.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
 import com.arte.ai.infrastructure.provider.qwen.QwenWire;
 import com.arte.ai.spi.adapter.GenerationRoute;
@@ -102,6 +104,14 @@ public class AiGenerationConfiguration {
         var json = GenerationJson.mapper(SSE_OPTIONS.maxFrameBytes());
         return new GenerationRoute<>(new QwenGenerationProviderAdapter(json),
                 new ChatCompletionsSseProtocolAdapter<>(json, SSE_OPTIONS), runtime);
+    }
+
+    @Bean("aiOpenAiGenerationRoute")
+    GenerationRoute<OpenAiResponsesWire.Request, SseFrame, HttpConnectionRuntime.Handle> openAiRoute(
+            @Qualifier("aiHttpConnectionRuntime") HttpConnectionRuntime runtime) {
+        var json = GenerationJson.mapper(SSE_OPTIONS.maxFrameBytes());
+        return new GenerationRoute<>(new OpenAiResponsesProviderAdapter(json),
+                new OpenAiResponsesProtocolAdapter(json, SSE_OPTIONS), runtime);
     }
 
     /**

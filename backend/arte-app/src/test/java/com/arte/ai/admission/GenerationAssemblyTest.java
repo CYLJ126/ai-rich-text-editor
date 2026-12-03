@@ -112,8 +112,9 @@ public class GenerationAssemblyTest {
             assertEquals(List.of("alice-budget"), options.options().getFirst().budgetRefs());
             assertEquals(0, credentialReads.get());
             var protocol = context.getBean("aiChatCompletionsSseProtocolAdapter");
+            var transport = org.springframework.test.util.ReflectionTestUtils.getField(protocol, "transport");
             var optionsUsed = (com.arte.ai.config.ChatCompletionsSseOptions)
-                    org.springframework.test.util.ReflectionTestUtils.getField(protocol, "properties");
+                    org.springframework.test.util.ReflectionTestUtils.getField(transport, "properties");
             assertNotNull(optionsUsed);
             assertEquals(64 * 1024, optionsUsed.maxFrameBytes());
             assertEquals(1024 * 1024, optionsUsed.maxRequestBytes());
@@ -142,7 +143,9 @@ public class GenerationAssemblyTest {
                 assertSame(context.getBean("aiHttpConnectionRuntime"), route.runtime());
                 var qwen = context.getBean("aiQwenGenerationRoute", GenerationRoute.class);
                 assertSame(route.runtime(), qwen.runtime());
-                assertEquals(List.of(route.key(), qwen.key()), context.getBean(ModelGateway.class).routes());
+                var openAi = context.getBean("aiOpenAiGenerationRoute", GenerationRoute.class);
+                assertSame(route.runtime(), openAi.runtime());
+                assertEquals(List.of(route.key(), openAi.key(), qwen.key()), context.getBean(ModelGateway.class).routes());
             }
         }
     }

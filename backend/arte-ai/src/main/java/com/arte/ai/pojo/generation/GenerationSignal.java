@@ -2,6 +2,7 @@ package com.arte.ai.pojo.generation;
 
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.pojo.execution.Usage;
+import com.arte.ai.pojo.thinking.ThinkingContracts.BlockKind;
 
 import java.util.Objects;
 
@@ -24,8 +25,13 @@ public sealed interface GenerationSignal permits GenerationSignal.Delta, Generat
     /**
      * 供应商返回的可展示思考增量，独立于正文及耐久执行事件。
      */
-    record ThinkingText(String text) implements GenerationSignal {
+    record ThinkingText(String text, BlockKind kind) implements GenerationSignal {
+        public ThinkingText(String text) {
+            this(text, BlockKind.TEXT);
+        }
+
         public ThinkingText {
+            Objects.requireNonNull(kind, "kind");
             if (Objects.requireNonNull(text, "text").isEmpty()) {
                 throw new IllegalArgumentException("Empty thinking fragment");
             }

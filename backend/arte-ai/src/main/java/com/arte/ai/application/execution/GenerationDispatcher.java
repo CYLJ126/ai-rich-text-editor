@@ -666,7 +666,7 @@ public final class GenerationDispatcher {
                             if (firstTextReceived.compareAndSet(false, true)) timing.mark("FIRST_TEXT_DELTA");
                             preview(delta.text());
                         } else if (signal instanceof GenerationSignal.ThinkingText delta) {
-                            if (thinking != null) thinking.append(delta.text());
+                            if (thinking != null) thinking.append(delta.text(), delta.kind());
                         } else if (signal instanceof GenerationSignal.ContinuationCaptured captured) {
                             if (gatewayTerminal.get() || continuationMaterial != null || continuationFailure != null)
                                 throw GenerationException.output("INVALID_PROVIDER_CONTINUATION");

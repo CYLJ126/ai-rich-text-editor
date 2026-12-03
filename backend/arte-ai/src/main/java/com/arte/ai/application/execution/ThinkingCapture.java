@@ -11,7 +11,7 @@ import static com.arte.ai.pojo.thinking.ThinkingContracts.MAX_VISIBLE_BYTES;
 import static com.arte.ai.pojo.thinking.ThinkingContracts.MAX_VISIBLE_CHARS;
 
 /**
- * 单次 DeepSeek 调用的有界快照，采集与异步保存可运行在不同线程。
+ * 单次模型调用的有界思考快照，采集与异步保存可运行在不同线程。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/27 15:52 ✾
@@ -21,6 +21,7 @@ final class ThinkingCapture {
     private final String executionId;
     private final String attemptId;
     private final StringBuilder text = new StringBuilder();
+    private BlockKind kind;
     private int bytes;
     private boolean truncated;
     private long revision;
@@ -31,8 +32,13 @@ final class ThinkingCapture {
         this.attemptId = attemptId;
     }
 
-    synchronized void append(String fragment) {
-        if (truncated) return;
+    void append(String fragment) {
+        append(fragment, BlockKind.TEXT);
+    }
+
+    synchronized void append(String fragment, BlockKind incomingKind) {
+        if (truncated || (kind != null && kind != incomingKind)) return;
+        kind = incomingKind;
         revision++;
         for (int start = 0; start < fragment.length(); ) {
             int point = fragment.codePointAt(start);
@@ -56,7 +62,7 @@ final class ThinkingCapture {
         if (ending == null && revision <= saved) return null;
         if (ending != null) revision++;
         var completeness = truncated ? Completeness.TRUNCATED : ending == null ? Completeness.IN_PROGRESS : ending;
-        var blocks = text.isEmpty() ? List.<Block>of() : List.of(new Block("reasoning", BlockKind.TEXT, 0, text.toString(), completeness));
+        var blocks = text.isEmpty() ? List.<Block>of() : List.of(new Block("reasoning", kind, 0, text.toString(), completeness));
         return new Write(revision, new Snapshot(executionId, attemptId, blocks, completeness));
     }
 

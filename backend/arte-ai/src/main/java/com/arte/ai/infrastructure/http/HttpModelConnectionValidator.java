@@ -1,6 +1,7 @@
 package com.arte.ai.infrastructure.http;
 
 import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.infrastructure.provider.openai.OpenAiResponsesProviderAdapter;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.model.ModelDrafts.Probe;
 import com.arte.ai.pojo.model.ModelDrafts.ProbeResult;
@@ -77,8 +78,11 @@ public final class HttpModelConnectionValidator implements ModelConnectionValida
      */
     private Mono<ProbeResult> execute(Probe probe) {
         var endpoint = probe.connection().endpoint();
-        if (!probe.connection().protocol().equals(ChatCompletionsSseProtocolAdapter.DEFINITION)) {
-            return Mono.error(new IllegalArgumentException("Unsupported validation protocol"));
+        var protocol = probe.connection().protocol();
+        boolean openAi = OpenAiResponsesProtocolAdapter.DEFINITION.equals(protocol);
+        if ((!openAi && !ChatCompletionsSseProtocolAdapter.DEFINITION.equals(protocol))
+                || (openAi && !OpenAiResponsesProviderAdapter.supportsProbe(probe.connection(), probe.remoteModel()))) {
+            return Mono.just(new ProbeResult(false, "REMOTE_UNAVAILABLE"));
         }
         return Mono.defer(origins).flatMap(allowed -> Mono.fromCallable(() ->
                         new HttpEgressPolicy(() -> allowed).resolveAddresses(endpoint)).subscribeOn(Schedulers.boundedElastic()))
