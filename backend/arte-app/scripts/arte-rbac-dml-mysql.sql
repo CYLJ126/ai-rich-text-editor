@@ -3,35 +3,35 @@ SET NAMES utf8mb4;
 
 -- section: default-roles-menus-and-account
 -- arte_rbac_menu
-INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (1, 'Administration', 'Administration', 'administration', '/Administration', null, 4, 1, '系统管理', '1', 1, 'system', sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (2, 'BasicWriting', 'Basic Writing', 'smile', '/Writing/BasicWriting', 9, 1, 1, '基础写作管理', '1', 0, 'system', sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (4, 'HomePage', 'HomePage', 'homePage', '/HomePage', null, 1, 1, '首页', '1', 1, 'system', sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (6, 'UserManagement', 'User Management', null, '/Administration/UserManagement', 1, 1, 1, '用户管理', '1', 1, 'system', sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (7, 'MenuManagement', 'Menu Management', null, '/Administration/MenuManagement', 1, 1, 1, '菜单管理', '1', 1, 'system', sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (8, 'RoleManagement', 'Role Management', null, '/Administration/RoleManagement', 1, 1, 1, '角色管理', '1', 1, 'system', sysdate(), 'system', sysdate());
+INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (1, 'Administration', 'Administration', 'SettingOutlined', '/Administration', null, 4, 1, '系统管理', '1', 1, 'system', sysdate(), 'system', sysdate());
+INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (2, 'BasicWriting', 'Basic Writing', 'EditOutlined', '/Writing/BasicWriting', 9, 1, 1, '基础写作管理', '1', 0, 'system', sysdate(), 'system', sysdate());
+INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (4, 'HomePage', 'HomePage', 'HomeOutlined', '/HomePage', null, 1, 1, '首页', '1', 1, 'system', sysdate(), 'system', sysdate());
+INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (6, 'UserManagement', 'User Management', 'UserOutlined', '/Administration/UserManagement', 1, 1, 1, '用户管理', '1', 1, 'system', sysdate(), 'system', sysdate());
+INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (7, 'MenuManagement', 'Menu Management', 'MenuOutlined', '/Administration/MenuManagement', 1, 1, 1, '菜单管理', '1', 1, 'system', sysdate(), 'system', sysdate());
+INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (8, 'RoleManagement', 'Role Management', 'TeamOutlined', '/Administration/RoleManagement', 1, 1, 1, '角色管理', '1', 1, 'system', sysdate(), 'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
                             show_flag, row_version, create_by, create_time, update_by, update_time)
-VALUES (5, 'Personal', 'Personal', 'userOutlined', '/Personal', null, 2, 1, '个人管理', '1', 1, 'system', sysdate(),
+VALUES (5, 'Personal', 'Personal', 'UserOutlined', '/Personal', null, 2, 1, '个人管理', '1', 1, 'system', sysdate(),
         'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
                             show_flag, row_version, create_by, create_time, update_by, update_time)
-VALUES (33, 'TagManagement', 'Tag Management', null, '/Personal/TagManagement', 5, 4, 1, '标签管理', '1', 1, 'system',
+VALUES (33, 'TagManagement', 'Tag Management', 'TagsOutlined', '/Personal/TagManagement', 5, 4, 1, '标签管理', '1', 1, 'system',
         sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (9, 'Writing', 'Writing', 'write', '/Writing', null, 5, 1, '写作管理目录', '1', 0, 'system', sysdate(), 'system', sysdate());
+INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time) VALUES (9, 'Writing', 'Writing', 'EditOutlined', '/Writing', null, 5, 1, '写作管理目录', '1', 0, 'system', sysdate(), 'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
                             show_flag, row_version, create_by, create_time, update_by, update_time)
-VALUES (15, 'Tools', 'Tools', 'tool', '/Tools', null, 3, 1, '工具', '1', 1, 'system', sysdate(), 'system', sysdate());
+VALUES (15, 'Tools', 'Tools', 'ToolOutlined', '/Tools', null, 3, 1, '工具', '1', 1, 'system', sysdate(), 'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
                             show_flag, row_version, create_by, create_time, update_by, update_time)
-VALUES (16, 'TextFormatter', 'Text Formatter', null, '/Tools/TextFormatter', 15, 1, 1, '文本格式化', '1', 1, 'system',
+VALUES (16, 'TextFormatter', 'Text Formatter', 'FormOutlined', '/Tools/TextFormatter', 15, 1, 1, '文本格式化', '1', 1, 'system',
         sysdate(), 'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
                             show_flag, row_version, create_by, create_time, update_by, update_time)
-VALUES (35, 'PdfHandler', 'Pdf Handler', null, '/Tools/PdfHandler', 15, 2, 1, 'PDF处理', '1', 1, 'system', sysdate(),
+VALUES (35, 'PdfHandler', 'Pdf Handler', 'FilePdfOutlined', '/Tools/PdfHandler', 15, 2, 1, 'PDF处理', '1', 1, 'system', sysdate(),
         'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
                             show_flag, row_version, create_by, create_time, update_by, update_time)
-VALUES (34, 'StickyNote', 'Sticky Note', null, '/Personal/StickyNote', 5, 5, 1, '便笺管理', '1', 1, 'system', sysdate(),
+VALUES (34, 'StickyNote', 'Sticky Note', 'SnippetsOutlined', '/Personal/StickyNote', 5, 5, 1, '便笺管理', '1', 1, 'system', sysdate(),
         'system', sysdate());
 
 
@@ -184,9 +184,12 @@ INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, cre
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (46, 'admin', 'TextFormatter', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (47, 'admin', 'Tools', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)
-VALUES (48, 'admin', 'PdfHandler', 'user_to_menu', 'system', sysdate());
+VALUES (48, 'admin', 'PdfHandler', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)
-VALUES (49, 'admin', 'pdf:handle', 'user_to_operation', 'system', sysdate());
+VALUES (49, 'admin', 'pdf:handle', 'role_to_operation', 'system', sysdate());
+INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (50, 'admin', 'user:export', 'role_to_operation', 'system', sysdate());
+INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (51, 'admin', 'role:export', 'role_to_operation', 'system', sysdate());
+INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time) VALUES (52, 'admin', 'menu:export', 'role_to_operation', 'system', sysdate());
 
 
 -- arte_rbac_role
@@ -201,7 +204,7 @@ INSERT INTO arte_rbac_menu
  show_flag, row_version, create_by, create_time, update_by, update_time)
 SELECT 'Chat',
        'AI 聊天',
-       'robot',
+       'RobotOutlined',
        '/AI/Chat',
        NULL,
        7,
