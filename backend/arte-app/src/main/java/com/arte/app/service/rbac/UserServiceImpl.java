@@ -126,23 +126,33 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
             return Mono.error(() -> new UsernameNotFoundException("Account unavailable"));
         }
         return publicTransactionRunner.readOnly(() -> store.login(username)
-                .filter(account -> account.getId() != null && account.getId() > 0 && account.getAccountCreatedAt() != null
-                        && account.getStatus() == StatusEnum.DOING && CharSequenceUtil.isNotBlank(account.getUserName())
+                .filter(account -> hasSessionIdentity(account) && account.getStatus() == StatusEnum.DOING
                         && CharSequenceUtil.isNotBlank(account.getPassword()))
                 .switchIfEmpty(Mono.error(() -> new UsernameNotFoundException("Account unavailable")))
                 .flatMap(account -> loadSessionPermissions(account, false)).map(JwtUserDto::new));
     }
 
     @Override
-    public Mono<UserOnlineInfo> refreshSessionPermissions(UserOnlineInfo session) {
-        Long id = session.getId();
-        String name = session.getUserName();
-        LocalDateTime createdAt = session.getAccountCreatedAt();
-        if (id == null || id <= 0 || CharSequenceUtil.isBlank(name) || createdAt == null) {
-            return Mono.empty();
+    public Mono<Boolean> confirmLogin(Authentication verified) {
+        if (verified == null || !verified.isAuthenticated() || !(verified.getPrincipal() instanceof JwtUserDto user)
+                || !hasSessionIdentity(user.userOnlineInfo()) || CharSequenceUtil.isBlank(user.getPassword())) {
+            return Mono.just(false);
         }
-        return publicTransactionRunner.readOnly(() -> store.currentSessionAccount(id, name, createdAt)
+        return publicTransactionRunner.readOnly(() -> store.confirmLogin(user.userOnlineInfo())).hasElement();
+    }
+
+    @Override
+    public Mono<UserOnlineInfo> refreshSessionPermissions(UserOnlineInfo session) {
+        if (!hasSessionIdentity(session)) return Mono.empty();
+        return publicTransactionRunner.readOnly(() -> store.currentSessionAccount(session.getId(), session.getUserName(),
+                        session.getAccountCreatedAt(), session.getSecurityEpoch())
                 .flatMap(ignored -> loadSessionPermissions(session.setStatus(StatusEnum.DOING), true)));
+    }
+
+    private static boolean hasSessionIdentity(UserOnlineInfo account) {
+        return account.getId() != null && account.getId() > 0 && account.getAccountCreatedAt() != null
+                && CharSequenceUtil.isNotBlank(account.getUserName()) && account.getSecurityEpoch() != null
+                && account.getSecurityEpoch() >= 0;
     }
 
     private Mono<UserOnlineInfo> loadSessionPermissions(UserOnlineInfo account, boolean includeInheritedMenus) {

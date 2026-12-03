@@ -67,7 +67,9 @@ class RbacSessionIdentityTest {
         var result = controller.getOnlineInfo(authenticated, Locale.ROOT).block();
         assertNotNull(result);
         assertTrue(result.getSuccess());
-        assertSame(session, result.getData());
+        assertEquals(session.getId(), result.getData().getId());
+        assertEquals(session.getUserName(), result.getData().getUserName());
+        assertNull(result.getData().getSecurityEpoch());
         assertEquals("", result.getData().getPassword());
         assertEquals(ResultCodeEnum.FAIL_AUTH.getCode(), controller.getOnlineInfo(null, Locale.ROOT).block().getCode());
         verifyNoInteractions(users);

@@ -189,11 +189,12 @@ final class R2dbcRbacUserStore {
 
     Mono<UserOnlineInfo> login(String username) {
         return databaseClient.sql("""
-                        SELECT id, user_name, create_time, password, mobile, email, status
+                        SELECT id, user_name, create_time, password, mobile, email, status, security_epoch
                         FROM arte_rbac_user WHERE user_name = :name LIMIT 2
                         """).bind("name", username)
                 .map((row, metadata) -> new UserOnlineInfo().setId(row.get("id", Long.class))
                         .setUserName(row.get("user_name", String.class)).setAccountCreatedAt(row.get("create_time", LocalDateTime.class))
+                        .setSecurityEpoch(row.get("security_epoch", Long.class))
                         .setPassword(row.get("password", String.class)).setMobile(row.get("mobile", String.class))
                         .setEmail(row.get("email", String.class))
                         .setDepartments(List.of()).setGroups(List.of())
@@ -201,20 +202,31 @@ final class R2dbcRbacUserStore {
                 .all().collectList().filter(matches -> matches.size() == 1).map(List::getFirst);
     }
 
-    Mono<Long> currentSessionAccount(long id, String name, LocalDateTime createdAt) {
-        return activeAccount(id, name, createdAt, false);
+    Mono<Long> currentSessionAccount(long id, String name, LocalDateTime createdAt, long epoch) {
+        return activeAccount(id, name, createdAt, epoch, false).mapValue(Long.class).one();
+    }
+
+    Mono<Long> confirmLogin(UserOnlineInfo verified) {
+        return databaseClient.sql("""
+                        SELECT id FROM arte_rbac_user
+                        WHERE id = :id AND BINARY user_name = BINARY :name AND create_time = :createdAt
+                          AND status = :active AND security_epoch = :epoch AND BINARY password = BINARY :hash
+                        """).bind("id", verified.getId()).bind("name", verified.getUserName())
+                .bind("createdAt", verified.getAccountCreatedAt()).bind("active", StatusEnum.DOING.getValue().toString())
+                .bind("epoch", verified.getSecurityEpoch()).bind("hash", verified.getPassword()).mapValue(Long.class).one();
     }
 
     Mono<Long> lockActiveAccount(long id, String name, LocalDateTime createdAt) {
-        return activeAccount(id, name, createdAt, true);
+        return activeAccount(id, name, createdAt, null, true).mapValue(Long.class).one();
     }
 
-    private Mono<Long> activeAccount(long id, String name, LocalDateTime createdAt, boolean lock) {
-        return databaseClient.sql("""
+    private DatabaseClient.GenericExecuteSpec activeAccount(long id, String name, LocalDateTime createdAt, Long epoch, boolean lock) {
+        var query = databaseClient.sql("""
                         SELECT id FROM arte_rbac_user
                         WHERE id = :id AND BINARY user_name = BINARY :name AND create_time = :createdAt AND status = :active
-                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id).bind("name", name).bind("createdAt", createdAt)
-                .bind("active", StatusEnum.DOING.getValue().toString()).mapValue(Long.class).one();
+                        """ + (epoch == null ? "" : " AND security_epoch = :epoch") + (lock ? " FOR UPDATE" : ""))
+                .bind("id", id).bind("name", name).bind("createdAt", createdAt).bind("active", StatusEnum.DOING.getValue().toString());
+        return epoch == null ? query : query.bind("epoch", epoch);
     }
 
     Mono<Map<String, Collection<String>>> inheritedRelations(String name, boolean includeInheritedMenus) {

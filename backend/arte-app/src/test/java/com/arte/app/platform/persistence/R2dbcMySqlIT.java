@@ -837,7 +837,7 @@ class R2dbcMySqlIT {
         var users = new UserServiceImpl(db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         var session = new UserOnlineInfo().setId(actorId).setUserName(ACTOR).setAccountCreatedAt(actorCreatedAt)
-                .setStatus(StatusEnum.CLOSED).setMenuOperations(List.of("obsolete-grant"));
+                .setSecurityEpoch(0L).setStatus(StatusEnum.CLOSED).setMenuOperations(List.of("obsolete-grant"));
         try {
             db.sql("""
                             INSERT INTO arte_rbac_role (role_code, role_name, status, create_by, update_by)
@@ -853,6 +853,10 @@ class R2dbcMySqlIT {
             assertEquals(List.of(ROLE), current.getRoles());
             assertEquals(Set.of("tag:list", "user:delete"), new HashSet<>(current.getMenuOperations()));
             verifyBearerSessionFromRedis(users, current);
+
+            assertNull(users.refreshSessionPermissions(session.setSecurityEpoch(null)).block(DEADLINE));
+            assertNull(users.refreshSessionPermissions(session.setSecurityEpoch(1L)).block(DEADLINE));
+            session.setSecurityEpoch(0L);
 
             assertNull(users.refreshSessionPermissions(session.setAccountCreatedAt(actorCreatedAt.minusSeconds(1))).block(DEADLINE));
             assertNull(users.refreshSessionPermissions(session.setAccountCreatedAt(null)).block(DEADLINE));
@@ -954,6 +958,10 @@ class R2dbcMySqlIT {
             db.sql("UPDATE arte_rbac_user SET password = :password WHERE id = :id")
                     .bind("password", encoder.encode(password)).bind("id", actorId).then().block(DEADLINE);
             try {
+                var verified = manager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(ACTOR, password)).block(DEADLINE);
+                assertTrue(users.confirmLogin(verified).block(DEADLINE));
+                db.sql("UPDATE arte_rbac_user SET security_epoch = 1 WHERE id = :id").bind("id", actorId).then().block(DEADLINE);
+                assertFalse(users.confirmLogin(verified).block(DEADLINE));
                 http.post().uri("/auth/login").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .bodyValue(Map.of("userName", ACTOR, "password", tokens.encrypt("wrong-password")))
                         .exchange().expectStatus().isOk().expectBody().jsonPath("$.success").isEqualTo(false);
@@ -977,7 +985,8 @@ class R2dbcMySqlIT {
                     sessions.revoke(first).block(DEADLINE);
                 }
             } finally {
-                db.sql("UPDATE arte_rbac_user SET password = 'unused' WHERE id = :id").bind("id", actorId).then().block(DEADLINE);
+                db.sql("UPDATE arte_rbac_user SET password = 'unused', security_epoch = 0 WHERE id = :id")
+                        .bind("id", actorId).then().block(DEADLINE);
             }
         } finally {
             try {

@@ -1,5 +1,6 @@
 package com.arte.app.web.controller.rbac;
 
+import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.lang.Assert;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.arte.app.api.rbac.OnlineService;
@@ -64,7 +65,7 @@ public class AuthorizationController {
     @PostMapping(value = "/login", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     @AnonymousAccess
     public Mono<ResultContext<String>> login(@RequestBody UserPo param, @RequestHeader HttpHeaders headers, Locale locale) {
-        return authenticate(param.getUserName(), param.getPassword()).flatMap(authentication -> {
+        return authenticate(param.getUserName(), param.getPassword()).filterWhen(userService::confirmLogin).flatMap(authentication -> {
                     String token = tokenService.createToken(authentication);
                     Mono<Void> store = onlineService.saveOnlineInfo(authentication, token, headers.getFirst(HttpHeaders.USER_AGENT));
                     if (loginProperties.isSingleLogin()) {
@@ -94,7 +95,7 @@ public class AuthorizationController {
                 || !(authentication.getPrincipal() instanceof JwtUserDto user)) {
             return Mono.just(ResultContext.fail(ResultCodeEnum.FAIL_AUTH, locale));
         }
-        UserOnlineInfo info = user.userOnlineInfo();
+        UserOnlineInfo info = BeanUtil.copyProperties(user.userOnlineInfo(), UserOnlineInfo.class, "securityEpoch", "password");
         info.setPassword(CharSequenceUtil.EMPTY);
         info.setAvatar("https://gw.alipayobjects.com/zos/antfincdn/XAosXuNZyF/BiazfanxmamNRoxxVxka.png");
         return Mono.just(ResultContext.success(info, ResultCodeEnum.SUCCESS, locale));

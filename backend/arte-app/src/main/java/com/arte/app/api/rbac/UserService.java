@@ -22,6 +22,8 @@ public interface UserService {
 
     Mono<UserDto> getDisplayByName(String userName);
 
+    Mono<Boolean> confirmLogin(Authentication verified);
+
     Mono<UserOnlineInfo> refreshSessionPermissions(UserOnlineInfo session);
 
     Mono<PageView<UserDto>> selectUsers(UserParam userParam, boolean includeAssignment, Locale locale);
