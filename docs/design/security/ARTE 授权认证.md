@@ -1,8 +1,11 @@
-# ARTE 授权认证需求设计文档
+# ARTE OAuth 与 MCP 授权设计
 
 > 版本 V1.3 · 2026-11-18 · 依赖响应式改造，按全新环境部署独立授权应用与响应式资源服务，待实施和验收。
 >
 > 首期以文章 MCP 为试点，范围为阶段 0、1A 和 1B。本文中的 OAuth 入口、权限范围和验收条件均为目标设计，验收结果待记录。
+>
+> 本文是 [身份、访问控制与安全治理总设计](ARTE%20身份、访问控制与安全治理设计.md)下的 OAuth／MCP 专项，保留原文件路径以兼容现有引用。稳定主体、租户与空间、资源授权、撤权及审计遵循总设计；本文细化客户端委托、协议与试点验收。发现冲突时登记并同步修订两份文档，不选择较宽松的规则。本文不定义站点全部认证和安全治理能力。
+> 站点账号与会话的改密、撤销及升级目标见[认证会话整改专项](ARTE%20认证会话与撤销整改设计.md)；站点会话整改不能替代本文 OAuth 浏览器会话和客户端授权的安全事件传播与验收。
 >
 > 部署原则：按全新环境标准初始化与发布，不考虑旧环境升级、旧部署备份/留档或回退到旧环境；两类 MCP 入口均为新环境中的业务路由。
 >
@@ -26,7 +29,7 @@ Skill。
 | MCP 传输从请求中取得 Spring Security 已认证的身份，文章适配器将其解析为 `TrustedActor`。当前解析器只识别 `JwtUserDto`，平台主体查询基于用户账户绑定。 | 为 OAuth 身份增加独立映射，复用既有稳定主体 ID、账号有效性和文章权限校验。          |
 | 现有文章 MCP 提供搜索、正式版本读取、集合查询和编辑预检。                                                                                             | 首期 OAuth 客户端只获得三项只读能力。通过现有入口进行的编辑预检继续按现行权限执行。 |
 
-[现有登录接口](../../../backend/arte-app/src/main/java/com/arte/app/web/controller/rbac/AuthorizationController.java) · [Web 安全链](../../../backend/arte-app/src/main/java/com/arte/app/config/ReactiveWebSecurityConfig.java) · [MCP 传输](../../../backend/arte-app/src/main/java/com/arte/app/config/McpServerConfiguration.java) · [平台身份解析](../../../backend/arte-app/src/main/java/com/arte/app/platform/identity/RbacIdentityProvider.java) · [文章 MCP 工具](../../../backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java)
+[现有登录接口](../../../backend/arte-app/src/main/java/com/arte/app/web/controller/rbac/AuthorizationController.java) · [Web 安全链](../../../backend/arte-app/src/main/java/com/arte/app/config/ReactiveWebSecurityConfig.java) · [MCP 传输](../../../backend/arte-app/src/main/java/com/arte/app/config/McpServerConfiguration.java) · [平台身份解析](../../../backend/arte-app/src/main/java/com/arte/app/platform/identity/R2dbcRbacIdentityService.java) · [文章 MCP 工具](../../../backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java)
 
 ## 2. 首期授权方式与入口
 
