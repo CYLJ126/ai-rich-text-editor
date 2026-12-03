@@ -122,6 +122,7 @@ export function ChatComposer({
                                reason,
                                onSend,
                                beforeInput,
+                               onImageFiles,
                                statusItems = [],
                                statusDetails,
                                hasStatusDetails = false,
@@ -146,6 +147,7 @@ export function ChatComposer({
   reason: string;
   onSend: () => void;
   beforeInput?: React.ReactNode;
+  onImageFiles?: (files: File[]) => void;
   statusItems?: string[];
   statusDetails?: React.ReactNode;
   hasStatusDetails?: boolean;
@@ -235,7 +237,27 @@ export function ChatComposer({
       {messages.length > 0 && <span className="ai-composer-collapsed-indicator" aria-hidden="true"/>}
       {stop && <div className="ai-composer-collapsed-stop">{stop}</div>}
     </div>}
-    <Flex ref={container} id={composerId} hidden={collapsed} vertical gap={8} className="ai-composer">
+    <Flex ref={container} id={composerId} hidden={collapsed} vertical gap={8} className="ai-composer"
+          onDragOver={event => {
+            if (onImageFiles && event.dataTransfer.types.includes('Files')) {
+              event.preventDefault();
+            }
+          }} onDrop={event => {
+            if (!onImageFiles || !event.dataTransfer.files.length) {
+              return;
+            }
+            event.preventDefault();
+            onImageFiles(Array.from(event.dataTransfer.files));
+          }} onPaste={event => {
+            const files = Array.from(event.clipboardData.files);
+            if (!onImageFiles || !files.some(file => file.type.startsWith('image/'))) {
+              return;
+            }
+            if (!event.clipboardData.getData('text/plain')) {
+              event.preventDefault();
+            }
+            onImageFiles(files);
+          }}>
     {messages.length > 0 && <div ref={statusContainer} className="ai-composer-status" onKeyDown={event => {
       if (event.key === 'Escape') setStatusOpen(false);
     }}>

@@ -77,6 +77,7 @@ import {
 import {useChatCommands} from './useChatCommands';
 import {type ChatResultEvidence} from '@/services/arte-ai/chatCommands';
 import {useChatComposerDraft} from './chatComposerDraft';
+import {ChatImageDrafts, useChatImages} from './ChatImageUploads';
 import ChatResultActions from './ChatResultActions';
 import {ThinkingControl} from './ThinkingControls';
 import ChatExamples from './ChatExamples';
@@ -128,6 +129,8 @@ export default function BusinessChatPanel({
                                             onLocationInvalidated,
                                             toolbarEnd,
                                             presentation,
+                                            initialImageFiles,
+                                            onInitialImagesConsumed,
                                           }: {
   config: ChatTestConfig | null; conversation: ConversationResponse; dirty: boolean; context: BrowserContext;
   options: ChatModelOption[]; t: (key: string) => string; onUpdated: (value: ConversationResponse) => void;
@@ -143,10 +146,25 @@ export default function BusinessChatPanel({
   onLocationInvalidated?: (error: unknown, target: LocatedHistory) => void;
   toolbarEnd?: React.ReactNode;
   presentation?: ChatPanelOptions;
+  initialImageFiles?: File[];
+  onInitialImagesConsumed?: () => void;
 }) {
   const assistantChat = !!conversation.chatProfile;
   const publicSend = presentation?.publicSend === true;
   const conversationId = conversation.conversationId;
+  const images = useChatImages(context, conversationId);
+  const consumedImages = useRef<File[] | undefined>(undefined);
+  useEffect(() => {
+    if (!writable || !initialImageFiles?.length || consumedImages.current === initialImageFiles) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      consumedImages.current = initialImageFiles;
+      images.add(initialImageFiles);
+      onInitialImagesConsumed?.();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [initialImageFiles, writable]);
   const workArea = presentation?.workArea ?? 'chat';
   const [toolSettingsOpen, setToolSettingsOpen] = useState(false);
   const showToolSettings = () => toolSettingsContainer ? onOpenToolSettings() : setToolSettingsOpen(true);
@@ -236,7 +254,9 @@ export default function BusinessChatPanel({
   const incompatibleMaterials = publicSend && effectiveTools.length > 0 && (currentChoices.materials.length > 0 || !!currentChoices.rewriteSource);
 
   function sendMessage() {
-    if (configurationUnavailable) return;
+    if (configurationUnavailable || images.items.length) {
+      return;
+    }
     if (publicSend) {
       if (!config || !chat.executionState || thinkingProblem || !draftState.persist()) return;
       void command.start({
@@ -974,9 +994,10 @@ export default function BusinessChatPanel({
     </Flex>
     <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
                   scrollActions={presentation?.scrollComposerActions}
-                  blocked={blocked || tooLarge || (publicSend && !sendConfigurationReady)}
+                  blocked={blocked || tooLarge || images.items.length > 0 || (publicSend && !sendConfigurationReady)}
+                  onImageFiles={writable && !location ? images.add : undefined}
                   busy={chat.submitting || toolCommand.busy || command.busy}
-                  reason={primaryStatus} statusItems={statusItems} hasStatusDetails={hasStatusDetails}
+                  reason={primaryStatus || (images.items.length ? '当前支持图片上传和预览。移除图片后可发送文字。' : '')} statusItems={statusItems} hasStatusDetails={hasStatusDetails}
                   statusAction={displayedStatus === '历史读取失败，请刷新状态。' ?
                     <Button type="link" size="small" onClick={() => void chat.loadHistory()}>重试</Button> :
                     displayedStatus === '预算读取失败，请刷新状态。' ?
@@ -986,9 +1007,11 @@ export default function BusinessChatPanel({
                   stop={chat.activeIds.length > 0 &&
                     <Button loading={chat.stopping} disabled={chat.stopRequested === chat.activeIds[0]}
                             onClick={() => void chat.stop(chat.activeIds[0])}>{chat.stopRequested ? '正在请求停止' : '停止生成'}</Button>}
-                  beforeInput={publicSend &&
-                    <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
+                  beforeInput={<>
+                    <ChatImageDrafts images={images} disabled={!writable || !!location}/>
+                    {publicSend && <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
                                    disabled={!writable}/>}
+                  </>}
                   historyControl={publicSend && <ChatHistorySelector state={draftState} disabled={!writable}/>}
                   exampleAction={showExamples &&
                     <ChatExamples assistantExamples={assistantUnavailable ? undefined : assistantExamples}

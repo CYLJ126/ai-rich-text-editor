@@ -1,0 +1,385 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {AiApiError} from '@/services/arte-ai/request';
+import {
+  type ChatImageDraft,
+  type ChatImageTarget,
+  previewChatImage,
+  readChatImage,
+  registerChatImage,
+  removeChatImage,
+  uploadChatImage,
+} from '@/services/arte-ai/images';
+import {type BrowserContext, readValue, storageKey, writeValue} from './storage';
+import './chatImageUploads.css';
+
+const MIME_BY_EXTENSION: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+};
+const ACCEPT = Object.values(MIME_BY_EXTENSION).join(',');
+const LIMIT = 8 * 1024 * 1024;
+const MAX_FILES = 4;
+const FILENAME_LIMIT = 200;
+
+function mediaType(file: File) {
+  return file.type || MIME_BY_EXTENSION[file.name.split('.').at(-1)?.toLowerCase() ?? ''];
+}
+
+export function filterChatImageFiles(files: File[]) {
+  const accepted = files.filter(file => ACCEPT.split(',').includes(mediaType(file)) && file.size > 0 && file.size <= LIMIT);
+  return {accepted, rejected: accepted.length !== files.length};
+}
+
+export function ChatImagePicker({onFiles, disabled, text = '添加图片'}: {
+  onFiles: (files: File[]) => void; disabled?: boolean; text?: string;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return <>
+    <input ref={input} type="file" accept={ACCEPT} multiple hidden disabled={disabled} onChange={event => {
+      const files = Array.from(event.currentTarget.files ?? []);
+      event.currentTarget.value = '';
+      if (files.length) {
+        onFiles(files);
+      }
+    }}/>
+    <button type="button" className="ai-image-button" onClick={() => input.current?.click()} disabled={disabled}>
+      {text}
+    </button>
+  </>;
+}
+
+export function ChatImageFileTarget({onFiles, children}: {
+  onFiles?: (files: File[]) => void; children: React.ReactNode;
+}) {
+  return <div className="ai-image-file-target" onDragOver={event => {
+    if (onFiles && event.dataTransfer.types.includes('Files')) {
+      event.preventDefault();
+    }
+  }} onDrop={event => {
+    if (!onFiles || !event.dataTransfer.files.length) {
+      return;
+    }
+    event.preventDefault();
+    onFiles(Array.from(event.dataTransfer.files));
+  }} onPaste={event => {
+    const files = Array.from(event.clipboardData.files);
+    if (!onFiles || !files.some(file => file.type.startsWith('image/'))) {
+      return;
+    }
+    if (!event.clipboardData.getData('text/plain')) {
+      event.preventDefault();
+    }
+    onFiles(files);
+  }}>{children}</div>;
+}
+
+type SavedDraft = {
+  clientId: string;
+  contentKey: string;
+  name: string;
+  mediaType: string;
+  size: number;
+  draftId?: string;
+  ticket?: string;
+  expiresAt?: string;
+  removal?: {key: string; version: number};
+};
+
+type Item = SavedDraft & {
+  file?: File;
+  draft?: ChatImageDraft;
+  preview?: string;
+  notice?: string;
+  busy?: boolean;
+};
+
+const restore = (key: string): Item[] => {
+  const items = readValue<unknown>(key).value;
+  if (!Array.isArray(items)) {
+    return [];
+  }
+  return items.filter((item): item is SavedDraft => typeof item?.clientId === 'string'
+    && typeof item.contentKey === 'string' && typeof item.name === 'string'
+    && typeof item.mediaType === 'string' && typeof item.size === 'number'
+    && (!item.expiresAt || Date.parse(item.expiresAt) > Date.now())).slice(0, MAX_FILES);
+};
+
+function pause(signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, 1200);
+    if (signal.aborted) {
+      abort();
+    } else {
+      signal.addEventListener('abort', abort, {once: true});
+    }
+  });
+}
+
+function feedback(draft: ChatImageDraft) {
+  if (draft.failureCode === 'IMAGE_INVALID') {
+    return '图片内容损坏或与声明格式不符。';
+  }
+  if (draft.failureCode === 'IMAGE_LIMIT_EXCEEDED') {
+    return '图片尺寸、帧数或转换结果超出上限。';
+  }
+  if (draft.failureCode === 'IMAGE_UPLOAD_INTERRUPTED') {
+    return '原上传未完成，请重试。';
+  }
+  if (draft.failureCode === 'IMAGE_STORAGE_UNAVAILABLE') {
+    return '图片存储暂不可用，请核对状态。';
+  }
+  if (draft.state === 'READY') {
+    return (draft.frames ?? 0) > 1 ? '已就绪 · 识图时仅使用首帧' : '已就绪';
+  }
+  if (draft.state === 'FAILED') {
+    return '图片处理失败。';
+  }
+  if (draft.state === 'EXPIRED' || draft.state === 'REMOVED') {
+    return '图片草稿已失效。';
+  }
+  if (draft.state === 'PROCESSING') {
+    return '正在验证和处理图片…';
+  }
+  if (draft.phase === 'STAGING') {
+    return '正在暂存图片…';
+  }
+  return '等待上传图片…';
+}
+
+function recoverable(error: unknown) {
+  return !(error instanceof AiApiError) || error.httpStatus >= 500 || error.httpStatus === 409 || error.httpStatus === 429;
+}
+
+export function useChatImages(context: BrowserContext, conversationId: string) {
+  const key = storageKey(context, 'image-uploads-v1', conversationId);
+  const [items, setItems] = useState<Item[]>(() => restore(key));
+  const itemsRef = useRef(items);
+  const [notice, setNotice] = useState('');
+  const requests = useRef(new Map<string, AbortController>());
+  const target: ChatImageTarget = {scope: context.scope, conversationId};
+
+  function change(next: Item[]) {
+    itemsRef.current = next;
+    setItems(next);
+    if (!writeValue(key, next.map(({clientId, contentKey, name, mediaType, size, draftId, ticket, expiresAt, removal}) => (
+      {clientId, contentKey, name, mediaType, size, draftId, ticket, expiresAt, removal}
+    )))) {
+      setNotice('浏览器无法保存图片草稿记录，刷新后可能需要重新选择。');
+    }
+  }
+
+  function patch(id: string, value: Partial<Item>) {
+    change(itemsRef.current.map(item => item.clientId === id ? {...item, ...value} : item));
+  }
+
+  function forget(id: string) {
+    const entry = itemsRef.current.find(item => item.clientId === id);
+    if (entry?.preview) {
+      URL.revokeObjectURL(entry.preview);
+    }
+    change(itemsRef.current.filter(item => item.clientId !== id));
+  }
+
+  function run(item: Item, operation: (signal: AbortSignal) => Promise<void>) {
+    if (requests.current.has(item.clientId)) {
+      return;
+    }
+    const controller = new AbortController();
+    requests.current.set(item.clientId, controller);
+    patch(item.clientId, {busy: true, notice: undefined});
+    void operation(controller.signal).catch(error => {
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (error instanceof AiApiError && [401, 403, 404, 410].includes(error.httpStatus)) {
+        forget(item.clientId);
+        setNotice('图片草稿已失效或当前账号无法访问。');
+        return;
+      }
+      patch(item.clientId, {notice: error instanceof AiApiError && error.httpStatus === 413
+        ? '图片大小或草稿数量超出上限。' : error instanceof AiApiError && error.httpStatus === 422
+          ? '图片格式不受支持或文件不完整。' : '图片操作待确认，请重试。'});
+    }).finally(() => {
+      if (requests.current.get(item.clientId) !== controller) {
+        return;
+      }
+      requests.current.delete(item.clientId);
+      patch(item.clientId, {busy: false});
+    });
+  }
+
+  function drive(item: Item, send: boolean) {
+    run(item, async signal => {
+      let ticket = item.ticket;
+      let draft = item.draftId ? await readChatImage(target, item.draftId, signal) : undefined;
+      if (!draft && send && item.file) {
+        draft = await registerChatImage(target, {name: item.name, mediaType: item.mediaType, size: item.size}, item.clientId, signal);
+        ticket = draft.uploadTicket;
+        if (signal.aborted) {
+          return;
+        }
+        patch(item.clientId, {draftId: draft.draftId, expiresAt: draft.expiresAt, ticket, draft});
+      }
+      if (!draft || signal.aborted) {
+        return;
+      }
+      if (send && item.file && draft.canUpload && ticket) {
+        const contentKey = draft.state === 'FAILED' ? crypto.randomUUID() : item.contentKey;
+        if (contentKey !== item.contentKey) {
+          patch(item.clientId, {contentKey});
+        }
+        try {
+          draft = await uploadChatImage(target, draft.draftId, ticket, item.file, contentKey, signal);
+        } catch (error) {
+          if (signal.aborted || !recoverable(error)) {
+            throw error;
+          }
+          draft = await readChatImage(target, draft.draftId, signal);
+        }
+      }
+      for (let i = 0; i < 180; i++) {
+        if (signal.aborted) {
+          return;
+        }
+        patch(item.clientId, {draft, expiresAt: draft.expiresAt});
+        if (draft.state !== 'PROCESSING' && draft.phase !== 'STAGING') {
+          break;
+        }
+        await pause(signal);
+        draft = await readChatImage(target, draft.draftId, signal);
+      }
+      if (signal.aborted) {
+        return;
+      }
+      if (draft.state === 'PROCESSING' || draft.phase === 'STAGING') {
+        patch(item.clientId, {draft, notice: '图片仍在处理，可重试查询状态。'});
+        return;
+      }
+      if (draft.state === 'REMOVED' || draft.state === 'EXPIRED') {
+        forget(item.clientId);
+      } else if (draft.state === 'READY' && !item.preview) {
+        const blob = await previewChatImage(target, draft, signal);
+        if (!signal.aborted) {
+          patch(item.clientId, {preview: URL.createObjectURL(blob), file: undefined});
+        }
+      }
+    });
+  }
+
+  useEffect(() => {
+    for (const item of itemsRef.current) {
+      if (item.removal) {
+        remove(item);
+      } else if (item.draftId) {
+        drive(item, false);
+      }
+    }
+    return () => {
+      for (const controller of requests.current.values()) {
+        controller.abort();
+      }
+      requests.current.clear();
+      for (const item of itemsRef.current) {
+        if (item.preview) {
+          URL.revokeObjectURL(item.preview);
+        }
+      }
+    };
+  }, []);
+
+  function add(files: File[]) {
+    const {accepted, rejected} = filterChatImageFiles(files);
+    const remaining = MAX_FILES - itemsRef.current.length;
+    setNotice(rejected ? '请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。'
+      : accepted.length > remaining ? '本轮最多添加 4 张图片。' : '');
+    const additions = accepted.slice(0, remaining).map(file => ({
+      clientId: crypto.randomUUID(), contentKey: crypto.randomUUID(), file,
+      name: file.name.slice(0, FILENAME_LIMIT), mediaType: mediaType(file), size: file.size,
+    }));
+    if (!additions.length) {
+      return;
+    }
+    change([...itemsRef.current, ...additions]);
+    for (const item of additions) {
+      drive(item, true);
+    }
+  }
+
+  function remove(item: Item) {
+    requests.current.get(item.clientId)?.abort();
+    requests.current.delete(item.clientId);
+    if (!item.draftId) {
+      forget(item.clientId);
+      return;
+    }
+    const draftId = item.draftId;
+    run(item, async signal => {
+      let removal = item.removal;
+      for (let i = 0; i < 3; i++) {
+        if (!removal) {
+          const draft = await readChatImage(target, draftId, signal);
+          removal = {key: crypto.randomUUID(), version: draft.version};
+          if (signal.aborted) {
+            return;
+          }
+          patch(item.clientId, {removal});
+        }
+        try {
+          await removeChatImage(target, {draftId, version: removal.version}, removal.key, signal);
+          if (!signal.aborted) {
+            forget(item.clientId);
+          }
+          return;
+        } catch (error) {
+          if (!(error instanceof AiApiError) || error.code !== 'IMAGE_VERSION_CONFLICT' || i === 2) {
+            throw error;
+          }
+          removal = undefined;
+        }
+      }
+    });
+  }
+
+  function resumeFile(item: Item, files: File[]) {
+    const file = files[0];
+    if (!file || file.size !== item.size || mediaType(file) !== item.mediaType || file.name.slice(0, FILENAME_LIMIT) !== item.name) {
+      patch(item.clientId, {notice: '请重新选择原文件，也可以移除草稿后添加另一张。'});
+      return;
+    }
+    patch(item.clientId, {file});
+    drive({...item, file}, true);
+  }
+
+  return {items, add, remove, retry: drive, resumeFile, notice};
+}
+
+export function ChatImageDrafts({images, disabled}: {images: ReturnType<typeof useChatImages>; disabled?: boolean}) {
+  return <div className="ai-images">
+    {!disabled && <ChatImagePicker onFiles={images.add} disabled={images.items.length >= MAX_FILES}/>}
+    {images.items.length > 0 && <ul className="ai-image-list">
+      {images.items.map(item => <li className="ai-image-item" key={item.clientId}>
+        {item.preview && <a href={item.preview} target="_blank" rel="noopener noreferrer" aria-label={`预览 ${item.name}`}>
+          <img src={item.preview} alt={item.name}/>
+        </a>}
+        <span className="ai-image-name" title={item.name}>{item.name}</span>
+        <small role="status">{item.removal ? item.busy ? '正在移除图片…' : '移除结果待确认。'
+          : item.notice ?? (item.draft ? feedback(item.draft) : item.busy ? '正在准备上传…' : '请选择原文件继续上传。')}</small>
+        {!disabled && <div className="ai-image-actions">
+          {!item.removal && !item.busy && (item.notice || !item.draft || item.draft.canUpload) &&
+            (item.file || item.draft && !item.draft.canUpload
+              ? <button type="button" className="ai-image-button" onClick={() => images.retry(item, !!item.file)}>重试</button>
+              : <ChatImagePicker text="重选文件" onFiles={files => images.resumeFile(item, files)}/>)}
+          <button type="button" className="ai-image-button" onClick={() => images.remove(item)}
+                  aria-label={`移除 ${item.name}`}>{item.removal && !item.busy ? '核对移除' : '移除'}</button>
+        </div>}
+      </li>)}
+    </ul>}
+    {images.notice && <small role="status">{images.notice}</small>}
+  </div>;
+}

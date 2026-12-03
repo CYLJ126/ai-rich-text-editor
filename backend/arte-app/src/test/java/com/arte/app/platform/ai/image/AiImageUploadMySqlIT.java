@@ -1,0 +1,314 @@
+package com.arte.app.platform.ai.image;
+
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.pojo.conversation.Conversation;
+import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.request.ConversationRequests.Scope;
+import com.arte.app.platform.ai.image.R2dbcAiImages.Image;
+import com.arte.article.application.ArticleAiService;
+import com.arte.article.spi.ArticleActorResolver;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.platform.TrustedActor;
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryOptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.MultipartBodyBuilder;
+import org.springframework.http.codec.multipart.FilePartEvent;
+import org.springframework.http.codec.multipart.PartEvent;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.imageio.ImageIO;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * 在预先初始化的隔离 MySQL 中验证草稿幂等、文件持久化、进程接管和过期回收。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/12/3 12:00 ✾
+ */
+@EnabledIfEnvironmentVariable(named = "ARTE_M2_IT_MYSQL_PORT", matches = "\\d+")
+class AiImageUploadMySqlIT {
+    private static final Duration WAIT = Duration.ofSeconds(12);
+    private final ExecutionOwner owner = new ExecutionOwner("tenant", UUID.randomUUID().toString(), "subject");
+    private final String chat = UUID.randomUUID().toString();
+    private final Instant initial = Instant.parse("2026-12-03T02:00:00Z");
+    @TempDir Path files;
+    private DatabaseClient db;
+    private R2dbcAiImages store;
+
+    @BeforeEach
+    void connect() {
+        ConnectionFactory factory = ConnectionFactories.get(ConnectionFactoryOptions.parse(
+                        "r2dbc:mysql://127.0.0.1:" + System.getenv("ARTE_M2_IT_MYSQL_PORT") + "/arte_image_m2")
+                .mutate().option(ConnectionFactoryOptions.USER, System.getenv("ARTE_M2_IT_MYSQL_USER"))
+                .option(ConnectionFactoryOptions.PASSWORD, System.getenv("ARTE_M2_IT_MYSQL_PASSWORD")).build());
+        db = DatabaseClient.create(factory);
+        store = new R2dbcAiImages(db, new R2dbcTransactionManager(factory));
+    }
+
+    @Test
+    void stagesPersistentlyOnLocalThenAnotherWorkerPublishesAndCleans() throws Exception {
+        AiQiniuImages qiniu = mock(AiQiniuImages.class);
+        AiImageUploads before = service("local", initial, qiniu);
+        byte[] png = largePng();
+        Image draft = before.create(owner, chat, "first.png", "image/png", png.length, "register").block(WAIT);
+        assertNotNull(draft);
+        assertEquals(draft.id(), before.create(owner, chat, "first.png", "image/png", png.length, "register").block(WAIT).id());
+        assertEquals("IDEMPOTENCY_CONFLICT", assertThrows(AiUploadFailure.class,
+                () -> before.create(owner, chat, "other.png", "image/png", png.length, "register").block(WAIT)).code);
+        assertThrows(AiUploadFailure.class, () -> before.preview(owner, chat, draft.id(), 1).block(WAIT));
+        Image staged = before.upload(owner, chat, draft.id(), draft.ticket(), "file", parts(png), Mono::empty).block(WAIT);
+        assertNotNull(staged);
+        assertEquals("PROCESSING", staged.state());
+        assertArrayEquals(png, Files.readAllBytes(files.resolve(staged.object())));
+        assertNoChunkTable();
+
+        AiImageUploads after = service("local", initial.plusSeconds(2), qiniu);
+        after.tick().block(WAIT);
+        Image ready = after.preview(owner, chat, draft.id(), 1).block(WAIT);
+        assertNotNull(ready);
+        ByteArrayOutputStream preview = new ByteArrayOutputStream();
+        for (byte[] chunk : after.previewBytes(ready, Mono::empty).collectList().block(WAIT)) {
+            preview.writeBytes(chunk);
+        }
+        assertArrayEquals(png, preview.toByteArray());
+        String derivativeKey = R2dbcAiImages.objectKey(ready.id(), ready.attempt(), true);
+        assertTrue(Files.isRegularFile(files.resolve(derivativeKey)));
+        assertNotNull(ready.derived());
+        assertEquals("READY", after.upload(owner, chat, draft.id(), draft.ticket(), "file", parts(png), Mono::empty).block(WAIT).state());
+        byte[] different = png.clone();
+        different[10] ^= 1;
+        assertEquals("IDEMPOTENCY_CONFLICT", assertThrows(AiUploadFailure.class,
+                () -> after.upload(owner, chat, draft.id(), draft.ticket(), "file", parts(different), Mono::empty).block(WAIT)).code);
+        assertThrows(AiUploadFailure.class, () -> after.preview(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), "other"),
+                chat, draft.id(), 1).block(WAIT));
+
+        AiImageUploads expired = service("local", initial.plus(Duration.ofHours(24)), qiniu);
+        assertThrows(AiUploadFailure.class, () -> expired.preview(owner, chat, draft.id(), 1).block(WAIT));
+        expired.tick().block(WAIT);
+        assertEquals("EXPIRED", expired.status(owner, chat, draft.id()).block(WAIT).state());
+        assertFalse(Files.exists(files.resolve(ready.object())));
+        assertFalse(Files.exists(files.resolve(derivativeKey)));
+        verifyNoInteractions(qiniu);
+    }
+
+    @Test
+    void recoversQiniuObjectWithLocalSelectedForNewUploads() throws Exception {
+        AiQiniuImages qiniu = mock(AiQiniuImages.class);
+        byte[] png = png();
+        HashMap<String, byte[]> objects = new HashMap<String, byte[]>();
+        doAnswer(call -> {
+            String key = call.getArgument(0);
+            objects.put(key, Files.readAllBytes(call.getArgument(1)));
+            if (key.endsWith("/original")) {
+                throw AiUploadFailure.storage();
+            }
+            return null;
+        }).when(qiniu).write(anyString(), any(), anyLong());
+        when(qiniu.open(anyString(), anyLong())).thenAnswer(call -> new ByteArrayInputStream(objects.get(call.getArgument(0))));
+        doAnswer(call -> { objects.remove(call.getArgument(0)); return null; }).when(qiniu).delete(anyString());
+
+        AiImageUploads before = service("qiniu", initial, qiniu);
+        Image draft = before.create(owner, chat, "qiniu.png", "image/png", png.length, "register").block(WAIT);
+        assertThrows(AiUploadFailure.class, () -> before.upload(owner, chat, draft.id(), draft.ticket(), "file", parts(png), Mono::empty).block(WAIT));
+        String originalKey = before.status(owner, chat, draft.id()).block(WAIT).object();
+        assertArrayEquals(png, objects.get(originalKey));
+        assertThrows(AiUploadFailure.class, () -> before.preview(owner, chat, draft.id(), 1).block(WAIT));
+
+        AiImageUploads after = service("local", initial.plus(Duration.ofMinutes(4)), qiniu);
+        after.tick().block(WAIT);
+        Image ready = after.preview(owner, chat, draft.id(), 1).block(WAIT);
+        assertNotNull(ready);
+        assertEquals(originalKey, ready.object());
+        assertNoChunkTable();
+        assertFalse(Files.exists(files.resolve(ready.object())));
+        Image removed = after.remove(owner, chat, draft.id(), ready.version(), "remove").block(WAIT);
+        assertEquals(removed.version(), after.remove(owner, chat, draft.id(), ready.version(), "remove").block(WAIT).version());
+        assertThrows(AiUploadFailure.class, () -> after.preview(owner, chat, draft.id(), 1).block(WAIT));
+        after.tick().block(WAIT);
+        assertTrue(objects.isEmpty());
+    }
+
+    @Test
+    void workspaceQuotaAppliesAcrossSubjectsAndLateWorkerCannotReviveRemovedDraft() throws Exception {
+        AiQiniuImages qiniu = mock(AiQiniuImages.class);
+        AiImageUploads service = service("local", initial, qiniu);
+        byte[] png = png();
+        Image draft = service.create(owner, chat, "first.png", "image/png", png.length, "original").block(WAIT);
+        Image staged = service.upload(owner, chat, draft.id(), draft.ticket(), "data", parts(png), Mono::empty).block(WAIT);
+        long now = initial.toEpochMilli();
+        Image worker = store.claim(staged, now).block(WAIT);
+        service.remove(owner, chat, draft.id(), worker.version(), "remove").block(WAIT);
+        store.publish(worker, new AiImageDecoder.ImageInfo(4, 3, 1, "image/png", png.length, 4, 3),
+                AiImageFiles.digest(png), now).block(WAIT);
+        assertEquals("REMOVED", service.status(owner, chat, draft.id()).block(WAIT).state());
+        assertTrue(Files.exists(files.resolve(staged.object())));
+        service("local", initial.plus(Duration.ofMinutes(7)), qiniu).cleanup().block(WAIT);
+        assertFalse(Files.exists(files.resolve(staged.object())));
+
+        ExecutionOwner one = new ExecutionOwner(owner.tenantId(), "limited-" + owner.workspaceId(), "one");
+        long reservation = 24L * AiImageFiles.MIB;
+        for (int i = 0; i < 10; i++) {
+            ExecutionOwner subject = new ExecutionOwner(one.tenantId(), one.workspaceId(), "owner-" + i % 3);
+            store.create(subject, chat, "big.png", "image/png", 8 * AiImageFiles.MIB,
+                    "request-" + i, "local", reservation, now).block(WAIT);
+        }
+        assertEquals(AiUploadFailure.LIMIT, assertThrows(AiUploadFailure.class,
+                () -> store.create(one, "another-chat", "big.png", "image/png", 8 * AiImageFiles.MIB,
+                        "last", "local", reservation, now).block(WAIT)).code);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void httpAcceptsMultipartAndRechecksArticleAccessForPreview() throws Exception {
+        AiHttpContext contexts = mock(AiHttpContext.class);
+        ConversationService conversations = mock(ConversationService.class);
+        AdmissionAuthorization authorization = mock(AdmissionAuthorization.class);
+        ArticleActorResolver actors = mock(ArticleActorResolver.class);
+        ObjectProvider<ArticleAiService.ReactiveOperations> provider = mock(ObjectProvider.class);
+        ArticleAiService.ReactiveOperations linked = mock(ArticleAiService.ReactiveOperations.class);
+        when(provider.getIfAvailable()).thenReturn(linked);
+        when(actors.resolve(nullable(Authentication.class))).thenReturn(Mono.just(mock(TrustedActor.class)));
+        when(linked.linkedArticle(any(), any(), eq(chat))).thenReturn(Mono.just("article-1"));
+        AtomicBoolean revoked = new AtomicBoolean();
+        when(linked.requireRead(any(), any())).thenReturn(Mono.defer(() -> revoked.get()
+                ? Mono.error(new com.arte.article.contract.ArticleFailure(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED))
+                : Mono.empty()));
+        Set<String> scopes = Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.INVOKE);
+        ExecutionAuthorization grant = new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), "test", ExecutionPrincipal.Kind.USER),
+                owner.tenantId(), owner.workspaceId(), scopes, "grant");
+        ExecutionContext context = new ExecutionContext("execution", "trace", grant, Instant.now().plusSeconds(60), null, null, "release", null);
+        when(contexts.create(nullable(Authentication.class), any(), anySet(), any(), isNull(), nullable(String.class)))
+                .thenReturn(Mono.just(context));
+        when(authorization.requireWrite(eq(context), anyString())).thenReturn(Mono.just(context));
+        when(authorization.requireFreshRead(eq(context), anyString())).thenReturn(Mono.just(context));
+        when(conversations.find(chat, context)).thenReturn(Mono.just(new Conversation(chat, owner, "name", 0, null,
+                java.util.List.of(), Conversation.State.ACTIVE, initial, initial)));
+        AiProperties props = mock(AiProperties.class);
+        AiProperties.Limits limits = mock(AiProperties.Limits.class);
+        when(props.limits()).thenReturn(limits);
+        when(limits.maximumTimeout()).thenReturn(Duration.ofSeconds(60));
+        AiImageUploads service = service("local", initial, mock(AiQiniuImages.class));
+        WebTestClient http = WebTestClient.bindToController(new AiImageController(contexts, service, conversations,
+                authorization, actors, provider, db, props)).configureClient().responseTimeout(WAIT).build();
+        Scope scope = new Scope(owner.tenantId(), owner.workspaceId());
+        byte[] png = png();
+        http.post().uri("/ai/images/uploads").header("Idempotency-Key", "register")
+                .bodyValue(new AiImageController.Create(scope, chat, "test.png", "image/png", png.length))
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.data.state").isEqualTo("UPLOADING");
+        Image row = service.create(owner, chat, "test.png", "image/png", png.length, "register").block(WAIT);
+        MultipartBodyBuilder parts = new MultipartBodyBuilder();
+        parts.part("file", new ByteArrayResource(png)).filename("test.png").contentType(MediaType.IMAGE_PNG);
+        http.post().uri(builder -> builder.path("/ai/images/uploads/{id}/content").queryParam("tenantId", owner.tenantId())
+                        .queryParam("workspaceId", owner.workspaceId()).queryParam("conversationId", chat).build(row.id()))
+                .header("Idempotency-Key", "file").header("Upload-Ticket", row.ticket()).contentType(MediaType.MULTIPART_FORM_DATA)
+                .bodyValue(parts.build()).exchange().expectStatus().isAccepted().expectBody().jsonPath("$.data.state").isEqualTo("PROCESSING");
+        service.tick().block(WAIT);
+        java.util.function.Function<org.springframework.web.util.UriBuilder, java.net.URI> uri = builder -> builder
+                .path("/ai/images/{id}/content").queryParam("tenantId", owner.tenantId()).queryParam("workspaceId", owner.workspaceId())
+                .queryParam("conversationId", chat).queryParam("version", 1).build(row.id());
+        http.get().uri(uri).exchange().expectStatus().isOk().expectHeader().contentType(MediaType.IMAGE_PNG)
+                .expectHeader().valueEquals("Cache-Control", "private, no-store").expectBody(byte[].class).isEqualTo(png);
+        revoked.set(true);
+        http.get().uri(uri).exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void recoversLocalFileAfterAnAmbiguousWriteWithQiniuSelectedForNewUploads() throws Exception {
+        AiQiniuImages qiniu = mock(AiQiniuImages.class);
+        AiLocalImages local = spy(new AiLocalImages("local", files.toString()));
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw AiUploadFailure.storage();
+        }).when(local).write(anyString(), any(), anyLong());
+
+        AiImageUploads before = new AiImageUploads(store, local, qiniu, Clock.fixed(initial, ZoneOffset.UTC), "local",
+                AiImageFiles.MAX_UPLOAD, AiImageFiles.MAX_DERIVATIVE);
+        byte[] png = png();
+        Image draft = before.create(owner, chat, "first.png", "image/png", png.length, "register").block(WAIT);
+        assertThrows(AiUploadFailure.class, () -> before.upload(owner, chat, draft.id(), draft.ticket(),
+                "file", parts(png), Mono::empty).block(WAIT));
+        Image pending = before.status(owner, chat, draft.id()).block(WAIT);
+        assertArrayEquals(png, Files.readAllBytes(files.resolve(pending.object())));
+        assertThrows(AiUploadFailure.class, () -> before.preview(owner, chat, draft.id(), 1).block(WAIT));
+
+        AiImageUploads after = service("qiniu", initial.plus(Duration.ofMinutes(4)), qiniu);
+        after.drain().block(WAIT);
+        Image ready = after.preview(owner, chat, draft.id(), 1).block(WAIT);
+        assertEquals("local", ready.backend());
+        assertEquals(pending.object(), ready.object());
+        assertArrayEquals(png, after.previewBytes(ready, Mono::empty).blockFirst(WAIT));
+        verifyNoInteractions(qiniu);
+    }
+
+    private AiImageUploads service(String backend, Instant instant, AiQiniuImages qiniu) {
+        return new AiImageUploads(store, new AiLocalImages(backend, files.toString()), qiniu,
+                Clock.fixed(instant, ZoneOffset.UTC), backend, AiImageFiles.MAX_UPLOAD, AiImageFiles.MAX_DERIVATIVE);
+    }
+
+    private void assertNoChunkTable() {
+        assertEquals(0L, db.sql("""
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema = DATABASE() AND table_name = 'arte_ai_image_chunk'
+                """).mapValue(Long.class).one().block(WAIT));
+    }
+
+    private static Flux<PartEvent> parts(byte[] bytes) {
+        return FilePartEvent.create("file", "input.png", MediaType.IMAGE_PNG,
+                Flux.just(DefaultDataBufferFactory.sharedInstance.wrap(bytes))).cast(PartEvent.class);
+    }
+
+    private static byte[] largePng() throws Exception {
+        BufferedImage image = new BufferedImage(420, 360, BufferedImage.TYPE_INT_RGB);
+        Random colors = new Random(2048);
+        for (int x = 0; x < image.getWidth(); x++) {
+            for (int y = 0; y < image.getHeight(); y++) {
+                image.setRGB(x, y, colors.nextInt());
+            }
+        }
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", buffer);
+        return buffer.toByteArray();
+    }
+
+    private static byte[] png() throws Exception {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(4, 3, BufferedImage.TYPE_INT_RGB), "png", buffer);
+        return buffer.toByteArray();
+    }
+}

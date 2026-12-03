@@ -1,0 +1,92 @@
+import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {AiApiError} from '@/services/arte-ai/request';
+import * as api from '@/services/arte-ai/images';
+import {useChatImages} from './ChatImageUploads';
+
+vi.mock('@umijs/max', () => ({request: vi.fn()}));
+vi.mock('@/services/arte-ai/images', () => ({
+  registerChatImage: vi.fn(), readChatImage: vi.fn(), uploadChatImage: vi.fn(),
+  previewChatImage: vi.fn(), removeChatImage: vi.fn(),
+}));
+
+const context = {userId: 'image-test-user', scope: {tenantId: 'tenant', workspaceId: 'workspace'}};
+const file = () => new File([new Uint8Array([1, 2, 3])], 'a.png', {type: 'image/png'});
+const expiry = new Date(Date.now() + 100_000).toISOString();
+const draft: api.ChatImageDraft = {
+  draftId: 'draft-1', name: 'a.png', state: 'UPLOADING', phase: 'WAITING_FOR_FILE', version: 1,
+  size: 3, mediaType: 'image/png', uploadTicket: 'one-ticket', expiresAt: expiry, canUpload: true,
+};
+const ready: api.ChatImageDraft = {
+  ...draft, state: 'READY', phase: null, version: 4, contentVersion: 1, canUpload: false, uploadTicket: undefined,
+};
+
+beforeEach(() => {
+  sessionStorage.clear();
+  vi.resetAllMocks();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn(() => 'blob:preview');
+    static revokeObjectURL = vi.fn();
+  });
+  vi.mocked(api.registerChatImage).mockResolvedValue(draft);
+  vi.mocked(api.uploadChatImage).mockResolvedValue(ready);
+  vi.mocked(api.readChatImage).mockResolvedValue(ready);
+  vi.mocked(api.previewChatImage).mockResolvedValue(new Blob([new Uint8Array([1, 2, 3])], {type: 'image/png'}));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it('reconciles a lost content reply under the same draft and reloads its authorized preview', async () => {
+  vi.mocked(api.uploadChatImage).mockRejectedValueOnce(new TypeError('disconnected'));
+  const first = renderHook(() => useChatImages(context, 'chat'));
+  act(() => first.result.current.add([file()]));
+  await waitFor(() => expect(first.result.current.items[0]?.preview).toBe('blob:preview'));
+  expect(api.registerChatImage).toHaveBeenCalledTimes(1);
+  expect(api.uploadChatImage).toHaveBeenCalledTimes(1);
+  expect(api.readChatImage).toHaveBeenCalledWith(expect.objectContaining({conversationId: 'chat'}), draft.draftId,
+    expect.any(AbortSignal));
+  first.unmount();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview');
+  const reopened = renderHook(() => useChatImages(context, 'chat'));
+  await waitFor(() => expect(reopened.result.current.items[0]?.preview).toBe('blob:preview'));
+  expect(api.registerChatImage).toHaveBeenCalledTimes(1);
+  expect(api.uploadChatImage).toHaveBeenCalledTimes(1);
+  expect(api.previewChatImage).toHaveBeenCalledTimes(2);
+});
+
+it('resumes an uncertain removal with its original key and version', async () => {
+  vi.mocked(api.removeChatImage).mockRejectedValueOnce(new AiApiError(503, null))
+    .mockResolvedValueOnce({...ready, state: 'REMOVED', version: 5});
+  const first = renderHook(() => useChatImages(context, 'chat'));
+  act(() => first.result.current.add([file()]));
+  await waitFor(() => expect(first.result.current.items[0]?.busy).toBe(false));
+  act(() => first.result.current.remove(first.result.current.items[0]));
+  await waitFor(() => expect(first.result.current.items[0]?.notice).toBeTruthy());
+  const removal = first.result.current.items[0]?.removal;
+  expect(removal?.version).toBe(4);
+  first.unmount();
+  const reopened = renderHook(() => useChatImages(context, 'chat'));
+  await waitFor(() => expect(reopened.result.current.items).toHaveLength(0));
+  expect(api.removeChatImage).toHaveBeenNthCalledWith(2, expect.objectContaining({conversationId: 'chat'}),
+    {draftId: draft.draftId, version: 4}, removal?.key, expect.any(AbortSignal));
+});
+
+it('allocates a fresh content key only after the server closed the prior upload attempt', async () => {
+  const interrupted: api.ChatImageDraft = {
+    ...draft, state: 'FAILED', phase: null, version: 3, failureCode: 'IMAGE_UPLOAD_INTERRUPTED',
+  };
+  vi.mocked(api.readChatImage).mockResolvedValue(interrupted);
+  vi.mocked(api.uploadChatImage).mockRejectedValueOnce(new TypeError('disconnected')).mockResolvedValueOnce(ready);
+  const view = renderHook(() => useChatImages(context, 'chat'));
+  act(() => view.result.current.add([file()]));
+  await waitFor(() => expect(view.result.current.items[0]?.draft?.state).toBe('FAILED'));
+  const firstKey = vi.mocked(api.uploadChatImage).mock.calls[0][4];
+  act(() => view.result.current.retry(view.result.current.items[0], true));
+  await waitFor(() => expect(view.result.current.items[0]?.preview).toBe('blob:preview'));
+  expect(api.registerChatImage).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.uploadChatImage).mock.calls[1][1]).toBe(draft.draftId);
+  expect(vi.mocked(api.uploadChatImage).mock.calls[1][4]).not.toBe(firstKey);
+});

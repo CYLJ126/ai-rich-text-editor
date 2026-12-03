@@ -58,6 +58,12 @@ elasticsearch:
 
 # 首页资讯配置（公共平台配置由 platform/config/application.properties 导入）
 arte:
+  ai:
+    images:
+      storage: ${ARTE_AI_IMAGES_STORAGE:local}
+      local-root: ${ARTE_AI_IMAGES_LOCAL_ROOT:./data/ai-images}
+      max-upload-bytes: ${ARTE_AI_IMAGES_MAX_UPLOAD_BYTES:8388608}
+      max-derivative-bytes: ${ARTE_AI_IMAGES_MAX_DERIVATIVE_BYTES:16777216}
   observability:
     ai-http:
       # 接入 HTTP、Reactor 与 AI 调度器观测，不控制所有阶段日志的输出。

@@ -98,6 +98,14 @@ services:
       REDIS_ADDRESS: redis://redis:6379
       REDIS_PASSWORD: ""
       ARTE_AI_ENABLED: ${ARTE_AI_ENABLED:-true}
+      ARTE_AI_IMAGES_STORAGE: ${ARTE_AI_IMAGES_STORAGE:-local}
+      ARTE_AI_IMAGES_LOCAL_ROOT: /var/lib/arte/ai-images
+      ARTE_AI_IMAGES_MAX_UPLOAD_BYTES: ${ARTE_AI_IMAGES_MAX_UPLOAD_BYTES:-8388608}
+      ARTE_AI_IMAGES_MAX_DERIVATIVE_BYTES: ${ARTE_AI_IMAGES_MAX_DERIVATIVE_BYTES:-16777216}
+      ARTE_ARTICLE_ATTACHMENTS_QINIU_ACCESS_KEY:
+      ARTE_ARTICLE_ATTACHMENTS_QINIU_SECRET_KEY:
+      ARTE_ARTICLE_ATTACHMENTS_QINIU_BUCKET:
+      ARTE_ARTICLE_ATTACHMENTS_QINIU_DOMAIN:
       ARTE_ARTICLE_WRITING_ENABLED: ${ARTE_ARTICLE_WRITING_ENABLED:-true}
       ARTE_ARTICLE_CANVAS_ENABLED: ${ARTE_ARTICLE_CANVAS_ENABLED:-true}
       ARTE_ARTICLE_MCP_ENABLED: ${ARTE_ARTICLE_MCP_ENABLED:-true}
@@ -124,6 +132,7 @@ services:
     volumes:
       - backend-logs:/usr/local/data/log/AIRichTextEditor
       - backend-secrets:/app/secrets
+      - ai-images-data:/var/lib/arte/ai-images
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "3", "-X", "POST", "-H", "Connection: close", "-o", "/dev/null", "http://127.0.0.1:12636/arte/auth/getPubKey"]
       interval: 15s
@@ -203,3 +212,4 @@ volumes:
   es-data:
   backend-logs:
   backend-secrets:
+  ai-images-data:

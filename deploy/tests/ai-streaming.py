@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""隔离验证 Nginx 的 AI 和 MCP SSE 首段交付及 HTTP 上游连接复用。"""
+"""隔离验证 Nginx 的 AI 和 MCP 流式传输、连接复用及图片上传限额。"""
 import http.client
 import http.server
 import json
@@ -45,7 +45,14 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header('Content-Length', '2'); self.end_headers()
         self.wfile.write(b'ok'); self.wfile.flush()
     def do_POST(self):
-        self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        received = len(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+        if self.path.endswith('/content'):
+            data = str(received).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         ports.append(self.client_address[1]); encodings.append(self.headers.get('Accept-Encoding'))
         self.stream()
 
@@ -118,8 +125,20 @@ try:
     assert response.read() == b'data: last\n\n'
     assert mcp_stream_open == [True], 'MCP 首帧未在上游结束前到达'
     assert mcp_headers == list(session_headers.values()), 'MCP 会话或认证请求头未转发'
+    image_path = '/arte/ai/images/uploads/0fefea85-cfc9-4e1f-b050-c433d607df89/content'
+    size = 2 * 1024 * 1024
+    client.request('POST', image_path, b'a' * size)
+    response = client.getresponse()
+    assert response.status == 200 and response.read() == str(size).encode(), '图片上传未沿用专用大小限制'
+    for path, excess in [(image_path, 9 * 1024 * 1024 + 1), ('/arte/ai/chat/commands/send', size)]:
+        limit_test = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        limit_test.request('POST', path, headers={'Content-Length': str(excess)})
+        rejected = limit_test.getresponse()
+        assert rejected.status == 413, '代理未拒绝超过路径上限的请求'
+        rejected.read()
+        limit_test.close()
     print(json.dumps({'proxy': 'nginx:1.27-alpine', 'syntheticTailDelayMs': 1500,
-                      'upstreamTcpReused': True, 'gzipDisabled': True, 'mcpStreaming': True,
+                      'upstreamTcpReused': True, 'gzipDisabled': True, 'mcpStreaming': True, 'imageUploadLimit': True,
                       'samples': measurements}))
 except Exception:
     if container:

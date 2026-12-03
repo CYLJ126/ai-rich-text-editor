@@ -223,7 +223,7 @@ export function useConversationDirectory(
   const readingMore = useRef<Promise<boolean> | null>(null);
   const saving = useRef<Promise<boolean> | null>(null);
   const writing = useRef<Promise<boolean> | null>(null);
-  const creatingPromise = useRef<Promise<boolean> | null>(null);
+  const creatingPromise = useRef<Promise<string | false> | null>(null);
   const capture = useRef<(excludeId?: string) => DirectoryAnchor | null>(() => null);
   const captureAnchor = useCallback((fn: (excludeId?: string) => DirectoryAnchor | null) => {
     capture.current = fn;
@@ -615,7 +615,7 @@ export function useConversationDirectory(
     return readWindow(true);
   }
 
-  async function create(assistant?: AssistantConversation): Promise<boolean> {
+  async function createWithId(assistant?: AssistantConversation): Promise<string | false> {
     if (creatingPromise.current) return creatingPromise.current;
     // 在异步离开保护前固定新请求；已有待确认请求始终按原版本、标题及原键恢复。
     const candidate = pendingCreate.current ?? {
@@ -627,12 +627,15 @@ export function useConversationDirectory(
     };
     if (!await finishEdit() || pending.current || recoveryBlocked) return false;
     if (creatingPromise.current) return creatingPromise.current;
-    const run = (async () => {
+    const run = (async (): Promise<string | false> => {
       // 升级前遗留的创建请求只能确认原请求，不能换成新的默认命名请求。
       if (selectionRef.current.pendingTitle != null) {
-        if (!await selectionRef.current.create(selectionRef.current.pendingTitle)) return false;
+        const id = await selectionRef.current.createWithId(selectionRef.current.pendingTitle);
+        if (!id) {
+          return false;
+        }
         if (!suspended.current) await readWindow(true, undefined, true);
-        return true;
+        return id;
       }
       const original = pendingCreate.current ?? candidate;
       pendingCreate.current = original;
@@ -652,7 +655,7 @@ export function useConversationDirectory(
         if (!saveOperation(context, 'create-default', directoryId, null)) setStorageWarning(STORAGE_WARNING);
         void select(body.data.conversationId);
         if (!suspended.current) await readWindow(true, undefined, true);
-        return true;
+        return body.data.conversationId;
       } catch (error) {
         if (!alive.current || controller.signal.aborted) return false;
         setCreateError(error);
@@ -768,7 +771,8 @@ export function useConversationDirectory(
     releaseRows,
     openPrepared,
     select,
-    create,
+    create: async (assistant?: AssistantConversation) => Boolean(await createWithId(assistant)),
+    createWithId,
     creating: creating || selection.creating,
     hasPendingCreate: hasPendingCreate || selection.pendingTitle != null,
     createError: createError ?? selection.createError,

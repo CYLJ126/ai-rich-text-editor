@@ -2,6 +2,7 @@ import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, Typography} fr
 import {history} from '@umijs/max';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
+import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
 import {referenceKey, toolBindingReference, useChatSelectionDirectory} from '@/features/ai/ChatComposer';
 import {chatConfigSchema, type ChatTestConfig, modelOptionKey, selectedChatConfigSchema} from '@/features/ai/config';
@@ -123,6 +124,8 @@ export default function ArticleAiSidebar(props: Props) {
   const [notice, setNotice] = useState('');
   const [creation, setCreation] = useState<'editing' | 'submitting' | null>(null);
   const creating = creation === 'submitting';
+  const [newImageFiles, setNewImageFiles] = useState<{conversationId?: string; files: File[]}>({files: []});
+  const [startImageCreate, setStartImageCreate] = useState(false);
   const [budgetUnsafe, setBudgetUnsafe] = useState(false);
   const [adoptionRecovery, setAdoptionRecovery] = useState(false);
   const adoption = readPendingArticleAdoption(context, target);
@@ -209,6 +212,21 @@ export default function ArticleAiSidebar(props: Props) {
     setRouteError('');
     setCreation('editing');
     setTab('settings');
+  }
+
+  function createImageChat(files: File[]) {
+    const {accepted, rejected} = filterChatImageFiles(files);
+    if (rejected) {
+      setNotice('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。');
+    }
+    if (!accepted.length) {
+      return;
+    }
+    setNewImageFiles(current => ({...current, files: [...current.files, ...accepted].slice(0, 4)}));
+    if (!creation) {
+      setStartImageCreate(true);
+      beginCreation();
+    }
   }
 
   async function open(id: string, to: Tab) {
@@ -388,13 +406,18 @@ export default function ArticleAiSidebar(props: Props) {
         key: 'settings', label: '会话配置', children: <ConfigProvider theme={articleAiCompactControlsTheme}>
           {pane('settings', creation ?
           <CreateArticleChat target={target} context={context} title={props.title} writable={writable} busy={creating}
+                             autoSubmit={startImageCreate}
                              onBusy={busy => setCreation(value => value && (busy ? 'submitting' : 'editing'))}
                              onClose={() => {
                                setCreation(null);
+                               setStartImageCreate(false);
+                               setNewImageFiles({files: []});
                                setTab('directory');
                              }} onPending={setPendingCreate}
                              onCreated={id => {
                                setCreation(null);
+                               setStartImageCreate(false);
+                               setNewImageFiles(current => ({...current, conversationId: id}));
                                setQuery('');
                                setTitle('');
                                setSearchRevision(n => n + 1);
@@ -438,8 +461,10 @@ export default function ArticleAiSidebar(props: Props) {
         disabled: creating,
         forceRender: !!conversation,
         children: pane('messages', conversation
-          ? <BusinessChatPanel key={conversation.conversationId} config={config} conversation={conversation}
+          ? <BusinessChatPanel key={JSON.stringify([context.userId, context.scope, conversation.conversationId])} config={config} conversation={conversation}
                                context={context}
+                               initialImageFiles={newImageFiles.conversationId === conversation.conversationId ? newImageFiles.files : undefined}
+                               onInitialImagesConsumed={() => setNewImageFiles({files: []})}
                                options={options} dirty={!!dirty} t={t} onUpdated={directory.updateConversation}
                                onTitleUpdated={directory.onTitleUpdated}
                                onConfigurationRejected={() => setModelRevision(n => n + 1)} onChooseModel={chooseModel}
@@ -466,7 +491,12 @@ export default function ArticleAiSidebar(props: Props) {
                                                                                   })}/>
                                  },
                                }}/>
-          : <Button onClick={() => setTab('directory')}>选择或创建会话</Button>)
+          : <ChatImageFileTarget onFiles={writable && !directoryRestricted ? createImageChat : undefined}>
+            <Flex vertical gap={8} tabIndex={0}>
+              <Button onClick={() => setTab('directory')}>选择或创建会话</Button>
+              {writable && !directoryRestricted && <ChatImagePicker onFiles={createImageChat} text="添加图片并开始会话"/>}
+            </Flex>
+          </ChatImageFileTarget>)
       },
     ]}/>
     {visited && !result && !adoptionRecovery &&
@@ -501,10 +531,10 @@ function ArticleChatInfo({context, conversation, articleTitle, space, active, on
   </Flex>;
 }
 
-function CreateArticleChat({target, context, title, writable, busy, onBusy, onClose, onCreated, onPending}: {
+function CreateArticleChat({target, context, title, writable, busy, autoSubmit, onBusy, onClose, onCreated, onPending}: {
   target: Props['target']; context: BrowserContext; title: string; writable: boolean;
   busy: boolean; onBusy: (busy: boolean) => void;
-  onClose: () => void; onCreated: (id: string) => void; onPending: (pending: boolean) => void;
+  onClose: () => void; onCreated: (id: string) => void; onPending: (pending: boolean) => void; autoSubmit?: boolean;
 }) {
   const key = storageKey(context, 'article-shared-chat-create', target.articleId);
   const [restored, setRestored] = useState(() => readValue<{ key: string; input: NewArticleConversation }>(key));
@@ -563,6 +593,15 @@ function CreateArticleChat({target, context, title, writable, busy, onBusy, onCl
       if (!controller.signal.aborted) onBusy(false);
     });
   }
+
+  useEffect(() => {
+    // StrictMode 的首次卸载不会留下已中断、不可重放的创建请求。
+    if (!autoSubmit) {
+      return;
+    }
+    const timer = setTimeout(submit, 0);
+    return () => clearTimeout(timer);
+  }, [autoSubmit]);
 
   return <Flex vertical gap={8}>
     <Input aria-label="会话名称" value={restored.value?.input?.title ?? name} maxLength={256}

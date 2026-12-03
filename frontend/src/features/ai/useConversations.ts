@@ -121,7 +121,7 @@ export function useConversations(scope: AiScope | null, context?: BrowserContext
     [scope, selectionKey],
   );
 
-  const create = async (title: string): Promise<boolean> => {
+  const createWithId = async (title: string): Promise<string | false> => {
     if (!scope || createRequest.current || restored.warning) return false;
     // Keep the exact title and key even after a timeout or a closed dialog.
     const pending = pendingCreate.current ?? {
@@ -149,7 +149,7 @@ export function useConversations(scope: AiScope | null, context?: BrowserContext
       // conversation appears on page 1. Selection is independent of that page.
       void select(body.data.conversationId);
       void loadPage(1);
-      return true;
+      return body.data.conversationId;
     } catch (error) {
       if (!controller.signal.aborted) {
         setCreateError(error);
@@ -234,7 +234,8 @@ export function useConversations(scope: AiScope | null, context?: BrowserContext
     creating,
     createError,
     pendingTitle,
-    create,
+    create: async (title: string) => Boolean(await createWithId(title)),
+    createWithId,
     updateConversation,
     commitSelection,
     invalidateSelection,

@@ -38,3 +38,6 @@ backend/model.onnx*
 # local env with real credentials
 backend/profile/app.properties
 **/model.onnx.data
+
+# 本地运行的 AI 图片持久目录
+**/data/ai-images/

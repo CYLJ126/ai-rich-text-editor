@@ -32,6 +32,7 @@ LABEL org.opencontainers.image.source="https://github.com/CYLJ126/ai-rich-text-e
 RUN groupadd --gid 10001 arte \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin arte \
     && mkdir -p /app/config /app/secrets /usr/local/data/log/AIRichTextEditor \
+    && install -d -m 0700 -o arte -g arte /var/lib/arte/ai-images \
     && chown -R arte:arte /app /usr/local/data/log
 
 COPY --from=build --chown=arte:arte /workspace/backend/arte-app/target/arte-app-boot.jar /app/arte-app-boot.jar
@@ -40,7 +41,8 @@ COPY --chown=arte:arte deploy/backend/docker-entrypoint.sh /app/docker-entrypoin
 RUN chmod +x /app/docker-entrypoint.sh
 
 USER arte
-ENV ARTE_LOG_PATH=/usr/local/data/log/AIRichTextEditor
+ENV ARTE_LOG_PATH=/usr/local/data/log/AIRichTextEditor \
+    ARTE_AI_IMAGES_LOCAL_ROOT=/var/lib/arte/ai-images
 EXPOSE 12636
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

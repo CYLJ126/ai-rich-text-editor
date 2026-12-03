@@ -56,6 +56,7 @@ import {type ArticleAiLink, articleConversationOrigin} from '@/services/arte-art
 import ChatConfigurationForm, {type ConfigurationDraft} from '@/features/ai/ChatConfigurationForm';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
+import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
 import AssistantWorkspace from '@/features/ai/AssistantWorkspace';
 import {useAssistantRead} from '@/features/ai/assistantState';
@@ -123,6 +124,9 @@ function WorkspaceChat({
   const {saved: preparedModel} = useModelChatHandoff(context);
   const conversations = useConversationDirectory(workspace.scope, context);
   const selectedId = conversations.selectedId ?? '';
+  const [newImageFiles, setNewImageFiles] = useState<{conversationId?: string; files: File[]}>({files: []});
+  const [newImageNotice, setNewImageNotice] = useState('');
+  const imageCreate = useRef(false);
   const publicSend = conversations.selected?.publicChatCommands === true;
   const profile = conversations.selected?.chatProfile;
   const assistantIdentity = useAssistantRead(profile ? JSON.stringify([selectedId, profile]) : null, signal =>
@@ -483,6 +487,35 @@ function WorkspaceChat({
 
   const createConversation = () => createChat();
 
+  function createImageChat(files: File[]) {
+    const {accepted, rejected} = filterChatImageFiles(files);
+    if (files.length && !accepted.length) {
+      setNewImageNotice('请选择 8 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片。');
+      return;
+    }
+    if (accepted.length) {
+      setNewImageFiles(current => ({...current, files: [...current.files, ...accepted].slice(0, 4)}));
+    }
+    if (imageCreate.current) {
+      return;
+    }
+    setNewImageNotice(rejected ? '部分图片超出格式或大小限制。' : '');
+    guard(() => {
+      imageCreate.current = true;
+      void conversations.createWithId().then(id => {
+        if (!id) {
+          setNewImageNotice('会话创建待确认，选中的图片仍在此页面。');
+          return;
+        }
+        setNewImageFiles(current => ({...current, conversationId: id}));
+        void search.exit(search.active);
+        setLocation(null);
+        layout.open('chat');
+      }).finally(() => { imageCreate.current = false; });
+    });
+  }
+
+
   function invalidated(value: SearchInvalidation) {
     if (value.kind === 'scope' || value.kind === 'conversation' && value.conversationId === selectedId
       || value.kind === 'entry' && location?.entryKey === value.entryKey) {
@@ -697,7 +730,7 @@ function WorkspaceChat({
             {key: 'budget', label: '预算', children: config?.budgetRef ?? '尚未选择'},
           ]}/>
           {publicSend && conversations.selected && <ChatConversationDefaults
-            key={conversations.selected.conversationId} context={context}
+            key={JSON.stringify([context.userId, context.scope, conversations.selected.conversationId])} context={context}
             conversationId={conversations.selected.conversationId}
             writable={workspace.state === 0 || workspace.state === null}
             active={layout.visible.settings && tab === 'settings'}/>}
@@ -906,6 +939,8 @@ function WorkspaceChat({
             onClick={() => conversations.selectedId && void conversations.select(conversations.selectedId)}>重试</Button>}/> : conversations.selected ?
             <BusinessChatPanel
               key={conversations.selected.conversationId} context={context} config={config}
+              initialImageFiles={newImageFiles.conversationId === selectedId ? newImageFiles.files : undefined}
+              onInitialImagesConsumed={() => setNewImageFiles({files: []})}
               presentation={{
                 workArea: 'chat', publicSend, modelPlacement: 'composer',
                 configurationPendingMessage,
@@ -946,7 +981,8 @@ function WorkspaceChat({
                 <Flex vertical align="center" justify="center" gap={16} className="ai-empty">
                   <Empty description="暂时无法加载会话，请稍后重试。"/>
                 </Flex>
-                : <Flex vertical align="center" justify="center" gap={16} className="ai-empty">
+                : <ChatImageFileTarget onFiles={!search.active && (workspace.state === 0 || workspace.state === null) ? createImageChat : undefined}>
+                <Flex vertical align="center" justify="center" gap={16} className="ai-empty" tabIndex={0}>
                   <Empty description={search.active ? '从搜索结果打开会话或查看命中消息。' : conversations.total === 0
                     ? '此空间还没有会话，可以新建一个会话开始。' : '选择一个会话继续聊天。'}/>
                   <Button
@@ -954,7 +990,12 @@ function WorkspaceChat({
                       layout.open('settings');
                       setTab('models');
                     }}>查看可用模型</Button>
-                </Flex>}
+                  {!search.active && (workspace.state === 0 || workspace.state === null) &&
+                    <ChatImagePicker onFiles={createImageChat} text="添加图片并开始会话"/>}
+                  {newImageNotice && <span role="status">{newImageNotice}</span>}
+                  {newImageFiles.files.length > 0 && !newImageFiles.conversationId && !conversations.creating &&
+                    <Button onClick={() => createImageChat([])}>重试创建会话</Button>}
+                </Flex></ChatImageFileTarget>}
   </Flex>;
 
   return <Flex vertical className="ai-workspace">

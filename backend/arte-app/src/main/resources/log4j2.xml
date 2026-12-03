@@ -103,6 +103,8 @@
         <Logger name="jdk.event.security" level="info">
             <AppenderRef ref="Console"/>
         </Logger>
+        <!-- 避免 R2DBC 参数日志记录上传票据、文件元数据及二进制参数。 -->
+        <Logger name="io.asyncer.r2dbc.mysql.QUERY" level="info"/>
         <!-- netty 控制台日志 -->
         <Logger name="io.netty" level="info">
             <AppenderRef ref="Console"/>
