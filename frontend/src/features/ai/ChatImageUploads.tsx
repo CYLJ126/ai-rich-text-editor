@@ -4,7 +4,9 @@ import {
   type ChatImageDraft,
   type ChatImageTarget,
   type ChatDocumentLink,
+  CHAT_FILE_FORMAT_NOTICE,
   DOCUMENT_FORMATS,
+  IMAGE_FORMATS,
   downloadChatDocument,
   isChatDocument,
   previewChatImage,
@@ -19,15 +21,22 @@ import {type BrowserContext, readValue, storageKey, writeValue} from './storage'
 import './chatImageUploads.css';
 
 const MIME_BY_EXTENSION: Record<string, string> = {
-  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  ...IMAGE_FORMATS,
   ...DOCUMENT_FORMATS,
 };
-const ACCEPT = [...Object.values(MIME_BY_EXTENSION), '.pdf', '.docx'].join(',');
+const ACCEPTED_TYPES = new Set(Object.values(MIME_BY_EXTENSION));
+const ACCEPT = [...ACCEPTED_TYPES, ...Object.keys(MIME_BY_EXTENSION).map(extension => `.${extension}`)].join(',');
 const LIMIT = 8 * 1024 * 1024;
 const MAX_FILES = 4;
 const FILENAME_LIMIT = 200;
 
 function mediaType(file: File) {
+  if (file.type === 'image/x-ms-bmp') {
+    return IMAGE_FORMATS.bmp;
+  }
+  if (file.type === 'image/x-tiff') {
+    return IMAGE_FORMATS.tiff;
+  }
   if (file.type && file.type !== 'application/octet-stream') {
     return file.type;
   }
@@ -35,7 +44,7 @@ function mediaType(file: File) {
 }
 
 export function filterChatImageFiles(files: File[]) {
-  const accepted = files.filter(file => Object.values(MIME_BY_EXTENSION).includes(mediaType(file)) && file.size > 0 && file.size <= LIMIT);
+  const accepted = files.filter(file => ACCEPTED_TYPES.has(mediaType(file)) && file.size > 0 && file.size <= LIMIT);
   return {accepted, rejected: accepted.length !== files.length};
 }
 
@@ -156,8 +165,16 @@ function feedback(draft: ChatImageDraft) {
   if (draft.failureCode === 'IMAGE_STORAGE_UNAVAILABLE') {
     return '图片存储暂不可用，请核对状态。';
   }
+  if (draft.failureCode === 'IMAGE_CODEC_UNAVAILABLE') {
+    return '此格式的解码服务暂不可用。';
+  }
   if (draft.state === 'READY') {
-    return (draft.frames ?? 0) > 1 ? '已就绪 · 识图时仅使用首帧' : '已就绪';
+    if ((draft.frames ?? 0) <= 1) {
+      return '已就绪';
+    }
+    return (draft.visionFrames ?? 1) > 1
+      ? `已就绪 · 模型按顺序分析 ${draft.visionFrames} / ${draft.frames} 帧`
+      : '已就绪 · 识图时仅使用首帧';
   }
   if (draft.state === 'FAILED') {
     return '图片处理失败。';
@@ -331,7 +348,7 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
       documentSlots--;
       return true;
     });
-    setNotice(rejected ? '请选择 8 MiB 以内的 JPEG、PNG、WebP、GIF、PDF 或 DOCX 文件。'
+    setNotice(rejected ? CHAT_FILE_FORMAT_NOTICE
       : accepted.length > remaining || eligible.length !== accepted.length ? '本轮最多添加 4 个附件，其中最多 2 个文档。' : '');
     const additions = eligible.slice(0, remaining).map(file => ({
       clientId: crypto.randomUUID(), contentKey: crypto.randomUUID(), file,

@@ -45,6 +45,10 @@ final class AiUploadFailure extends RuntimeException {
         return new AiUploadFailure(INVALID, 422, ResultCodeEnum.FAIL);
     }
 
+    static AiUploadFailure codecUnavailable() {
+        return new AiUploadFailure("IMAGE_CODEC_UNAVAILABLE", 503, ResultCodeEnum.SYSTEM_EXCEPTION);
+    }
+
     static AiUploadFailure documentInvalid() {
         return new AiUploadFailure("DOCUMENT_INVALID", 422, ResultCodeEnum.FAIL);
     }

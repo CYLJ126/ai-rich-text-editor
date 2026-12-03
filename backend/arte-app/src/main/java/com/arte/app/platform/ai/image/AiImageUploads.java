@@ -91,12 +91,20 @@ final class AiImageUploads {
                 safeName = safeName.substring(0, Math.min(safeName.length(), 200 - suffix.length())) + suffix;
             }
         }
-        return images.create(owner, chat, safeName, mediaType, size, operation, document ? "local" : backend,
+        return images.create(owner, chat, safeName, mediaType, size, operation,
+                document || AiNativeImageCodec.SVG.equals(mediaType) ? "local" : backend,
                 size + (document ? AiDocumentText.TEXT_BYTES : derivativeLimit), now());
     }
 
     Mono<Image> status(ExecutionOwner owner, String chat, String id) {
         return images.find(owner, chat, id);
+    }
+
+    Mono<Integer> visionFrames(Image image) {
+        if (!"READY".equals(image.state()) || image.frames() == null || image.frames() <= 1) {
+            return Mono.just(1);
+        }
+        return images.derivative(image).map(derivative -> derivative.frames() == null ? 1 : derivative.frames()).defaultIfEmpty(1);
     }
 
     Flux<R2dbcAiImages.DocumentLink> documents(ExecutionOwner owner, String chat, java.util.List<String> turns) {
@@ -166,6 +174,8 @@ final class AiImageUploads {
                 .filter(row -> row.contentVersion() == version)
                 .filterWhen(row -> row.state().equals("BOUND") ? images.referenced(row.id(), row.contentVersion())
                         : Mono.just(row.state().equals("READY") && row.expires() > now()))
+                .flatMap(row -> AiImageDecoder.rasterPreview(row.type())
+                        ? images.derivative(row).filter(normalized -> "image/png".equals(normalized.type())) : Mono.just(row))
                 .switchIfEmpty(Mono.error(AiUploadFailure.notFound()));
     }
 

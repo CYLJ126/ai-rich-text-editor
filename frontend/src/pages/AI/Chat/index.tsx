@@ -57,6 +57,7 @@ import ChatConfigurationForm, {type ConfigurationDraft} from '@/features/ai/Chat
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
+import {CHAT_FILE_FORMAT_NOTICE} from '@/services/arte-ai/images';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
 import AssistantWorkspace from '@/features/ai/AssistantWorkspace';
 import {useAssistantRead} from '@/features/ai/assistantState';
@@ -490,7 +491,7 @@ function WorkspaceChat({
   function createImageChat(files: File[]) {
     const {accepted, rejected} = filterChatImageFiles(files);
     if (files.length && !accepted.length) {
-      setNewImageNotice('请选择 8 MiB 以内的 JPEG、PNG、WebP、GIF、PDF 或 DOCX 文件。');
+      setNewImageNotice(CHAT_FILE_FORMAT_NOTICE);
       return;
     }
     if (accepted.length) {

@@ -29,7 +29,11 @@ LABEL org.opencontainers.image.source="https://github.com/CYLJ126/ai-rich-text-e
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.title="AIRichTextEditor Backend"
 
-RUN groupadd --gid 10001 arte \
+RUN sed -i 's@http://@https://@g' /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get -o APT::Update::Error-Mode=any update \
+    && apt-get install -y --no-install-recommends librsvg2-bin libheif-examples libheif-plugin-libde265 fonts-dejavu-core util-linux \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 arte \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin arte \
     && mkdir -p /app/config /app/secrets /usr/local/data/log/AIRichTextEditor \
     && install -d -m 0700 -o arte -g arte /var/lib/arte/ai-images \

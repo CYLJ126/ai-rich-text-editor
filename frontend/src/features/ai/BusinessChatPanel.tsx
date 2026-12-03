@@ -384,6 +384,11 @@ export default function BusinessChatPanel({
       }, currentChoices.revision, async plan => await confirmation.confirm({
         title: plan.requiresDocumentConfirmation ? '确认发送文档摘录' : '确认本轮费用',
         content: <><p>本轮费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}。</p>
+          {imageItems.filter(item => (item.draft?.frames ?? 0) > 1).map(item => item.draft &&
+            <p key={item.clientId}>
+              {item.name} · {(item.draft.visionFrames ?? 1) > 1
+                ? `模型按先后顺序分析 ${item.draft.visionFrames} / ${item.draft.frames} 帧。` : '模型分析首帧。'}
+            </p>)}
           {plan.requiresDocumentConfirmation && <>
             <p>模型将收到以下文档提取的文字。原文件留在 Arte。</p>
             {plan.materials?.coverage.filter(item => item.reference.resourceType === 'chat-document').map(item =>

@@ -88,7 +88,7 @@ public class AiImageController {
                                              @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 256) String key, Locale locale) {
         return access(auth, request.scope, request.conversationId, key, true,
                 owner -> uploads.create(owner, request.conversationId, request.name, request.mediaType, request.size, key))
-                .map(row -> success(draft(row, true), locale));
+                .flatMap(row -> draft(row, true).map(value -> success(value, locale)));
     }
 
     @PostMapping(path = "/uploads/{id}/content", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -102,15 +102,16 @@ public class AiImageController {
         Scope scope = new Scope(tenantId, workspaceId);
         return access(auth, scope, conversationId, key, true, owner -> uploads.upload(owner, conversationId, id, ticket,
                         key, parts, () -> access(auth, scope, conversationId, key, true, ignored -> Mono.empty())))
-                .map(row -> ResponseEntity.status(row.state().equals("PROCESSING") || row.state().equals("UPLOADING") ? 202 : 200)
-                        .body(success(draft(row, false), locale)));
+                .flatMap(row -> draft(row, false).map(value -> ResponseEntity
+                        .status(row.state().equals("PROCESSING") || row.state().equals("UPLOADING") ? 202 : 200)
+                        .body(success(value, locale))));
     }
 
     @PostMapping("/uploads/status")
     public Mono<ResultContext<Draft>> status(Authentication auth, @Valid @RequestBody Status request, Locale locale) {
         return access(auth, request.scope, request.conversationId, null, false,
                 owner -> uploads.status(owner, request.conversationId, request.draftId))
-                .map(row -> success(draft(row, false), locale));
+                .flatMap(row -> draft(row, false).map(value -> success(value, locale)));
     }
 
     @PostMapping("/uploads/{id}/remove")
@@ -119,7 +120,7 @@ public class AiImageController {
                                              @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 256) String key, Locale locale) {
         return access(auth, request.scope, request.conversationId, key, false,
                 owner -> uploads.remove(owner, request.conversationId, id, request.expectedVersion, key))
-                .map(row -> success(draft(row, false), locale));
+                .flatMap(row -> draft(row, false).map(value -> success(value, locale)));
     }
 
     @PostMapping("/documents/history")
@@ -206,18 +207,19 @@ public class AiImageController {
                 .flatMap(ignored -> Mono.error(AiUploadFailure.notFound()));
     }
 
-    private static Draft draft(R2dbcAiImages.Image row, boolean ticket) {
+    private Mono<Draft> draft(R2dbcAiImages.Image row, boolean ticket) {
         String phase = switch (row.state()) {
             case "UPLOADING" -> row.attempt() == null ? "WAITING_FOR_FILE" : "STAGING";
             case "PROCESSING" -> "VALIDATING";
             default -> null;
         };
         boolean ready = row.state().equals("READY");
-        return new Draft(row.id(), row.state(), phase, row.version(), Instant.ofEpochMilli(row.expires()),
+        return uploads.visionFrames(row).map(visionFrames -> new Draft(row.id(), row.state(), phase, row.version(), Instant.ofEpochMilli(row.expires()),
                 ticket ? row.ticket() : null, row.name(), row.type(), row.size(), ready ? row.contentVersion() : null,
-                row.width(), row.height(), row.frames(), row.failure(), row.state().equals("UPLOADING") && row.attempt() == null
+                row.width(), row.height(), row.frames(), ready && row.frames() != null ? visionFrames : null,
+                row.failure(), row.state().equals("UPLOADING") && row.attempt() == null
                 || row.state().equals("FAILED") && row.attempt() == null
-                && (AiUploadFailure.INTERRUPTED.equals(row.failure()) || AiUploadFailure.STORAGE.equals(row.failure())));
+                && (AiUploadFailure.INTERRUPTED.equals(row.failure()) || AiUploadFailure.STORAGE.equals(row.failure()))));
     }
 
     private static <T> ResultContext<T> success(T data, Locale locale) {
@@ -269,5 +271,5 @@ public class AiImageController {
      */
     public record Draft(String draftId, String state, String phase, long version, Instant expiresAt, String uploadTicket,
                         String name, String mediaType, long size, Long contentVersion, Integer width, Integer height,
-                        Integer frames, String failureCode, boolean canUpload) {}
+                        Integer frames, Integer visionFrames, String failureCode, boolean canUpload) {}
 }

@@ -199,7 +199,7 @@ final class R2dbcAiImages {
     }
 
     Mono<Void> publish(Image row, AiImageDecoder.ImageInfo image, String sha, long now) {
-        return publish(row, image, image.derivativeType(), image.derivativeSize(), AiImageDecoder.TRANSFORM, sha, now);
+        return publish(row, image, image.derivativeType(), image.derivativeSize(), image.transform(), sha, now);
     }
 
     Mono<Void> publishDocument(Image row, long size, String sha, long now) {
@@ -239,7 +239,7 @@ final class R2dbcAiImages {
         }
         return spec.bind("width", derivative ? image.derivativeWidth() : image.width())
                 .bind("height", derivative ? image.derivativeHeight() : image.height())
-                .bind("frames", derivative ? 1 : image.frames());
+                .bind("frames", derivative ? image.sampleFrames() : image.frames());
     }
 
     Mono<Void> failed(Image row, String failure, long now, boolean retry) {

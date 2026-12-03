@@ -3,6 +3,7 @@ import {history} from '@umijs/max';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
+import {CHAT_FILE_FORMAT_NOTICE} from '@/services/arte-ai/images';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
 import {referenceKey, toolBindingReference, useChatSelectionDirectory} from '@/features/ai/ChatComposer';
 import {chatConfigSchema, type ChatTestConfig, modelOptionKey, selectedChatConfigSchema} from '@/features/ai/config';
@@ -224,7 +225,7 @@ export default function ArticleAiSidebar(props: Props) {
   function createImageChat(files: File[]) {
     const {accepted, rejected} = filterChatImageFiles(files);
     if (rejected) {
-      setNotice('请选择 8 MiB 以内的 JPEG、PNG、WebP、GIF、PDF 或 DOCX 文件。');
+      setNotice(CHAT_FILE_FORMAT_NOTICE);
     }
     if (!accepted.length) {
       return;

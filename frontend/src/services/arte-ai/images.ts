@@ -18,9 +18,19 @@ export interface ChatImageDraft {
   size: number;
   contentVersion?: number;
   frames?: number;
+  visionFrames?: number;
   failureCode?: string;
   canUpload: boolean;
 }
+
+export const IMAGE_FORMATS: Readonly<Record<string, string>> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  svg: 'image/svg+xml', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff', heic: 'image/heic', heif: 'image/heif',
+};
+
+export const CHAT_FILE_FORMAT_NOTICE = '请选择 8 MiB 以内的 JPEG、PNG、WebP、GIF、SVG、BMP、TIFF、HEIC、HEIF、PDF 或 DOCX 文件。';
+
+const rasterPreviewTypes = new Set([IMAGE_FORMATS.svg, IMAGE_FORMATS.bmp, IMAGE_FORMATS.tiff, IMAGE_FORMATS.heic, IMAGE_FORMATS.heif]);
 
 export const DOCUMENT_FORMATS = {
   pdf: 'application/pdf',
@@ -107,7 +117,8 @@ export async function previewChatImage(target: ChatImageTarget, draft: ChatImage
 
 export async function readImageContent(target: ChatImageTarget, id: string, version: number, mediaType: string, signal: AbortSignal) {
   const response = await imageRequest(target, `${encodeURIComponent(id)}/content`, {signal}, version);
-  if (response.headers.get('Content-Type') !== mediaType) {
+  const previewType = rasterPreviewTypes.has(mediaType) ? 'image/png' : mediaType;
+  if (response.headers.get('Content-Type') !== previewType) {
     throw new Error('图片预览格式不一致');
   }
   return response.blob();
