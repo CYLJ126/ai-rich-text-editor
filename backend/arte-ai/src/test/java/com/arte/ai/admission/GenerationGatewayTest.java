@@ -108,6 +108,16 @@ public class GenerationGatewayTest {
                     if (model.equals("qwen4-max")) {
                         assertEquals("low", representation.get("detail").asText());
                     }
+                    if (!responses) {
+                        SseFrame.Data answer = new SseFrame.Data("""
+                                {"id":"vision-response","model":"%s","choices":[{"index":0,"delta":{"content":"Red"},"finish_reason":"stop"}]}
+                                """.formatted(model));
+                        Flux<SseFrame> reply = Flux.just(answer, new SseFrame.Done());
+                        List<GenerationSignal> signals = (model.equals("deepseek-flash")
+                                ? new DeepSeekGenerationProviderAdapter(json).mapStream(reply, call)
+                                : new QwenGenerationProviderAdapter(json).mapStream(reply, call)).collectList().block(WAIT);
+                        assertInstanceOf(GenerationSignal.Result.class, signals.getLast(), model);
+                    }
                     assertFalse(payload.toString().contains(data), model);
                     if (pure && model.equals("deepseek-flash")) {
                         assertLargeVisionRequestReachesHttp(rig, call, image, json);

@@ -15,6 +15,8 @@ import com.arte.ai.serialization.CanonicalJson;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 
 import java.time.Instant;
 import java.util.List;
@@ -105,7 +107,8 @@ public final class ChatCommands {
      */
     public record ImageSource(String kind, @JsonInclude(JsonInclude.Include.NON_NULL) String draftId, long version,
                               @JsonInclude(JsonInclude.Include.NON_NULL) String artifactId,
-                              @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean allowConversion) {
+                              @JsonInclude(JsonInclude.Include.NON_DEFAULT) @JsonSetter(nulls = Nulls.AS_EMPTY)
+                              boolean allowConversion) {
         public ImageSource(String kind, String draftId, long version) {
             this(kind, draftId, version, null, false);
         }
@@ -127,8 +130,10 @@ public final class ChatCommands {
     }
 
     public record Intent(String conversationId, long conversationVersion, long defaultsVersion, String text,
-                         DefinitionRef binding, DefinitionRef capability, String modelBudgetRef, long maxInputTokens,
-                         GenerationOptions generation, int timeoutSeconds, Selection assistant, Selection tools,
+                         DefinitionRef binding, DefinitionRef capability, String modelBudgetRef,
+                         @JsonSetter(nulls = Nulls.AS_EMPTY) long maxInputTokens,
+                         GenerationOptions generation, @JsonSetter(nulls = Nulls.AS_EMPTY) int timeoutSeconds,
+                         Selection assistant, Selection tools,
                          ToolChatRunSnapshot.Limits toolLimits, List<Money> runBudgets,
                          Map<String, String> toolBudgetRefs,
                          @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ResourceSelection> resources,

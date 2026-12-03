@@ -139,21 +139,21 @@ public class AiImageController {
     }
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<?> handle(Exception error, ServerWebExchange exchange, Locale locale) {
+    public Mono<ResponseEntity<?>> handle(Exception error, ServerWebExchange exchange, Locale locale) {
         if (error instanceof AiUploadFailure failure) {
-            return ResponseEntity.status(failure.status).contentType(MediaType.APPLICATION_JSON)
-                    .body(ResultContext.fail(failure.result, locale).setCode(failure.code));
+            return Mono.just(ResponseEntity.status(failure.status).contentType(MediaType.APPLICATION_JSON)
+                    .body(ResultContext.fail(failure.result, locale).setCode(failure.code)));
         }
         if (error instanceof org.springframework.web.method.annotation.HandlerMethodValidationException
                 || error instanceof org.springframework.web.server.ServerWebInputException) {
-            return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON)
-                    .body(ResultContext.fail(ResultCodeEnum.FAIL, locale));
+            return Mono.just(ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON)
+                    .body(ResultContext.fail(ResultCodeEnum.FAIL, locale)));
         }
         if (error instanceof ArticleFailure) {
-            return ResponseEntity.status(404).contentType(MediaType.APPLICATION_JSON)
-                    .body(ResultContext.fail(ResultCodeEnum.AI_NOT_FOUND, locale));
+            return Mono.just(ResponseEntity.status(404).contentType(MediaType.APPLICATION_JSON)
+                    .body(ResultContext.fail(ResultCodeEnum.AI_NOT_FOUND, locale)));
         }
-        return ConversationExceptionHandler.handleAiFailure(error, exchange, locale);
+        return Mono.just(ConversationExceptionHandler.handleAiFailure(error, exchange, locale));
     }
 
     private <T> Mono<T> access(Authentication auth, Scope scope, String chat, String operation,

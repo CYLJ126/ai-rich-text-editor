@@ -5,9 +5,11 @@ import com.arte.ai.application.model.ReviewedModelPlanChecks;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.control.ResolvedBinding;
 import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.gateway.ChatMedia;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.model.ModelAclAccess;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl.LockedControl;
@@ -64,11 +66,12 @@ public final class R2dbcModelDispatchEligibility {
     private final R2dbcResourceAcl acl;
     private final boolean sharingEnabled;
     private final ObjectProvider<ModelGateway> gateways;
+    private final ObjectProvider<ChatMedia> media;
 
     public R2dbcModelDispatchEligibility(DatabaseClient database, PublicTransactionRunner transactions, R2dbcModelDispatchControl control,
                                          PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
                                          @Value("${arte.ai.enabled:false}") boolean sharingEnabled,
-                                         ObjectProvider<ModelGateway> gateways) {
+                                         ObjectProvider<ModelGateway> gateways, ObjectProvider<ChatMedia> media) {
         this.database = database;
         this.transactions = transactions;
         this.control = control;
@@ -77,6 +80,17 @@ public final class R2dbcModelDispatchEligibility {
         this.acl = new R2dbcResourceAcl(database, json, clock);
         this.sharingEnabled = sharingEnabled;
         this.gateways = gateways;
+        this.media = media;
+    }
+
+    static boolean supportsPublishedModel(ModelPublication publication, ObjectProvider<ModelGateway> gateways,
+                                          ObjectProvider<ChatMedia> media) {
+        if (publication.binding().capability().kind() == CapabilityDescriptor.Kind.MEDIA) {
+            ChatMedia provider = media.getIfAvailable();
+            return provider != null && provider.supports(publication.binding(), publication.connection());
+        }
+        ModelGateway gateway = gateways.getIfAvailable();
+        return gateway != null && gateway.supportsModel(publication.binding(), publication.connection());
     }
 
     public Mono<ModelPublication> requireUse(ExecutionContext context, ResolvedBinding binding, ConnectionDefinition connection) {
@@ -116,8 +130,10 @@ public final class R2dbcModelDispatchEligibility {
                             var basis = new AuthorizationVersions(current.tenantEpoch(), current.workspaceEpoch(), current.tenantMembershipGeneration(),
                                     current.tenantMembershipVersion(), current.workspaceMembershipGeneration(), current.workspaceMembershipVersion(),
                                     root.aclVersion(), resource.version());
+                            Integer outputLimit = allowed.publication().binding().capability().kind() == CapabilityDescriptor.Kind.MEDIA
+                                    ? null : release.maxOutputTokens();
                             return Tuples.of(release.binding(), new ModelAccessProof(resource.resource(), resource.ownership(), basis,
-                                    Math.max(1, resource.version()), ModelPublication.Source.RESOURCE, release.maxOutputTokens(), resource.name()));
+                                    Math.max(1, resource.version()), ModelPublication.Source.RESOURCE, outputLimit, resource.name()));
                         }))
                 .onErrorResume(AdmissionException.class, failure -> failure.getResultCode() == ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE
                         ? Mono.empty() : Mono.error(failure));
@@ -242,7 +258,6 @@ public final class R2dbcModelDispatchEligibility {
         var template = control.catalog().connections().stream().filter(value -> value.definition().equals(release.template())).findFirst()
                 .orElseThrow(R2dbcModelDispatchEligibility::unavailable);
         if (!ReviewedModelPlanChecks.digest(plan).equals(release.planDigest())) return Mono.error(unavailable());
-        var gateway = gateways.getIfAvailable();
         if (!model.versionEnabled(release.binding()) || !release.scope().equals(model.managementScope())
                 || !scope.tenantId().equals(model.ownership().tenantId())
                 || !publication.binding().definition().id().equals(model.bindingId())
@@ -254,7 +269,7 @@ public final class R2dbcModelDispatchEligibility {
                 || !template.providerId().equals(publication.connection().providerId())
                 || !snapshot.tenant().policy().rules().connectionRestrictions(template.protocol().id(), template.providerId(), template.endpoint().getHost()).isEmpty()
                 || !snapshot.policy().rules().connectionRestrictions(template.protocol().id(), template.providerId(), template.endpoint().getHost()).isEmpty()
-                || gateway == null || !gateway.supportsModel(publication.binding(), publication.connection())) {
+                || !supportsPublishedModel(publication, gateways, media)) {
             return Mono.error(rejected());
         }
         return acl.allows(model.descriptor(), snapshot, List.of(MODEL_USE))

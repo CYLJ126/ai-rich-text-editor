@@ -7930,8 +7930,10 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var control = new R2dbcModelDispatchControl(db, transactions, identities, json, Clock.systemUTC());
         var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        StaticListableBeanFactory gatewayBeans = new StaticListableBeanFactory(Map.of("gateway", gateway));
         var store = new R2dbcModelDispatchEligibility(db, transactions, control, json, Clock.systemUTC(), true,
-                new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
+                gatewayBeans.getBeanProvider(ModelGateway.class),
+                gatewayBeans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class));
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
         var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
         String subject = principal.subjectId();
@@ -8710,13 +8712,14 @@ class R2dbcMySqlIT {
         var gatewayBeans = new StaticListableBeanFactory(Map.of("gateway", gateway));
         var modelEligibility = new R2dbcModelDispatchEligibility(db, transactions,
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock), json, clock, false,
-                gatewayBeans.getBeanProvider(ModelGateway.class));
+                gatewayBeans.getBeanProvider(ModelGateway.class), gatewayBeans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class));
         var entitlementAcl = org.mockito.Mockito.mock(com.arte.app.platform.ai.PlatformModelAclAccess.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         java.util.function.Supplier<R2dbcModelDispatchEligibility> modelAuthorization = () -> modelEligibility;
         ReflectionTestUtils.invokeMethod(entitlementAcl, "reactive", modelAuthorization);
         var codec = new JacksonExecutionRecordCodec();
         var usage = new com.arte.app.platform.ai.R2dbcModelUsagePreparation(db, transactions, identities, governance, models,
-                json, codec, gatewayBeans.getBeanProvider(ModelGateway.class), clock,
+                json, codec, gatewayBeans.getBeanProvider(ModelGateway.class),
+                gatewayBeans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class), clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString());
         var usageHttp = new com.arte.app.web.controller.platform.ModelUsagePreparationController(usage);
         var usageRequest = new com.arte.app.web.platform.ModelUsagePreparationPayload.Request(scope, ref.resourceId(), binding.definition());

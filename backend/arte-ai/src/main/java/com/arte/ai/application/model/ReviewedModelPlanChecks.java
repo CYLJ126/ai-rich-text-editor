@@ -25,7 +25,11 @@ public final class ReviewedModelPlanChecks {
      */
     public static String digest(ReviewedModelPlan plan) {
         if (plan.image() != null) {
-            return CanonicalJson.digest(CanonicalJson.fields("type", "image-generation-v1", "plan", plan));
+            return CanonicalJson.digest(CanonicalJson.fields("type", "image-generation-v1", "plan", CanonicalJson.fields(
+                    "planRef", plan.planRef(), "displayName", plan.displayName(), "connection", plan.connection(),
+                    "remoteModel", plan.remoteModel(), "features", plan.features().stream().map(Enum::name).sorted().toList(),
+                    "contextWindowTokens", plan.contextWindowTokens(), "rate", plan.rate(), "publishedAt", plan.publishedAt(),
+                    "publishedBy", plan.publishedBy(), "catalogRevision", plan.catalogRevision(), "image", plan.image())));
         }
         return CanonicalJson.digest(CanonicalJson.fields(
                 "plan", plan.planRef(), "name", plan.displayName(), "connection", plan.connection(), "remoteModel", plan.remoteModel(),

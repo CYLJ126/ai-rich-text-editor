@@ -25,6 +25,14 @@ it('reads a typed invocation or run, including same-version occupancy changes wi
   }));
 });
 
+it('preserves the distinct image invocation and stage until the server clears them', async () => {
+  const pending = {...state, activeMediaInvocationId: 'image-invocation', activeMediaStage: 'REMOTE_PENDING'};
+  const complete = {...state, activeMediaInvocationId: null, activeMediaStage: null};
+  vi.mocked(request).mockResolvedValueOnce(response(pending)).mockResolvedValueOnce(response(complete));
+  expect((await getConversationExecutionState(query)).body.data).toEqual(pending);
+  expect((await getConversationExecutionState(query)).body.data).toEqual(complete);
+});
+
 it.each([
   {...state, activeExecution: undefined}, {...state, version: -1}, {...state, version: 0.5},
   {...state, activeExecution: {kind: 'TOOL_CHAT_RUN', executionId: 'run'}},

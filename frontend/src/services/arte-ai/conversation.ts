@@ -119,6 +119,8 @@ const executionStateSchema: z.ZodType<ConversationExecutionState> = z.object({
     executionId: z.string().trim().min(1).max(256)
   }).nullable(),
   observedAt: z.iso.datetime({offset: true}),
+  activeMediaInvocationId: z.string().trim().min(1).max(256).nullish(),
+  activeMediaStage: z.enum(['QUEUED', 'GENERATING', 'REMOTE_PENDING', 'REMOTE_RUNNING', 'SAVING', 'REMOTE_RECONCILING']).nullish(),
 });
 
 export async function getConversationExecutionState(data: GetConversationRequest, options?: AiRequestOptions) {

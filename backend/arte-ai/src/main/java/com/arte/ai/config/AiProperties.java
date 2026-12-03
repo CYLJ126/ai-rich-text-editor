@@ -13,13 +13,20 @@ import java.time.Duration;
  * @param releaseRef 部署发布标识
  * @param limits 执行限制的部署上限
  * @param automation 写作自动化开关
+ * @param vision 图片输入配置
+ * @param imageGeneration 聊天生图配置
+ * @param images 图片存储配置
  */
 @ConfigurationProperties(prefix = "arte.ai", ignoreUnknownFields = false)
 public record AiProperties(boolean enabled, String releaseRef,
-                           Limits limits, Automation automation) {
+                           Limits limits, Automation automation, Vision vision, ImageGeneration imageGeneration, Images images) {
 
     public AiProperties(boolean enabled, String releaseRef, Limits limits) {
         this(enabled, releaseRef, limits, null);
+    }
+
+    public AiProperties(boolean enabled, String releaseRef, Limits limits, Automation automation) {
+        this(enabled, releaseRef, limits, automation, null, null, null);
     }
 
     @ConstructorBinding
@@ -40,6 +47,46 @@ public record AiProperties(boolean enabled, String releaseRef,
      * @param agentEnabled 是否启用证据审阅 Agent
      */
     public record Automation(boolean enabled, boolean agentEnabled) {
+    }
+
+    /**
+     * 控制聊天图片输入的启用状态。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 14:49 ✾
+     */
+    public record Vision(boolean enabled) {
+    }
+
+    /**
+     * 控制聊天生图的启用状态。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 14:49 ✾
+     */
+    public record ImageGeneration(boolean enabled) {
+    }
+
+    /**
+     * 图片存储后端、目录、大小限制与七牛专用配置。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 14:49 ✾
+     */
+    public record Images(String storage, String localRoot, Integer maxUploadBytes, Long maxDerivativeBytes, Qiniu qiniu) {
+    }
+
+    /**
+     * AI 图片单独使用七牛时的一组覆盖配置。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/3 14:49 ✾
+     */
+    public record Qiniu(String accessKey, String secretKey, String bucket, String origin) {
+        @Override
+        public String toString() {
+            return "AI image Qiniu settings";
+        }
     }
 
     /**

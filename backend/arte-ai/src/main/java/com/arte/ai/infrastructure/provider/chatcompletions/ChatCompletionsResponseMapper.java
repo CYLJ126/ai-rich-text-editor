@@ -118,7 +118,9 @@ public final class ChatCompletionsResponseMapper {
             this.call = call;
             reasoning = captureAssistantMessage ? new StringBuilder() : null;
             tools = new ChatCompletionsTools(call, snapshot);
-            tools.messages(call.request().input().messages());
+            if (snapshot != null || call.request().input().vision() == null) {
+                tools.messages(call.request().input().messages());
+            }
         }
 
         List<GenerationSignal> accept(ChatCompletionsWire.Response response, boolean streaming) {

@@ -7,6 +7,7 @@ import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.control.ControlConfiguration.Budget;
 import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.gateway.ChatMedia;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.R2dbcWorkspaceAiConfigurationStore.ConfigurationState;
@@ -68,6 +69,7 @@ public final class R2dbcModelUsagePreparation {
     private final PlatformJson json;
     private final ExecutionRecordCodec codec;
     private final ObjectProvider<ModelGateway> gateways;
+    private final ObjectProvider<ChatMedia> media;
     private final R2dbcCommandReceiptStore receipts;
     private final PublicOutboxStore outbox;
     private final PlatformIdGenerator ids;
@@ -77,6 +79,7 @@ public final class R2dbcModelUsagePreparation {
     public R2dbcModelUsagePreparation(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                       R2dbcWorkspaceAiGovernance governance, R2dbcModelAclOperations models,
                                       PlatformJson json, ExecutionRecordCodec codec, ObjectProvider<ModelGateway> gateways,
+                                      ObjectProvider<ChatMedia> media,
                                       @Qualifier("platformWorkspaceClock") Clock clock, R2dbcCommandReceiptStore receipts,
                                       PublicOutboxStore outbox, PlatformIdGenerator ids) {
         this.database = database;
@@ -88,6 +91,7 @@ public final class R2dbcModelUsagePreparation {
         this.json = json;
         this.codec = codec;
         this.gateways = gateways;
+        this.media = media;
         this.receipts = receipts;
         this.outbox = outbox;
         this.ids = ids;
@@ -328,8 +332,7 @@ public final class R2dbcModelUsagePreparation {
     }
 
     private String adapterBlocker(ModelPublication publication) {
-        var gateway = gateways.getIfAvailable();
-        return gateway == null || !gateway.supportsModel(publication.binding(), publication.connection()) ? "ADAPTER_UNAVAILABLE" : null;
+        return R2dbcModelDispatchEligibility.supportsPublishedModel(publication, gateways, media) ? null : "ADAPTER_UNAVAILABLE";
     }
 
     private Mono<String> executionPolicyBlocker(WorkspaceSnapshot snapshot, ConnectionDefinition template) {

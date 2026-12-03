@@ -11,6 +11,7 @@ import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.embedding.EmbeddingRequest;
 import com.arte.ai.pojo.embedding.EmbeddingResult;
+import com.arte.ai.pojo.entry.ChatCommands;
 import com.arte.ai.pojo.execution.*;
 import com.arte.ai.pojo.generation.*;
 import com.arte.ai.pojo.media.MediaResult;
@@ -20,7 +21,10 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
+import com.arte.core.serialize.SerializerFactory;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.*;
 import java.math.BigDecimal;
@@ -33,6 +37,36 @@ import static org.junit.jupiter.api.Assertions.*;
 public class DataContractsTest {
     private static final Instant NOW = Instant.parse("2026-10-04T12:00:00Z");
     private static final String DIGEST = "a".repeat(64);
+
+    @Test
+    void chatIntentDecodesOptionalFieldsFromImageClients() {
+        JsonMapper mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
+        String intent = """
+                {"conversationId":"conversation","conversationVersion":1,"defaultsVersion":0,
+                 "binding":{"type":"binding","id":"binding","version":"v1"},
+                 "capability":{"type":"capability","id":"model","version":"v1"},
+                 "modelBudgetRef":"budget",%s}
+                """;
+        String pureImage = """
+                "content":[{"type":"IMAGE","source":{"kind":"DRAFT","draftId":"image","version":1}}],
+                "maxInputTokens":1024,"timeoutSeconds":60,"generation":{"maxOutputTokens":100,"stopSequences":[]}
+                """;
+        ChatCommands.Intent vision = mapper.readValue(intent.formatted(pureImage), ChatCommands.Intent.class);
+        assertTrue(vision.hasImages());
+        assertNull(vision.text());
+        assertFalse(vision.content().getFirst().source().allowConversion());
+
+        String media = """
+                "mode":"IMAGE_GENERATION","prompt":"A green square",
+                "size":"1024x1024","quality":"standard","outputFormat":"png"
+                """;
+        ChatCommands.Intent generation = mapper.readValue(intent.formatted(media), ChatCommands.Intent.class);
+        assertTrue(generation.imageGeneration());
+        assertEquals(0, generation.maxInputTokens());
+        assertEquals(0, generation.timeoutSeconds());
+        assertThrows(DatabindException.class, () -> mapper.readValue(
+                intent.formatted(pureImage.replace("\"maxInputTokens\":1024,", "")), ChatCommands.Intent.class));
+    }
 
     @Test
     public void requestCopiesNestedInputAndCannotChangeAfterAcceptance() {

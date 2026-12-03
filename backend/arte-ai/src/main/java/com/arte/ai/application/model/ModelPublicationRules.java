@@ -51,7 +51,8 @@ public final class ModelPublicationRules {
             put(bindings, publication.binding().definition(), publication.binding());
             put(connections, publication.connection().definition(), publication.connection());
             RateDefinition rate = publication.rate();
-            put(rates, rate.definition(), new ControlConfiguration.Rate(rate.definition(), rate.inputPerMillion(), rate.outputPerMillion(), rate.toolPerCall()));
+            put(rates, rate.definition(), new ControlConfiguration.Rate(rate.definition(), rate.inputPerMillion(),
+                    rate.outputPerMillion(), rate.toolPerCall(), rate.image()));
         }
         return new ControlConfiguration(base.enabled(), base.releaseRef(), base.limits(), base.grants(),
                 List.copyOf(capabilities.values()), List.copyOf(bindings.values()), List.copyOf(connections.values()), List.copyOf(rates.values()), base.budgets());
