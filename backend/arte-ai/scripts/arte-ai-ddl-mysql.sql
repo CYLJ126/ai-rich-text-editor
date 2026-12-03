@@ -12,15 +12,15 @@ create table arte_ai_lock
 
 create table arte_ai_invocation
 (
-    id_key         char(64) not null comment '逻辑调用 ID 哈希'
+    id_key             char(64) not null comment '逻辑调用 ID 哈希'
         primary key,
-    owner_key      char(64) not null comment '租户、工作空间、主体组成的归属哈希',
+    owner_key          char(64) not null comment '租户、工作空间、主体组成的归属哈希',
     workspace_snapshot longtext not null comment '逻辑调用权威快照，包含状态、版本及执行上下文',
-    next_attempt   int      not null comment '最近已分配的尝试序号，初始为 0',
-    next_fence     bigint   not null comment '最近已分配的 fencing token，初始为 0',
-    next_sequence  bigint   not null comment '最近已提交的事件序号，初始为 0',
-    retained_after bigint   not null comment '已裁剪事件的最大序号，初始为 0',
-    written_bytes  bigint   not null comment '累计输出批次编码字节数，裁剪事件不减少该值'
+    next_attempt       int      not null comment '最近已分配的尝试序号，初始为 0',
+    next_fence         bigint   not null comment '最近已分配的 fencing token，初始为 0',
+    next_sequence      bigint   not null comment '最近已提交的事件序号，初始为 0',
+    retained_after     bigint   not null comment '已裁剪事件的最大序号，初始为 0',
+    written_bytes      bigint   not null comment '累计输出批次编码字节数，裁剪事件不减少该值'
 ) engine = InnoDB comment '新 AI 逻辑调用表';
 
 create table arte_ai_acceptance
@@ -46,48 +46,48 @@ create table arte_ai_attempt
 
 create table arte_ai_event
 (
-    invocation_key char(64) not null comment '所属逻辑调用 ID 哈希',
-    sequence_no    bigint   not null comment '调用内连续递增的事件序号，从 1 开始',
+    invocation_key     char(64) not null comment '所属逻辑调用 ID 哈希',
+    sequence_no        bigint   not null comment '调用内连续递增的事件序号，从 1 开始',
     workspace_snapshot longtext not null comment '已提交事件快照，包含有界输出批次、状态或终态',
     primary key (invocation_key, sequence_no)
 ) engine = InnoDB comment '新 AI 耐久执行事件表';
 
 create table arte_ai_operation
 (
-    invocation_key  char(64) not null comment '所属逻辑调用 ID 哈希',
-    operation_key   char(64) not null comment '操作类型及业务防重键组成的哈希',
-    digest          char(64) not null comment '首次提交的操作内容摘要',
-    first_sequence bigint not null comment '首次提交的首条事件序号',
-    event_count    int    not null comment '首次提交的事件数量',
-    result_snapshot longtext null comment '完成调用或控制回执快照，用于幂等重放',
+    invocation_key  char(64)     not null comment '所属逻辑调用 ID 哈希',
+    operation_key   char(64)     not null comment '操作类型及业务防重键组成的哈希',
+    digest          char(64)     not null comment '首次提交的操作内容摘要',
+    first_sequence  bigint       not null comment '首次提交的首条事件序号',
+    event_count     int          not null comment '首次提交的事件数量',
+    result_snapshot longtext     null comment '完成调用或控制回执快照，用于幂等重放',
     evidence_ref    varchar(256) null comment '可信远端核对证据引用',
     primary key (invocation_key, operation_key)
 ) engine = InnoDB comment '新 AI 追加及完成操作防重表';
 
 create table arte_ai_outbox
 (
-    message_key    char(64)    not null comment '调用 ID、消息类型及事件序号组成的消息哈希'
+    message_key     char(64)     not null comment '调用 ID、消息类型及事件序号组成的消息哈希'
         primary key,
-    invocation_key char(64)    not null comment '所属逻辑调用 ID 哈希',
+    invocation_key  char(64)     not null comment '所属逻辑调用 ID 哈希',
     invocation_id   varchar(256) not null comment '逻辑调用原始业务 ID',
     owner_tenant    varchar(256) not null comment '受理时的租户 ID',
     owner_workspace varchar(256) not null comment '受理时的工作空间 ID',
     owner_subject   varchar(256) not null comment '受理时的主体 ID',
-    kind           varchar(16) not null comment '消息类型：DISPATCH-派发；EVENT-事件通知',
-    sequence_no    bigint      not null comment '事件序号；派发消息为 0',
+    kind            varchar(16)  not null comment '消息类型：DISPATCH-派发；EVENT-事件通知',
+    sequence_no     bigint       not null comment '事件序号；派发消息为 0',
     worker_id       varchar(256) null comment '当前领取消息的 Worker ID',
-    token          bigint      not null comment '消息租约 fencing token，初始为 0',
-    lease_until    bigint      not null comment '租约截止时间，UTC Unix 毫秒，初始为 0',
-    delivered      int         not null comment '是否已确认投递：0-否；1-是',
-    work_class     varchar(32) not null default 'GENERATION' comment '受信调度类别；EVENT 忽略此字段',
-    provider_key   char(64)    not null default '' comment '固定提供者身份哈希',
-    space_key      char(64)    not null default '' comment '租户和空间组合哈希',
-    subject_key    char(64)    not null default '' comment '租户和主体组合哈希',
-    queued_at      bigint      not null default 0 comment '原受理排队时刻 UTC Unix 毫秒',
-    queue_deadline bigint      not null default 0 comment '原排队绝对期限 UTC Unix 毫秒',
-    queue_pending  int         not null default 0 comment '是否仍在排队',
-    queue_reserved int         not null default 0 comment '是否占用队列准入预留；生成保留至终态以覆盖重试',
-    finished       int         not null default 0 comment '调用是否已终态；仅用于调度收尾，不替代 Invocation 权威',
+    token           bigint       not null comment '消息租约 fencing token，初始为 0',
+    lease_until     bigint       not null comment '租约截止时间，UTC Unix 毫秒，初始为 0',
+    delivered       int          not null comment '是否已确认投递：0-否；1-是',
+    work_class      varchar(32)  not null default 'GENERATION' comment '受信调度类别；EVENT 忽略此字段',
+    provider_key    char(64)     not null default '' comment '固定提供者身份哈希',
+    space_key       char(64)     not null default '' comment '租户和空间组合哈希',
+    subject_key     char(64)     not null default '' comment '租户和主体组合哈希',
+    queued_at       bigint       not null default 0 comment '原受理排队时刻 UTC Unix 毫秒',
+    queue_deadline  bigint       not null default 0 comment '原排队绝对期限 UTC Unix 毫秒',
+    queue_pending   int          not null default 0 comment '是否仍在排队',
+    queue_reserved  int          not null default 0 comment '是否占用队列准入预留；生成保留至终态以覆盖重试',
+    finished        int          not null default 0 comment '调用是否已终态；仅用于调度收尾，不替代 Invocation 权威',
     constraint uk_arte_ai_outbox_event
         unique (invocation_key, kind, sequence_no)
 ) engine = InnoDB comment '新 AI 耐久派发及事件 Outbox 表';
@@ -97,40 +97,43 @@ create index idx_arte_ai_outbox_pending
 
 create table arte_ai_conversation
 (
-    id_key            char(64) not null comment '会话 ID 哈希'
+    id_key                  char(64) not null comment '会话 ID 哈希'
         primary key,
-    owner_key         char(64) not null comment '租户、工作空间、主体组成的归属哈希',
-    version_no        bigint   not null comment '会话版本，受理新调用时递增',
-    active_invocation char(64) null comment '当前活跃调用 ID 哈希；已知终态释放，UNKNOWN 保留',
-    workspace_snapshot longtext not null comment '会话权威快照'
+    owner_key               char(64) not null comment '租户、工作空间、主体组成的归属哈希',
+    version_no              bigint   not null comment '会话版本，受理新调用时递增',
+    active_invocation       char(64) null comment '当前活跃调用 ID 哈希；已知终态释放，UNKNOWN 保留',
+    active_media_invocation char(64) null comment '活动媒体调用 ID 哈希，与聊天占用独立',
+    workspace_snapshot      longtext not null comment '会话权威快照'
 ) engine = InnoDB comment '新 AI 独立会话表';
 
 create table arte_ai_turn
 (
-    id_key           char(64) not null comment '交流轮次 ID 哈希'
+    id_key             char(64)    not null comment '交流轮次 ID 哈希'
         primary key,
-    conversation_key char(64) not null comment '所属会话 ID 哈希',
-    sequence_no      bigint   not null comment '会话内连续递增的轮次序号，从 1 开始',
-    workspace_snapshot longtext not null comment '轮次快照，包含固定用户输入、历史路径及调用候选',
+    conversation_key   char(64)    not null comment '所属会话 ID 哈希',
+    sequence_no        bigint      not null comment '会话内连续递增的轮次序号，从 1 开始',
+    turn_kind          varchar(16) not null default 'CHAT' comment 'CHAT 聊天或 MEDIA 生图',
+    key idx_arte_ai_turn_kind (conversation_key, turn_kind, sequence_no),
+    workspace_snapshot longtext    not null comment '轮次快照，包含固定用户输入、历史路径及调用候选',
     constraint uk_arte_ai_turn_sequence
         unique (conversation_key, sequence_no)
 ) engine = InnoDB comment '新 AI 交流轮次表';
 
 create table arte_ai_account
 (
-    id_key    char(64) not null comment '预算账户引用哈希'
+    id_key             char(64) not null comment '预算账户引用哈希'
         primary key,
-    owner_key char(64) not null comment '租户、工作空间、主体组成的归属哈希',
+    owner_key          char(64) not null comment '租户、工作空间、主体组成的归属哈希',
     workspace_snapshot longtext not null comment '预算账户快照，包含币种、固定费率、限额、held、charged 及版本'
 ) engine = InnoDB comment '新 AI 预算账户表';
 
 create table arte_ai_reservation
 (
-    id_key         char(64) not null comment '预算预留 ID 哈希'
+    id_key             char(64) not null comment '预算预留 ID 哈希'
         primary key,
-    account_key    char(64) not null comment '所属预算账户引用哈希',
-    invocation_key char(64) not null comment '所属逻辑调用 ID 哈希',
-    attempt_key    char(64) not null comment '所属执行尝试 ID 哈希，每次尝试最多一个预留',
+    account_key        char(64) not null comment '所属预算账户引用哈希',
+    invocation_key     char(64) not null comment '所属逻辑调用 ID 哈希',
+    attempt_key        char(64) not null comment '所属执行尝试 ID 哈希，每次尝试最多一个预留',
     workspace_snapshot longtext not null comment '预算预留快照，包含金额、费率、状态、版本及有效期',
     constraint uk_arte_ai_reservation_attempt
         unique (attempt_key)
@@ -138,12 +141,12 @@ create table arte_ai_reservation
 
 create table arte_ai_settlement
 (
-    reservation_key    char(64)    not null comment '所属预算预留 ID 哈希',
-    settlement_key     char(64)    not null comment '结算业务防重键哈希',
-    digest             char(64)    not null comment '结算内容及证据组成的摘要',
-    workspace_snapshot longtext    not null comment '首次提交的结算事实快照',
-    result_snapshot    longtext    not null comment '该次结算首次提交的预留快照，用于幂等重放',
-    evidence_kind      varchar(32) not null comment '证据类型：UNKNOWN_COST；PROVIDER_BILL；PROVEN_NOT_DISPATCHED',
+    reservation_key    char(64)     not null comment '所属预算预留 ID 哈希',
+    settlement_key     char(64)     not null comment '结算业务防重键哈希',
+    digest             char(64)     not null comment '结算内容及证据组成的摘要',
+    workspace_snapshot longtext     not null comment '首次提交的结算事实快照',
+    result_snapshot    longtext     not null comment '该次结算首次提交的预留快照，用于幂等重放',
+    evidence_kind      varchar(32)  not null comment '证据类型：UNKNOWN_COST；PROVIDER_BILL；PROVEN_NOT_DISPATCHED',
     evidence_ref       varchar(256) null comment '可信账单或未发送证据引用',
     primary key (reservation_key, settlement_key)
 ) engine = InnoDB comment '新 AI 预算结算事实表';
@@ -159,10 +162,10 @@ create table arte_ai_conversation_creation
 
 create table arte_ai_context_snapshot
 (
-    id_key         char(64) not null comment '归属及上下文快照 ID 组成的哈希'
+    id_key             char(64) not null comment '归属及上下文快照 ID 组成的哈希'
         primary key,
-    owner_key      char(64) not null comment '租户、工作空间、主体组成的归属哈希',
-    payload_digest char(64) not null comment '实际存储 JSON 字节的 SHA-256',
+    owner_key          char(64) not null comment '租户、工作空间、主体组成的归属哈希',
+    payload_digest     char(64) not null comment '实际存储 JSON 字节的 SHA-256',
     workspace_snapshot longtext not null comment 'schemaVersion=1 的不可变上下文快照'
 ) engine = InnoDB comment '新 AI 实际输入快照表';
 
@@ -231,15 +234,15 @@ create table arte_ai_conversation_metadata
     pinned                boolean                                                not null comment '是否置顶：0-否；1-是，同一归属最多置顶 7 个会话',
     title_manually_edited boolean                                                not null comment '是否保护标题免于自动改名：0-否；1-是，人工改名及旧会话初始化时置为 1',
     auto_title_resolved   boolean                                                not null comment '是否已结束首次用户消息自动命名：0-待处理；1-已结束，旧会话初始化时置为 1',
-    preview_text          mediumtext null comment '最近用户轮次的输入摘要，按 30 个扩展字素簇截断，超长追加省略号，无摘要时为 NULL',
+    preview_text          mediumtext                                             null comment '最近用户轮次的输入摘要，按 30 个扩展字素簇截断，超长追加省略号，无摘要时为 NULL',
     preview_sequence      bigint                                                 not null default 0 comment '当前预览对应的轮次序号，初始为 0，防止历史回填覆盖较新预览',
-    user_message_count    bigint null comment '按消息身份去重后的用户消息数，空会话为 0，历史统计尚未完成时为 NULL',
-    last_message_micros   bigint null comment '最近消息生成时间，UTC Unix 微秒，无消息或历史生成时间无法完整恢复时为 NULL',
+    user_message_count    bigint                                                 null comment '按消息身份去重后的用户消息数，空会话为 0，历史统计尚未完成时为 NULL',
+    last_message_micros   bigint                                                 null comment '最近消息生成时间，UTC Unix 微秒，无消息或历史生成时间无法完整恢复时为 NULL',
     sort_micros           bigint                                                 not null comment '列表活动排序时间，UTC Unix 微秒，按降序读取，无可用消息时间时使用会话创建时间',
     created_micros        bigint                                                 not null comment '会话创建时间，UTC Unix 微秒',
     statistics_ready      boolean                                                not null comment '消息统计是否完整可用：0-待回填或历史数据不完整；1-完整可用',
-    index                 idx_ai_conversation_list (owner_key,pinned,active,sort_micros desc,conversation_id desc)
-) engine=InnoDB comment '新 AI 会话列表元数据及消息统计表';
+    index idx_ai_conversation_list (owner_key, pinned, active, sort_micros desc, conversation_id desc)
+) engine = InnoDB comment '新 AI 会话列表元数据及消息统计表';
 
 create table arte_ai_conversation_metadata_command
 (
@@ -248,7 +251,7 @@ create table arte_ai_conversation_metadata_command
     request_digest     char(64) not null comment '会话 ID、预期元数据版本、操作类型及目标值组成的规范化请求摘要',
     workspace_snapshot longtext not null comment '首次提交的命令结果快照，包含结果码及可选成功回执，用于幂等重放',
     primary key (owner_key, command_key)
-) engine=InnoDB comment '新 AI 会话元数据修改命令幂等回执表';
+) engine = InnoDB comment '新 AI 会话元数据修改命令幂等回执表';
 
 -- 只保存消息身份与时间，不存消息正文；用户按 messageId、助手按 invocation/attempt 去重。
 create table arte_ai_conversation_message_fact
@@ -258,7 +261,7 @@ create table arte_ai_conversation_message_fact
     message_role     varchar(16) not null comment '消息角色：USER-用户；ASSISTANT-助手',
     generated_micros bigint      not null comment '消息生成时间，UTC Unix 微秒，用户取轮次创建时间，助手取首次可见文本事件时间',
     primary key (conversation_key, fact_key)
-) engine=InnoDB comment '新 AI 会话消息身份及生成时间去重事实表';
+) engine = InnoDB comment '新 AI 会话消息身份及生成时间去重事实表';
 
 -- AI TOOL S1-04：与 arte-ai-tool-catalog-migration.sql 的建表段保持一致。
 create table arte_ai_tool_provider
@@ -270,7 +273,7 @@ create table arte_ai_tool_provider
     workspace_snapshot longtext not null comment '白名单 schemaVersion=1 的不可变内部快照，不是公共工作空间数据',
     created_micros     bigint   not null comment '首次登记时的 UTC Unix 微秒，重放不改写',
     constraint uk_tool_provider_version unique (identity_key, version_key)
-) engine=InnoDB comment 'AI TOOL 提供者不可变固定版本表';
+) engine = InnoDB comment 'AI TOOL 提供者不可变固定版本表';
 
 create table arte_ai_tool_schema
 (
@@ -281,7 +284,7 @@ create table arte_ai_tool_schema
     workspace_snapshot longtext not null comment '白名单 schemaVersion=1 的不可变内部快照，不是公共工作空间数据',
     created_micros     bigint   not null comment '首次登记时的 UTC Unix 微秒，重放不改写',
     constraint uk_tool_schema_version unique (identity_key, version_key)
-) engine=InnoDB comment 'AI TOOL Schema不可变固定版本表';
+) engine = InnoDB comment 'AI TOOL Schema不可变固定版本表';
 
 create table arte_ai_tool_definition
 (
@@ -296,18 +299,18 @@ create table arte_ai_tool_definition
     workspace_snapshot       longtext not null comment '白名单 schemaVersion=1 的不可变内部快照，不是公共工作空间数据',
     created_micros           bigint   not null comment '首次登记时的 UTC Unix 微秒，重放不改写',
     constraint uk_tool_definition_version unique (identity_key, version_key),
-    index                    ix_tool_definition_provider (provider_key, id_key),
+    index ix_tool_definition_provider (provider_key, id_key),
     constraint fk_tool_definition_provider foreign key (provider_key) references arte_ai_tool_provider (id_key),
     constraint fk_tool_definition_input foreign key (input_schema_key) references arte_ai_tool_schema (id_key),
     constraint fk_tool_definition_output foreign key (output_schema_key) references arte_ai_tool_schema (id_key),
     constraint fk_tool_definition_config foreign key (configuration_schema_key) references arte_ai_tool_schema (id_key)
-) engine=InnoDB comment 'AI TOOL 工具定义不可变固定版本表';
+) engine = InnoDB comment 'AI TOOL 工具定义不可变固定版本表';
 
 -- AI TOOL S1-06：与 arte-ai-tool-release-migration.sql 的建表段保持一致。
 create table arte_ai_tool_release
 (
     tool_key            char(64)    not null comment '固定工具引用的长度前缀 SHA-256，与不可变定义表同键' primary key,
-    compatible_from_key char(64) null comment '已发布兼容前驱固定工具键；首次发布冻结，不按标签排序',
+    compatible_from_key char(64)    null comment '已发布兼容前驱固定工具键；首次发布冻结，不按标签排序',
     row_version         bigint      not null comment '治理乐观版本，从首次成功管理变更的 1 开始',
     state               varchar(16) not null comment 'PUBLISHED、DEPRECATED 或 DISABLED；无记录派生 DRAFT',
     payload_digest      char(64)    not null comment '实际白名单快照的 SHA-256，读取时核对',
@@ -318,7 +321,7 @@ create table arte_ai_tool_release
     constraint fk_tool_release_predecessor foreign key (compatible_from_key) references arte_ai_tool_definition (id_key),
     constraint ck_tool_release_version check (row_version > 0),
     constraint ck_tool_release_state check (state in ('PUBLISHED', 'DEPRECATED', 'DISABLED'))
-) engine=InnoDB comment 'AI TOOL 当前生命周期与固定发布契约表';
+) engine = InnoDB comment 'AI TOOL 当前生命周期与固定发布契约表';
 
 create table arte_ai_tool_release_command
 (
@@ -331,8 +334,8 @@ create table arte_ai_tool_release_command
     payload_digest   char(64)    not null comment '首次审计回执实际快照 SHA-256',
     receipt_snapshot longtext    not null comment 'tool-release-receipt v1：实际操作者、原因、审核证据及原始决定，不可变',
     recorded_micros  bigint      not null comment '首次决定的 UTC Unix 微秒，重放不改写',
-    index            ix_tool_release_history (tool_key, command_key)
-) engine=InnoDB comment 'AI TOOL 管理命令防重与不可变变更审计回执表';
+    index ix_tool_release_history (tool_key, command_key)
+) engine = InnoDB comment 'AI TOOL 管理命令防重与不可变变更审计回执表';
 
 -- AI TOOL S1-07 增量：在 S1-04 目录及 S1-06 发布表之后显式部署。
 -- 停写、备份并核对四张目标表不存在；不修改已有聊天绑定，不自动建绑或启用 TOOL。
@@ -346,9 +349,9 @@ create table arte_ai_tool_binding
     row_version    bigint       not null comment '当前不可变 rN 修订的乐观版本，从 1 开始',
     payload_digest char(64)     not null comment '当前绑定白名单快照 SHA-256',
     snapshot       longtext     not null comment 'tool-binding v1：owner、名称、启停、当前版本及创建更新时间',
-    index          ix_tool_binding_owner (owner_key, binding_key),
+    index ix_tool_binding_owner (owner_key, binding_key),
     constraint ck_tool_binding_version check (row_version > 0)
-) engine=InnoDB comment 'AI TOOL 私有绑定稳定身份及当前修订指针';
+) engine = InnoDB comment 'AI TOOL 私有绑定稳定身份及当前修订指针';
 
 create table arte_ai_tool_binding_revision
 (
@@ -358,10 +361,10 @@ create table arte_ai_tool_binding_revision
     tool_key       char(64) not null comment '固定工具基线引用摘要，不表示已解析的最新版本',
     payload_digest char(64) not null comment '不可变修订快照 SHA-256',
     snapshot       longtext not null comment 'tool-binding-revision v1：完整覆盖配置、选择规则、策略与 Secret 引用；不存凭据值',
-    index          ix_tool_binding_revision (binding_key, artifact_key),
+    index ix_tool_binding_revision (binding_key, artifact_key),
     constraint fk_tool_binding_revision_owner foreign key (binding_key) references arte_ai_tool_binding (binding_key),
     constraint fk_tool_binding_revision_tool foreign key (tool_key) references arte_ai_tool_definition (id_key)
-) engine=InnoDB comment 'AI TOOL 不可变完整绑定修订';
+) engine = InnoDB comment 'AI TOOL 不可变完整绑定修订';
 
 create table arte_ai_tool_binding_resolution
 (
@@ -371,11 +374,11 @@ create table arte_ai_tool_binding_resolution
     tool_key       char(64) not null comment '本次解析的实际固定工具版本摘要',
     payload_digest char(64) not null comment '不可变解析材料白名单快照 SHA-256',
     snapshot       longtext not null comment 'tool-binding-resolution v1：实际工具、合并配置、配置摘要和约束，不含调用参数及运行身份',
-    index          ix_tool_binding_resolution (binding_key, artifact_key),
+    index ix_tool_binding_resolution (binding_key, artifact_key),
     constraint fk_tool_binding_resolution_owner foreign key (binding_key) references arte_ai_tool_binding (binding_key),
     constraint fk_tool_binding_resolution_revision foreign key (revision_key) references arte_ai_tool_binding_revision (artifact_key),
     constraint fk_tool_binding_resolution_tool foreign key (tool_key) references arte_ai_tool_definition (id_key)
-) engine=InnoDB comment 'AI TOOL 内容寻址的固定解析材料';
+) engine = InnoDB comment 'AI TOOL 内容寻址的固定解析材料';
 
 create table arte_ai_tool_binding_command
 (
@@ -385,8 +388,8 @@ create table arte_ai_tool_binding_command
     request_digest char(64) not null comment '完整原始命令语义摘要，集合先排序',
     payload_digest char(64) not null comment '原始审计回执白名单快照 SHA-256',
     snapshot       longtext not null comment 'tool-binding-receipt v1：原始命令、原因、实际操作者及成功或拒绝决定，不可变',
-    index          ix_tool_binding_history (owner_key, binding_key, command_key)
-) engine=InnoDB comment 'AI TOOL 个人绑定管理防重与不可变审计回执';
+    index ix_tool_binding_history (owner_key, binding_key, command_key)
+) engine = InnoDB comment 'AI TOOL 个人绑定管理防重与不可变审计回执';
 
 -- AI TOOL S1-08：完整本地目录刷新命令与不可变审计；在 S1-04/06/07 后显式部署。
 -- 停写、备份、确认目标表不存在；运行时不执行 DDL，不回填发布、不创建绑定。
@@ -396,7 +399,7 @@ create table arte_ai_tool_discovery_command
     request_digest char(64) not null comment '完整本地刷新意图、可信 Scope 与原因的语义摘要',
     payload_digest char(64) not null comment '原始白名单审计回执的字节摘要',
     snapshot       longtext not null comment 'tool-discovery-receipt v1；首次观察、原始决定、实际操作者和原因，不包含目录内容或秘密'
-) engine=InnoDB comment 'AI TOOL 完整本地目录刷新管理防重与不可变审计';
+) engine = InnoDB comment 'AI TOOL 完整本地目录刷新管理防重与不可变审计';
 
 create table if not exists arte_ai_tool_active_binding
 (
@@ -407,25 +410,25 @@ create table if not exists arte_ai_tool_active_binding
     snapshot       text     not null comment '不可变生效回执及固定方案引用',
     primary key (slot_key, row_version),
     unique key uk_tool_active_operation (operation_key)
-) engine=InnoDB comment 'AI TOOL 个人生效版本及启用回执';
+    ) engine = InnoDB comment 'AI TOOL 个人生效版本及启用回执';
 
 -- AI TOOL S2-03：独立本地免费只读执行快照，与通用受理同事务提交。
 create table arte_ai_tool_execution_snapshot
 (
-    invocation_key    char(64) not null comment '所属 Invocation ID 的长度前缀 SHA-256，一对一主键' primary key,
-    owner_key         char(64) not null comment '租户、空间、主体的长度前缀 SHA-256',
-    binding_key       char(64) not null comment '稳定绑定 ID 的长度前缀 SHA-256，重放不重新选择版本',
-    idempotency_key   char(64) not null comment '业务幂等键的长度前缀 SHA-256',
-    submission_digest char(64) not null comment '原始参数及请求上限摘要，不含重新分配 ID、时刻或当前配置',
-    request_digest    char(64) not null comment '固定实际版本、配置、Schema、策略和权限上限的执行摘要',
-    payload_digest    char(64) not null comment '实际内部快照字节的 SHA-256，读取时重验',
-    snapshot          longtext not null comment 'tool-execution-snapshot v1：独立本地免费只读执行材料，无运行资源或凭据值',
-    accepted_at        bigint not null default 0 comment 'S6-02 受理时刻 UTC Unix 毫秒；0 表示历史查询投影尚未回填',
-    observation        text null comment 'S6-02 v1 小型查询元数据，不含参数、配置、授权或输出；历史待回填为 null',
+    invocation_key     char(64) not null comment '所属 Invocation ID 的长度前缀 SHA-256，一对一主键' primary key,
+    owner_key          char(64) not null comment '租户、空间、主体的长度前缀 SHA-256',
+    binding_key        char(64) not null comment '稳定绑定 ID 的长度前缀 SHA-256，重放不重新选择版本',
+    idempotency_key    char(64) not null comment '业务幂等键的长度前缀 SHA-256',
+    submission_digest  char(64) not null comment '原始参数及请求上限摘要，不含重新分配 ID、时刻或当前配置',
+    request_digest     char(64) not null comment '固定实际版本、配置、Schema、策略和权限上限的执行摘要',
+    payload_digest     char(64) not null comment '实际内部快照字节的 SHA-256，读取时重验',
+    snapshot           longtext not null comment 'tool-execution-snapshot v1：独立本地免费只读执行材料，无运行资源或凭据值',
+    accepted_at        bigint   not null default 0 comment 'S6-02 受理时刻 UTC Unix 毫秒；0 表示历史查询投影尚未回填',
+    observation        text     null comment 'S6-02 v1 小型查询元数据，不含参数、配置、授权或输出；历史待回填为 null',
     observation_digest char(64) null comment '查询元数据原文 SHA-256；读取时重验',
     constraint uk_tool_admission_replay unique (owner_key, binding_key, idempotency_key),
     constraint fk_tool_admission_invocation foreign key (invocation_key) references arte_ai_invocation (id_key)
-) engine=InnoDB comment 'AI TOOL 与通用受理同事务的不可变执行快照';
+) engine = InnoDB comment 'AI TOOL 与通用受理同事务的不可变执行快照';
 
 create index idx_tool_observation_time on arte_ai_tool_execution_snapshot (owner_key, accepted_at, invocation_key);
 create index idx_tool_observation_binding on arte_ai_tool_execution_snapshot (owner_key, binding_key, accepted_at, invocation_key);
@@ -442,7 +445,7 @@ create table arte_ai_scheduling_permit
     space_key    char(64)    not null comment '受信空间身份哈希',
     provider_key char(64)    not null comment '固定提供者身份哈希',
     lease_until  bigint      not null comment '数据库时钟下租约截止毫秒'
-) engine=InnoDB comment '新 AI 分类调度容量许可；不代替 Attempt 或模型限流';
+) engine = InnoDB comment '新 AI 分类调度容量许可；不代替 Attempt 或模型限流';
 create index idx_arte_ai_scheduling_class on arte_ai_scheduling_permit (work_class, lease_until);
 create index idx_arte_ai_scheduling_space on arte_ai_scheduling_permit (space_key, lease_until);
 create index idx_arte_ai_scheduling_provider on arte_ai_scheduling_permit (provider_key, lease_until);
@@ -450,20 +453,20 @@ create table arte_ai_dispatch_cursor
 (
     work_class varchar(32) not null primary key comment '公平调度类别',
     last_space char(64)    not null comment '最近服务的空间哈希；跨实例轮转'
-) engine=InnoDB comment '新 AI 分类调度的耐久空间游标';
+) engine = InnoDB comment '新 AI 分类调度的耐久空间游标';
 create table arte_ai_dispatch_pool
 (
     pool_key        varchar(32) not null primary key comment '同构执行池身份',
     policy_digest   char(64)    not null comment '调度配置固定摘要',
     manifest_digest varchar(64) not null comment '固定本地工具清单摘要；无工具池时为空'
-) engine=InnoDB comment '新 AI 同构执行池契约；变更前须停写并排空许可';
+) engine = InnoDB comment '新 AI 同构执行池契约；变更前须停写并排空许可';
 
 create table arte_ai_queue_capacity
 (
     counter_key  char(64) not null primary key comment '集群、类别、空间或主体队列预留维度哈希',
     reservations int      not null comment '当前逻辑队列预留数；与受理及释放同事务',
     constraint ck_arte_ai_queue_nonnegative check (reservations >= 0)
-) engine=InnoDB comment '新 AI 耐久队列准入容量计数；不能用近似查询放行';
+) engine = InnoDB comment '新 AI 耐久队列准入容量计数；不能用近似查询放行';
 
 -- AI TOOL S3-01：先安装通用执行及 S2 受理表，停写、备份后显式执行一次。
 -- 本脚本不开放审批 HTTP／写工具、不创建审批人；运行时不建表。
@@ -480,8 +483,8 @@ create table arte_ai_tool_approval
     snapshot       longtext    not null comment 'tool-approval v1：固定摘要、模式、审批人及决定，无凭据值',
     constraint uk_tool_approval_id unique (approval_key),
     constraint fk_tool_approval_invocation foreign key (invocation_key) references arte_ai_invocation (id_key),
-    index          ix_tool_approval_expiry (state, expires_at, invocation_key)
-) engine=InnoDB comment 'AI TOOL 审批事实，与等待／排队／完成共用物理事务';
+    index ix_tool_approval_expiry (state, expires_at, invocation_key)
+) engine = InnoDB comment 'AI TOOL 审批事实，与等待／排队／完成共用物理事务';
 
 -- S3-02：已有 S3-01 库停写备份后执行一次，再执行同目录 audience-backfill-mysql.sql。
 -- 全新库使用全量 DDL；此处不开放审批、不授予角色、不在运行时自动执行。
@@ -491,10 +494,10 @@ create table arte_ai_tool_approval_audience
     invocation_key char(64) not null comment '审批所属原 Invocation ID 哈希',
     pending        int      not null default 1 comment '待办定位投影；唯一决定与该标记清理同事务，读取仍核验审批权威状态',
     primary key (actor_key, invocation_key),
-    index          ix_tool_approval_actor_pending (actor_key,pending,invocation_key),
-    index          ix_tool_approval_audience_inv (invocation_key),
+    index ix_tool_approval_actor_pending (actor_key, pending, invocation_key),
+    index ix_tool_approval_audience_inv (invocation_key),
     constraint fk_tool_approval_audience_inv foreign key (invocation_key) references arte_ai_invocation (id_key)
-) engine=InnoDB comment '审批参与者定位索引，不替代当前成员、操作或资源授权';
+) engine = InnoDB comment '审批参与者定位索引，不替代当前成员、操作或资源授权';
 
 -- S3-04：以下三表用于自动业务结果核对；已有库使用独立增量，不重复执行完整基线。
 -- 独立新表名，不复用参考项目旧 reconciliation 表；不在应用运行时建表，不授予核对或执行权限。
@@ -519,10 +522,10 @@ create table arte_ai_tool_outcome_check
     valid_until    bigint       not null comment '首次 UNKNOWN 加 30 分钟硬上限',
     last_code      varchar(96)  not null comment '安全结果码，不保存原始异常或业务参数',
     evidence_key   varchar(64)  not null comment '最终可信证据键，空串表示未确认',
-    index          ix_tool_outcome_due(state,next_check,invocation_key),
+    index ix_tool_outcome_due (state, next_check, invocation_key),
     constraint fk_tool_outcome_inv foreign key (invocation_key) references arte_ai_invocation (id_key),
     constraint ck_tool_outcome_count check (check_count >= 0 and check_count <= 6)
-) engine=InnoDB comment '独立可靠业务核对工作项；无 execute 权限';
+) engine = InnoDB comment '独立可靠业务核对工作项；无 execute 权限';
 
 create table arte_ai_tool_outcome_evidence
 (
@@ -536,14 +539,14 @@ create table arte_ai_tool_outcome_evidence
     recorded_at     bigint       not null,
     primary key (invocation_key, evidence_key),
     constraint fk_tool_outcome_evidence foreign key (invocation_key) references arte_ai_tool_outcome_check (invocation_key)
-) engine=InnoDB comment '核对证据审计，与原调用终态及事件同事务';
+) engine = InnoDB comment '核对证据审计，与原调用终态及事件同事务';
 
 create table arte_ai_tool_outcome_scan
 (
     scan_key  varchar(16) not null primary key,
     after_key varchar(64) not null comment '一次历史回填的主键游标，不重扫全库',
     completed boolean     not null comment '扫描完毕后仅靠 UNKNOWN 原子登记接收新任务'
-) engine=InnoDB comment '启用时每轮最多扫描 32 条历史调用，游标与任务同事务';
+) engine = InnoDB comment '启用时每轮最多扫描 32 条历史调用，游标与任务同事务';
 
 -- S3-05：已有 S3-04 库停写、备份后显式执行；全新基线已包含，不重复执行。
 -- 不修改业务／费用事实，不授予角色，不复用旧项目核对表。
@@ -557,9 +560,9 @@ create table arte_ai_tool_outcome_review
     next_step      varchar(1000) not null,
     due_at         bigint        not null comment '责任方处理截止 UTC epoch millis',
     alerted_at     bigint        not null comment '最近后台告警，避免每轮重复通知',
-    index          ix_tool_review_due(due_at,invocation_key),
+    index ix_tool_review_due (due_at, invocation_key),
     constraint fk_tool_review_case foreign key (invocation_key) references arte_ai_tool_outcome_check (invocation_key)
-) engine=InnoDB comment '人工责任方及下一步；原 Case 版本统一仲裁';
+) engine = InnoDB comment '人工责任方及下一步；原 Case 版本统一仲裁';
 
 create table arte_ai_tool_outcome_review_command
 (
@@ -582,9 +585,9 @@ create table arte_ai_tool_outcome_review_command
     note               varchar(2100) not null comment '人工核验记录及决定原因；不得录入凭据',
     next_step          varchar(1000) not null,
     recorded_at        bigint        not null,
-    index              ix_tool_review_history(invocation_key,recorded_at,command_key),
+    index ix_tool_review_history (invocation_key, recorded_at, command_key),
     constraint fk_tool_review_command foreign key (invocation_key) references arte_ai_tool_outcome_check (invocation_key)
-) engine=InnoDB comment '核对命令防重与不可变人工证据审计，同键异义拒绝';
+) engine = InnoDB comment '核对命令防重与不可变人工证据审计，同键异义拒绝';
 
 -- S4-02：已有 S3 库停写、备份后显式执行；新装完整基线已包含，不重复执行。
 -- 独立 Run 推进基础，不改 Invocation、Turn、账本和现有 Outbox，不自动启动 Worker。
@@ -600,8 +603,8 @@ create table arte_ai_tool_chat_run
     state_snapshot    longtext not null comment '权威检查点和累计计划数；子操作计划不表示实际执行',
     version           bigint   not null,
     deadline          bigint   not null comment 'Run 原总期限，UTC epoch millis；恢复不能延长',
-    unique key uk_tool_chat_admission(owner_key,idempotency_key)
-) engine=InnoDB comment '工具聊天根执行；不冒充通用 Invocation';
+    unique key uk_tool_chat_admission (owner_key, idempotency_key)
+) engine = InnoDB comment '工具聊天根执行；不冒充通用 Invocation';
 
 create table arte_ai_tool_chat_run_work
 (
@@ -612,9 +615,9 @@ create table arte_ai_tool_chat_run_work
     lease_until    bigint       not null,
     fence          bigint       not null comment '每次领取递增；过期及旧 token 不能写检查点',
     signal_version bigint       not null comment '持租期间收到的唤醒不能被稍后的 park 覆盖',
-    index          ix_tool_chat_work_due(enabled,available_at,lease_until,run_key),
+    index ix_tool_chat_work_due (enabled, available_at, lease_until, run_key),
     constraint fk_tool_chat_work_run foreign key (run_key) references arte_ai_tool_chat_run (run_key)
-) engine=InnoDB comment 'Run 独立耐久唤醒与租约，不派发模型或业务工具';
+) engine = InnoDB comment 'Run 独立耐久唤醒与租约，不派发模型或业务工具';
 
 create table arte_ai_tool_chat_run_step
 (
@@ -622,9 +625,9 @@ create table arte_ai_tool_chat_run_step
     run_key        char(64) not null,
     payload_digest char(64) not null,
     snapshot       longtext not null comment 'round／kind／modelCallId 到子执行及领域操作键的不可变映射',
-    index          ix_tool_chat_steps(run_key,child_key),
+    index ix_tool_chat_steps (run_key, child_key),
     constraint fk_tool_chat_step_run foreign key (run_key) references arte_ai_tool_chat_run (run_key)
-) engine=InnoDB comment '固定逻辑步骤及输入；实际子 Invocation 由后续受理幂等创建';
+) engine = InnoDB comment '固定逻辑步骤及输入；实际子 Invocation 由后续受理幂等创建';
 
 create table arte_ai_tool_chat_run_command
 (
@@ -635,7 +638,7 @@ create table arte_ai_tool_chat_run_command
     snapshot       longtext not null comment '同键同义返回原回执，跨租约重放不重复推进',
     primary key (run_key, command_key),
     constraint fk_tool_chat_command_run foreign key (run_key) references arte_ai_tool_chat_run (run_key)
-) engine=InnoDB comment '推进命令防重，与检查点、步骤和工作项同事务提交';
+) engine = InnoDB comment '推进命令防重，与检查点、步骤和工作项同事务提交';
 -- S4-03：已有 S4-02 库停写、备份后显式执行；新装完整基线已包含，不重复执行。
 -- 会话轮次快照以 schemaVersion=2 写入，保存由会话历史读取的类型化候选。
 alter table arte_ai_conversation
@@ -649,9 +652,9 @@ create table arte_ai_tool_chat_link
     conversation_version bigint       not null,
     request_digest       char(64)     not null comment '原 Turn 及提交版本摘要，防跨会话幂等串用',
     final_invocation_id  varchar(256) null comment '最终完整模型回答的真实子 Invocation；工具中间结果不能写入',
-    index                ix_tool_chat_link_turn(conversation_id,turn_id),
+    index ix_tool_chat_link_turn (conversation_id, turn_id),
     constraint fk_tool_chat_link_run foreign key (run_key) references arte_ai_tool_chat_run (run_key)
-) engine=InnoDB comment 'Run 聊天归属及最终回答来源；与会话占用、Turn 同事务';
+) engine = InnoDB comment 'Run 聊天归属及最终回答来源；与会话占用、Turn 同事务';
 
 create table arte_ai_tool_chat_run_event
 (
@@ -660,7 +663,7 @@ create table arte_ai_tool_chat_run_event
     snapshot    longtext not null comment '状态与检查点通知，不含正文、工具参数、密钥',
     primary key (run_key, sequence_no),
     constraint fk_tool_chat_event_run foreign key (run_key) references arte_ai_tool_chat_run (run_key)
-) engine=InnoDB comment 'Run 事务事件；RUN_EVENT Outbox 至少一次提示，可按游标补读';
+) engine = InnoDB comment 'Run 事务事件；RUN_EVENT Outbox 至少一次提示，可按游标补读';
 -- S4-04：已有 S4-03 库停写、备份后显式执行；新装完整基线已包含，不重复执行。
 -- 不为旧 Run 猜测额度／账户；旧无预算快照可读取，但不得派发新的 Run 子调用。
 create table arte_ai_tool_chat_budget
@@ -672,7 +675,7 @@ create table arte_ai_tool_chat_budget
     snapshot longtext not null comment '预算快照：限额 L、已确认费用 C、未收敛预留 H 和超额阻断标志；金额按 Money 精确保存',
     primary key (run_key, currency),
     constraint fk_tool_chat_budget_run foreign key (run_key) references arte_ai_tool_chat_run (run_key)
-) engine=InnoDB comment 'Run 附加费用上限，与现有账户账本同事务占用和结算';
+) engine = InnoDB comment 'Run 附加费用上限，与现有账户账本同事务占用和结算';
 
 create table arte_ai_tool_chat_budget_allocation
 (
@@ -680,15 +683,15 @@ create table arte_ai_tool_chat_budget_allocation
     invocation_key  char(64)    not null comment '收费子 Invocation ID 的长度前缀 SHA-256 摘要',
     attempt_key     char(64)    not null comment '收费 Attempt ID 的长度前缀 SHA-256 摘要，全局唯一',
     attempt_number  int         not null comment '子 Invocation 内的尝试序号，从 1 开始；重试独立占用额度',
-    charge_kind varchar(16) not null comment '费用类别；MODEL 模型调用或 TOOL 按次收费工具',
+    charge_kind     varchar(16) not null comment '费用类别；MODEL 模型调用或 TOOL 按次收费工具',
     reservation_key char(64)    not null comment '账户 Reservation ID 的长度前缀 SHA-256 摘要，与本分配记录一一对应',
     digest          char(64)    not null comment 'snapshot 编码内容的 SHA-256 摘要，用于读取时校验完整性',
     snapshot        longtext    not null comment '分配快照：固定报价、费率、账户引用、预留身份、费用状态、实际费用及版本；未知费用保留报价预留',
     primary key (run_key, invocation_key, attempt_number, charge_kind),
-    unique key uk_tool_chat_allocation_attempt(attempt_key),
-    unique key uk_tool_chat_allocation_reservation(reservation_key),
+    unique key uk_tool_chat_allocation_attempt (attempt_key),
+    unique key uk_tool_chat_allocation_reservation (reservation_key),
     constraint fk_tool_chat_allocation_run foreign key (run_key) references arte_ai_tool_chat_run (run_key)
-) engine=InnoDB comment '收费 Attempt 唯一 Run 预留事实；未知费用不因到期或取消释放';
+) engine = InnoDB comment '收费 Attempt 唯一 Run 预留事实；未知费用不因到期或取消释放';
 
 -- S5-02：已有环境在升级消费者后、启用收费工具前执行一次；不修改既有账户或历史费用。
 create table arte_ai_tool_bill
@@ -700,24 +703,21 @@ create table arte_ai_tool_bill
     charge_snapshot longtext not null comment '可信账单或未进入适配器的零费用证据；不含密钥及原始响应',
     constraint fk_tool_bill_attempt foreign key (attempt_key) references arte_ai_attempt (id_key),
     constraint fk_tool_bill_invocation foreign key (invocation_key) references arte_ai_invocation (id_key)
-) engine=InnoDB comment '工具独立费用证据，业务结果保存失败时仍可恢复结算';
+) engine = InnoDB comment '工具独立费用证据，业务结果保存失败时仍可恢复结算';
 create table arte_ai_tool_price_guard
 (
-    rate_key     char(64) not null primary key comment '固定工具费率引用摘要，跨账户及 Run 共享',
-    blocked      boolean  not null default false comment '真实费用超过报价后锁存，禁止该费率新派发',
+    rate_key     char(64)     not null primary key comment '固定工具费率引用摘要，跨账户及 Run 共享',
+    blocked      boolean      not null default false comment '真实费用超过报价后锁存，禁止该费率新派发',
     evidence_ref varchar(256) null comment '触发阻断的可信费用证据引用'
-) engine=InnoDB comment '工具报价上界失效阻断，不自动复位';
+) engine = InnoDB comment '工具报价上界失效阻断，不自动复位';
 
 -- AC12 公共聊天命令。已有库使用 arte-ai-chat-command-migration.sql。
 create table if not exists arte_ai_chat_defaults
 (
     conversation_key
-    char
-(
-    64
-) character set ascii collate ascii_bin not null comment '会话 ID 的摘要'
+    char(64) character set ascii collate ascii_bin not null comment '会话 ID 的摘要'
     primary key,
-    payload longtext not null comment '会话默认配置快照，包含配置版本、默认助手及工具'
+    payload longtext                                       not null comment '会话默认配置快照，包含配置版本、默认助手及工具'
     )
     engine = InnoDB
     row_format = dynamic
@@ -728,16 +728,10 @@ create table if not exists arte_ai_chat_defaults
 create table if not exists arte_ai_chat_defaults_receipt
 (
     command_key
-    char
-(
-    64
-) character set ascii collate ascii_bin not null comment '会话默认配置修改命令的幂等键摘要'
+    char(64) character set ascii collate ascii_bin not null comment '会话默认配置修改命令的幂等键摘要'
     primary key,
-    request_digest char
-(
-    64
-) character set ascii collate ascii_bin not null comment '规范化配置修改请求的摘要，用于核对原键重放',
-    payload longtext not null comment '首次成功应用的配置快照，用于返回原命令回执'
+    request_digest char(64) character set ascii collate ascii_bin not null comment '规范化配置修改请求的摘要，用于核对原键重放',
+    payload        longtext                                       not null comment '首次成功应用的配置快照，用于返回原命令回执'
     )
     engine = InnoDB
     row_format = dynamic
@@ -748,13 +742,10 @@ create table if not exists arte_ai_chat_defaults_receipt
 create table if not exists arte_ai_chat_confirmation_scope
 (
     conversation_key
-    char
-(
-    64
-) character set ascii collate ascii_bin not null comment '会话 ID 的摘要'
+    char(64) character set ascii collate ascii_bin not null comment '会话 ID 的摘要'
     primary key,
-    version_no bigint not null comment '确认范围版本，保存或撤回时递增',
-    payload longtext null comment '已授权沿用的确认范围快照，撤回后为空'
+    version_no bigint                                         not null comment '确认范围版本，保存或撤回时递增',
+    payload    longtext                                       null comment '已授权沿用的确认范围快照，撤回后为空'
     )
     engine = InnoDB
     row_format = dynamic
@@ -765,17 +756,11 @@ create table if not exists arte_ai_chat_confirmation_scope
 create table if not exists arte_ai_chat_confirmation
 (
     ticket_key
-    char
-(
-    64
-) character set ascii collate ascii_bin not null comment '发送预检确认票据 ID 的摘要'
+    char(64) character set ascii collate ascii_bin not null comment '发送预检确认票据 ID 的摘要'
     primary key,
-    expires_ms bigint not null comment '票据到期时间（UTC Unix 毫秒）',
-    claimed_by char
-(
-    64
-) character set ascii collate ascii_bin null comment '已使用该票据的发送命令键摘要，未使用时为空',
-    payload longtext not null comment '票据快照，包含归属、预检计划及当时的确认范围版本',
+    expires_ms bigint                                         not null comment '票据到期时间（UTC Unix 毫秒）',
+    claimed_by char(64) character set ascii collate ascii_bin null comment '已使用该票据的发送命令键摘要，未使用时为空',
+    payload    longtext                                       not null comment '票据快照，包含归属、预检计划及当时的确认范围版本',
     key idx_ai_chat_confirmation_expiry
 (
     expires_ms
@@ -790,39 +775,18 @@ create table if not exists arte_ai_chat_confirmation
 create table if not exists arte_ai_chat_command
 (
     command_key
-    char
-(
-    64
-) character set ascii collate ascii_bin not null comment '发送命令的原幂等键摘要'
+    char(64) character set ascii collate ascii_bin not null comment '发送命令的原幂等键摘要'
     primary key,
-    conversation_key char
-(
-    64
-) character set ascii collate ascii_bin not null comment '会话 ID 的摘要',
-    active_key char
-(
-    64
-) character set ascii collate ascii_bin null comment '待确认时保存会话键，受理或结案后清空',
-    execution_key char
-(
-    64
-) character set ascii collate ascii_bin not null comment '预分配的下游执行 ID 的摘要',
-    operation_key varchar
-(
-    256
-) not null comment '调用方提交的原幂等键，用于核对发送结果',
-    expires_ms bigint not null comment '原发送命令的截止时间（UTC Unix 毫秒）',
-    registered_ms bigint not null comment '发送命令的登记时间（UTC Unix 毫秒）',
-    state varchar
-(
-    16
-) not null comment '发送状态：PENDING 待确认、ACCEPTED 已受理、NOT_ACCEPTED 未受理',
-    accepted_ms bigint null comment '下游执行受理时间（UTC Unix 毫秒），未受理时为空',
-    reason varchar
-(
-    64
-) null comment '未受理的原因代码',
-    payload longtext not null comment '原发送命令快照，含预检计划、固定执行身份及可用的受理回执',
+    conversation_key char(64) character set ascii collate ascii_bin not null comment '会话 ID 的摘要',
+    active_key       char(64) character set ascii collate ascii_bin null comment '待确认时保存会话键，受理或结案后清空',
+    execution_key    char(64) character set ascii collate ascii_bin not null comment '预分配的下游执行 ID 的摘要',
+    operation_key    varchar(256)                                   not null comment '调用方提交的原幂等键，用于核对发送结果',
+    expires_ms       bigint                                         not null comment '原发送命令的截止时间（UTC Unix 毫秒）',
+    registered_ms    bigint                                         not null comment '发送命令的登记时间（UTC Unix 毫秒）',
+    state            varchar(16)                                    not null comment '发送状态：PENDING 待确认、ACCEPTED 已受理、NOT_ACCEPTED 未受理',
+    accepted_ms      bigint                                         null comment '下游执行受理时间（UTC Unix 毫秒），未受理时为空',
+    reason           varchar(64)                                    null comment '未受理的原因代码',
+    payload          longtext                                       not null comment '原发送命令快照，含预检计划、固定执行身份及可用的受理回执',
     unique key uk_ai_chat_command_active
 (
     active_key
@@ -863,17 +827,30 @@ create table arte_ai_thinking_snapshot
 
 create table arte_ai_provider_continuation
 (
-    material_key   char(64)    not null primary key comment '内部续传材料固定引用',
-    owner_key      char(64)    not null comment '租户、空间及执行主体归属哈希',
-    run_key        char(64)    not null comment '来源工具 Run ID 哈希',
-    invocation_key char(64)    not null comment '来源模型调用 ID 哈希',
-    attempt_key    char(64)    not null comment '来源模型执行 Attempt ID 哈希',
-    round_index    int         not null comment '来源模型轮次，从 0 开始',
-    expires_at     bigint      not null comment '原 Run 截止时间，UTC 毫秒',
-    message_digest char(64)    not null comment '与原助手消息配对的摘要',
-    key_id         varchar(64) not null comment 'SM4-GCM 密钥版本标识',
+    material_key   char(64)      not null primary key comment '内部续传材料固定引用',
+    owner_key      char(64)      not null comment '租户、空间及执行主体归属哈希',
+    run_key        char(64)      not null comment '来源工具 Run ID 哈希',
+    invocation_key char(64)      not null comment '来源模型调用 ID 哈希',
+    attempt_key    char(64)      not null comment '来源模型执行 Attempt ID 哈希',
+    round_index    int           not null comment '来源模型轮次，从 0 开始',
+    expires_at     bigint        not null comment '原 Run 截止时间，UTC 毫秒',
+    message_digest char(64)      not null comment '与原助手消息配对的摘要',
+    key_id         varchar(64)   not null comment 'SM4-GCM 密钥版本标识',
     nonce          varbinary(12) not null comment 'SM4-GCM 随机 nonce',
-    ciphertext     mediumblob  not null comment '原始供应商续传材料密文及认证标签',
-    index          ix_ai_provider_continuation_expiry(expires_at,material_key),
-    index          ix_ai_provider_continuation_run(run_key,round_index)
+    ciphertext     mediumblob    not null comment '原始供应商续传材料密文及认证标签',
+    index ix_ai_provider_continuation_expiry (expires_at, material_key),
+    index ix_ai_provider_continuation_run (run_key, round_index)
 ) engine = InnoDB comment '供应商原始续传材料，仅供同一受信工具 Run';
+
+create table if not exists arte_ai_media_remote_task
+(
+    invocation_key  char(64)     not null primary key comment '原调用 ID 哈希',
+    attempt_key     char(64)     not null unique comment '第一次外发的 Attempt ID 哈希',
+    task_id         varchar(160) not null comment '供应商原任务 ID',
+    phase           varchar(32)  not null comment '最近一次已确认的远端阶段',
+    observed_at     bigint       not null comment 'UTC 毫秒，最后观察时刻',
+    observe_until   bigint       not null comment 'UTC 毫秒，常规观察截止',
+    reconcile_until bigint       not null comment 'UTC 毫秒，仅查询原任务的核对截止',
+    save_until      bigint       null comment 'UTC 毫秒，首次记录远端成功后固定的保存截止',
+    reported_images int          null comment '供应商报告的成功图片数量，空表示未知'
+    ) engine = InnoDB comment '可查询的原生图任务恢复信息，领取由 Outbox 围栏管理';
