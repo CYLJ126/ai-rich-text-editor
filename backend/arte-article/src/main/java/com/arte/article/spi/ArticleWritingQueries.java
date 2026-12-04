@@ -47,6 +47,8 @@ public interface ArticleWritingQueries {
 
     Mono<SearchResults> knowledgeSearch(Authentication authentication, Scope scope, String keyword, String cursor, int limit);
 
+    Mono<Void> requireKnowledgeDelivery(Authentication authentication, Scope scope, List<String> articleIds);
+
     Mono<DetachedCatalogPage> detachedCatalog(Authentication authentication, String cursor, int limit);
 
     Mono<Restriction> restriction(Authentication authentication, Target target);

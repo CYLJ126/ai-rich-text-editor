@@ -89,7 +89,7 @@ flowchart LR
 
 OAuth 是用户给予特定客户端的有限委托，授权范围必须同时满足客户端许可、用户同意、目标资源与 scope、当前账号及成员资格、资源 ACL 和出口政策。站点登录令牌与 OAuth 令牌分入口验证，不得因为令牌有效而扩大业务权限。首期文章 MCP 的授权码、PKCE、客户端登记、受众、发现、工具白名单、生命周期和实际协议验收以[专项](ARTE%20授权认证.md)为准。
 
-旧文章 MCP 保留公开握手，业务工具提取当前传输请求的站点身份，并在交付结果前复核。安全链保留 WebSocket 路径规则，当前仓库未定位对应服务端处理器。服务间 Client Credentials、服务主体登记、授权和凭据轮换属于后续独立交付，不借用个人长期会话替代。
+旧文章 MCP 保留公开握手。业务工具在交付前复核本次请求的站点会话与结果对应的领域读取权。集合页及总数在复核会话后按当前权限重新计算。缺少传输层会话复核信息时拒绝交付。安全链保留 WebSocket 路径规则，当前仓库未定位对应服务端处理器。服务间 Client Credentials、服务主体登记、授权和凭据轮换属于后续独立交付，不借用个人长期会话替代。
 
 ## 10. AI 资料、外发、工具与写入
 
@@ -203,7 +203,7 @@ S2b 隔离回归使用 MySQL 8.4、Redis 7.4 和本地模拟上游，207 项通�
 | 文章正文／附件 | 实际归属、当前成员、资源及动作授权、引用关系 | 按当前事实逐项判断；不可见语义不泄露正文或附件。 | 附件在发送响应分段前重新核对会话和当前读取条件，绑定下载开始时的内容摘要。[附件实现](../../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleAttachmentDownload.java) |
 | 搜索／集合问答 | 候选资源当前读取权；AI 问答还检查用途和外发 | 无权条目不得进入摘要、可观察计数或模型上下文；有界过滤与分页语义由领域定义。 | 文章专项，端到端待验。 |
 | AI 实时事件、文本及思考流 | 原站点会话、当前主体、工作空间与调用的读取资格 | 事件分页、文本增量、思考轮询及空闲连接继续检查适用资格。认证或访问失败时终止交付，客户端以新认证重连。 | [执行事件](../../../backend/arte-ai/src/main/java/com/arte/ai/application/execution/DefaultExecutionEventService.java) · [流式入口](../../../backend/arte-ai/src/main/java/com/arte/ai/web/controller/AiInvocationController.java) |
-| 旧文章 MCP | 本次传输请求的站点认证、当前文章或集合权限 | 各工具执行领域授权，结果返回前复核同一个请求的站点会话。 | [工具入口](../../../backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java) |
+| 旧文章 MCP | 本次传输请求的站点认证、当前文章或集合权限 | 结果返回前复核同一个请求的站点会话，再按当前领域权限复核来源或刷新集合页。 | [工具入口](../../../backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java) · [跨实例回归](../../../backend/arte-app/src/test/java/com/arte/app/platform/article/R2dbcArticleAiFlowIT.java) |
 | OAuth MCP | 客户端、授权记录、受众、scope、当前成员、ACL 和出口政策 | 协议认证和 scope 失败与领域不可见分别处理；两类凭据不得串用。 | [OAuth 专项](ARTE%20授权认证.md)，目标待实施。 |
 | AI 派发与外发 | 固定输入版本与来源、当前资格、目的地、模型、凭据和预算 | 事实不可确认则暂停；HTTP 适配器发送前检查连接和资料，视觉资料在交给 HTTP 客户端前复核。已发送内容不可收回。 | [模型网关](../../../backend/arte-ai/src/main/java/com/arte/ai/application/gateway/DefaultModelGateway.java) · [发送边界回归](../../../backend/arte-ai/src/test/java/com/arte/ai/admission/GenerationGatewayTest.java) |
 | 工具及采纳 | 工具版本、参数、当前主体和资源动作、审批；目标版本和单次授权 | 受控 HTTP／MCP 在实际请求前复核固定工具、调用权限和适用审批。采纳权限变化或版本冲突时保留候选，重复命令按回执处理。 | [工具网关](../../../backend/arte-ai/src/main/java/com/arte/ai/application/gateway/DefaultToolGateway.java) · [MCP 回归](../../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformMcpToolIntegrationTest.java) · [文章设计](../article/ARTE%20文章.md) |

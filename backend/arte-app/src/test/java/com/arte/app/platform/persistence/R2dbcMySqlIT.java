@@ -1580,7 +1580,12 @@ class R2dbcMySqlIT {
         private final org.springframework.test.web.reactive.server.WebTestClient http;
 
         S1aNode(com.arte.app.service.rbac.TokenServiceImpl tokens, UserServiceImpl users, R2dbcRbacAccountService accountService) {
-            web = s1aWeb(tokens, users, accountService);
+            this(tokens, users, accountService, ignored -> {});
+        }
+
+        S1aNode(com.arte.app.service.rbac.TokenServiceImpl tokens, UserServiceImpl users, R2dbcRbacAccountService accountService,
+                java.util.function.Consumer<org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext> configure) {
+            web = s1aWeb(tokens, users, accountService, configure);
             try {
                 server = s1aListener(web);
                 http = s1aHttp(server.port());
@@ -1597,6 +1602,54 @@ class R2dbcMySqlIT {
             } finally {
                 web.close();
             }
+        }
+    }
+
+    @Test
+    void s2aHttpThinkingStreamStopsAfterLogoutOnAnotherNode() {
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
+        var users = s1aUsers(encoder, context.getBean(AccountSecurityEvents.class));
+        var redis = s1aRedis();
+        var settings = s1aProperties("s2a-live-stream");
+        var sm2 = com.arte.core.utils.crypto.Sm2Util.generateKeyPair();
+        var firstTokens = s1aTokens(new byte[32], settings, redis.reactive(), users, sm2.privateKey(), sm2.publicKey());
+        var secondTokens = s1aTokens(new byte[32], settings, redis.reactive(), users, sm2.privateKey(), sm2.publicKey());
+        var events = Mockito.mock(com.arte.ai.api.execution.ExecutionEventService.class);
+        var httpContext = Mockito.mock(com.arte.ai.web.AiHttpContext.class);
+        var authority = new ExecutionAuthorization(new ExecutionPrincipal("s2a", "s2a", ExecutionPrincipal.Kind.USER),
+                "s2a-tenant", "s2a-space", Set.of(AdmissionAuthorization.READ), "s2a-read");
+        var execution = new ExecutionContext("s2a-invocation", RUN, authority, Instant.now().plusSeconds(30), null, null, RUN, null);
+        Mockito.when(httpContext.read(Mockito.any(), Mockito.any(), Mockito.anySet(), Mockito.any(), Mockito.eq(false),
+                        Mockito.<java.util.function.Function<ExecutionContext, Mono<Object>>>any()))
+                .thenAnswer(call -> call.<java.util.function.Function<ExecutionContext, Mono<Object>>>getArgument(5).apply(execution));
+        Mockito.when(events.thinking(execution.executionId(), execution)).thenReturn(Mono.just(
+                new com.arte.ai.api.execution.ExecutionEventService.ThinkingView(execution.executionId(), "s2a-attempt",
+                        false, com.arte.ai.api.execution.ExecutionEventService.ThinkingState.STREAMING, null)));
+        s1aPassword(ACTOR, encoder.encode("fixture-s2a-password"));
+        try (var first = new S1aNode(firstTokens, users, accounts);
+             var second = new S1aNode(secondTokens, users, accounts, web -> {
+                 org.springframework.test.context.support.TestPropertySourceUtils.addInlinedPropertiesToEnvironment(web, "arte.ai.enabled=true");
+                 web.registerBean(com.arte.ai.web.controller.AiInvocationController.class,
+                         () -> new com.arte.ai.web.controller.AiInvocationController(null, events, httpContext,
+                                 new AiProperties(true, RUN, null), null, null));
+             })) {
+            String token = loginBearer(first.http, s1aLogin(firstTokens, ACTOR, "fixture-s2a-password"));
+            var wire = second.http.post().uri("/ai/invocation/watchInvocationThinking").headers(headers -> headers.setBearerAuth(token))
+                    .accept(org.springframework.http.MediaType.TEXT_EVENT_STREAM)
+                    .bodyValue(Map.of("scope", Map.of("tenantId", "s2a-tenant", "workspaceId", "s2a-space"),
+                            "invocationId", execution.executionId())).exchange().expectStatus().isOk()
+                    .returnResult(new org.springframework.core.ParameterizedTypeReference<org.springframework.http.codec.ServerSentEvent<String>>() {});
+            reactor.test.StepVerifier.create(wire.getResponseBody())
+                    .assertNext(event -> assertEquals("thinking-state", event.event()))
+                    .then(() -> first.http.post().uri("/auth/logout").headers(headers -> headers.setBearerAuth(token)).exchange()
+                            .expectStatus().isOk().expectBody().jsonPath("$.success").isEqualTo(true))
+                    .assertNext(event -> {
+                        assertEquals("error", event.event());
+                        assertEquals(401, tools.jackson.databind.json.JsonMapper.builder().build().readTree(event.data()).path("httpStatus").asInt());
+                    }).expectComplete().verify(DEADLINE);
+        } finally {
+            redis.shutdown();
+            s1aPassword(ACTOR, "unused");
         }
     }
 
@@ -1668,6 +1721,12 @@ class R2dbcMySqlIT {
 
     private static org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext s1aWeb(
             com.arte.app.service.rbac.TokenServiceImpl tokens, UserServiceImpl users, R2dbcRbacAccountService accountService) {
+        return s1aWeb(tokens, users, accountService, ignored -> {});
+    }
+
+    private static org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext s1aWeb(
+            com.arte.app.service.rbac.TokenServiceImpl tokens, UserServiceImpl users, R2dbcRbacAccountService accountService,
+            java.util.function.Consumer<org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext> configure) {
         var web = new org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext();
         web.getBeanFactory().registerSingleton("tokenService", tokens);
         web.getBeanFactory().registerSingleton("onlineSessions", ReflectionTestUtils.getField(tokens, "onlineSessions"));
@@ -1685,6 +1744,7 @@ class R2dbcMySqlIT {
                 com.arte.app.web.controller.rbac.UserController.class,
                 com.arte.app.web.controller.rbac.AccountSessionReadinessController.class,
                 com.arte.app.web.advice.PlatformExceptionHandler.class, com.arte.app.web.advice.GlobalExceptionHandler.class);
+        configure.accept(web);
         web.refresh();
         return web;
     }

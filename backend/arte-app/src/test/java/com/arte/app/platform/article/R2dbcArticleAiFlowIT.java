@@ -144,15 +144,7 @@ class R2dbcArticleAiFlowIT {
 
     @BeforeEach
     void setup() {
-        String url = System.getenv("ARTE_R2_TEST_R2DBC_URL");
-        assumeTrue(url != null, "Set ARTE_R2_TEST_R2DBC_URL to the isolated MySQL instance");
-        var options = ConnectionFactoryOptions.parse(url);
-        assertTrue(Set.of("127.0.0.1", "localhost").contains(options.getRequiredValue(ConnectionFactoryOptions.HOST).toString()));
-        assertTrue(Set.of("arte", "arte_verify").contains(options.getRequiredValue(ConnectionFactoryOptions.DATABASE).toString()));
-        var factory = ConnectionFactories.get(options.mutate()
-                .option(ConnectionFactoryOptions.USER, System.getenv("ARTE_R2_TEST_MYSQL_USER"))
-                .option(ConnectionFactoryOptions.PASSWORD, System.getenv("ARTE_R2_TEST_MYSQL_PASSWORD")).build());
-        pool = new ConnectionPool(ConnectionPoolConfiguration.builder(factory).initialSize(0).maxSize(4).build());
+        pool = isolatedPool();
         db = DatabaseClient.create(pool);
         transactions = new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(pool), 10);
 
@@ -164,6 +156,22 @@ class R2dbcArticleAiFlowIT {
         when(identity.requireCurrentExecutionPrincipal(any())).thenAnswer(call -> Mono.just(actor(call.<ExecutionPrincipal>getArgument(0).subjectId()).principal()));
         when(identity.displayName(any())).thenAnswer(call -> Mono.just(call.getArgument(0)));
 
+        configureFixture();
+    }
+
+    private static ConnectionPool isolatedPool() {
+        String url = System.getenv("ARTE_R2_TEST_R2DBC_URL");
+        assumeTrue(url != null, "Set ARTE_R2_TEST_R2DBC_URL to the isolated MySQL instance");
+        var options = ConnectionFactoryOptions.parse(url);
+        assertTrue(Set.of("127.0.0.1", "localhost").contains(options.getRequiredValue(ConnectionFactoryOptions.HOST).toString()));
+        assertTrue(Set.of("arte", "arte_verify").contains(options.getRequiredValue(ConnectionFactoryOptions.DATABASE).toString()));
+        var factory = ConnectionFactories.get(options.mutate()
+                .option(ConnectionFactoryOptions.USER, System.getenv("ARTE_R2_TEST_MYSQL_USER"))
+                .option(ConnectionFactoryOptions.PASSWORD, System.getenv("ARTE_R2_TEST_MYSQL_PASSWORD")).build());
+        return new ConnectionPool(ConnectionPoolConfiguration.builder(factory).initialSize(0).maxSize(4).build());
+    }
+
+    private void configureFixture() {
         receipts = spy(new R2dbcCommandReceiptStore(db, transactions, json));
         doAnswer(call -> {
             StoredCommandReceipt receipt = call.getArgument(0);
@@ -1086,6 +1094,103 @@ class R2dbcArticleAiFlowIT {
     }
 
     @Test
+    void s2aCommittedMembershipChangeStopsDeliveryAcrossIndependentInstances() throws Exception {
+        var secondPool = isolatedPool();
+        String attachmentId = ids.nextId();
+        try {
+            DatabaseClient secondDb = DatabaseClient.create(secondPool);
+            var secondTransactions = new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(secondPool), 10);
+            var secondReceipts = new R2dbcCommandReceiptStore(secondDb, secondTransactions, json);
+            var secondRevisions = new R2dbcArticleRevisionCommands(secondDb, secondTransactions, identity, secondReceipts,
+                    json, ids, outbox, codec, clock, true, true, true, false, true, false, false,
+                    beans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+            var readerNode = new R2dbcArticleWritingQueries(secondDb, secondTransactions, identity, secondReceipts, secondRevisions, json, true);
+            var sourceNode = new R2dbcArticleSourceAuthorization(secondDb, secondTransactions, identity, json, clock, true,
+                    beans.getBeanProvider(ArticleCanvasAiService.ReactiveHistory.class));
+            var reader = UsernamePasswordAuthenticationToken.authenticated(other, "", List.of());
+            grantOtherArticleActions(ARTICLE_READ);
+            var collection = revisions.createCollection(auth, new CommandMeta("cross-instance-collection", "trace"),
+                    scope, "跨节点资料", null, null).block(WAIT).value().collection().resource();
+            grantOtherActions(collection, com.arte.core.constant.platform.PlatformActions.COLLECTION_READ);
+            assertEquals(1, readerNode.get(reader, article).block(WAIT).article().revisionNo());
+            assertFalse(readerNode.history(reader, article, null).block(WAIT).isEmpty());
+            assertFalse(readerNode.knowledgeSearch(reader, scope, "测试文章", null, 10).block(WAIT).items().isEmpty());
+            assertEquals(1, readerNode.collections(reader, scope, new com.arte.core.pojo.platform.PageQuery(1, 10), false).block(WAIT).total());
+
+            byte[] part = new byte[com.arte.article.application.ArticleAttachmentService.PART_BYTES];
+            byte[] last = new byte[]{7};
+            workspaceSql(scope, """
+                            INSERT INTO arte_article_attachment (id, tenant_id, workspace_id, owner_id, file_name, media_type,
+                                byte_size, digest, state, version, expires_at, created_at, storage_state)
+                            VALUES (:id,:tenant,:space,:owner,'fixture.bin','application/octet-stream',
+                                :length,:digest,'READY',1,UTC_TIMESTAMP(),UTC_TIMESTAMP(),'LOCAL_PARTS')
+                            """).bind("id", attachmentId).bind("owner", subject).bind("length", part.length + 1L)
+                    .bind("digest", ContentDigests.sha256("cross-instance-fixture")).then()
+                    .thenMany(Flux.just(part, last).index().concatMap(indexed -> db.sql("""
+                                    INSERT INTO arte_article_attachment_part (attachment_id, part_no, digest, payload)
+                                    VALUES (:id,:part,:digest,:payload)
+                                    """).bind("id", attachmentId).bind("part", indexed.getT1().intValue())
+                            .bind("digest", ContentDigests.sha256(indexed.getT2())).bind("payload", indexed.getT2()).then()))
+                    .then(workspaceSql(scope, """
+                            INSERT INTO arte_article_attachment_link (tenant_id, workspace_id, article_id, attachment_id,
+                                reference_kind, reference_id, reference_version, node_id)
+                            VALUES (:tenant,:space,:article,:attachment,'REVISION',:article,1,'fixture-node')
+                            """).bind("article", article.articleId()).bind("attachment", attachmentId).then()).block(WAIT);
+
+            var tools = new com.arte.article.transport.ArticleKnowledgeMcpTools(readerNode, sourceNode, secondRevisions);
+            var rpc = interfaceMock(org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext.class);
+            var mcpReady = reactor.core.publisher.Sinks.<Void>empty();
+            var resume = reactor.core.publisher.Sinks.<Void>empty();
+            when(rpc.transportContext()).thenReturn(io.modelcontextprotocol.common.McpTransportContext.create(Map.of(
+                    com.arte.core.constant.McpRequestAttributes.AUTHENTICATED_REQUEST, reader,
+                    com.arte.core.constant.McpRequestAttributes.RECHECK_REQUEST_SESSION,
+                    Mono.defer(() -> {
+                        mcpReady.tryEmitEmpty();
+                        return resume.asMono();
+                    }))));
+            var inFlightMcp = tools.read(rpc, scope, reference(article.articleId(), null, null, document.digest())).toFuture();
+            mcpReady.asMono().block(WAIT);
+
+            var firstPart = reactor.core.publisher.Sinks.<byte[]>one();
+            var checks = new java.util.concurrent.atomic.AtomicInteger();
+            var download = readerNode.attachmentDownload(reader, scope, attachmentId, article.articleId(), 1L, null).block(WAIT);
+            var delivered = new java.util.concurrent.atomic.AtomicInteger();
+            var inFlightDownload = download.bytes().apply(part.length - 1L, 2L).doOnNext(bytes -> {
+                        delivered.incrementAndGet();
+                        firstPart.tryEmitValue(bytes);
+                    }).contextWrite(context -> com.arte.core.security.RequestSessionAuthority.bind(context,
+                            Mono.defer(() -> checks.incrementAndGet() > 2 ? resume.asMono() : Mono.empty())))
+                    .then().toFuture();
+            try {
+                assertArrayEquals(new byte[]{0}, firstPart.asMono().block(WAIT));
+                // 节点 A 提交成员撤销，节点 B 收不到失效通知，沿用原请求身份。
+                assertEquals(1L, transactions.required(() -> workspaceSql(scope, """
+                                DELETE FROM arte_platform_workspace_member
+                                WHERE tenant_id = :tenant AND workspace_id = :space AND subject_id = :subject
+                                """).bind("subject", other).fetch().rowsUpdated()).block(WAIT));
+            } finally {
+                resume.tryEmitEmpty();
+            }
+            var mcpError = assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> inFlightMcp.get(WAIT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS));
+            assertInstanceOf(ArticleFailure.class, mcpError.getCause());
+            assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> inFlightDownload.get(WAIT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS));
+            assertEquals(1, delivered.get());
+            assertThrows(ArticleFailure.class, () -> readerNode.get(reader, article).block(WAIT));
+            assertThrows(ArticleFailure.class, () -> readerNode.history(reader, article, null).block(WAIT));
+            assertEquals(List.of(), readerNode.knowledgeSearch(reader, scope, "测试文章", null, 10).block(WAIT).items());
+            assertEquals(0, readerNode.collections(reader, scope, new com.arte.core.pojo.platform.PageQuery(1, 10), false).block(WAIT).total());
+            assertThrows(ArticleFailure.class, () -> readerNode.attachmentDownload(reader, scope, attachmentId, article.articleId(), 1L, null).block(WAIT));
+        } finally {
+            secondPool.disposeLater().block(WAIT);
+            db.sql("DELETE FROM arte_article_attachment_link WHERE attachment_id = :id").bind("id", attachmentId).then()
+                    .then(db.sql("DELETE FROM arte_article_attachment_part WHERE attachment_id = :id").bind("id", attachmentId).then())
+                    .then(db.sql("DELETE FROM arte_article_attachment WHERE id = :id").bind("id", attachmentId).then()).block(WAIT);
+        }
+    }
+
+    @Test
     void collectionSourceUsesFixedRevisionAndRechecksCurrentCollectionRead() {
         var alice = context(subject, scope);
         var updatedInput = new DocumentInput(inputDocument.schemaVersion(), JSON.replace("结束", "更新后"));
@@ -1188,6 +1293,10 @@ class R2dbcArticleAiFlowIT {
 
     private void grantOtherArticleActions(Action... actions) {
         var resource = new ResourceRef(scope.tenantId(), PlatformResourceTypes.ARTICLE, article.articleId());
+        grantOtherActions(resource, actions);
+    }
+
+    private void grantOtherActions(ResourceRef resource, Action... actions) {
         var recipient = new GrantTarget.Subject(other, new CommandScope(scope.tenantId(), scope.workspaceId()), 0);
         String operation = ids.nextId();
         transactions.required(() -> Flux.fromArray(actions).concatMap(action -> {

@@ -354,6 +354,15 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     @Override
+    public Mono<Void> requireKnowledgeDelivery(Authentication authentication, Scope scope, List<String> articleIds) {
+        return displayRead(authentication, principal -> articles.displayWorkspaces(principal, Set.of(scope))
+                .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(snapshot -> Flux.fromIterable(articleIds).distinct()
+                        .concatMap(id -> articles.requireReadInSnapshot(principal, new Target(scope, id), snapshot), 1).then()));
+    }
+
+    @Override
     public Mono<Results> searchIndexed(Authentication authentication, Query query) {
         return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
             Principal principal = current.actor().principal();

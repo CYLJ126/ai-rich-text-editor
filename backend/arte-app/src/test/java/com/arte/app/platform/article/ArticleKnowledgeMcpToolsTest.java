@@ -37,10 +37,18 @@ class ArticleKnowledgeMcpToolsTest {
         assertThrows(AccessDeniedException.class, () -> tools.search(context, scope, "测试", 3, null).block());
         verifyNoInteractions(queries, sources, revisions);
 
-        when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth)));
         var expected = new ArticleKnowledgeService.SearchResults(List.of(), null, false);
         when(queries.knowledgeSearch(auth, scope, "测试", null, 3)).thenReturn(Mono.just(expected));
+        when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth)));
+        assertThrows(AccessDeniedException.class, () -> tools.search(context, scope, "测试", 3, null).block());
+
+        when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(
+                McpRequestAttributes.AUTHENTICATED_REQUEST, auth, McpRequestAttributes.RECHECK_REQUEST_SESSION, Mono.empty())));
+        when(queries.requireKnowledgeDelivery(auth, scope, List.of())).thenReturn(Mono.empty());
         assertEquals(expected, tools.search(context, scope, "测试", 3, null).block());
+
+        when(queries.requireKnowledgeDelivery(auth, scope, List.of())).thenReturn(Mono.error(new AccessDeniedException("Resource revoked")));
+        assertThrows(AccessDeniedException.class, () -> tools.search(context, scope, "测试", 3, null).block());
 
         when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(
                 McpRequestAttributes.AUTHENTICATED_REQUEST, auth,

@@ -41,7 +41,8 @@ public class McpServerConfiguration {
                     .filter(auth -> auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken))
                     .doOnNext(auth -> {
                         exchange.getAttributes().put(McpRequestAttributes.AUTHENTICATED_REQUEST, auth);
-                        exchange.getAttributes().put(McpRequestAttributes.RECHECK_REQUEST_SESSION, RequestSessionAuthority.current(context));
+                        RequestSessionAuthority.find(context).ifPresent(check ->
+                                exchange.getAttributes().put(McpRequestAttributes.RECHECK_REQUEST_SESSION, check));
                     }).then(Mono.defer(() -> chain.filter(exchange))));
         };
     }
@@ -55,10 +56,10 @@ public class McpServerConfiguration {
                 .keepAliveInterval(properties.getKeepAliveInterval())
                 .contextExtractor(request -> {
                     Object auth = request.attributes().get(McpRequestAttributes.AUTHENTICATED_REQUEST);
-                    return auth instanceof Authentication
+                    Object authority = request.attributes().get(McpRequestAttributes.RECHECK_REQUEST_SESSION);
+                    return auth instanceof Authentication && authority instanceof Mono<?>
                             ? McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth,
-                                    McpRequestAttributes.RECHECK_REQUEST_SESSION,
-                                    request.attributes().getOrDefault(McpRequestAttributes.RECHECK_REQUEST_SESSION, Mono.empty())))
+                                    McpRequestAttributes.RECHECK_REQUEST_SESSION, authority))
                             : McpTransportContext.EMPTY;
                 }).build();
     }

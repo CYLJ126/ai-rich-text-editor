@@ -4,6 +4,8 @@ import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
 import reactor.util.context.ContextView;
 
+import java.util.Optional;
+
 /**
  * 在当前 HTTP 请求中传递会话复核操作，供延迟交付的内容批次使用。
  *
@@ -19,10 +21,10 @@ public final class RequestSessionAuthority {
     }
 
     public static Mono<Void> recheck() {
-        return Mono.deferContextual(RequestSessionAuthority::current);
+        return Mono.deferContextual(context -> find(context).orElseGet(Mono::empty));
     }
 
-    public static Mono<Void> current(ContextView context) {
-        return context.getOrDefault(RequestSessionAuthority.class, Mono.empty());
+    public static Optional<Mono<Void>> find(ContextView context) {
+        return context.getOrEmpty(RequestSessionAuthority.class);
     }
 }
