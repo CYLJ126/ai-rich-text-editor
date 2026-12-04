@@ -1,6 +1,8 @@
 package com.arte.app.config;
 
 import com.arte.ai.web.controller.*;
+import com.arte.app.platform.article.ArticleMcpGrants;
+import com.arte.app.platform.article.ArticleMcpOAuthProperties;
 import com.arte.app.web.controller.platform.WorkspaceAccessController;
 import com.arte.app.web.controller.platform.WorkspaceAiConfigurationController;
 import com.arte.app.web.controller.platform.WorkspaceController;
@@ -43,6 +45,21 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/11/22 16:53 ✾
  */
 class WebSecurityConfigTest {
+    @Test
+    void disabledArticleOAuthPathDoesNotFallThroughToSiteChain() {
+        var grants = new DefaultListableBeanFactory().getBeanProvider(ArticleMcpGrants.class);
+        var oauth = new ArticleMcpOAuthSecurity().articleMcpOAuthChain(ServerHttpSecurity.http(),
+                new ArticleMcpOAuthProperties(false, null, null), grants);
+        var fallback = ServerHttpSecurity.http().csrf(ServerHttpSecurity.CsrfSpec::disable)
+                .authorizeExchange(routes -> routes.anyExchange().permitAll()).build();
+        var http = WebTestClient.bindToWebHandler(exchange -> exchange.getResponse().setComplete())
+                .webFilter(new WebFilterChainProxy(oauth, fallback)).build();
+        http.post().uri(ArticleMcpOAuthProperties.PATH).exchange().expectStatus().isNotFound();
+        http.post().uri(ArticleMcpOAuthProperties.PATH + "/child").exchange().expectStatus().isNotFound();
+        http.get().uri(ArticleMcpOAuthProperties.METADATA_PATH).exchange().expectStatus().isNotFound();
+        http.post().uri("/mcp").exchange().expectStatus().isOk();
+    }
+
     private RequestMappingInfo mapping(String path) {
         return RequestMappingInfo.paths(path).methods(RequestMethod.POST).build();
     }

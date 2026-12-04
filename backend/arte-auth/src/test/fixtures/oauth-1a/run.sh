@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fresh MySQL and loopback-only HTTPS acceptance for OAuth 1A.
+# Fresh MySQL and loopback-only HTTPS checks for OAuth 1A or 1B.
 set -euo pipefail
 umask 077
 fixture_dir=$(cd "$(dirname "$0")" && pwd)
@@ -7,6 +7,11 @@ root=$(cd "$fixture_dir/../../../../../.." && pwd)
 arte_jar="$(cd "$(dirname "${1:?Pass the site boot JAR}")" && pwd)/$(basename "$1")"
 auth_jar="$(cd "$(dirname "${2:?Pass the authorization boot JAR}")" && pwd)/$(basename "$2")"
 site_image="${3:?Pass a local ARTE backend image with its entrypoint}"
+mode="${4:-1a}"
+if [[ "$mode" != 1a && "$mode" != 1b ]]; then
+    echo 'Use 1a or 1b' >&2
+    exit 1
+fi
 export INSPECTOR_DIR="$(cd "${INSPECTOR_DIR:?Set INSPECTOR_DIR to the built Inspector checkout}" && pwd)"
 test -x "${JAVA_HOME:?Set JAVA_HOME to JDK 21}/bin/javac"
 if [[ ! -f "$arte_jar" || ! -f "$auth_jar" ]]; then
@@ -80,7 +85,8 @@ PY
 origin="https://127.0.0.1:$port"
 callback="http://127.0.0.1:$callback_port/oauth/callback"
 mkdir -p "$r/tls" "$r/probe/classes" "$r/nginx"
-openssl req -x509 -days 1 -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' -addext subjectAltName=IP:127.0.0.1 -keyout "$r/tls/tls.key" -out "$r/tls/tls.crt" 2>/dev/null
+openssl req -x509 -days 1 -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
+  -addext subjectAltName=IP:127.0.0.1,DNS:oauth-proxy -keyout "$r/tls/tls.key" -out "$r/tls/tls.crt" 2>/dev/null
 openssl x509 -in "$r/tls/tls.crt" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A > "$r/tls/spki"
 node - "$r" <<'NODE'
 const {generateKeyPairSync, randomUUID}=require('node:crypto');
@@ -91,8 +97,10 @@ const jwk={...privateKey.export({format:'jwk'}),kid:randomUUID(),alg:'RS256',use
 writeFileSync(path+'/signing.jwk',JSON.stringify({keys:[jwk]}),{mode:0o600});
 writeFileSync(path+'/probe/public.der',publicKey.export({format:'der',type:'spki'}),{mode:0o600});
 NODE
-unzip -oq "$arte_jar" 'BOOT-INF/lib/*.jar' -d "$r/probe"
-"$JAVA_HOME/bin/javac" -proc:none -cp "$r/probe/BOOT-INF/lib/*" -d "$r/probe/classes" "$fixture/Phase0Transport.java"
+if [[ "$mode" == 1a ]]; then
+    unzip -oq "$arte_jar" 'BOOT-INF/lib/*.jar' -d "$r/probe"
+    "$JAVA_HOME/bin/javac" -proc:none -cp "$r/probe/BOOT-INF/lib/*" -d "$r/probe/classes" "$fixture/Phase0Transport.java"
+fi
 cat > "$r/auth.env" <<ENV
 ARTE_AUTH_BIND=0.0.0.0
 ARTE_AUTH_ISSUER=$origin
@@ -131,25 +139,57 @@ ENV
 docker run -d --pull=never --label "$label" --name "$prefix-auth" --network "$prefix" --network-alias auth --env-file "$r/auth.env" \
   --mount "type=bind,src=$r/signing.jwk,dst=/run/oauth/signing.jwk,readonly" --mount "type=bind,src=$auth_jar,dst=/run/oauth/app.jar,readonly" \
   eclipse-temurin:21-jre-noble java -jar /run/oauth/app.jar >/dev/null
-docker run -d --pull=never --label "$label" --name "$prefix-resource" --network "$prefix" --network-alias resource \
-  --mount "type=bind,src=$r/probe,dst=/probe,readonly" eclipse-temurin:21-jre-noble \
-  java -cp '/probe/classes:/probe/BOOT-INF/lib/*' Phase0Transport 0.0.0.0 8080 "$origin" "$origin" /probe/public.der >/dev/null
 docker volume create --label "$label" "$prefix-secrets" >/dev/null
-docker run -d --pull=never --label "$label" --name "$prefix-app" --network "$prefix" --network-alias arte-app --env-file "$r/app.env" \
-  --mount "type=bind,src=$arte_jar,dst=/app/arte-app-boot.jar,readonly" --mount "type=volume,src=$prefix-secrets,dst=/app/secrets" \
-  "$site_image" >/dev/null
+metadata_path=/.well-known/oauth-protected-resource/arte/mcp/article
+if [[ "$mode" == 1a ]]; then
+    docker run -d --pull=never --label "$label" --name "$prefix-resource" --network "$prefix" --network-alias resource \
+      --mount "type=bind,src=$r/probe,dst=/probe,readonly" eclipse-temurin:21-jre-noble \
+      java -cp '/probe/classes:/probe/BOOT-INF/lib/*' Phase0Transport 0.0.0.0 8080 "$origin" "$origin" /probe/public.der >/dev/null
+    docker run -d --pull=never --label "$label" --name "$prefix-app" --network "$prefix" --network-alias arte-app --env-file "$r/app.env" \
+      --mount "type=bind,src=$arte_jar,dst=/app/arte-app-boot.jar,readonly" --mount "type=volume,src=$prefix-secrets,dst=/app/secrets" \
+      "$site_image" >/dev/null
+    resource_a=resource:8080
+    resource_b=$resource_a
+    metadata_upstream=$metadata_path
+else
+    "$JAVA_HOME/bin/keytool" -importcert -noprompt -alias fixture -file "$r/tls/tls.crt" \
+      -keystore "$r/tls/trust.p12" -storetype PKCS12 -storepass changeit >/dev/null 2>&1
+    cursor_key=$(openssl rand -base64 32 | tr '+/' '-_')
+    oauth_json=$(node -p 'JSON.stringify({arte:{article:{mcp:{oauth:{enabled:true,issuer:process.argv[1],"jwk-set-uri":"https://oauth-proxy:8443/oauth2/jwks"}},search:{"cursor-key":process.argv[2]}}}})' "$origin" "$cursor_key")
+    for instance in arte-app arte-peer; do
+        docker run -d --pull=never --label "$label" --name "$prefix-$instance" --network "$prefix" --network-alias "$instance" \
+          --env-file "$r/app.env" -e ARTE_AI_ENABLED=true -e ARTE_AI_LOCAL_EMBEDDING_PROVIDER=none \
+          -e "ARTE_MODEL_CREDENTIAL_KEY=$(openssl rand -base64 16)" -e "SPRING_APPLICATION_JSON=$oauth_json" \
+          -e 'JAVA_OPTS=-Xms128m -Xmx768m -Djavax.net.ssl.trustStore=/oauth/trust.p12 -Djavax.net.ssl.trustStorePassword=changeit' \
+          --mount "type=bind,src=$r/tls/trust.p12,dst=/oauth/trust.p12,readonly" \
+          --mount "type=bind,src=$arte_jar,dst=/app/arte-app-boot.jar,readonly" --mount "type=volume,src=$prefix-secrets,dst=/app/secrets" \
+          "$site_image" >/dev/null
+        if [[ "$instance" == arte-app ]]; then
+            for attempt in {1..25}; do
+                if docker exec "$prefix-arte-app" test -s /app/config/security.env 2>/dev/null; then break; fi
+                sleep 1
+            done
+        fi
+    done
+    resource_a=arte-app:12636
+    resource_b=arte-peer:12636
+    metadata_upstream=/arte$metadata_path
+fi
 cat > "$r/nginx/probe.conf" <<NGINX
 events {}
 http {
     access_log off;
     error_log /dev/stderr crit;
     resolver 127.0.0.11 ipv6=off;
+    map \$http_x_arte_probe_target \$resource {
+        default $resource_a;
+        b $resource_b;
+    }
     server {
         listen 8443 ssl;
         ssl_certificate /tls/tls.crt;
         ssl_certificate_key /tls/tls.key;
         set \$auth auth:12637;
-        set \$resource resource:8080;
         proxy_set_header Forwarded "";
         proxy_set_header X-Forwarded-Prefix "";
         proxy_set_header Host 127.0.0.1:$port;
@@ -161,8 +201,9 @@ http {
             proxy_pass http://\$auth;
         }
         location = /arte/mcp/article { proxy_pass http://\$resource; proxy_buffering off; }
-        location = /.well-known/oauth-protected-resource/arte/mcp/article { proxy_pass http://\$resource; }
-        location = /health { proxy_pass http://\$resource; }
+        location ^~ /arte/mcp/article/ { proxy_pass http://\$resource; }
+        location = /arte/mcp { proxy_pass http://\$resource; proxy_buffering off; }
+        location = $metadata_path { proxy_pass http://\$resource$metadata_upstream; }
         location / { return 404; }
     }
     server {
@@ -179,7 +220,7 @@ docker run -d --pull=never --label "$label" --name "$prefix-proxy" --network "$p
   --publish "127.0.0.1:$port:8443" --publish "127.0.0.1:$app_port:8080" \
   --mount "type=bind,src=$r/tls,dst=/tls,readonly" --mount "type=bind,src=$r/nginx,dst=/probe-nginx,readonly" \
   nginx:1.27-alpine nginx -c /probe-nginx/probe.conf -g 'daemon off;' >/dev/null
-docker network connect "$prefix" "$prefix-proxy"
+docker network connect --alias oauth-proxy "$prefix" "$prefix-proxy"
 
 export ARTE_PROBE_ORIGIN="$origin" ARTE_PROBE_CALLBACK="$callback" ARTE_PROBE_RESOURCE="$origin/arte/mcp/article"
 export ARTE_PROBE_CERT_SPKI="$(cat "$r/tls/spki")" NODE_EXTRA_CA_CERTS="$r/tls/tls.crt"
@@ -188,7 +229,8 @@ export ARTE_TEST_DB="$prefix-db" ARTE_TEST_STATION_URL="http://127.0.0.1:$app_po
 export ARTE_TEST_ACCOUNT_PASSWORD_FILE="$r/initial.password"
 for attempt in {1..60}; do
     if curl -fsS --max-time 2 --cacert "$NODE_EXTRA_CA_CERTS" "$origin/.well-known/oauth-authorization-server" >/dev/null 2>&1 \
-        && curl -fsS --max-time 2 --cacert "$NODE_EXTRA_CA_CERTS" "$origin/health" >/dev/null 2>&1 \
+        && curl -fsS --max-time 2 --cacert "$NODE_EXTRA_CA_CERTS" "$origin$metadata_path" >/dev/null 2>&1 \
+        && curl -fsS --max-time 2 --cacert "$NODE_EXTRA_CA_CERTS" -H 'X-Arte-Probe-Target: b' "$origin$metadata_path" >/dev/null 2>&1 \
         && curl -fsS --max-time 2 -X POST "$ARTE_TEST_STATION_URL/auth/getPubKey" >/dev/null 2>&1; then
         break
     fi
@@ -196,5 +238,15 @@ for attempt in {1..60}; do
     sleep 1
 done
 node "$fixture_dir/site-account.cjs"
-node "$fixture/inspector.cjs"
-node "$fixture_dir/transactions.cjs"
+if [[ "$mode" == 1a ]]; then
+    node "$fixture/inspector.cjs"
+    node "$fixture_dir/transactions.cjs"
+else
+    export ARTE_TEST_SIGNING_JWK="$r/signing.jwk"
+    if ! node "$fixture_dir/article-resource.cjs"; then
+        for instance in arte-app arte-peer; do
+            docker logs "$prefix-$instance" 2>&1 | awk '/Article OAuth MCP tool=|returned invalid structuredContent|returned no structuredContent/' | tail -12 >&2 || true
+        done
+        exit 1
+    fi
+fi

@@ -25,7 +25,7 @@ async function login(username, password) {
   return send('/auth/login', {body: {userName: username, password: sm2.doEncrypt(password, key, 1)}});
 }
 
-async function provision() {
+async function createSiteAccount() {
   const initial = readFileSync(process.env.ARTE_TEST_ACCOUNT_PASSWORD_FILE, 'utf8').trim();
   const adminPassword = readFileSync(resolve(root, 'deploy/readme.md'), 'utf8').match(/初始密码为 `([^`]+)`/)[1];
   const admin = await login('admin', adminPassword);
@@ -33,8 +33,13 @@ async function provision() {
   await send('/rbac/user/addUser', {token: admin, body: {userName: username, status: 1,
     mobile: '139' + randomInt(10_000_000, 99_999_999), email: username + '@test.invalid'}});
   const token = await login(username, initial);
+  return {username, password: initial, token};
+}
+
+async function provision() {
+  const {username, password, token} = await createSiteAccount();
   const {value} = await send('/workspace/initializePersonalWorkspace', {token});
-  writeFileSync(fixture, JSON.stringify({username, password: initial, workspace: value.workspace.scope.workspaceId,
+  writeFileSync(fixture, JSON.stringify({username, password, workspace: value.workspace.scope.workspaceId,
     tenant: value.workspace.scope.tenantId}), {mode: 0o600, flag: 'wx'});
   console.log('Test account and personal workspace provisioned via ARTE');
 }
@@ -48,7 +53,7 @@ async function changePassword(account) {
   return password;
 }
 
-module.exports = {changePassword};
+module.exports = {changePassword, createSiteAccount, login, send};
 
 if (require.main === module) provision().catch(error => {
   console.error(error.message);

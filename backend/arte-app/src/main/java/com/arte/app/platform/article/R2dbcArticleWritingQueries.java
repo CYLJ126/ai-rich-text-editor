@@ -362,6 +362,103 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         .concatMap(id -> articles.requireReadInSnapshot(principal, new Target(scope, id), snapshot), 1).then()));
     }
 
+    Mono<WorkspaceSnapshot> mcpWorkspace(Principal principal, Scope scope) {
+        return articles.displayWorkspaces(principal, Set.of(scope))
+                .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    Mono<McpSearchPage> mcpSearch(Principal principal, WorkspaceSnapshot snapshot, Query query, String binding) {
+        ArticleReadData.Cursor after = searchCursors.decode(query.cursor(), binding, query.workspaceFilters());
+        return mcpSearchRows(principal, snapshot, query, after, 0, new ArrayList<>())
+                .flatMap(visible -> {
+                    List<FeedCandidate> page = visible.subList(0, Math.min(query.limit(), visible.size()));
+                    String cursor = visible.size() > query.limit()
+                            ? searchCursors.encode(feedPosition(page.getLast()), binding, query.workspaceFilters()) : null;
+                    return Flux.fromIterable(page).concatMap(row -> searchRevision(row.summary(), query, true).map(revision -> {
+                        Summary article = row.summary();
+                        var metadata = ArticleDocumentCodec.readRevisionMetadata(revision.metadata());
+                        Match match = ArticleSearchService.formatMatch(article, metadata.metadata(), revision.canonical(), revision.plainText(), query);
+                        return new SearchHit(metadata.title(), new ResourceVersionRef(ARTICLE.value(), article.articleId(),
+                                Long.toString(article.revisionNo()), null, null, revision.digest()), match.excerpt());
+                    })).collectList().map(items -> new McpSearchPage(items, cursor, visible.stream()
+                            .map(row -> row.summary().articleId()).toList()));
+                });
+    }
+
+    private Mono<List<FeedCandidate>> mcpSearchRows(Principal principal, WorkspaceSnapshot snapshot, Query query,
+            ArticleReadData.Cursor after, int batch, List<FeedCandidate> visible) {
+        return searchCandidates(principal, query, after, SEARCH_BATCH, Set.of()).flatMap(rows ->
+                searchKeywordMatches(rows, query).flatMapMany(matches -> Flux.fromIterable(rows)
+                        .filter(row -> matches.contains(row.summary().articleId()))
+                        .filterWhen(row -> catalogAllowed(mcpArticleEgress(snapshot, principal, row.summary().articleId())), 1)
+                        .take(query.limit() + 1L - visible.size())).collectList().flatMap(allowed -> {
+                    visible.addAll(allowed);
+                    if (rows.size() < SEARCH_BATCH || visible.size() > query.limit() || batch + 1 >= SEARCH_SCAN_BATCHES) {
+                        return Mono.just(visible);
+                    }
+                    return mcpSearchRows(principal, snapshot, query, feedPosition(rows.getLast()), batch + 1, visible);
+                }));
+    }
+
+    private static ArticleReadData.Cursor feedPosition(FeedCandidate row) {
+        return new ArticleReadData.Cursor(row.time(), row.summary().articleId());
+    }
+
+    Mono<Void> mcpArticleEgress(WorkspaceSnapshot snapshot, Principal principal, String id) {
+        return articles.requireMcpEgressInSnapshot(principal, new Target(snapshot.workspace().scope(), id), snapshot);
+    }
+
+    Mono<McpCollectionPage> mcpCollections(WorkspaceSnapshot snapshot, int limit, String cursor, String binding) {
+        List<Scope> scope = List.of(snapshot.workspace().scope());
+        ArticleReadData.Cursor position = searchCursors.decode(cursor, binding, scope);
+        return mcpCollectionRows(snapshot, limit, position == null ? "" : position.articleId(), 0, new ArrayList<>())
+                .map(visible -> {
+                    List<CollectionView> page = visible.subList(0, Math.min(limit, visible.size()));
+                    String next = visible.size() > limit ? searchCursors.encode(
+                            new ArticleReadData.Cursor(Instant.EPOCH, collectionId(page.getLast())), binding, scope) : null;
+                    return new McpCollectionPage(List.copyOf(page), next, visible.stream()
+                            .map(R2dbcArticleWritingQueries::collectionId).toList());
+                });
+    }
+
+    private Mono<List<CollectionView>> mcpCollectionRows(WorkspaceSnapshot snapshot, int limit, String after, int batch,
+            List<CollectionView> visible) {
+        if (!mcpCollectionPolicy(snapshot)) {
+            return Mono.just(visible);
+        }
+        return organization.collectionCandidates(snapshot.workspace().scope(), false, after, COLLECTION_BATCH)
+                .flatMap(rows -> articles.allowedCollections(snapshot, rows.stream().map(R2dbcArticleWritingQueries::collectionId).toList(), false)
+                        .flatMap(allowed -> {
+                            rows.stream().filter(row -> allowed.contains(collectionId(row)))
+                                    .limit(limit + 1L - visible.size()).forEach(visible::add);
+                            if (rows.size() < COLLECTION_BATCH || visible.size() > limit || batch + 1 >= SEARCH_SCAN_BATCHES) {
+                                return Mono.just(visible);
+                            }
+                            return mcpCollectionRows(snapshot, limit, collectionId(rows.getLast()), batch + 1, visible);
+                        }));
+    }
+
+    Mono<Void> requireMcpCollectionDelivery(WorkspaceSnapshot snapshot, List<String> ids) {
+        if (ids.isEmpty()) {
+            return Mono.empty();
+        }
+        if (!mcpCollectionPolicy(snapshot)) {
+            return Mono.error(() -> new ArticleFailure(NOT_FOUND));
+        }
+        return articles.allowedCollections(snapshot, ids, false)
+                .filter(allowed -> allowed.containsAll(ids)).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+    }
+
+    private static boolean mcpCollectionPolicy(WorkspaceSnapshot snapshot) {
+        return snapshot.tenant().policy().rules().egressTypes().contains(COLLECTION)
+                && snapshot.policy().rules().egressTypes().contains(COLLECTION);
+    }
+
+    record McpSearchPage(List<SearchHit> items, String nextCursor, List<String> authorizedIds) {}
+
+    record McpCollectionPage(List<CollectionView> items, String nextCursor, List<String> authorizedIds) {}
+
     @Override
     public Mono<Results> searchIndexed(Authentication authentication, Query query) {
         return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {

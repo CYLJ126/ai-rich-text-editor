@@ -113,6 +113,11 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
                 .onErrorMap(IllegalArgumentException.class, cause -> new AccessDeniedException("AI source unavailable", cause));
     }
 
+    Mono<Excerpt> mcpExcerpt(Principal principal, WorkspaceSnapshot snapshot, ResourceVersionRef ref) {
+        return requireAccess(principal, snapshot, List.of(ref), Purpose.EXTERNAL_SEND, false, false)
+                .then(Mono.defer(() -> readExcerpt(principal, snapshot, ref)));
+    }
+
     private Mono<Excerpt> readExcerpt(Principal principal, WorkspaceSnapshot snapshot, ResourceVersionRef ref) {
         Scope scope = snapshot.workspace().scope();
         long version = ArticleAiContextAdapter.fixedVersion(ref.version());

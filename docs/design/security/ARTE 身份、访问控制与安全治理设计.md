@@ -18,7 +18,7 @@
 | RBAC 与账号初始化 | 新建账号及默认授权同事务完成。高权写入复核当前会话及权限。隔离回归覆盖失败回滚，HTTP 联验覆盖改名后保留绑定、撤销旧会话及同源审计。 | 随实际交付制品保留回归证据。[开工及复验记录](ARTE%20S1a%20认证会话开工记录.md) |
 | 空间与资源 | 双节点已验证正文、历史、附件和旧 MCP 搜索的成员撤权，覆盖撤权通知发出前的请求。邀请已通过正式 HTTP 生命周期复验。 | 适用的持续流和其他交付入口按第 21 节验收。 |
 | AI 执行 | 外发前授权、工具审批及费用恢复已有隔离回归。DeepSeek 正常调用、凭据和应用内费用结算已完成真实联验。 | 按实际启用的供应商和工具确认出口、审批及对账职责。 |
-| OAuth | 阶段 0 的协议探针已完成。1A 已实现独立 `arte-auth`，通过真实 MySQL 签发事务及 Inspector 联验。 | 1B 的文章 OAuth 资源端和目标环境放行仍待验收，试点继续关闭。[OAuth 专项](ARTE%20授权认证.md) · [1A 验证记录](../../verification/ARTE%20OAuth%20阶段%201A%20验证记录.md) |
+| OAuth | 阶段 0 的协议探针已完成。1A 通过真实 MySQL 签发及 Inspector 联验，1B 通过文章资源端双节点开发回归。 | 阶段 2 编码和整体端到端验收待完成，试点继续关闭。[OAuth 专项](ARTE%20授权认证.md) · [1B 开发回归](../../verification/ARTE%20OAuth%20阶段%201B%20开发回归记录.md) |
 | 生产保障 | S14 已记录隔离多实例撤权、故障切换和恢复。正式生产接流、实际值班告警送达和七牛实环境仍有待验项。[S14 验收](../../verification/ARTE%20响应式持久层改造任务清单.md#生产放行准备) | 将适用的既有证据绑定到实际启用能力和发布制品，补齐新增安全行为、目标容量与恢复演练。 |
 
 以上按当前代码和各阶段验收记录更新。登录限流、MFA、审计覆盖和外部网关能力仍按部署清单核实。公网放行按单独验收记录签核。
@@ -203,7 +203,7 @@ S2b 隔离回归使用 MySQL 8.4、Redis 7.4 和本地模拟上游，共通过 2
 | 搜索／集合问答 | 候选资源当前读取权；AI 问答还检查用途和外发 | 无权条目不得进入摘要、可观察计数或模型上下文；有界过滤与分页语义由领域定义。 | 文章专项，端到端待验。 |
 | AI 实时事件、文本及思考流 | 原站点会话、当前主体、工作空间与调用的读取资格 | 事件分页、文本增量、思考轮询及空闲连接继续检查适用资格。认证或访问失败时终止交付，客户端以新认证重连。 | [执行事件](../../../backend/arte-ai/src/main/java/com/arte/ai/application/execution/DefaultExecutionEventService.java) · [流式入口](../../../backend/arte-ai/src/main/java/com/arte/ai/web/controller/AiInvocationController.java) |
 | 旧文章 MCP | 本次传输请求的站点认证、当前文章或集合权限 | 结果返回前复核同一个请求的站点会话，再按当前领域权限复核来源或刷新集合页。 | [工具入口](../../../backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java) · [跨实例回归](../../../backend/arte-app/src/test/java/com/arte/app/platform/article/R2dbcArticleAiFlowIT.java) |
-| OAuth MCP | 客户端、授权记录、受众、scope、当前成员、ACL 和出口政策 | 协议认证和 scope 失败与领域不可见分别处理；两类凭据不得串用。 | [OAuth 专项](ARTE%20授权认证.md)，目标待实施。 |
+| OAuth MCP | 客户端、授权记录、受众、scope、当前成员、ACL 和出口政策 | 协议认证和 scope 失败与领域不可见分别处理。两类凭据各自绑定入口。 | [OAuth 专项](ARTE%20授权认证.md) · [1B 开发回归](../../verification/ARTE%20OAuth%20阶段%201B%20开发回归记录.md) |
 | AI 派发与外发 | 固定输入版本与来源、当前资格、目的地、模型、凭据和预算 | 事实不可确认则暂停；HTTP 适配器发送前检查连接和资料，视觉资料在交给 HTTP 客户端前复核。已发送内容不可收回。 | [模型网关](../../../backend/arte-ai/src/main/java/com/arte/ai/application/gateway/DefaultModelGateway.java) · [发送边界回归](../../../backend/arte-ai/src/test/java/com/arte/ai/admission/GenerationGatewayTest.java) |
 | 工具及采纳 | 工具版本、参数、当前主体和资源动作、审批；目标版本和单次授权 | 受控 HTTP／MCP 在实际请求前复核固定工具、调用权限和适用审批。采纳权限变化或版本冲突时保留候选，重复命令按回执处理。 | [工具网关](../../../backend/arte-ai/src/main/java/com/arte/ai/application/gateway/DefaultToolGateway.java) · [MCP 回归](../../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformMcpToolIntegrationTest.java) · [文章设计](../article/ARTE%20文章.md) |
 
@@ -273,7 +273,7 @@ S0 记录目标拓扑、租户／空间／资源分布、活跃会话、峰值�
 | S2b 真实模型费用 | 开放对应计费能力前 | 核对获准供应商、目的地、预算及真实账单对账责任。DeepSeek 正常结算已有联验证据，仍需核对实际账单。已知未发送释放、未知费用保留及避免重复扣费已有隔离回归。刻意制造真实上游断连留待专项演练。 |
 | S2b 真实外部工具 | 开放对应工具前 | 指定实际工具、审批账号和预算。联验允许调用、撤权或审批失效后拒绝及相应费用状态。未选用的外部工具联验留待接入。 |
 | 历史文章批次 | 实际安排该批次时 | 继续使用 `migration/`，按确认的源快照和范围预检、导入及对账。本轮保留已验的账号与个人数据范围。 |
-| OAuth 试点 | 独立批准后续实施时 | 1A 已完成授权端隔离验收。1B 仍须验证真实 grant 的资源侧复核、跨实例撤权、文章外发和入口隔离，再完成目标环境试点签核。 |
+| OAuth 试点 | 正式开放文章 OAuth 入口前 | 1B 已完成开发回归。阶段 2 编码后集中验收，覆盖真实 Inspector 文章调用、双入口隔离、跨实例撤权和多资源受众，再完成目标环境试点签核。 |
 | 容量与公网安全 | 公网或相应生产能力开放前 | 目标容量、故障恢复、值班告警、实际制品的依赖及镜像扫描、高权 MFA 等项继续暂缓。恢复时按实际启用范围签核。 |
 
 

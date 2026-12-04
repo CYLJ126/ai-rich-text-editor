@@ -1131,6 +1131,10 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.requireReadInSnapshot(principal, target, snapshot);
     }
 
+    Mono<Void> requireMcpEgressInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        return access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EGRESS));
+    }
+
     @Override
     public Mono<ArticleEditPlan.Preview> previewEditPlan(Authentication authentication, ArticleEditPlan plan) {
         return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current ->
