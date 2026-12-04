@@ -48,7 +48,7 @@ openssl pkey -in "$run/private.pem" -pubout -outform DER -out "$run/public.der"
 
 start_container() {
     local id
-    id=$(docker run --rm -d --pull=never --label "arte.oauth.probe=$prefix" "$@")
+    id=$(docker run -d --pull=never --label "arte.oauth.probe=$prefix" "$@")
     container_ids="$container_ids $id"
 }
 
@@ -141,12 +141,12 @@ http {
 NGINX
     docker exec "$prefix-nginx" nginx -c /probe-nginx/probe.conf -s reload >/dev/null 2>&1
     for attempt in {1..10}; do
-        closed=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "$ARTE_PROBE_RESOURCE")
+        closed=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 \
+            "$ARTE_PROBE_ORIGIN/.well-known/oauth-protected-resource/arte/mcp/article")
         if [[ "$closed" == 404 ]]; then break; fi
         if [[ "$attempt" == 10 ]]; then echo 'Disabled OAuth route did not close' >&2; exit 1; fi
         sleep 1
     done
     node "$fixture/https-checks.cjs" closed
 fi
-sed -n 's/^Ready; WebFlux MCP revisions: /WebFlux MCP revisions: /p' "$run/resource.log"
-grep -m 1 '^Negotiated: 2025-11-25,' "$run/resource.log"
+grep -m 1 '^Negotiated: 2026-07-28, MCP session present: false' "$run/resource.log"

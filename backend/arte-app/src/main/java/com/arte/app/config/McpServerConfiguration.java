@@ -3,9 +3,8 @@ package com.arte.app.config;
 import com.arte.core.constant.McpRequestAttributes;
 import com.arte.core.security.RequestSessionAuthority;
 import io.modelcontextprotocol.common.McpTransportContext;
-import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
-import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerStreamableHttpProperties;
-import org.springframework.ai.mcp.server.webflux.transport.WebFluxStreamableServerTransportProvider;
+import io.modelcontextprotocol.server.McpTransportContextExtractor;
+import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerModernProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
@@ -14,14 +13,14 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.server.WebFilter;
 import reactor.core.publisher.Mono;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Map;
 
 /**
- * MCP Streamable HTTP 的响应式传输与当前请求身份提取。
+ * MCP 2026-07-28 从当前请求提取身份和交付前的会话复核条件。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/8/27 20:14 ✾
@@ -33,10 +32,11 @@ public class McpServerConfiguration {
 
     @Bean
     @Order(Ordered.LOWEST_PRECEDENCE)
-    WebFilter mcpRequestAuthentication(McpServerStreamableHttpProperties properties) {
+    WebFilter mcpRequestAuthentication(McpServerModernProperties properties) {
         return (exchange, chain) -> {
-            if (!exchange.getRequest().getPath().pathWithinApplication().value().equals(properties.getMcpEndpoint()))
+            if (!exchange.getRequest().getPath().pathWithinApplication().value().equals(properties.getMcpEndpoint())) {
                 return chain.filter(exchange);
+            }
             return Mono.deferContextual(context -> exchange.getPrincipal().ofType(Authentication.class)
                     .filter(auth -> auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken))
                     .doOnNext(auth -> {
@@ -48,19 +48,15 @@ public class McpServerConfiguration {
     }
 
     @Bean
-    WebFluxStreamableServerTransportProvider transport(JsonMapper mapper, McpServerStreamableHttpProperties properties) {
-        return WebFluxStreamableServerTransportProvider.builder()
-                .jsonMapper(new JacksonMcpJsonMapper(mapper))
-                .messageEndpoint(properties.getMcpEndpoint())
-                .disallowDelete(properties.isDisallowDelete())
-                .keepAliveInterval(properties.getKeepAliveInterval())
-                .contextExtractor(request -> {
-                    Object auth = request.attributes().get(McpRequestAttributes.AUTHENTICATED_REQUEST);
-                    Object authority = request.attributes().get(McpRequestAttributes.RECHECK_REQUEST_SESSION);
-                    return auth instanceof Authentication && authority instanceof Mono<?>
-                            ? McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth,
-                                    McpRequestAttributes.RECHECK_REQUEST_SESSION, authority))
-                            : McpTransportContext.EMPTY;
-                }).build();
+    McpTransportContextExtractor<ServerRequest> mcpRequestContext() {
+        return request -> {
+            Object auth = request.attributes().get(McpRequestAttributes.AUTHENTICATED_REQUEST);
+            Object authority = request.attributes().get(McpRequestAttributes.RECHECK_REQUEST_SESSION);
+            if (auth instanceof Authentication && authority instanceof Mono<?>) {
+                return McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth,
+                        McpRequestAttributes.RECHECK_REQUEST_SESSION, authority));
+            }
+            return McpTransportContext.EMPTY;
+        };
     }
 }

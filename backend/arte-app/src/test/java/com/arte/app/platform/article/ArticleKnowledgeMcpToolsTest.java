@@ -10,7 +10,7 @@ import com.arte.core.pojo.platform.Scope;
 import io.modelcontextprotocol.common.McpTransportContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockMakers;
-import org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext;
+import org.springframework.ai.mcp.annotation.context.McpModernRequestContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
@@ -29,7 +29,7 @@ class ArticleKnowledgeMcpToolsTest {
         var queries = mock(ArticleWritingQueries.class, withSettings().mockMaker(MockMakers.PROXY));
         var sources = mock(ArticleAiContextAdapter.ReactiveSources.class, withSettings().mockMaker(MockMakers.PROXY));
         var revisions = mock(ArticleRevisionCommands.class, withSettings().mockMaker(MockMakers.PROXY));
-        var context = mock(McpAsyncRequestContext.class, withSettings().mockMaker(MockMakers.PROXY));
+        var context = mock(McpModernRequestContext.class, withSettings().mockMaker(MockMakers.PROXY));
         var auth = UsernamePasswordAuthenticationToken.authenticated("user", null, List.of());
         var scope = new Scope("tenant", "space");
         var tools = new ArticleKnowledgeMcpTools(queries, sources, revisions);

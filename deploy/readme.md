@@ -37,7 +37,7 @@ Compose 默认使用镜像自带的 BGE Small，开启 AI 时装配本地 Embedd
 
 标准版和外部依赖版默认开启 AI、文章工作台、白板、MCP、Elasticsearch 投影、语义检索、AI 自动化及 Agent。
 附件默认使用 `local`，首页为 `/Article`。各开关的依赖和覆盖方式见 [配置参考](#compose-env-reference)。
-内置 Nginx 在 `/arte/mcp` 按流式 HTTP 转发。部署额外的反向代理时，同样关闭该路径的响应缓冲和压缩。
+内置 Nginx 在 `/arte/mcp` 按 Streamable HTTP 转发。客户端使用 MCP `2026-07-28`，每次请求携带有效的 ARTE 站点令牌。Inspector 可用 `--protocol-era modern`。部署额外的反向代理时，同样关闭该路径的响应缓冲和压缩。
 
 ## 初始化与首次登录
 

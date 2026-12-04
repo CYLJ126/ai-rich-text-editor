@@ -13,6 +13,7 @@ import org.redisson.client.RedisException;
 import org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.reactive.config.EnableWebFlux;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
 import java.lang.reflect.Proxy;
 import java.time.Duration;
@@ -73,11 +75,12 @@ class WebSecurityAsyncAuthenticationTest {
 
     @Test
     void sseRetainsIdentityInsideDelayedBody() {
-        http.post().uri("/secured-async/stream").accept(MediaType.TEXT_EVENT_STREAM)
+        Flux<ServerSentEvent<String>> events = http.post().uri("/secured-async/stream").accept(MediaType.TEXT_EVENT_STREAM)
                 .headers(headers -> headers.setBearerAuth("valid-token"))
                 .exchange().expectStatus().isOk().expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
                 .expectHeader().doesNotExist(HttpHeaders.SET_COOKIE)
-                .expectBody(String.class).consumeWith(result -> assertTrue(result.getResponseBody().contains("data:tester")));
+                .returnResult(new ParameterizedTypeReference<ServerSentEvent<String>>() {}).getResponseBody();
+        StepVerifier.create(events.map(ServerSentEvent::data)).expectNext("tester").verifyComplete();
         assertEquals(1, calls.verifications.get());
         assertEquals(1, calls.renewals.get());
         assertEquals(1, calls.controller.get());

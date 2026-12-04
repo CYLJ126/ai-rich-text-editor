@@ -1,6 +1,6 @@
 # ARTE OAuth 与 MCP 授权设计
 
-> 版本 V1.4 · 2026-12-04 更新 · 阶段 0 隔离技术工作完成。真实 Inspector CLI、浏览器回调及隔离 HTTPS 已验证，签发和授权契约已记录。OAuth 试点仍关闭，1A、1B 未开始，后续开工需单独确认。首期按全新环境部署。
+> 版本 V1.4 · 2026-12-04 更新 · 阶段 0 隔离技术工作完成。真实 Inspector CLI、浏览器回调及隔离 HTTPS 已验证。首期协议更新为 `2026-07-28`，签发和授权契约已记录。OAuth 试点仍关闭，1A、1B 未开始，后续开工需单独确认。首期按全新环境部署。
 >
 > 首期以文章 MCP 为试点，范围为阶段 0、1A 和 1B。阶段 0 的测试证据与正式试点放行条件分别记录。[阶段 0 验证记录](../../verification/ARTE%20OAuth%20阶段%200%20验证记录.md)
 >
@@ -35,25 +35,16 @@ Skill。
 
 首期采用 **OAuth 授权码 + PKCE（S256）**，试点客户端预注册 `client_id` 和允许的回调地址。第三方客户端的可访问范围由客户端授权、用户当前权限和数据出口政策共同决定。
 
-以仓库声明的 Spring AI `2.0.2`、实际解析出的 MCP Java SDK、WebFlux Streamable HTTP 和 `ASYNC` 为探针基线。阶段 0 用实际应用制品和真实客户端锁定仅承诺支持的首期修订，记录版本、配置、代理路由、注册能力及联调结果。历史文档中的 Spring AI `2.0.0` 仅用于解释旧基线。
-
-| 候选修订 | 探针与验收 |
-| --- | --- |
-| `2025-11-25` | 可作预注册试点候选。验证 `initialize`、版本协商、受保护资源发现及错误响应。若部署启用 `Mcp-Session-Id`，验证会话与主体、客户端、grant 绑定、跨实例路由及撤销。 |
-| `2026-07-28` | 按无 `initialize`、无 `Mcp-Session-Id` 的协议实现，验证请求元数据和适用的 `Mcp-Method`／`Mcp-Name` 路由要求，以及新版授权发现、发行者标识和逐请求复核。用相同测试覆盖请求落到任一实例。 |
-
-阶段 0 以规范和真实客户端确认预注册、客户端元数据文档和动态注册的适用性。若所选客户端不支持预注册，评审其必要的注册方式、信任及外联约束后再决定是否纳入试点。协议差异或 SDK 缺能力时先完成最小兼容验证，阶段 0 未通过则维持关闭。
-
-[响应式改造依赖基线](../../archive/reactive-refactor/ARTE%20响应式改造记录.md) · [Spring AI 2.0.2 发布说明](https://github.com/spring-projects/spring-ai/releases/tag/v2.0.2) · [MCP 2025-11-25 授权规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) · [MCP 2026-07-28 变更](https://blog.modelcontextprotocol.io/posts/2026-07-28/)
+首期固定 `2026-07-28`，采用 Spring AI `2.1.0`、MCP Java SDK `2.2.0` 的 WebFlux Modern Streamable HTTP 和 `ASYNC`。Inspector 以 `--protocol-era modern` 经隔离 HTTPS 验证了预注册、发现、浏览器回调、PKCE、工具列表和调用。每次 HTTP 请求按规范携带 `MCP-Protocol-Version`、`params._meta`、`Mcp-Method` 以及适用的 `Mcp-Name`。`server/discover` 用于查询服务能力，调用无须初始化握手或 MCP 会话。`2025-11-25` 属于历史探针基线。[新版协议与框架](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) · [Spring AI 2.1.0](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/) · [隔离验证记录](../../verification/ARTE%20OAuth%20阶段%200%20验证记录.md)
 
 | 入口                              | 调用方与凭据                                       | 首期行为                                                                                                                |
 |-----------------------------------|----------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------|
 | `/arte/auth/login` 及现有站点 API | ARTE Web 前端和现有 API 调用方使用 ARTE 登录令牌   | 登录、在线状态、续期、退出及现有 API 认证沿用现行链路。                                                                 |
-| `/arte/mcp`                       | 现有 MCP 客户端使用 ARTE 登录令牌                  | 继续提供现有四项工具，工具调用仍按现行规则校验身份和权限。                                                              |
+| `/arte/mcp`                       | 现有 MCP 客户端使用 ARTE 登录令牌                  | 继续提供现有四项工具。每次发现和调用都须携带有效站点令牌。                                                              |
 | `/arte/mcp/article`               | 试点 MCP 客户端使用面向该资源签发的 OAuth 访问令牌 | 受保护的 Streamable HTTP 入口。首期开放 `article.v1.search`、`article.v1.read_version`、`article.v1.list_collections`。 |
 
-两个 MCP 入口按路径选择认证链。OAuth 资源链精确匹配新入口，优先于现有 `/mcp/**` 放行规则。两个入口显式装配各自的工具目录和调用许可，共用文章业务服务。OAuth
-入口独立启用和停用，关闭后仍须拒绝对应路径。站点令牌入口在新环境保持既有认证行为、工具契约和明确可达范围。后续是否收敛入口，以实际调用方迁移和验收结果为依据。
+两个 MCP 入口按路径选择认证链。OAuth 资源链精确匹配新入口，优先于站点令牌的兜底认证链。两个入口显式装配各自的工具目录和调用许可，共用文章业务服务。OAuth
+入口独立启用和停用，关闭后仍须拒绝对应路径。站点令牌入口沿用现行站点身份和四项工具，迁移到新协议后实行逐请求认证。后续是否收敛入口，以实际调用方迁移和验收结果为依据。
 
 阶段 0 使用全新隔离环境验证新路径与邻近路径的边界，旧实现、已有客户端和现有网络兼容均留在实际部署范围内处理。现有 `/arte/mcp` 仅保留已登记的调用方，范围维持原配置。若实际部署拟新增外部调用方，先验证该范围的文章外发约束。无法证明访问范围或外发约束时，受影响入口保持关闭。认证隔离与数据外发分别留存验收证据。
 
@@ -66,7 +57,7 @@ Skill。
 - 以独立授权应用（暂名 `arte-auth`）接入 Spring Security Authorization Server，承载授权端点、浏览器登录、用户同意与令牌签发。
   `arte-app` 保持纯 WebFlux，承担 MCP 资源服务器与领域授权，不在其内装配 Servlet 授权服务器。授权页通过明确身份契约复用现有账号校验，使用独立浏览器会话和
   CSRF 防护。阶段 0 确定 Cookie 的 `Secure`、`HttpOnly`、`SameSite`、域和路径、会话固定防护及空闲和绝对期限，验证它们与浏览器回调、代理后的 HTTPS 兼容。站点登录 JWT 不参与授权码交换，首次授权可能需要再次登录。
-- Spring Security `7.1.2` 官方授权服务器使用 `HttpSecurity/SecurityFilterChain`，内置持久化提供 旧同步 SQL 实现；
+- Spring Security `7.2.0` 官方授权服务器使用 `HttpSecurity/SecurityFilterChain`，内置持久化提供 旧同步 SQL 实现；
   `ServerHttpSecurity` 没有等价的授权服务器装配入口。授权应用按官方 Servlet
   模型运行，主应用继续响应式。二者可同仓库、同主机和同域名，由代理转发，但保持独立进程、安全链与生命周期，详见第 6 节。
 - 由有权的运维或平台管理者登记和停用试点客户端，精确登记允许的回调地址。固定对外
@@ -77,7 +68,7 @@ Skill。
 - 试点先采用预注册。若目标客户端必须自动注册，阶段 0 明确注册方式、信任边界及补充验收后再进入 1A。Spring Security
   默认不为公开客户端的授权码流程签发刷新令牌。首期目标是免手动复制令牌，令牌到期、浏览器会话变化及重新授权的交互均由真实客户端验收；无交互续期留到后续独立设计。
 
-[Spring Security Authorization Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/authorization-server/getting-started.html) · [客户端与授权持久化](https://docs.spring.io/spring-security/reference/servlet/oauth2/authorization-server/core-model-components.html) · [Spring 默认 JWT 声明](https://raw.githubusercontent.com/spring-projects/spring-security/7.1.2/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/token/JwtGenerator.java) · [公开客户端刷新令牌行为](https://raw.githubusercontent.com/spring-projects/spring-security/7.1.2/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/token/OAuth2RefreshTokenGenerator.java)
+[Spring Security Authorization Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/authorization-server/getting-started.html) · [客户端与授权持久化](https://docs.spring.io/spring-security/reference/servlet/oauth2/authorization-server/core-model-components.html) · [Spring 默认 JWT 声明](https://raw.githubusercontent.com/spring-projects/spring-security/7.2.0/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/token/JwtGenerator.java) · [公开客户端刷新令牌行为](https://raw.githubusercontent.com/spring-projects/spring-security/7.2.0/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/token/OAuth2RefreshTokenGenerator.java)
 
 ### 3.2 MCP 资源服务器
 
@@ -85,8 +76,7 @@ Skill。
    。令牌有效但 OAuth scope 不足时返回 `403`，按 MCP 规范提示所需 scope。领域 ACL 拒绝沿用文章的不返回或不可见语义。代理后的对外
    URL、受保护资源元数据和令牌目标资源使用同一个规范标识。
 2. 资源服务器每次请求校验访问令牌签名、签发方、有效期、受众和授权绑定。工具发现与直接调用均受 `mcp:article:read`
-   和新入口的工具白名单约束。如果试点协议使用 MCP 会话，会话绑定主体、客户端及授权记录，每次请求仍须认证和复核。新入口向
-   Spring AI 工具传递经过验证的必要身份和授权信息，原始令牌不进入工具上下文、日志或执行队列。
+   和新入口的工具白名单约束。新入口向 Spring AI 工具传递经过验证的必要身份和授权信息，原始令牌不进入工具上下文、日志或执行队列。
 3. `arte-app` 使用 `SecurityWebFilterChain`、`ReactiveJwtDecoder` 和响应式身份/授权查询复核当前账号及授权记录，向文章模块提供
    `TrustedActor` 及必要的受限授权信息。Spring AI 负责异步 MCP 传输和工具适配，`arte-article`
    负责文章、集合和出口规则，复用既有主体、成员关系和资源授权。
@@ -97,7 +87,7 @@ Skill。
 6. MCP 401 返回规范发现响应而非 HTML 登录重定向；403 与领域 ACL 拒绝分别处理。代理转发后的 WebFlux base-path、公开
    URI、资源元数据、令牌目标与 issuer 在实际部署路径验证。
 
-[MCP 授权发现与错误响应](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) · [Spring Security 响应式 Resource Server](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html) · [Spring AI 2.x MCP Server](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html) · [当前 MCP 上下文](../../../backend/arte-app/src/main/java/com/arte/app/config/McpServerConfiguration.java)
+[MCP 授权发现与错误响应](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) · [Spring Security 响应式 Resource Server](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html) · [Spring AI 2.x MCP Server](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html) · [当前 MCP 上下文](../../../backend/arte-app/src/main/java/com/arte/app/config/McpServerConfiguration.java)
 
 ### 3.3 授权范围与数据外发
 
@@ -131,7 +121,7 @@ scope、租户和工作空间范围、相关成员资格代次、有效期及状
 
 撤权在两个实例及所有支持的协议路径生效。已经排队的响应须在交给下游传输前复核 grant、成员和资源资格。若存在活跃输出流，后续数据批次同样复核，批准批次与实际交付之间不得复用已过期许可。最终复核先于撤权提交的在途批次，按[总设计](ARTE%20身份、访问控制与安全治理设计.md#11-撤权一致性与故障)限定大小和交付窗口，并测量最后交付时延。
 
-Reactor Context、MCP 会话和配置快照不能无限延长允许结论。每请求复核权威 grant、账号、客户端和成员资格代次，后续输出批次重新检查。Redis
+Reactor Context 和配置快照只能用于当前请求。每请求复核权威 grant、账号、客户端和成员资格代次，后续输出批次重新检查。Redis
 Pub/Sub 只加速通知，不是唯一撤销机制，正向缓存不得延迟下一次请求失效。账号恢复或成员重入不自动恢复失效授权。后台恢复使用可信主体、授权引用和期限，原始
 Token 不作为恢复凭据。
 
@@ -174,7 +164,7 @@ Servlet、旧上下文或双数据源的理由。本文的设计、部署及 OAu
 | **P0 · 协议与发现**           | 固定客户端、Spring AI／SDK 和 MCP 修订。真实客户端从无凭据请求收到规范的发现信息，读取资源和授权服务器元数据，经浏览器授权完成工具发现和调用。在代理与 WebFlux base-path 下验证主应用 MCP 公开 URL、资源元数据的 `resource` 和令牌 `aud` 一致，授权服务器元数据和令牌 `iss` 均匹配配置的 issuer。                     |
 | **P0 · 数据外发** | 按实际可达性逐入口验证外发边界。测试站内可读但禁止外发、同空间但 ACL 拒绝、客户端未获授权的空间，以及集合可读但元数据不可外发。核对标题、摘要、集合字段、计数、游标及页尾提示，覆盖排队后撤权再交付。 |
 | **P0 · 签发与令牌校验**       | 检查实际令牌的稳定主体、资源受众、客户端和授权引用。同名账号重建不会继承原授权。错误回调、错误 PKCE、重复授权码、换码时更换资源、过期令牌、错误签发方和错误受众均被拒绝。                                                                                                                                             |
-| **P0 · 双入口隔离和停用**     | 验证代理后的实际路由与安全链。两类令牌不可串用。OAuth 入口只列出三项工具，直接调用编辑预检被拒绝。验证 `401` 发现、scope 不足的 `403` 与领域 ACL 拒绝语义；若存在会话，验证跨授权访问被拒绝。关闭试点后新路径不可用，旧入口四项工具及站点登录、续期和受保护 API 继续可用。                                            |
+| **P0 · 双入口隔离和停用**     | 验证代理后的实际路由与安全链。两类令牌不可串用。OAuth 入口只列出三项工具，直接调用编辑预检被拒绝。验证 `401` 发现、scope 不足的 `403` 与领域 ACL 拒绝语义。同一令牌在资源节点间交替调用时逐请求复核授权。关闭试点后新路径不可用，站点入口四项工具及站点登录、续期和受保护 API 继续可用。 |
 | **P0 · 授权生命周期** | 双实例覆盖站点退出、单 grant 撤销、客户端停用及恢复、自行改密、重置密码、停用与恢复、删除、成员移除与重入、文章 ACL 撤销。分别验证浏览器会话继续、旧码兑换、后续请求和适用的活跃批次，并核对独立授权继续有效的条件。验证权威故障、提交回执丢失、重启及恢复后旧授权仍被拒绝。 |
 | **P1 · 客户端体验**           | 用实际客户端验证首次连接、拒绝授权、短期令牌到期、浏览器会话有效／失效、断开再连接。每条支持的路径均无需复制 ARTE 登录令牌。记录需要用户重新登录或同意的条件。                                                                                                                                                        |
 | **P0 · 性能** | 正常、限流、单节点摘除和依赖故障恢复均通过第 3.5 节冻结的试点预算，记录分段 p95/p99、查询数、连接等待、错误率、最低可服务吞吐和最后交付时延。 |
@@ -210,10 +200,10 @@ Servlet、旧上下文或双数据源的理由。本文的设计、部署及 OAu
 
 | 前置交付                                     | 本方案新增责任                                                     |
 |----------------------------------------------|--------------------------------------------------------------------|
-| Boot 4.1.2、Security 7.1.2、JUnit 6 配套基线 | 按应用分别装配安全栈，新增 OAuth 协议与生命周期测试                |
+| Boot 4.2.0、Security 7.2.0、JUnit 6 配套基线 | 按应用分别装配安全栈，新增 OAuth 协议与生命周期测试                |
 | WebFlux/Reactor Netty、单 R2DBC 数据源       | 主应用以响应式方式补充 grant、账号与客户端复核，不恢复 chlorophyll |
 | 原生响应式身份与稳定 TrustedActor            | 增加 OAuth 凭据映射及受限授权信息，不把 sub 当用户名               |
-| Spring AI 2.0.2、ASYNC、Streamable HTTP      | 新三工具入口与旧四工具入口隔离，重新冻结 SDK/协议矩阵              |
+| Spring AI 2.1.0、ASYNC、Modern Streamable HTTP      | 新三工具入口与旧四工具入口隔离，重新冻结 SDK/协议矩阵              |
 | 账号、成员关系、资源 ACL 和出口政策          | 与客户端授权、resource、scope 和期限取交集，增加明确外发用途校验   |
 | 执行上下文、预算、Outbox、恢复与取消         | 保存授权引用和执行主体，在排队、审批、派发、恢复及后续输出复核     |
 
@@ -250,8 +240,7 @@ Servlet 模型按应用边界分别验收。
 
 1. OAuth 入口处理框架已验证的 Authentication，按明确凭据类型映射稳定主体。扩展前置交付中的
    ExecutionContextFactory、RbacIdentityProvider、ArticleIdentityConfiguration 对应接口，不假定 `getName()` 总是用户名。
-2. 受限授权明确主体、客户端、grant 引用、resource、scope、租户/工作空间范围和期限，使用有业务职责的受信参数/DTO；不把
-   McpAsyncRequestContext 传入领域，不重建通用 UserContext。
+2. 受限授权明确主体、客户端、grant 引用、resource、scope、租户/工作空间范围和期限。`McpModernRequestContext` 由工具适配层消费，领域使用与业务职责对应的受信参数或 DTO。
 3. 原始 Authorization、访问令牌和 Cookie 不进入 MCP 工具上下文、日志、指标、Outbox、执行队列或持久化执行记录。
 4. scope/客户端授权只决定允许尝试的能力，资源 ACL、成员资格及出口政策继续决定当前能否读取和外发，不以 SCOPE_ authority
    取代领域授权。
@@ -264,7 +253,7 @@ Servlet 模型按应用边界分别验收。
   或经验证的入口级过滤调度，全局注解扫描不自动完成隔离。
 - 认证链按实际路由精确匹配，新入口优先于旧通配规则和兜底链；两类 Token 不互相接受，关闭新入口时保持拒绝且不扩大旧入口可达范围。
 - Resource Server 默认 JWT 校验不自动提供 MCP 授权发现、resource/audience/grant 绑定、即时撤销和工具白名单，本阶段负责实现并验收。
-- 仅在所选协议支持且部署启用 MCP 会话时，绑定主体、客户端与 grant。两种协议分支都逐请求复核。Reactor Context、连接和配置快照只用于请求处理，不能作为后续请求的授权事实。
+- 两个入口均使用无 MCP 会话的 `2026-07-28`。Reactor Context、连接和配置快照只用于当前请求，下一次请求重新复核。
 - 授权浏览器会话、CSRF 和签名密钥治理位于独立授权应用，账号复用不意味着浏览器 Session 或站点 Token 复用。
 - 每请求检查账号、客户端、grant、成员资格代次与当前资源权限；依赖故障不返回受保护数据，缓存/快照不延迟撤销。账号恢复或成员重入不自动复活旧授权。
 - 活跃流后续批次重新核验，Flux 返回值不自动等于 MCP 协议级逐 token 输出，通知/进度按实际 SDK 能力测试。
@@ -307,7 +296,7 @@ Servlet 模型按应用边界分别验收。
 
 ### 6.8 阶段 0 已定接口和数据契约
 
-试点使用 Inspector CLI、`2025-11-25`、预注册公开客户端和 PKCE S256。登记精确的回环回调 URI。授权方和资源方使用同一 HTTPS 域名、独立进程和精确路由。`issuer` 固定为对外 origin，`resource` 固定为该 origin 下的 `/arte/mcp/article`。发现文档、授权和换码的 `resource`、JWT 受众均使用该 URI，由部署配置给定。临时探针地址只用于本轮复验。首期采用 ARTE 自建授权端，继续使用现有账号来源。[MCP 授权规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) · [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707.html)
+试点使用 Inspector CLI、`2026-07-28`、预注册公开客户端和 PKCE S256。登记精确的回环回调 URI。授权方和资源方使用同一 HTTPS 域名、独立进程和精确路由。`issuer` 固定为对外 origin，`resource` 固定为该 origin 下的 `/arte/mcp/article`。发现文档、授权和换码的 `resource`、JWT 受众均使用该 URI，由部署配置给定。临时探针地址只用于本轮复验。首期采用 ARTE 自建授权端，继续使用现有账号来源。[MCP 授权规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) · [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707.html)
 
 | 权威数据 | 写入或读取契约 |
 | --- | --- |
@@ -319,8 +308,8 @@ Servlet 模型按应用边界分别验收。
 
 签发契约使用 RS256、`typ=at+jwt` 和唯一 `kid`。Claims 包含 `iss`、稳定 `sub`、仅对应该文章入口的 `aud`、`iat`、`exp`、`jti`、`client_id`、`scope` 及业务引用 `arte_grant_id`。仅信任配置的发行者和签名算法。试点值为授权码 60 秒、访问令牌 5 分钟、grant 最长 8 小时、JWT 时钟偏差容忍 30 秒。令牌期限不得超出 grant。公开客户端使用重新授权续期。浏览器会话采用独立、仅当前主机的 Cookie，路径 `/oauth2`，启用 `Secure`、`HttpOnly`、`SameSite=Lax`、CSRF 防护和登录后会话 ID 更新。空闲上限 15 分钟、绝对上限 8 小时。最终配置随试点制品验收。[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html)
 
-停用、改密、成员撤销及重入沿用第 3.4 节。站点退出只结束站点会话，OAuth 授权撤销由独立入口管理。`2025-11-25` 探针确认 SDK 会话保存在建立它的实例。1B 须验证同一会话正确路由，失去实例后客户端重新初始化，复用会话前仍逐请求核验主体、客户端和 grant，持续交付时检查当前权限。
+停用、改密、成员撤销及重入沿用第 3.4 节。站点退出只结束站点会话，OAuth 授权撤销由独立入口管理。新版探针已验证请求可在两个实例间交替执行。1B 须以真实 grant 验证任一资源节点上的逐请求复核和撤权。后续交付批次仍检查当前主体、客户端、grant 和资源权限。
 
-Spring Security 7.1.2 的授权码 provider 先查授权码，生成令牌并将授权码标为已用，再保存授权记录。Token Endpoint 在认证返回后才写成功响应。1A 在同一 MySQL 事务中锁定待兑换 grant 后复核账号、客户端、范围和期限，串行化同码兑换，将框架授权记录和 grant 生效一起提交。签发成功响应须等事务成功返回。框架在某些重复兑换路径会先作废先前令牌再返回错误，1A 必须验证这类有意作废与业务 grant 撤销能一起提交，且其他失败会整体回滚。验收覆盖并发同码、持久化失败、撤销交错和提交后响应丢失。阶段 0 的进程内模拟签发只验证外部协议行为。[换码 provider 源码](https://raw.githubusercontent.com/spring-projects/spring-security/7.1.2/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/authentication/OAuth2AuthorizationCodeAuthenticationProvider.java) · [令牌端点源码](https://raw.githubusercontent.com/spring-projects/spring-security/7.1.2/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/web/OAuth2TokenEndpointFilter.java)
+Spring Security 7.2.0 的授权码 provider 先查授权码，生成令牌并将授权码标为已用，再保存授权记录。Token Endpoint 在认证返回后才写成功响应。1A 在同一 MySQL 事务中锁定待兑换 grant 后复核账号、客户端、范围和期限，串行化同码兑换，将框架授权记录和 grant 生效一起提交。签发成功响应须等事务成功返回。框架在某些重复兑换路径会先作废先前令牌再返回错误，1A 必须验证这类有意作废与业务 grant 撤销能一起提交，且其他失败会整体回滚。验收覆盖并发同码、持久化失败、撤销交错和提交后响应丢失。阶段 0 的进程内模拟签发只验证外部协议行为。[换码 provider 源码](https://raw.githubusercontent.com/spring-projects/spring-security/7.2.0/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/authentication/OAuth2AuthorizationCodeAuthenticationProvider.java) · [令牌端点源码](https://raw.githubusercontent.com/spring-projects/spring-security/7.2.0/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/web/OAuth2TokenEndpointFilter.java)
 
 试点规划按一个预注册客户端和合成工作空间起步。本轮只观测单次调用与两次并发同码兑换。127.0.0.1 探针只登记临时回调，正式入口的域名、客户端登记、签名密钥与值班归属随目标环境登记。授权端负责浏览器会话、客户端、grant、签名密钥及备份，平台与文章领域各自负责身份事件、资源权限和数据外发。容量预算、故障容量与公网验收按原计划暂缓。

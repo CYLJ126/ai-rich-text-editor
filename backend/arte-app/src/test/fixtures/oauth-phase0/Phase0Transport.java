@@ -11,21 +11,35 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-
-import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
-import io.modelcontextprotocol.server.McpServer;
-import io.modelcontextprotocol.spec.McpSchema;
-import org.springframework.ai.mcp.server.webflux.transport.WebFluxStreamableServerTransportProvider;
+import io.modelcontextprotocol.common.McpTransportContext;
+import io.modelcontextprotocol.server.McpTransportContextExtractor;
+import org.springframework.ai.mcp.annotation.McpTool;
+import org.springframework.ai.mcp.annotation.context.McpModernRequestContext;
+import org.springframework.ai.mcp.server.common.autoconfigure.McpServerJsonMapperAutoConfiguration;
+import org.springframework.ai.mcp.server.common.autoconfigure.McpServerModernAutoConfiguration;
+import org.springframework.ai.mcp.server.common.autoconfigure.annotations.McpServerAnnotationScannerAutoConfiguration;
+import org.springframework.ai.mcp.server.common.autoconfigure.annotations.ModernServerSpecificationFactoryAutoConfiguration;
+import org.springframework.ai.mcp.server.webflux.autoconfigure.McpServerModernWebFluxAutoConfiguration;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.http.codec.autoconfigure.CodecsAutoConfiguration;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
+import org.springframework.boot.reactor.netty.autoconfigure.NettyReactiveWebServerAutoConfiguration;
+import org.springframework.boot.webflux.autoconfigure.HttpHandlerAutoConfiguration;
+import org.springframework.boot.webflux.autoconfigure.WebFluxAutoConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter;
+import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.RouterFunctions;
+import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
-import org.springframework.web.server.adapter.WebHttpHandlerBuilder;
+import org.springframework.web.server.WebFilter;
 import reactor.core.publisher.Mono;
-import reactor.netty.http.server.HttpServer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -35,63 +49,87 @@ import tools.jackson.databind.json.JsonMapper;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/12/04
  */
+@Configuration(proxyBeanMethods = false)
+@ImportAutoConfiguration({NettyReactiveWebServerAutoConfiguration.class, JacksonAutoConfiguration.class,
+        CodecsAutoConfiguration.class, HttpHandlerAutoConfiguration.class, WebFluxAutoConfiguration.class,
+        McpServerJsonMapperAutoConfiguration.class, McpServerAnnotationScannerAutoConfiguration.class,
+        ModernServerSpecificationFactoryAutoConfiguration.class, McpServerModernAutoConfiguration.class,
+        McpServerModernWebFluxAutoConfiguration.class})
 final class Phase0Transport {
     private static final String PATH = "/arte/mcp/article";
     private static final String METADATA = "/.well-known/oauth-protected-resource" + PATH;
     private static final String SCOPE = "mcp:article:read";
+    private static final String REVISION = "2026-07-28";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    public static void main(String[] args) throws Exception {
-        String host = args[0];
-        int port = Integer.parseInt(args[1]);
-        String origin = loopbackOrigin(args[2]);
-        String issuer = loopbackOrigin(args[3]);
-        String resource = origin + PATH;
-        PublicKey key = KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(Files.readAllBytes(Path.of(args[4]))));
+    public static void main(String[] args) {
+        SpringApplication application = new SpringApplication(Phase0Transport.class);
+        application.setWebApplicationType(WebApplicationType.REACTIVE);
+        application.run("--server.address=" + args[0], "--server.port=" + Integer.parseInt(args[1]),
+                "--arte.probe.origin=" + loopbackOrigin(args[2]), "--arte.probe.issuer=" + loopbackOrigin(args[3]),
+                "--arte.probe.key=" + args[4], "--spring.main.banner-mode=off", "--spring.ai.mcp.server.name=arte-phase0",
+                "--spring.ai.mcp.server.protocol=MODERN", "--spring.ai.mcp.server.type=ASYNC",
+                "--spring.ai.mcp.server.modern.mcp-endpoint=" + PATH,
+                "--spring.ai.mcp.server.modern.supported-versions=" + REVISION,
+                "--spring.ai.mcp.server.modern.subscriptions=false");
+    }
 
-        JacksonMcpJsonMapper mapper = new JacksonMcpJsonMapper(JSON);
-        WebFluxStreamableServerTransportProvider transport = WebFluxStreamableServerTransportProvider.builder()
-                .jsonMapper(mapper).messageEndpoint(PATH).build();
-        McpSchema.Tool tool = McpSchema.Tool.builder("probe.status", Map.of("type", "object", "properties", Map.of()))
-                .description("Synthetic phase-0 status").build();
-        McpServer.async(transport).serverInfo("arte-phase0", "1").jsonMapper(mapper)
-                .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
-                .toolCall(tool, (exchange, request) -> Mono.just(
-                        McpSchema.CallToolResult.builder().addTextContent("arte-phase0-ok").build()))
-                .build();
-
-        Map<String, Object> metadata = Map.of("resource", resource, "authorization_servers", List.of(issuer),
-                "scopes_supported", List.of(SCOPE));
-        var routes = RouterFunctions.route()
-                .GET(METADATA, request -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
-                        .bodyValue(JSON.writeValueAsString(metadata)))
+    @Bean
+    RouterFunction<ServerResponse> metadata(Environment environment) {
+        String origin = environment.getRequiredProperty("arte.probe.origin");
+        String issuer = environment.getRequiredProperty("arte.probe.issuer");
+        return RouterFunctions.route()
+                .GET(METADATA, request -> ServerResponse.ok().bodyValue(Map.of(
+                        "resource", origin + PATH, "authorization_servers", List.of(issuer), "scopes_supported", List.of(SCOPE))))
                 .GET("/health", request -> ServerResponse.ok().bodyValue("ready"))
-                .build().andOther(transport.getRouterFunction());
-        var handler = WebHttpHandlerBuilder.webHandler(RouterFunctions.toWebHandler(routes))
-                .filter((exchange, chain) -> {
-                    if (!PATH.equals(exchange.getRequest().getPath().value())) {
-                        return chain.filter(exchange);
-                    }
-                    String authorization = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-                    HttpStatus status = check(authorization, key, issuer, resource);
-                    if (status == HttpStatus.OK) {
-                        HttpHeaders headers = exchange.getRequest().getHeaders();
-                        if ("2025-11-25".equals(headers.getFirst("MCP-Protocol-Version"))) {
-                            System.out.println("Negotiated: 2025-11-25, MCP session present: " + headers.containsHeader("Mcp-Session-Id"));
-                        }
-                        return chain.filter(exchange);
-                    }
-                    var response = exchange.getResponse();
-                    response.setStatusCode(status);
-                    response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer resource_metadata=\"" + origin + METADATA
-                            + "\", scope=\"" + SCOPE + "\"" + (status == HttpStatus.FORBIDDEN ? ", error=\"insufficient_scope\"" : ""));
-                    return response.setComplete();
-                }).build();
-        var listener = HttpServer.create().host(host).port(port)
-                .handle(new ReactorHttpHandlerAdapter(handler)).bindNow();
-        Runtime.getRuntime().addShutdownHook(new Thread(listener::disposeNow));
-        System.out.println("Ready; WebFlux MCP revisions: " + transport.protocolVersions());
-        new CountDownLatch(1).await();
+                .build();
+    }
+
+    @Bean
+    WebFilter probeAuthorization(Environment environment) throws Exception {
+        String origin = environment.getRequiredProperty("arte.probe.origin");
+        String issuer = environment.getRequiredProperty("arte.probe.issuer");
+        PublicKey key = KeyFactory.getInstance("RSA").generatePublic(
+                new X509EncodedKeySpec(Files.readAllBytes(Path.of(environment.getRequiredProperty("arte.probe.key")))));
+        return (exchange, chain) -> {
+            if (!PATH.equals(exchange.getRequest().getPath().value())) {
+                return chain.filter(exchange);
+            }
+            HttpHeaders headers = exchange.getRequest().getHeaders();
+            HttpStatus status = check(headers.getFirst(HttpHeaders.AUTHORIZATION), key, issuer, origin + PATH);
+            if (status == HttpStatus.OK) {
+                exchange.getAttributes().put("verified-probe-caller", "fixture");
+                if (REVISION.equals(headers.getFirst("MCP-Protocol-Version"))) {
+                    System.out.println("Negotiated: " + REVISION + ", MCP session present: " + headers.containsHeader("Mcp-Session-Id"));
+                }
+                return chain.filter(exchange);
+            }
+            ServerHttpResponse response = exchange.getResponse();
+            response.setStatusCode(status);
+            response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer resource_metadata=\"" + origin + METADATA
+                    + "\", scope=\"" + SCOPE + "\"" + (status == HttpStatus.FORBIDDEN ? ", error=\"insufficient_scope\"" : ""));
+            return response.setComplete();
+        };
+    }
+
+    @Bean
+    McpTransportContextExtractor<ServerRequest> probeContext() {
+        return request -> request.attribute("verified-probe-caller")
+                .map(marker -> McpTransportContext.create(Map.of("verified-probe-caller", marker)))
+                .orElse(McpTransportContext.EMPTY);
+    }
+
+    @Bean
+    ProbeTool probeTool() {
+        return new ProbeTool();
+    }
+
+    public static final class ProbeTool {
+        @McpTool(name = "probe.status", description = "Synthetic phase-0 status")
+        public Mono<String> status(McpModernRequestContext context) {
+            return "fixture".equals(context.transportContext().get("verified-probe-caller"))
+                    ? Mono.just("arte-phase0-ok") : Mono.error(new IllegalStateException("Missing verified probe caller"));
+        }
     }
 
     private static String loopbackOrigin(String value) {
@@ -112,7 +150,7 @@ final class Phase0Transport {
             if (parts.length != 3) {
                 return HttpStatus.UNAUTHORIZED;
             }
-            var decoder = Base64.getUrlDecoder();
+            Base64.Decoder decoder = Base64.getUrlDecoder();
             Signature signature = Signature.getInstance("SHA256withRSA");
             signature.initVerify(key);
             signature.update((parts[0] + "." + parts[1]).getBytes(StandardCharsets.US_ASCII));

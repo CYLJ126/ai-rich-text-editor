@@ -1138,7 +1138,7 @@ class R2dbcArticleAiFlowIT {
                             """).bind("article", article.articleId()).bind("attachment", attachmentId).then()).block(WAIT);
 
             var tools = new com.arte.article.transport.ArticleKnowledgeMcpTools(readerNode, sourceNode, secondRevisions);
-            var rpc = interfaceMock(org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext.class);
+            var rpc = interfaceMock(org.springframework.ai.mcp.annotation.context.McpModernRequestContext.class);
             var mcpReady = reactor.core.publisher.Sinks.<Void>empty();
             var resume = reactor.core.publisher.Sinks.<Void>empty();
             when(rpc.transportContext()).thenReturn(io.modelcontextprotocol.common.McpTransportContext.create(Map.of(

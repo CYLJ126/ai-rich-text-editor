@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
 import javax.imageio.stream.ImageOutputStream;
 
@@ -184,13 +185,15 @@ class AiImageDecoderTest {
         ImageWriter writer = ImageIO.getImageWritersByFormatName("TIFF").next();
         try (ImageOutputStream output = ImageIO.createImageOutputStream(input.toFile())) {
             writer.setOutput(output);
+            ImageWriteParam parameters = writer.getDefaultWriteParam();
+            parameters.setCompressionMode(ImageWriteParam.MODE_DISABLED);
             javax.imageio.plugins.tiff.TIFFDirectory directory = javax.imageio.plugins.tiff.TIFFDirectory.createFromMetadata(
-                    writer.getDefaultImageMetadata(javax.imageio.ImageTypeSpecifier.createFromRenderedImage(image), null));
+                    writer.getDefaultImageMetadata(javax.imageio.ImageTypeSpecifier.createFromRenderedImage(image), parameters));
             javax.imageio.plugins.tiff.TIFFTag tag = javax.imageio.plugins.tiff.BaselineTIFFTagSet.getInstance()
                     .getTag(javax.imageio.plugins.tiff.BaselineTIFFTagSet.TAG_ORIENTATION);
             directory.addTIFFField(new javax.imageio.plugins.tiff.TIFFField(tag, javax.imageio.plugins.tiff.TIFFTag.TIFF_SHORT,
                     1, new char[]{6}));
-            writer.write(null, new javax.imageio.IIOImage(image, null, directory.getAsMetadata()), null);
+            writer.write(null, new javax.imageio.IIOImage(image, null, directory.getAsMetadata()), parameters);
         } finally {
             writer.dispose();
         }

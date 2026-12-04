@@ -2,6 +2,7 @@ package com.arte.ai.common.execution;
 
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import org.springframework.http.codec.ServerSentEvent;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -18,7 +19,7 @@ import java.util.Objects;
 public record LiveTextDelta(ExecutionOwner owner, String executionId, String attemptId, int offset, String text) {
     public static final int MAX_CHARS = 256;
     public static final String SSE_EVENT = "text-delta";
-    private static final int SSE_OVERHEAD = ("event:" + SSE_EVENT + "\ndata:\n\n").length();
+    private static final int SSE_OVERHEAD = ServerSentEvent.builder("").event(SSE_EVENT).build().format().length() + "\n\n".length();
     private static final JsonMapper SSE_JSON = JsonMapper.builder().build();
 
     public LiveTextDelta {

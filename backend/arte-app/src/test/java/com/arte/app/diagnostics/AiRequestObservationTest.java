@@ -165,7 +165,8 @@ public class AiRequestObservationTest {
                         MediaType.TEXT_EVENT_STREAM, observed.getResponse(), Map.of()))).block(WAIT);
         String trace = exchange.getResponse().getHeaders().getFirst("X-Arte-Trace-Id");
         String body = exchange.getResponse().getBodyAsString().block(WAIT);
-        assertEquals("data:" + trace + "\n\ndata:" + trace + "\n\n", body);
+        String frame = ServerSentEvent.builder(trace).build().format() + trace + "\n\n";
+        assertEquals(frame.repeat(2), body);
         var report = report(controller.metric.get());
         assertEquals(trace, report.get("traceId"));
         assertEquals((long) body.getBytes(StandardCharsets.UTF_8).length, report.get("responseBytes"));

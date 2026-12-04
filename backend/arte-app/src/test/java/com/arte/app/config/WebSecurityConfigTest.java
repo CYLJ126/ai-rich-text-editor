@@ -79,7 +79,7 @@ class WebSecurityConfigTest {
                 return Mono.just(true);
             }
         };
-        var chain = new ReactiveWebSecurityConfig().securityWebFilterChain(ServerHttpSecurity.http(), tokens, "/mcp", mappings);
+        var chain = new ReactiveWebSecurityConfig().securityWebFilterChain(ServerHttpSecurity.http(), tokens, mappings);
         return WebTestClient.bindToWebHandler(exchange -> exchange.getResponse().setComplete())
                 .webFilter(new WebFilterChainProxy(chain)).build();
     }
@@ -88,6 +88,11 @@ class WebSecurityConfigTest {
         client.post().uri(path).exchange().expectStatus().isUnauthorized();
         client.post().uri(path).headers(headers -> headers.setBearerAuth("test-token"))
                 .exchange().expectStatus().isOk();
+    }
+
+    @Test
+    void mcpTransportRequiresAuthenticationOnEveryRequest() {
+        assertProtected(client(Map.of()), "/mcp");
     }
 
     @Test

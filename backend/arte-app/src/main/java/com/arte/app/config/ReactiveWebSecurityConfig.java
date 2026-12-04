@@ -9,7 +9,6 @@ import com.arte.core.serialize.SerializerFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.client.RedisException;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -64,7 +63,6 @@ public class ReactiveWebSecurityConfig {
 
     @Bean
     SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, TokenService tokens,
-            @Value("${spring.ai.mcp.server.streamable-http.mcp-endpoint:/mcp}") String mcpEndpoint,
             @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings) {
         return http.csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
@@ -74,7 +72,7 @@ public class ReactiveWebSecurityConfig {
                 .requestCache(cache -> cache.requestCache(NoOpServerRequestCache.getInstance()))
                 .authorizeExchange(routes -> {
                     routes.pathMatchers(HttpMethod.GET, "/", "/*.html", "/article-covers/**").permitAll()
-                            .pathMatchers("/auth/login", "/webSocket/**", mcpEndpoint, mcpEndpoint + "/**", "/user/register").permitAll()
+                            .pathMatchers("/auth/login", "/webSocket/**", "/user/register").permitAll()
                             .pathMatchers(HttpMethod.OPTIONS, "/**").permitAll();
                     var anonymous = new ArrayList<PathPatternParserServerWebExchangeMatcher>();
                     var unclassified = new ArrayList<PathPatternParserServerWebExchangeMatcher>();

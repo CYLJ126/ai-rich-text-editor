@@ -65,7 +65,7 @@ async function approve(url) {
 
 function runInspector(method, interactive) {
   return new Promise((resolve, reject) => {
-    const options = [launcher, '--cli', '--server-url', resource.href, '--transport', 'http', '--protocol-era', 'legacy',
+    const options = [launcher, '--cli', '--server-url', resource.href, '--transport', 'http', '--protocol-era', 'modern',
       '--client-id', 'arte-inspector-phase0', '--callback-url', callback.href, '--method', method, '--format', 'json'];
     if (!interactive) options.push('--stored-auth-only', '--tool-name', 'probe.status');
     const command = interactive ? 'python3' : process.execPath;

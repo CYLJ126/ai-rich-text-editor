@@ -25,17 +25,21 @@ function request(url, options = {}) {
   return fetch(url, {...options, redirect: 'manual', signal: AbortSignal.timeout(5000)});
 }
 
-function rpc(method, {accessToken, session, node, params, notification = false} = {}) {
+function rpc(method, {accessToken, node, params} = {}) {
   return request(resource, {method: 'POST', headers: {'Content-Type': 'application/json',
-    Accept: 'application/json, text/event-stream',
+    Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': method,
+    ...(method === 'tools/call' ? {'Mcp-Name': params.name} : {}),
     ...(accessToken ? {Authorization: 'Bearer ' + accessToken} : {}),
-    ...(session ? {'Mcp-Session-Id': session, 'MCP-Protocol-Version': '2025-11-25'} : {}),
     ...(node ? {'X-Arte-Probe-Target': node} : {})},
-  body: JSON.stringify({jsonrpc: '2.0', method, params, ...(notification ? {} : {id: 1})})});
+  body: JSON.stringify({jsonrpc: '2.0', method, id: 1, params: {...params,
+    _meta: {'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+      'io.modelcontextprotocol/clientInfo': {name: 'phase0-route-test', version: '1'},
+      'io.modelcontextprotocol/clientCapabilities': {}}}})});
 }
 
 async function result(response) {
-  assert.equal(response.status, 200);
+  if (response.status !== 200) throw new Error('MCP response ' + response.status + ' ' + await response.text());
+  assert.equal(response.headers.get('mcp-session-id'), null);
   if (response.headers.get('content-type')?.startsWith('application/json')) return response.json();
   const stream = await response.text();
   const event = stream.split(/\r?\n\r?\n/).find(item => item.includes('data:'));
@@ -76,24 +80,25 @@ async function main() {
     assert.equal((await request(origin.origin + path, {headers: {Authorization: 'Bearer ' + accessToken}})).status, 404);
   }
 
-  const parameters = {protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {name: 'phase0-route-test', version: '1'}};
-  const initialization = await rpc('initialize', {accessToken, params: parameters});
-  const session = initialization.headers.get('mcp-session-id');
-  assert.ok(session);
-  assert.equal((await result(initialization)).result.protocolVersion, '2025-11-25');
-  assert.equal((await rpc('notifications/initialized', {accessToken, session, notification: true})).status, 202);
-  const listed = await result(await rpc('tools/list', {accessToken, session}));
+  const details = await result(await rpc('server/discover', {accessToken}));
+  assert.ok(JSON.stringify(details.result).includes('2026-07-28'));
+  const listed = await result(await rpc('tools/list', {accessToken}));
   assert.deepEqual(listed.result.tools.map(item => item.name), ['probe.status']);
-  const hidden = await result(await rpc('tools/call', {accessToken, session, params: {name: 'probe.internal', arguments: {}}}));
-  assert.ok(hidden.error || hidden.result?.isError, 'absent tool must be rejected on direct call');
-  assert.equal((await rpc('tools/list', {session})).status, 401);
-  const crossNode = await rpc('tools/list', {accessToken, session, node: 'b'});
-  assert.equal(crossNode.status, 404);
-  const nodeB = await result(await rpc('initialize', {accessToken, node: 'b', params: parameters}));
-  assert.equal(nodeB.result.protocolVersion, '2025-11-25');
+  for (const node of ['a', 'b', 'a', 'b']) {
+    const call = await result(await rpc('tools/call', {accessToken, node, params: {name: 'probe.status', arguments: {}}}));
+    assert.match(JSON.stringify(call.result), /arte-phase0-ok/);
+  }
+  assert.equal((await rpc('tools/call', {node: 'b', params: {name: 'probe.status', arguments: {}}})).status, 401);
+  const hidden = await rpc('tools/call', {accessToken, params: {name: 'probe.internal', arguments: {}}});
+  if (hidden.status === 200) {
+    const outcome = await result(hidden);
+    assert.ok(outcome.error || outcome.result?.isError, 'unregistered tool must be rejected');
+  } else {
+    assert.ok([400, 404].includes(hidden.status), 'unregistered tool denial must be explicit');
+  }
   console.log(JSON.stringify({https: true, canonicalResource: true, issuer: true, invalidToken: 401,
-    insufficientScope: 403, neighboringRoutes: 404, hiddenToolRejected: true, reusedSessionWithoutToken: 401,
-    sessionOnOtherNode: crossNode.status, newSessionOnOtherNode: true}));
+    insufficientScope: 403, neighboringRoutes: 404, hiddenToolRejected: true, statelessNodes: ['a', 'b', 'a', 'b'],
+    authenticatedContext: true, tokenRequiredOnEachRequest: true}));
 }
 
 main().catch(error => {
