@@ -41,5 +41,10 @@ class ArticleKnowledgeMcpToolsTest {
         var expected = new ArticleKnowledgeService.SearchResults(List.of(), null, false);
         when(queries.knowledgeSearch(auth, scope, "测试", null, 3)).thenReturn(Mono.just(expected));
         assertEquals(expected, tools.search(context, scope, "测试", 3, null).block());
+
+        when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(
+                McpRequestAttributes.AUTHENTICATED_REQUEST, auth,
+                McpRequestAttributes.RECHECK_REQUEST_SESSION, Mono.error(new AccessDeniedException("Session revoked")))));
+        assertThrows(AccessDeniedException.class, () -> tools.search(context, scope, "测试", 3, null).block());
     }
 }

@@ -9,6 +9,7 @@ package com.arte.core.constant;
 public final class McpRequestAttributes {
 
     public static final String AUTHENTICATED_REQUEST = "arte.authenticatedRequest";
+    public static final String RECHECK_REQUEST_SESSION = "arte.recheckRequestSession";
 
     private McpRequestAttributes() {
     }

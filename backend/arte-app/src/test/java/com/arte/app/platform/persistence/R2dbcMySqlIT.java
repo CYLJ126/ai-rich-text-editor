@@ -8084,6 +8084,18 @@ class R2dbcMySqlIT {
             assertArrayEquals(new byte[]{0}, range.getFirst());
             assertArrayEquals(new byte[]{4}, range.getLast());
             assertArrayEquals(new byte[]{0}, file.bytes().apply(chunked.length - 2L, 2L).take(1).blockLast(DEADLINE));
+            var delivered = new ArrayList<byte[]>();
+            var revoked = new AtomicBoolean();
+            var recheck = Mono.defer(() -> revoked.get()
+                    ? Mono.<Void>error(new org.springframework.security.authentication.CredentialsExpiredException("fixture revoked"))
+                    : Mono.empty());
+            assertThrows(org.springframework.security.authentication.CredentialsExpiredException.class,
+                    () -> file.bytes().apply(chunked.length - 2L, 2L).doOnNext(bytes -> {
+                        delivered.add(bytes);
+                        revoked.set(true);
+                    }).contextWrite(ctx -> com.arte.core.security.RequestSessionAuthority.bind(ctx, recheck)).blockLast(DEADLINE));
+            assertEquals(1, delivered.size());
+            assertArrayEquals(new byte[]{0}, delivered.getFirst());
             var small = queries.attachmentDownload(auth, scope, uploadTicket.id(), null, null, null).block(DEADLINE);
             assertArrayEquals(new byte[]{'b'}, small.bytes().apply(1L, 1L).blockLast(DEADLINE));
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
@@ -14322,6 +14334,14 @@ class R2dbcMySqlIT {
             var replay = service.watch(cursor, resumed).collectList().block(DEADLINE);
             assertEquals(List.of(2L, 3L), replay.stream().map(ExecutionEvent::sequence).toList());
             assertEquals(events.replay(owner, cursor, 64).block(DEADLINE).value().events(), replay);
+            var rechecks = new AtomicInteger();
+            var afterRevocation = new ArrayList<ExecutionEvent<?>>();
+            var liveAuthorization = Mono.defer(() -> rechecks.incrementAndGet() == 1 ? Mono.<Void>empty()
+                    : Mono.error(new org.springframework.security.authentication.CredentialsExpiredException("fixture revoked")));
+            assertThrows(org.springframework.security.authentication.CredentialsExpiredException.class, () -> service.watch(cursor, resumed)
+                    .doOnNext(afterRevocation::add)
+                    .contextWrite(ctx -> com.arte.core.security.RequestSessionAuthority.bind(ctx, liveAuthorization)).blockLast(DEADLINE));
+            assertTrue(afterRevocation.isEmpty());
             assertEquals(outcome.value(), reads.find(owner, execution).block(DEADLINE));
             return outcome.value();
         } finally {

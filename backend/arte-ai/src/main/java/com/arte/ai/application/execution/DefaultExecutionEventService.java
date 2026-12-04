@@ -23,6 +23,7 @@ import com.arte.ai.spi.conversation.ConversationContentVisibility;
 import com.arte.ai.spi.persistence.*;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.security.RequestSessionAuthority;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -408,13 +409,12 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                             var events = localExecutionEventNotifier.watch(owner, cursor.executionId())
                                     .publishOn(Schedulers.parallel(), 1)
                                     .filter(hint -> hint == 0L || hint > after.get())
-                                    .concatMap(hint -> (hint == 0L ? gate.checkContent() : gate.check().then())
-                                            .thenMany(drain(owner, cursor.executionId(), after, done, outcomeDelivered, false)), 1)
+                                    .concatMap(hint -> drain(gate, owner, cursor.executionId(), after, done, outcomeDelivered, false), 1)
                                     .map(event -> (WatchSignal) new WatchSignal.Event(event))
                                     .takeUntilOther(done.asMono());
                             Flux<WatchSignal> text = liveTextNotifier == null ? Flux.empty()
                                     : liveTextNotifier.watch(owner, cursor.executionId()).publishOn(Schedulers.parallel(), 1)
-                                    .concatMap(delta -> gate.checkContent().thenReturn((WatchSignal) new WatchSignal.Text(delta)), 1).takeUntilOther(done.asMono());
+                                    .concatMap(delta -> gate.check().thenReturn((WatchSignal) new WatchSignal.Text(delta)), 1).takeUntilOther(done.asMono());
                             var firstCheck = reuse ? Duration.between(clock.instant(), checkedAt.plus(REAUTHORIZE_INTERVAL)) : REAUTHORIZE_INTERVAL;
                             if (firstCheck.isNegative()) firstCheck = Duration.ZERO;
                             var reauthorize = Flux.interval(firstCheck, REAUTHORIZE_INTERVAL).concatMap(tick -> gate.check(), 1)
@@ -439,21 +439,13 @@ public final class DefaultExecutionEventService implements ExecutionEventService
 
         private synchronized Mono<ExecutionContext> check() {
             if (pending != null) return pending;
-            pending = authorization.require(context, AdmissionAuthorization.READ).flatMap(current -> {
+            pending = RequestSessionAuthority.recheck().then(Mono.defer(() -> authorization.require(context, AdmissionAuthorization.READ))).flatMap(current -> {
                 Mono<Invocation> found = target == null ? executionStore.find(ExecutionOwners.from(current), invocationId)
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND))).doOnNext(value -> target = value)
                         : Mono.just(target);
                 return found.flatMap(value -> readInvocation(value, current)).thenReturn(current);
-            }).doFinally(ignored -> clear()).cache();
+            }).doOnSuccess(ignored -> clear()).doOnError(ignored -> clear()).cache();
             return pending;
-        }
-
-        private Mono<Void> checkContent() {
-            Invocation known = target;
-            if (known != null && (!(known.request().input() instanceof GenerationRequest generation) || generation.vision() == null && generation.sources().isEmpty())) {
-                return Mono.empty();
-            }
-            return check().then();
         }
 
         private synchronized void clear() {
@@ -464,24 +456,16 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     @Override
     public Flux<LiveTextDelta> watchText(String invocationId, ExecutionContext context) {
         if (liveTextNotifier == null) return Flux.empty();
-        var preview = Flux.defer(() -> authorizeRead(invocationId, context).flatMapMany(current -> {
-            var owner = ExecutionOwners.from(current);
-            return executionStore.find(owner, invocationId)
-                    .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
-                    .flatMapMany(invocation -> {
-                        Flux<LiveTextDelta> live = liveTextNotifier.watch(owner, invocationId).publishOn(Schedulers.parallel(), 1);
-                        if (invocation.request().input() instanceof GenerationRequest generation
-                                && (generation.vision() != null || !generation.sources().isEmpty())) {
-                            return live.concatMap(delta -> authorizeRead(invocationId, context).thenReturn(delta), 1);
-                        }
-                        return live;
-                    });
-        }));
-        var reauthorize = Flux.interval(REAUTHORIZE_INTERVAL)
-                .concatMap(ignored -> authorizeRead(invocationId, context), 1)
-                .thenMany(Flux.<LiveTextDelta>never());
-        return Flux.merge(1, preview, reauthorize).takeUntilOther(Mono.delay(Duration.between(clock.instant(), context.deadline()).isNegative()
-                        ? Duration.ZERO : Duration.between(clock.instant(), context.deadline())))
+        return Flux.defer(() -> {
+                    var gate = new ConnectionAuthorization(invocationId, context);
+                    var preview = gate.check().flatMapMany(current -> liveTextNotifier.watch(ExecutionOwners.from(current), invocationId)
+                            .publishOn(Schedulers.parallel(), 1).concatMap(delta -> gate.check().thenReturn(delta), 1));
+                    var reauthorize = Flux.interval(REAUTHORIZE_INTERVAL).concatMap(ignored -> gate.check(), 1)
+                            .thenMany(Flux.<LiveTextDelta>never());
+                    Duration remaining = Duration.between(clock.instant(), context.deadline());
+                    return Flux.merge(1, preview, reauthorize)
+                            .takeUntilOther(Mono.delay(remaining.isNegative() ? Duration.ZERO : remaining));
+                })
                 .doOnError(error -> log.warn("AI text preview subscription failed, invocationId={}, traceId={}, type={}",
                         invocationId, context.traceId(), error.getClass().getName()));
     }
@@ -559,8 +543,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                                 // 0L 要求主动补读；正数只用于过滤旧提示，不能用它跳过中间事件。
                                 .filter(hint -> hint == 0L || hint > after.get())
                                 // 每次补读前重新授权，concatMap 串行排空历史，防止并发读取同一游标。
-                                .concatMap(hint -> gate.check()
-                                        .thenMany(drain(owner, cursor.executionId(), after, done, outcomeDelivered, false)), 1));
+                                .concatMap(hint -> drain(gate, owner, cursor.executionId(), after, done, outcomeDelivered, false), 1));
             });
             // 只重新检查授权，不定时读 Invocation/Event 表。连接租期结束后客户端重新认证连接。
             var reauthorize = Flux.interval(REAUTHORIZE_INTERVAL)
@@ -600,10 +583,11 @@ public final class DefaultExecutionEventService implements ExecutionEventService
      * @param confirmedFinished 是否已在前一次空页后确认终态与预算结束条件，true 表示正在进行关闭前的补读
      * @return 本轮应发出的已提交事件；暂无数据时为空流，读取拒绝及存储错误通过 Flux 传播
      */
-    private Flux<ExecutionEvent<?>> drain(ExecutionOwner owner, String id, AtomicLong after, Sinks.One<Void> done,
+    private Flux<ExecutionEvent<?>> drain(ConnectionAuthorization gate, ExecutionOwner owner, String id, AtomicLong after, Sinks.One<Void> done,
                                           AtomicBoolean outcomeDelivered, boolean confirmedFinished) {
         // defer 保证每次递归实际订阅时使用最新 after，不提前捕获旧游标。
-        return Flux.defer(() -> executionEventStore.replay(owner, new ExecutionEvent.Cursor(id, after.get()), WATCH_PAGE_SIZE)
+        return Flux.defer(() -> gate.check().then(Mono.defer(() -> executionEventStore.replay(owner,
+                        new ExecutionEvent.Cursor(id, after.get()), WATCH_PAGE_SIZE)))
                 .flatMapMany(outcome -> {
                     if (!outcome.successful()) {
                         // 将游标过期等存储拒绝转成订阅错误，不能跳过已经裁剪的历史继续输出。
@@ -627,7 +611,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                                     : budgetStatus.resolve(invocation).map(InvocationBudgetState::outcomeAvailable);
                             // 空页与终态／结算提交可能竞争。确认二者后再读一遍，才能关闭连接。
                             return finished.flatMapMany(value -> value
-                                    ? drain(owner, id, after, done, outcomeDelivered, true) : Flux.empty());
+                                    ? drain(gate, owner, id, after, done, outcomeDelivered, true) : Flux.empty());
                         });
                     }
                     var last = page.events().getLast().kind();
@@ -644,7 +628,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                             })
                             // 当前页消费完才构造下一页读取，确保游标已更新且事件顺序不被并发打乱。
                             .concatWith(Flux.defer(() -> checkFinish
-                                    ? drain(owner, id, after, done, outcomeDelivered, confirmedFinished) : Flux.empty()));
+                                    ? drain(gate, owner, id, after, done, outcomeDelivered, confirmedFinished) : Flux.empty()));
                 }));
     }
 

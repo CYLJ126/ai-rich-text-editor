@@ -115,6 +115,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -767,18 +768,19 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var target = new Target(scope, id);
         if (articleId == null && revision == null && draftId == null) {
             var resource = new ResourceRef(scope.tenantId(), ARTICLE_ATTACHMENT, id);
-            return access.currentWorkspace(principal, scope)
+            Supplier<Mono<Void>> requireRead = () -> access.currentWorkspace(principal, scope)
                     .flatMap(snapshot -> access.requireResourceAction(principal, snapshot, resource, ARTICLE_ATTACHMENT_READ))
-                    .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND))
-                    .then(Mono.defer(() -> attachmentDownload.read(target)));
+                    .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND)).then();
+            return requireRead.get().then(Mono.defer(() -> attachmentDownload.read(target, requireRead)));
         }
         if (articleId == null || revision == null) {
             return Mono.error(new IllegalArgumentException("attachment reference required"));
         }
         ArticleContracts.version(revision);
         var article = new Target(scope, articleId);
-        return requireRead(principal, article).then(Mono.defer(() -> requireAttachmentReference(article, principal.subjectId(), id, revision, draftId)))
-                .then(Mono.defer(() -> attachmentDownload.read(target)));
+        Supplier<Mono<Void>> requireRead = () -> requireRead(principal, article)
+                .then(Mono.defer(() -> requireAttachmentReference(article, principal.subjectId(), id, revision, draftId)));
+        return requireRead.get().then(Mono.defer(() -> attachmentDownload.read(target, requireRead)));
     }
 
     private Mono<Void> requireAttachmentReference(Target article, String subject, String attachment, long revision, String draftId) {

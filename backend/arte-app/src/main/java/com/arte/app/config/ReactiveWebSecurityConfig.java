@@ -4,6 +4,7 @@ import com.arte.app.api.rbac.TokenService;
 import com.arte.app.web.controller.rbac.AccountSessionReadinessController;
 import com.arte.core.annotations.AnonymousAccess;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.security.RequestSessionAuthority;
 import com.arte.core.serialize.SerializerFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.client.RedisException;
@@ -19,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.authentication.CredentialsExpiredException;
 import org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
@@ -130,7 +132,12 @@ public class ReactiveWebSecurityConfig {
                         return Mono.error(error);
                     }
                     if (!result.hasValue()) return chain.filter(exchange);
-                    return chain.filter(exchange).contextWrite(ReactiveSecurityContextHolder.withAuthentication(result.get()));
+                    return chain.filter(exchange).contextWrite(ReactiveSecurityContextHolder.withAuthentication(result.get()))
+                            .contextWrite(context -> RequestSessionAuthority.bind(context,
+                                    Mono.defer(() -> tokens.getUserDetailsByToken(token)).timeout(AUTHORITY_LOOKUP_TIMEOUT)
+                                            .filter(user -> user.isEnabled() && user.userOnlineInfo().getId() != null)
+                                            .switchIfEmpty(Mono.error(() -> new CredentialsExpiredException("Online session no longer valid")))
+                                            .then()));
                 });
     }
 

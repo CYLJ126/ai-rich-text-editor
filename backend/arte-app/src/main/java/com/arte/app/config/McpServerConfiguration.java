@@ -1,6 +1,7 @@
 package com.arte.app.config;
 
 import com.arte.core.constant.McpRequestAttributes;
+import com.arte.core.security.RequestSessionAuthority;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
 import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerStreamableHttpProperties;
@@ -36,10 +37,12 @@ public class McpServerConfiguration {
         return (exchange, chain) -> {
             if (!exchange.getRequest().getPath().pathWithinApplication().value().equals(properties.getMcpEndpoint()))
                 return chain.filter(exchange);
-            return exchange.getPrincipal().ofType(Authentication.class)
+            return Mono.deferContextual(context -> exchange.getPrincipal().ofType(Authentication.class)
                     .filter(auth -> auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken))
-                    .doOnNext(auth -> exchange.getAttributes().put(McpRequestAttributes.AUTHENTICATED_REQUEST, auth))
-                    .then(Mono.defer(() -> chain.filter(exchange)));
+                    .doOnNext(auth -> {
+                        exchange.getAttributes().put(McpRequestAttributes.AUTHENTICATED_REQUEST, auth);
+                        exchange.getAttributes().put(McpRequestAttributes.RECHECK_REQUEST_SESSION, RequestSessionAuthority.current(context));
+                    }).then(Mono.defer(() -> chain.filter(exchange))));
         };
     }
 
@@ -53,7 +56,9 @@ public class McpServerConfiguration {
                 .contextExtractor(request -> {
                     Object auth = request.attributes().get(McpRequestAttributes.AUTHENTICATED_REQUEST);
                     return auth instanceof Authentication
-                            ? McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth))
+                            ? McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth,
+                                    McpRequestAttributes.RECHECK_REQUEST_SESSION,
+                                    request.attributes().getOrDefault(McpRequestAttributes.RECHECK_REQUEST_SESSION, Mono.empty())))
                             : McpTransportContext.EMPTY;
                 }).build();
     }

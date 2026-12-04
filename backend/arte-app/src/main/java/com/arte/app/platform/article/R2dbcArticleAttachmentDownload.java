@@ -7,6 +7,7 @@ import com.arte.article.infrastructure.ArticleAttachmentStore.Content;
 import com.arte.article.infrastructure.ArticleAttachmentStore.Part;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.spi.ArticleWritingQueries.AttachmentDownload;
+import com.arte.core.security.RequestSessionAuthority;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -15,6 +16,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.Arrays;
+import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleAttachmentService.PART_BYTES;
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
@@ -22,7 +24,7 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.core.utils.ContentDigests.sha256;
 
 /**
- * 在只读 R2DBC 快照中按范围读取私有附件字节。
+ * 按范围读取私有附件字节，并在交付各段前检查当前访问资格。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/20 16:24 ✾
@@ -39,14 +41,18 @@ final class R2dbcArticleAttachmentDownload {
         this.objects = objects;
     }
 
-    Mono<AttachmentDownload> read(Target target) {
+    Mono<AttachmentDownload> read(Target target, Supplier<Mono<Void>> requireRead) {
         return contents(target).map(file -> new AttachmentDownload(file.name(), file.mediaType(), file.size(),
-                (offset, length) -> Flux.from(transactions.readOnlyStream(() -> contents(target).flatMapMany(current -> {
-                    if (current.size() != file.size() || !current.digest().equals(file.digest())) {
-                        return Flux.error(new ArticleFailure(NOT_FOUND));
-                    }
-                    return range(target, current, offset, length);
-                })))));
+                (offset, length) -> currentContent(target, file, requireRead)
+                        .flatMapMany(current -> range(target, current, offset, length))
+                        .concatMap(bytes -> currentContent(target, file, requireRead).thenReturn(bytes), 1)));
+    }
+
+    private Mono<Content> currentContent(Target target, Content expected, Supplier<Mono<Void>> requireRead) {
+        return RequestSessionAuthority.recheck()
+                .then(transactions.required(() -> requireRead.get().then(contents(target))
+                        .filter(current -> current.size() == expected.size() && current.digest().equals(expected.digest()))
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))));
     }
 
     Mono<Content> contents(Target target) {

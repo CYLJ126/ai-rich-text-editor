@@ -81,6 +81,22 @@ class ReactiveWebSecurityConfigTest {
                 .block(Duration.ofSeconds(5));
     }
 
+    @Test
+    void deferredDeliveryRechecksTheOriginalSessionInsteadOfReusingAuthentication() {
+        lookup = Mono.just(new JwtUserDto(new UserOnlineInfo().setId(1L).setUserName("verified").setStatus(StatusEnum.DOING)));
+        renewal = Mono.just(true);
+        var delivered = new AtomicInteger();
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.security.authentication.CredentialsExpiredException.class,
+                () -> authenticate(current -> com.arte.core.security.RequestSessionAuthority.recheck()
+                        .then(Mono.fromRunnable(() -> {
+                            delivered.incrementAndGet();
+                            lookup = Mono.empty();
+                        }))
+                        .then(com.arte.core.security.RequestSessionAuthority.recheck())
+                        .then(Mono.fromRunnable(delivered::incrementAndGet))).block(Duration.ofSeconds(5)));
+        assertEquals(1, delivered.get());
+    }
+
     private void assertAuthorityUnavailable() {
         authenticate(ignored -> Mono.error(new AssertionError("Unexpected downstream request")))
                 .block(Duration.ofSeconds(7));

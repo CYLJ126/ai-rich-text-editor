@@ -20,6 +20,7 @@ import com.arte.ai.web.AiHttpContext;
 import com.arte.ai.web.request.InvocationRequests;
 import com.arte.ai.web.response.*;
 import com.arte.core.diagnostics.RequestObservation;
+import com.arte.core.security.RequestSessionAuthority;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
@@ -246,9 +247,10 @@ public class AiInvocationController {
                 context -> executionEventService.thinking(request.invocationId(), context).map(initial -> {
                     var projection = new ThinkingNotification();
                     var updates = Flux.interval(Duration.ofMillis(500)).onBackpressureLatest()
-                            .concatMap(tick -> executionEventService.thinking(request.invocationId(), context), 1);
+                            .concatMap(tick -> RequestSessionAuthority.recheck()
+                                    .then(Mono.defer(() -> executionEventService.thinking(request.invocationId(), context))), 1);
                     var done = Sinks.<Void>one();
-                    var frames = Flux.concat(Mono.just(initial), updates)
+                    var frames = Flux.concat(RequestSessionAuthority.recheck().thenReturn(initial), updates)
                             .takeUntil(value -> value.terminal() || value.state() == ExecutionEventService.ThinkingState.DISABLED)
                             .concatMapIterable(projection::frames, 1)
                             .map(frame -> ServerSentEvent.<Object>builder(SSE_JSON.writeValueAsString(frame.data())).event(frame.event()).build())

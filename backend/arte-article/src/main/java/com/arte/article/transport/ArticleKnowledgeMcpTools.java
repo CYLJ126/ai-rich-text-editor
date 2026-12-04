@@ -56,7 +56,7 @@ public class ArticleKnowledgeMcpTools {
             var auth = authentication(context);
             if (limit < 1 || limit > 20) throw new IllegalArgumentException("Search limit must be 1..20");
             return queries.knowledgeSearch(auth, scope, keyword, cursor, limit);
-        });
+        }).delayUntil(ignored -> recheckSession(context));
     }
 
     @McpTool(name = "article.v1.read_version", description = "读取文章的固定正式版本或选区")
@@ -69,7 +69,7 @@ public class ArticleKnowledgeMcpTools {
                 throw new IllegalArgumentException("MCP only reads formal revisions");
             }
             return sources.preview(auth, scope, reference);
-        });
+        }).delayUntil(ignored -> recheckSession(context));
     }
 
     @McpTool(name = "article.v1.list_collections", description = "按权限分页读取工作空间的知识集合")
@@ -81,16 +81,22 @@ public class ArticleKnowledgeMcpTools {
             var auth = authentication(context);
             if (size < 1 || size > 20) throw new IllegalArgumentException("Collection page size must be 1..20");
             return queries.collections(auth, scope, new PageQuery(page, size), false);
-        });
+        }).delayUntil(ignored -> recheckSession(context));
     }
 
     @McpTool(name = "article.v1.prepare_edit", description = "校验文章修改并返回确认摘要和影响节点")
     public Mono<Prepared> prepare(McpAsyncRequestContext context, @McpToolParam(description = "固定版本与有界树操作") ArticleEditPlan plan) {
         return Mono.defer(() -> revisions.previewEditPlan(authentication(context), plan))
-                .map(preview -> new Prepared(preview.confirmationDigest(), preview.candidateDigest(), preview.affectedNodes()));
+                .map(preview -> new Prepared(preview.confirmationDigest(), preview.candidateDigest(), preview.affectedNodes()))
+                .delayUntil(ignored -> recheckSession(context));
     }
 
     public record Prepared(String confirmationDigest, String candidateDigest, List<String> affectedNodes) {
+    }
+
+    private static Mono<Void> recheckSession(McpAsyncRequestContext context) {
+        Object authority = context.transportContext().get(McpRequestAttributes.RECHECK_REQUEST_SESSION);
+        return authority instanceof Mono<?> recheck ? recheck.then() : Mono.empty();
     }
 
     private Authentication authentication(McpAsyncRequestContext context) {
