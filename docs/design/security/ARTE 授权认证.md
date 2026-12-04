@@ -1,6 +1,6 @@
 # ARTE OAuth 与 MCP 授权设计
 
-> 版本 V1.4 · 2026-12-04 评审修订 · 阶段 0 协议和客户端探针可执行，1A、1B 待冻结开工契约。首期按全新环境部署，实际试点和生产放行待验收。
+> 版本 V1.4 · 2026-12-04 更新 · 保留阶段 0 本地协议探针结果。OAuth 试点继续暂缓，阶段 0 尚未签核，1A、1B 未开始。首期按全新环境部署。
 >
 > 首期以文章 MCP 为试点，范围为阶段 0、1A 和 1B。本文中的 OAuth 入口、权限范围和验收条件均为目标设计，验收结果待记录。
 >
@@ -150,6 +150,8 @@ Token 不作为恢复凭据。
 [现有集合分页](../../../backend/arte-article/src/main/java/com/arte/article/application/ArticleCollectionService.java) · [文章搜索结果校验](../../../backend/arte-article/src/main/java/com/arte/article/application/ArticleKnowledgeService.java) · [平台安全与运行要求](../../architecture/ARTE%20顶层需求及设计.md)
 
 ## 4. 实施阶段与验收
+
+阶段 0 的本地发现、预注册客户端、PKCE 和 WebFlux MCP 探针已有记录。真实试点客户端、浏览器回调、目标 HTTPS 代理和新入口联验及签核留待恢复专项后执行。[阶段 0 探针记录](ARTE%20S1a%20认证会话开工记录.md#oauth-阶段-0)
 
 正式顺序为 **响应式改造完成并验收 → 本文阶段 0 → 1A → 1B → 后续阶段**。协议探针可以提前探索，但不能代替前置验收，也不构成主应用保留
 Servlet、旧上下文或双数据源的理由。本文的设计、部署及 OAuth 验收只约束本阶段，不反向成为响应式改造的依赖。
