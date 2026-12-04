@@ -252,6 +252,65 @@ public final class R2dbcArticleReadSessionExchange implements ArticleReadSession
                         .map(items -> new DeliveryContent(id, delivery.contentGeneration(), items, delivery.allowCopy()))));
     }
 
+    Mono<CatalogPage> catalogPage(Scope scope, String binding, int limit, String cursor) {
+        Cursor after = publicCursors.decode(cursor, binding, List.of(scope));
+        return catalogEgress(scope).filter(Boolean::booleanValue).flatMapMany(ignored -> database.sql("""
+                        SELECT MAX(d.id) AS publication_id, d.source_id
+                        FROM arte_article_delivery d JOIN arte_article_delivery_item i ON i.tenant_id=d.tenant_id
+                             AND i.workspace_id=d.workspace_id AND i.delivery_id=d.id AND i.content_generation=d.content_generation
+                             AND i.article_id=d.source_id AND i.revoked=FALSE
+                        WHERE d.tenant_id=:tenant AND d.workspace_id=:workspace AND d.source_kind='article'
+                          AND d.kind='PUBLICATION' AND d.state='ACTIVE' AND d.source_id > :after
+                        GROUP BY d.source_id ORDER BY d.source_id LIMIT 200
+                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
+                .bind("after", after == null ? "" : after.articleId())
+                .map(row -> row.get("publication_id", String.class)).all())
+                .concatMap(id -> catalogItem(scope, id), 1).take(limit + 1L).collectList().map(items -> {
+                    List<CatalogItem> page = List.copyOf(items.subList(0, Math.min(items.size(), limit)));
+                    String next = items.size() > limit ? publicCursors.encode(new Cursor(Instant.EPOCH, page.getLast().articleId()),
+                            binding, List.of(scope)) : null;
+                    return new CatalogPage(page, next, List.copyOf(items));
+                });
+    }
+
+    Mono<Void> requireCatalogDelivery(Scope scope, List<CatalogItem> visible) {
+        if (visible.isEmpty()) {
+            return Mono.empty();
+        }
+        return catalogEgress(scope).filter(Boolean::booleanValue).switchIfEmpty(Mono.error(R2dbcArticleReadSessionExchange::unavailable))
+                .thenMany(Flux.fromIterable(visible).concatMap(item -> catalogItem(scope, item.publication())
+                        .filter(item::equals).switchIfEmpty(Mono.error(R2dbcArticleReadSessionExchange::unavailable)), 1)).then();
+    }
+
+    private Mono<Boolean> catalogEgress(Scope scope) {
+        return database.sql("""
+                SELECT 1 FROM arte_platform_tenant_policy t JOIN arte_platform_workspace_policy w ON w.tenant_id=t.tenant_id
+                WHERE t.tenant_id=:tenant AND w.workspace_id=:workspace
+                  AND JSON_CONTAINS(t.rules, JSON_QUOTE('article'), '$.egressTypes')
+                  AND JSON_CONTAINS(w.rules, JSON_QUOTE('article'), '$.egressTypes')
+                """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
+                .mapValue(Integer.class).one().hasElement();
+    }
+
+    private Mono<CatalogItem> catalogItem(Scope scope, String publication) {
+        return authorizedDelivery(DeliveryKind.PUBLICATION, publication, null)
+                .filter(delivery -> scope.equals(delivery.scope()) && "article".equals(delivery.sourceKind()))
+                .flatMap(delivery -> visibleItems(delivery, delivery.sourceId(), true).singleOrEmpty()
+                        .flatMap(item -> database.sql("""
+                                SELECT metadata_snapshot FROM arte_article_revision
+                                WHERE tenant_id=:tenant AND workspace_id=:workspace AND article_id=:id AND revision_no=:revision
+                                """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
+                                .bind("id", item.articleId()).bind("revision", item.revisionNo()).mapValue(String.class).one()
+                                .map(metadata -> new CatalogItem(publication, delivery.contentGeneration(), item.articleId(),
+                                        ArticleDocumentCodec.readRevisionMetadata(metadata).title()))))
+                .onErrorResume(ArticleFailure.class, failure -> failure.code() == NOT_FOUND || failure.code() == ACCESS_DENIED
+                        ? Mono.empty() : Mono.error(failure));
+    }
+
+    record CatalogItem(String publication, long generation, String articleId, String title) {}
+
+    record CatalogPage(List<CatalogItem> entries, String nextCursor, List<CatalogItem> visible) {}
+
     @Override
     public Mono<Binary> publicAttachment(DeliveryKind kind, String id, String token, long generation,
                                         String articleId, String attachmentId) {

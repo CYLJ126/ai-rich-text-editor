@@ -34,6 +34,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Configuration(proxyBeanMethods = false)
 class AuthorizationPersistence {
     @Bean
+    ApplicationRunner registerCatalogClient(RegisteredClientRepository clients, CatalogServiceAuthorization catalog) {
+        return catalog.registration(clients);
+    }
+
+    @Bean
     RegisteredClientRepository registeredClients(JdbcOperations jdbc) {
         return new JdbcRegisteredClientRepository(jdbc);
     }

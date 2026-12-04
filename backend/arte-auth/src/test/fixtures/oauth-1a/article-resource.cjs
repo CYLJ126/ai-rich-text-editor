@@ -79,7 +79,7 @@ function call(node, token, name, args) {
   return rpc(node, token, 'tools/call', {name, arguments: args});
 }
 
-async function issue(page, user = account) {
+async function issue(page, user = account, authorizedScope = scope) {
   const verifier = randomBytes(40).toString('base64url');
   const state = randomBytes(18).toString('base64url');
   const request = new URL('/oauth2/authorize', origin);
@@ -95,7 +95,7 @@ async function issue(page, user = account) {
   await page.waitForURL(url => url.pathname === '/oauth2/consent');
   const csrf = await page.locator('input[name="_csrf"]').getAttribute('value');
   const consent = await page.request.post(new URL('/oauth2/authorize', origin).href, {maxRedirects: 0,
-    form: {_csrf: csrf, client_id: client, state: new URL(page.url()).searchParams.get('state'), scope: scopeName, workspace: scope.workspaceId}});
+    form: {_csrf: csrf, client_id: client, state: new URL(page.url()).searchParams.get('state'), scope: scopeName, workspace: authorizedScope.workspaceId}});
   assert.equal(consent.status(), 303);
   const returned = new URL(consent.headers().location);
   assert.equal(returned.origin + returned.pathname, callback.href);
@@ -284,7 +284,9 @@ async function main() {
   }
 }
 
-main().catch(error => {
+module.exports = {issue, call, rpc, result, rejected, sql};
+
+if (require.main === module) main().catch(error => {
   console.error(error.message.replace(/https?:\/\/[^\s"<>]+/g, '[loopback URL]'));
   const callSite = error.stack?.split('\n').find(line => /at (async )?main/.test(line));
   if (callSite) console.error(callSite.trim());

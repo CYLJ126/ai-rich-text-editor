@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fresh MySQL and loopback-only HTTPS checks for OAuth 1A or 1B.
+# Fresh MySQL and loopback-only HTTPS checks for OAuth 1A, 1B and the catalog.
 set -euo pipefail
 umask 077
 fixture_dir=$(cd "$(dirname "$0")" && pwd)
@@ -8,10 +8,12 @@ arte_jar="$(cd "$(dirname "${1:?Pass the site boot JAR}")" && pwd)/$(basename "$
 auth_jar="$(cd "$(dirname "${2:?Pass the authorization boot JAR}")" && pwd)/$(basename "$2")"
 site_image="${3:?Pass a local ARTE backend image with its entrypoint}"
 mode="${4:-1a}"
-if [[ "$mode" != 1a && "$mode" != 1b ]]; then
-    echo 'Use 1a or 1b' >&2
+if [[ "$mode" != 1a && "$mode" != 1b && "$mode" != 2 && "$mode" != joint ]]; then
+    echo 'Use 1a, 1b, 2 or joint' >&2
     exit 1
 fi
+catalog=false
+if [[ "$mode" == 2 || "$mode" == joint ]]; then catalog=true; fi
 export INSPECTOR_DIR="$(cd "${INSPECTOR_DIR:?Set INSPECTOR_DIR to the built Inspector checkout}" && pwd)"
 test -x "${JAVA_HOME:?Set JAVA_HOME to JDK 21}/bin/javac"
 if [[ ! -f "$arte_jar" || ! -f "$auth_jar" ]]; then
@@ -48,13 +50,15 @@ docker run -d --pull=never --label "$label" --name "$prefix-db" --network "$pref
   -e MYSQL_ROOT_PASSWORD -e MYSQL_DATABASE -e MYSQL_USER -e MYSQL_PASSWORD \
   --mount "type=bind,src=$root/deploy/mysql/sql/arte-current-schema.sql,dst=/docker-entrypoint-initdb.d/01-arte.sql,readonly" \
   --mount "type=bind,src=$root/backend/arte-auth/scripts/arte-oauth-ddl-mysql.sql,dst=/docker-entrypoint-initdb.d/02-oauth.sql,readonly" \
+  --mount "type=bind,src=$root/backend/arte-auth/scripts/arte-oauth-catalog-ddl-mysql.sql,dst=/docker-entrypoint-initdb.d/03-catalog.sql,readonly" \
+  --mount "type=bind,src=$root/backend/arte-auth/scripts/catalog-subject-admin.sh,dst=/arte-catalog-subject-admin.sh,readonly" \
   --mount "type=bind,src=$root/backend/arte-app/scripts,dst=/arte-schema/app,readonly" \
   --mount "type=bind,src=$root/backend/arte-ai/scripts,dst=/arte-schema/ai,readonly" \
   --mount "type=bind,src=$root/backend/arte-article/scripts,dst=/arte-schema/article,readonly" \
   mysql:8.4 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci >/dev/null
 docker run -d --pull=never --label "$label" --name "$prefix-redis" --network "$prefix" --network-alias redis redis:7.4-alpine redis-server --save '' --appendonly no >/dev/null
 for attempt in {1..70}; do
-  if docker exec "$prefix-db" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -u"$MYSQL_USER" "$MYSQL_DATABASE" -Nse "SELECT COUNT(*) FROM arte_oauth_grant"' >/dev/null 2>&1; then break; fi
+  if docker exec "$prefix-db" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -u"$MYSQL_USER" "$MYSQL_DATABASE" -Nse "SELECT COUNT(*) FROM arte_oauth_catalog_subject"' >/dev/null 2>&1; then break; fi
   if [[ "$attempt" == 70 ]]; then echo "MySQL initialization failed"; exit 1; fi
   sleep 1
 done
@@ -71,6 +75,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON arte_acceptance.oauth2_authorization TO 
 GRANT SELECT, INSERT, UPDATE, DELETE ON arte_acceptance.oauth2_authorization_consent TO 'arte_auth'@'%';
 GRANT SELECT, INSERT ON arte_acceptance.arte_oauth_client_state TO 'arte_auth'@'%';
 GRANT SELECT, INSERT, UPDATE ON arte_acceptance.arte_oauth_grant TO 'arte_auth'@'%';
+GRANT SELECT, INSERT ON arte_acceptance.arte_oauth_catalog_subject TO 'arte_auth'@'%';
 SQL
 printf '%s\n' 'MySQL ready with table and column permissions'
 
@@ -136,9 +141,12 @@ ELASTICSEARCH_URIS=http://127.0.0.1:9
 HTTP_PROXY_HOST=
 HTTP_PROXY_PORT=0
 ENV
-docker run -d --pull=never --label "$label" --name "$prefix-auth" --network "$prefix" --network-alias auth --env-file "$r/auth.env" \
-  --mount "type=bind,src=$r/signing.jwk,dst=/run/oauth/signing.jwk,readonly" --mount "type=bind,src=$auth_jar,dst=/run/oauth/app.jar,readonly" \
-  eclipse-temurin:21-jre-noble java -jar /run/oauth/app.jar >/dev/null
+start_auth() {
+    docker run -d --pull=never --label "$label" --name "$prefix-auth" --network "$prefix" --network-alias auth --env-file "$r/auth.env" \
+      --mount "type=bind,src=$r/signing.jwk,dst=/run/oauth/signing.jwk,readonly" --mount "type=bind,src=$auth_jar,dst=/run/oauth/app.jar,readonly" \
+      "$@" eclipse-temurin:21-jre-noble java -jar /run/oauth/app.jar >/dev/null
+}
+start_auth
 docker volume create --label "$label" "$prefix-secrets" >/dev/null
 metadata_path=/.well-known/oauth-protected-resource/arte/mcp/article
 if [[ "$mode" == 1a ]]; then
@@ -155,7 +163,7 @@ else
     "$JAVA_HOME/bin/keytool" -importcert -noprompt -alias fixture -file "$r/tls/tls.crt" \
       -keystore "$r/tls/trust.p12" -storetype PKCS12 -storepass changeit >/dev/null 2>&1
     cursor_key=$(openssl rand -base64 32 | tr '+/' '-_')
-    oauth_json=$(node -p 'JSON.stringify({arte:{article:{mcp:{oauth:{enabled:true,issuer:process.argv[1],"jwk-set-uri":"https://oauth-proxy:8443/oauth2/jwks"}},search:{"cursor-key":process.argv[2]}}}})' "$origin" "$cursor_key")
+    oauth_json=$(node -p 'JSON.stringify({arte:{article:{mcp:{oauth:{enabled:true,"catalog-enabled":process.argv[3]==="true",issuer:process.argv[1],"jwk-set-uri":"https://oauth-proxy:8443/oauth2/jwks"}},search:{"cursor-key":process.argv[2]}}}})' "$origin" "$cursor_key" "$catalog")
     for instance in arte-app arte-peer; do
         docker run -d --pull=never --label "$label" --name "$prefix-$instance" --network "$prefix" --network-alias "$instance" \
           --env-file "$r/app.env" -e ARTE_AI_ENABLED=true -e ARTE_AI_LOCAL_EMBEDDING_PROVIDER=none \
@@ -202,6 +210,10 @@ http {
         }
         location = /arte/mcp/article { proxy_pass http://\$resource; proxy_buffering off; }
         location ^~ /arte/mcp/article/ { proxy_pass http://\$resource; }
+        location = /arte/mcp/article-catalog { proxy_pass http://\$resource; proxy_buffering off; }
+        location = /.well-known/oauth-protected-resource/arte/mcp/article-catalog {
+            proxy_pass http://\$resource/arte/.well-known/oauth-protected-resource/arte/mcp/article-catalog;
+        }
         location = /arte/mcp { proxy_pass http://\$resource; proxy_buffering off; }
         location = $metadata_path { proxy_pass http://\$resource$metadata_upstream; }
         location / { return 404; }
@@ -238,10 +250,37 @@ for attempt in {1..60}; do
     sleep 1
 done
 node "$fixture_dir/site-account.cjs"
+if [[ "$catalog" == true ]]; then
+    export ARTE_TEST_CATALOG_LOGIN="$r/catalog-login.json"
+    ARTE_PROBE_ARTE_LOGIN="$ARTE_TEST_CATALOG_LOGIN" node "$fixture_dir/site-account.cjs"
+    export ARTE_CATALOG_ISSUER="$origin" ARTE_CATALOG_CLIENT_SECRET_FILE="$r/catalog.secret"
+    export ARTE_CATALOG_TENANT_ID=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).tenant' "$ARTE_TEST_CATALOG_LOGIN")
+    export ARTE_CATALOG_WORKSPACE_ID=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).workspace' "$ARTE_TEST_CATALOG_LOGIN")
+    openssl rand -hex 24 > "$ARTE_CATALOG_CLIENT_SECRET_FILE"
+    cat > "$r/catalog.env" <<ENV
+ARTE_AUTH_CATALOG_ENABLED=true
+ARTE_AUTH_CATALOG_TENANT_ID=$ARTE_CATALOG_TENANT_ID
+ARTE_AUTH_CATALOG_WORKSPACE_ID=$ARTE_CATALOG_WORKSPACE_ID
+ARTE_AUTH_CATALOG_SECRET_FILE=/run/oauth/catalog.secret
+ENV
+    docker rm -f "$prefix-auth" >/dev/null
+    start_auth --env-file "$r/catalog.env" \
+      --mount "type=bind,src=$ARTE_CATALOG_CLIENT_SECRET_FILE,dst=/run/oauth/catalog.secret,readonly"
+    docker exec "$prefix-db" sh -c 'umask 077; printf "[client]\nuser=root\npassword=%s\n" "$MYSQL_ROOT_PASSWORD" > /tmp/catalog-operator.cnf'
+    for attempt in {1..35}; do
+        if curl -fsS --max-time 2 --cacert "$NODE_EXTRA_CA_CERTS" "$origin/.well-known/oauth-authorization-server" 2>/dev/null | awk '
+            /client_credentials/ {ready=1} END {exit !ready}' \
+            && docker exec "$prefix-db" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$MYSQL_DATABASE" -Nse "SELECT subject_id FROM arte_oauth_catalog_subject"' | awk 'NF {row=1} END {exit !row}'; then
+            break
+        fi
+        if [[ "$attempt" == 35 ]]; then echo 'Catalog authorization did not become ready' >&2; exit 1; fi
+        sleep 1
+    done
+fi
 if [[ "$mode" == 1a ]]; then
     node "$fixture/inspector.cjs"
     node "$fixture_dir/transactions.cjs"
-else
+elif [[ "$mode" == 1b || "$mode" == joint ]]; then
     export ARTE_TEST_SIGNING_JWK="$r/signing.jwk"
     if ! node "$fixture_dir/article-resource.cjs"; then
         for instance in arte-app arte-peer; do
@@ -249,4 +288,8 @@ else
         done
         exit 1
     fi
+fi
+if [[ "$catalog" == true ]]; then
+    export ARTE_TEST_SIGNING_JWK="$r/signing.jwk" ARTE_TEST_CATALOG_MODE="$mode"
+    node "$fixture_dir/catalog-resource.cjs"
 fi

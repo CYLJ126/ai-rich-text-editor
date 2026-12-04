@@ -15,6 +15,7 @@ const launcher = join(checkout, 'clients/launcher/build/index.js');
 const scope = 'mcp:article:read';
 const clientId = process.env.ARTE_PROBE_CLIENT_ID ?? 'arte-inspector-phase0';
 const loginFixture = process.env.ARTE_PROBE_ARTE_LOGIN;
+const articleCall = process.env.ARTE_PROBE_INSPECTOR_ARTICLE ? JSON.parse(process.env.ARTE_PROBE_INSPECTOR_ARTICLE) : null;
 const authCache = join(runtime, 'oauth.json');
 const clientConfig = join(runtime, 'client.json');
 mkdirSync(runtime, {mode: 0o700, recursive: true});
@@ -84,7 +85,10 @@ function runInspector(method, interactive) {
   return new Promise((resolve, reject) => {
     const options = [launcher, '--cli', '--server-url', resource.href, '--transport', 'http', '--protocol-era', 'modern',
       '--client-id', clientId, '--callback-url', callback.href, '--method', method, '--format', 'json'];
-    if (!interactive) options.push('--stored-auth-only', '--tool-name', 'probe.status');
+    if (!interactive) {
+      options.push('--stored-auth-only', '--tool-name', articleCall ? 'article.v1.read_version' : 'probe.status');
+      if (articleCall) options.push('--tool-args-json', JSON.stringify(articleCall.arguments));
+    }
     const command = interactive ? 'python3' : process.execPath;
     const args = interactive ? [join(__dirname, 'inspector-tty.py'), process.execPath, ...options] : options;
     const child = spawn(command, args, {env: environment, stdio: ['pipe', 'pipe', 'pipe']});
@@ -136,6 +140,14 @@ function runInspector(method, interactive) {
 }
 
 async function main() {
+  if (articleCall) {
+    const catalog = await runInspector('tools/list', true);
+    for (const tool of ['article.v1.read_version', 'article.v1.search', 'article.v1.list_collections']) assert.ok(catalog.includes(tool));
+    assert.ok(!catalog.includes('article.v1.prepare_edit'));
+    assert.ok((await runInspector('tools/call', false)).includes(articleCall.marker));
+    console.log(JSON.stringify({client: 'Inspector CLI', browserCallback: true, realArticleRead: true, readOnlyCatalogue: true}));
+    return;
+  }
   assert.match(await runInspector('tools/list', true), /"name"\s*:\s*"probe\.status"/);
   assert.match(await runInspector('tools/call', false), /"text"\s*:\s*"arte-phase0-ok"/);
   console.log(JSON.stringify({client: 'Inspector CLI', browserCallback: true, preregistration: true,

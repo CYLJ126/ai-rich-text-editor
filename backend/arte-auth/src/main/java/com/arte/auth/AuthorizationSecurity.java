@@ -32,8 +32,10 @@ import org.springframework.security.config.annotation.web.configurers.oauth2.ser
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
@@ -44,6 +46,8 @@ import org.springframework.security.oauth2.server.authorization.authentication.O
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationToken;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationValidator;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationConsentAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientCredentialsAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.ClientSecretAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationConsentAuthenticationToken;
 import org.springframework.security.oauth2.server.authorization.authentication.PublicClientAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
@@ -79,7 +83,7 @@ class AuthorizationSecurity {
     @Bean
     @Order(1)
     SecurityFilterChain authorizationEndpoints(HttpSecurity http, AuthorizationSettings settings, AccountAuthority accounts,
-            OAuthGrants grants, AuthorizationTransactions transactions) throws Exception {
+            OAuthGrants grants, AuthorizationTransactions transactions, CatalogServiceAuthorization catalog) throws Exception {
         OAuth2AuthorizationServerConfigurer server = new OAuth2AuthorizationServerConfigurer();
         CsrfFilter consentCsrf = new CsrfFilter(new HttpSessionCsrfTokenRepository());
         consentCsrf.setRequireCsrfProtectionMatcher(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, AUTHORIZE));
@@ -93,9 +97,12 @@ class AuthorizationSecurity {
                 .with(server, endpoints -> endpoints
                         .authorizationServerMetadataEndpoint(metadata -> metadata.authorizationServerMetadataCustomizer(builder ->
                                 builder.claims(claims -> {
-                                    claims.put("grant_types_supported", List.of("authorization_code"));
-                                    claims.put("token_endpoint_auth_methods_supported", List.of("none"));
-                                    claims.put("scopes_supported", List.of(AuthorizationSettings.SCOPE));
+                                    claims.put("grant_types_supported", catalog.enabled()
+                                            ? List.of("authorization_code", "client_credentials") : List.of("authorization_code"));
+                                    claims.put("token_endpoint_auth_methods_supported", catalog.enabled()
+                                            ? List.of("none", "client_secret_basic") : List.of("none"));
+                                    claims.put("scopes_supported", catalog.enabled()
+                                            ? List.of(AuthorizationSettings.SCOPE, CatalogAuthorizationSettings.SCOPE) : List.of(AuthorizationSettings.SCOPE));
                                     claims.put("authorization_response_iss_parameter_supported", true);
                                     claims.keySet().removeAll(Set.of("revocation_endpoint", "revocation_endpoint_auth_methods_supported",
                                             "introspection_endpoint", "introspection_endpoint_auth_methods_supported",
@@ -126,10 +133,22 @@ class AuthorizationSecurity {
                                     callback(response, settings, failure.getAuthorizationCodeRequestAuthentication(),
                                             failure.getError().getErrorCode());
                                 }))
-                        .clientAuthentication(client -> client.authenticationProviders(providers -> providers.replaceAll(provider ->
-                                provider instanceof PublicClientAuthenticationProvider ? protectClientLookup(provider) : provider)))
-                        .tokenEndpoint(token -> token.authenticationProviders(providers -> providers.replaceAll(provider ->
-                                provider instanceof OAuth2AuthorizationCodeAuthenticationProvider ? transactions.wrapExchange(provider) : provider))));
+                        .clientAuthentication(client -> client.authenticationProviders(providers -> providers.replaceAll(provider -> {
+                            if (provider instanceof ClientSecretAuthenticationProvider secret) {
+                                secret.setPasswordEncoder(PasswordEncoderFactories.createDelegatingPasswordEncoder());
+                            }
+                            return provider instanceof PublicClientAuthenticationProvider || provider instanceof ClientSecretAuthenticationProvider
+                                    ? protectClientLookup(provider) : provider;
+                        })))
+                        .tokenEndpoint(token -> token.authenticationProviders(providers -> providers.replaceAll(provider -> {
+                            if (provider instanceof OAuth2AuthorizationCodeAuthenticationProvider) {
+                                return transactions.wrapExchange(provider);
+                            }
+                            if (provider instanceof OAuth2ClientCredentialsAuthenticationProvider) {
+                                return catalog.wrap(provider);
+                            }
+                            return provider;
+                        }))));
         return http.build();
     }
 
@@ -192,14 +211,18 @@ class AuthorizationSecurity {
     }
 
     @Bean
-    OAuth2TokenCustomizer<JwtEncodingContext> accessClaims(OAuthGrants grants) {
+    OAuth2TokenCustomizer<JwtEncodingContext> accessClaims(OAuthGrants grants, CatalogServiceAuthorization catalog) {
         return context -> {
             if (OAuth2TokenType.ACCESS_TOKEN.equals(context.getTokenType())) {
+                context.getJwsHeader().type("at+jwt");
+                if (AuthorizationGrantType.CLIENT_CREDENTIALS.equals(context.getAuthorizationGrantType())) {
+                    catalog.claims(context);
+                    return;
+                }
                 OAuthGrants.Grant grant = grants.byAuthorization(context.getAuthorization().getId());
                 if (grant == null || !"PENDING".equals(grant.state())) {
                     throw new IllegalStateException("Access token requires a pending business grant");
                 }
-                context.getJwsHeader().type("at+jwt");
                 // 框架 JDBC 会持久化签发声明。使用其安全反序列化支持的集合类型。
                 context.getClaims().subject(grant.subject()).audience(Collections.singletonList(grant.resource()))
                         .id(UUID.randomUUID().toString()).claim("client_id", grant.client())

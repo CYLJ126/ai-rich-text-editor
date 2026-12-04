@@ -2,6 +2,8 @@
 
 `arte-auth` 用 Spring Security 的 Servlet 授权服务器实现文章 MCP 试点的授权端。它独立启动，复用 `arte-app` 的账号、稳定主体及成员资格。首期只登记一个 Inspector 公开客户端，使用授权码和 PKCE S256。授权端职责止于签发和 grant 生命周期，文章 OAuth 资源端由 1B 接入。
 
+阶段 2 增加独立的 `arte-catalog-check` 机密客户端。它使用 `client_secret_basic` 和 Client Credentials，授权范围是一个现存工作空间的目录元数据。两个客户端分别拥有授权方式、scope 和令牌受众。
+
 ## 本地构建与隔离验收
 
 从仓库根目录使用 JDK 21 构建。`arte-app` 使用仓库约定的打包配置。验收需要装好前端依赖、已构建的 Inspector checkout 及其 Playwright 依赖，以及可用的 Chrome 或 `ARTE_PROBE_BROWSER` 指定的 Chromium。
@@ -29,3 +31,13 @@ INSPECTOR_DIR=/path/to/MCP_Inspector JAVA_HOME=/path/to/jdk-21 \
 在全新数据库完成平台初始化后，由管理账号显式执行 [OAuth MySQL DDL](scripts/arte-oauth-ddl-mysql.sql)。授权端仅查询平台账号及成员事实，写入框架授权、同意及业务 grant。列级授权示例见[隔离验收脚本](src/test/fixtures/oauth-1a/run.sh)。使用同库单连接配置，使框架授权码及业务 grant 的更新在同一 MySQL 事务内提交。待授权请求保留 10 分钟供用户同意，授权码有效期 60 秒，访问令牌 5 分钟，grant 最长 8 小时。初始客户端登记在启动时事务写入，后续启用或停用归受控数据库运维角色。
 
 在受控环境停用已登记客户端时，运维方执行带 `enabled = TRUE` 条件的单条更新，将 `enabled` 置为 `FALSE` 并将 `disable_epoch` 加一。恢复时只改 `enabled`，保留代次。用户可在 `/oauth2/grants` 撤销自己的单笔授权。浏览器会话在授权进程维护，空闲期 15 分钟，绝对期限 8 小时。密钥轮换、浏览器跨实例策略、告警和试点接流按目标环境验收。
+
+## 目录 SERVICE 主体与巡检任务
+
+1. 在现有平台和 OAuth 表之后，显式执行 [目录主体 DDL](scripts/arte-oauth-catalog-ddl-mysql.sql)。授权端数据库账号对目录主体表使用 `SELECT, INSERT`，资源端使用 `SELECT`。变更状态由独立运维账号负责。
+2. 通过 `ARTE_AUTH_CATALOG_ENABLED=true` 开启签发，配置 `ARTE_AUTH_CATALOG_TENANT_ID`、`ARTE_AUTH_CATALOG_WORKSPACE_ID` 和 `ARTE_AUTH_CATALOG_SECRET_FILE`。文件使用权限受控的 32～64 字符 base64url 秘密。启动时事务登记固定客户端、独立 `SERVICE` 主体和唯一授权空间。秘密以 BCrypt 摘要存储，重复启动核对现有注册并保留停用状态。
+3. 查询和停用使用 [运维命令](scripts/catalog-subject-admin.sh)。传入包含受限运维凭据的 MySQL 选项文件及数据库名。`status` 输出主体 ID、空间及当前代次，`disable` 和 `enable` 管理主体，`disable-client` 和 `enable-client` 管理客户端。停用原子递增对应代次，恢复不会使旧令牌重新有效。
+4. 资源端启用 `arte.article.mcp.oauth.catalog-enabled` 并配置相同发行者、JWK 和文章游标密钥。公开目录位于 `/arte/mcp/article-catalog`，对应发现地址为 `/.well-known/oauth-protected-resource/arte/mcp/article-catalog`。代理把发现请求转发到应用 base path `/arte` 下的同名路径。
+5. 周期性调用 `node backend/arte-auth/tools/arte-catalog-check.cjs`。任务进程配置 `ARTE_CATALOG_ISSUER`、`ARTE_CATALOG_TENANT_ID`、`ARTE_CATALOG_WORKSPACE_ID`、`ARTE_CATALOG_CLIENT_SECRET_FILE` 并信任发行者 HTTPS 证书。每次取新令牌并校验目录分页，最多 10 页、45 秒。巡检只输出 `status` 和 `elapsedMs`，失败非零退出。
+
+隔离脚本末尾传 `2` 执行目录开发回归，传 `joint` 集中验证 1B 与阶段 2。生产调度、代理启用、凭据轮换和发布签核按目标环境办理。[阶段 2 契约](../../docs/design/security/ARTE%20授权认证.md#阶段-2-首个无人值守用例)

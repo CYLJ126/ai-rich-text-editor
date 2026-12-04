@@ -1,6 +1,7 @@
 package com.arte.app.config;
 
 import com.arte.ai.web.controller.*;
+import com.arte.app.platform.article.ArticleCatalogAuthority;
 import com.arte.app.platform.article.ArticleMcpGrants;
 import com.arte.app.platform.article.ArticleMcpOAuthProperties;
 import com.arte.app.web.controller.platform.WorkspaceAccessController;
@@ -47,16 +48,21 @@ import static org.junit.jupiter.api.Assertions.*;
 class WebSecurityConfigTest {
     @Test
     void disabledArticleOAuthPathDoesNotFallThroughToSiteChain() {
-        var grants = new DefaultListableBeanFactory().getBeanProvider(ArticleMcpGrants.class);
-        var oauth = new ArticleMcpOAuthSecurity().articleMcpOAuthChain(ServerHttpSecurity.http(),
-                new ArticleMcpOAuthProperties(false, null, null), grants);
+        var beans = new DefaultListableBeanFactory();
+        var settings = new ArticleMcpOAuthProperties(false, null, null, false);
+        var config = new ArticleMcpOAuthSecurity();
+        var oauth = config.articleMcpOAuthChain(ServerHttpSecurity.http(), settings, beans.getBeanProvider(ArticleMcpGrants.class));
+        var catalog = config.articleCatalogMcpOAuthChain(ServerHttpSecurity.http(), settings, beans.getBeanProvider(ArticleCatalogAuthority.class));
         var fallback = ServerHttpSecurity.http().csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .authorizeExchange(routes -> routes.anyExchange().permitAll()).build();
         var http = WebTestClient.bindToWebHandler(exchange -> exchange.getResponse().setComplete())
-                .webFilter(new WebFilterChainProxy(oauth, fallback)).build();
+                .webFilter(new WebFilterChainProxy(oauth, catalog, fallback)).build();
         http.post().uri(ArticleMcpOAuthProperties.PATH).exchange().expectStatus().isNotFound();
         http.post().uri(ArticleMcpOAuthProperties.PATH + "/child").exchange().expectStatus().isNotFound();
         http.get().uri(ArticleMcpOAuthProperties.METADATA_PATH).exchange().expectStatus().isNotFound();
+        http.post().uri(ArticleMcpOAuthProperties.CATALOG_PATH).exchange().expectStatus().isNotFound();
+        http.post().uri(ArticleMcpOAuthProperties.CATALOG_PATH + "/child").exchange().expectStatus().isNotFound();
+        http.get().uri(ArticleMcpOAuthProperties.CATALOG_METADATA_PATH).exchange().expectStatus().isNotFound();
         http.post().uri("/mcp").exchange().expectStatus().isOk();
     }
 

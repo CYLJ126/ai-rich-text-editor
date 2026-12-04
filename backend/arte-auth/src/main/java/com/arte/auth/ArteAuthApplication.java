@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
  * @since 2026/12/04 ✾
  */
 @SpringBootApplication
-@EnableConfigurationProperties(AuthorizationSettings.class)
+@EnableConfigurationProperties({AuthorizationSettings.class, CatalogAuthorizationSettings.class})
 public class ArteAuthApplication {
     public static void main(String[] args) {
         SpringApplication.run(ArteAuthApplication.class, args);

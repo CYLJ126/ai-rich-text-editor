@@ -10,14 +10,17 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @since 2026/12/04 ✾
  */
 @ConfigurationProperties("arte.article.mcp.oauth")
-public record ArticleMcpOAuthProperties(boolean enabled, URI issuer, URI jwkSetUri) {
+public record ArticleMcpOAuthProperties(boolean enabled, URI issuer, URI jwkSetUri, boolean catalogEnabled) {
     public static final String PATH = "/mcp/article";
     public static final String PUBLIC_PATH = "/arte" + PATH;
     public static final String METADATA_PATH = "/.well-known/oauth-protected-resource" + PUBLIC_PATH;
     public static final String READ_SCOPE = "mcp:article:read";
+    public static final String CATALOG_PATH = "/mcp/article-catalog";
+    public static final String CATALOG_METADATA_PATH = "/.well-known/oauth-protected-resource/arte" + CATALOG_PATH;
+    public static final String CATALOG_SCOPE = "mcp:article-catalog:read";
 
     public ArticleMcpOAuthProperties {
-        if (enabled) {
+        if (enabled || catalogEnabled) {
             requireHttps(issuer);
             if (!issuer.toString().equals("https://" + issuer.getRawAuthority())) {
                 throw new IllegalArgumentException("Article MCP issuer requires a canonical HTTPS origin");
@@ -36,11 +39,7 @@ public record ArticleMcpOAuthProperties(boolean enabled, URI issuer, URI jwkSetU
         }
     }
 
-    public String resource() {
-        return issuer + PUBLIC_PATH;
-    }
-
-    public String metadata() {
-        return issuer + METADATA_PATH;
+    public String resource(String path) {
+        return issuer + "/arte" + path;
     }
 }
