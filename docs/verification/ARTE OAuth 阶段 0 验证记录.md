@@ -20,3 +20,16 @@
 INSPECTOR_DIR=/path/to/MCP_Inspector JAVA_HOME=/path/to/jdk-21 \
   bash backend/arte-app/src/test/fixtures/oauth-phase0/run.sh /path/to/arte-app-boot.jar
 ```
+
+## 0.3 Docker Nginx 隔离 HTTPS
+
+同一探针以一个模拟授权端、两个 WebFlux 资源节点和一个 Nginx 进程运行。资源和授权节点位于 Docker 内部网络，只有代理发布到宿主回环。Node 和 curl 信任本轮证书。Chromium 仅对本轮测试证书公钥使用进程内信任例外。临时证书和密钥随探针退出清理。
+
+| 检查 | 观测 |
+| --- | --- |
+| 发现及浏览器回调 | 无令牌返回 `401`，发现元数据中的 `resource` 与代理 URL 一致，授权元数据的 `issuer`、回调 `iss` 及 JWT 的 `iss`、`aud` 对齐。Inspector 经 HTTPS 完成授权、换码、工具发现和调用。 |
+| 路由及授权边界 | 夹具拒绝站点类型凭据、错误 `iss`／`aud` 和过期令牌，均返回 `401`。有效签名但 scope 不足返回 `403`。未知工具直接调用被拒绝。旧路径及新路径的额外子路径在此隔离代理均返回 `404`。 |
+| 跨节点 MCP 会话 | 节点 A 的现有会话在节点 B 返回 `404`，B 可重新初始化。仅有会话标识而缺少令牌仍返回 `401`。生产会话绑定、路由和撤权由 1B 验收。 |
+| 停用探针 | 重载代理后，携带本轮有效令牌访问新路由仍返回 `404`，对应的资源发现路径也返回 `404`。 |
+
+复验时在 0.2 命令末尾增加 `docker-https`。使用本机已缓存的 `node:22-alpine`、`eclipse-temurin:21-jre-noble` 和 `nginx:1.27-alpine`。仓库的生产 Nginx、旧 MCP 路由及网络配置维持现状。
