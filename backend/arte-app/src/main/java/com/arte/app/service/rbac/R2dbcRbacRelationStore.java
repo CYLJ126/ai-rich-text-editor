@@ -20,10 +20,40 @@ final class R2dbcRbacRelationStore {
         this.databaseClient = databaseClient;
     }
 
-    Mono<Boolean> lockSource(String source, boolean roleSource) {
-        String lock = roleSource ? "SELECT id FROM arte_rbac_role WHERE role_code = :source FOR UPDATE"
-                : "SELECT id FROM arte_rbac_user WHERE user_name = :source FOR UPDATE";
-        return databaseClient.sql(lock).bind("source", source).mapValue(Long.class).one().hasElement();
+    Mono<String> lockSource(String source, boolean roleSource, boolean adding) {
+        String lock = roleSource ? "SELECT role_code FROM arte_rbac_role WHERE role_code = :source"
+                + (adding ? " AND status = '1'" : "")
+                : "SELECT user_name FROM arte_rbac_user WHERE user_name = :source";
+        return databaseClient.sql(lock + " FOR UPDATE").bind("source", source).mapValue(String.class).one();
+    }
+
+    Mono<Boolean> lockTarget(String target, RbacRelationEnum type) {
+        return switch (type) {
+            case USER_TO_ROLE -> lockActiveRole(target);
+            case USER_TO_MENU, ROLE_TO_MENU -> databaseClient.sql("""
+                            SELECT id FROM arte_rbac_menu WHERE menu_code = :target AND status = 1 ORDER BY id FOR UPDATE
+                            """).bind("target", target).mapValue(Integer.class).all().count().map(count -> count == 1);
+            case USER_TO_OPERATION, ROLE_TO_OPERATION -> lockOperation(target);
+            default -> Mono.just(false);
+        };
+    }
+
+    private Mono<Boolean> lockOperation(String target) {
+        // admin 是现行 RBAC 的保留权限标识，其余必须对应已启用的操作定义。
+        if ("admin".equals(target)) {
+            return Mono.just(true);
+        }
+        int separator = target.indexOf(':');
+        if (separator <= 0 || separator == target.length() - 1) {
+            return Mono.just(false);
+        }
+        return databaseClient.sql("""
+                        SELECT id FROM arte_rbac_menu_operation
+                        WHERE menu_code = :menu AND operation_code = :operation
+                          AND BINARY menu_code = BINARY :menu AND BINARY operation_code = BINARY :operation
+                          AND status = 1 FOR UPDATE
+                        """).bind("menu", target.substring(0, separator)).bind("operation", target.substring(separator + 1))
+                .mapValue(Integer.class).one().hasElement();
     }
 
     Mono<Long> clear(String source, RbacRelationEnum type) {

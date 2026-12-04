@@ -26,6 +26,9 @@ import java.util.function.Function;
  * @since 2026/12/02 11:53 ✾
  */
 final class R2dbcRbacUserStore {
+    private static final String USER_BINDINGS = """
+            binding_type IN ('user_to_role', 'user_to_operation', 'user_to_menu', 'user_to_department', 'user_to_group')
+            """;
     private final DatabaseClient databaseClient;
 
     R2dbcRbacUserStore(DatabaseClient databaseClient) {
@@ -62,6 +65,33 @@ final class R2dbcRbacUserStore {
         DatabaseClient.GenericExecuteSpec statement = databaseClient.sql(sql.append(" WHERE id = :id").toString()).bindValues(fields)
                 .bind("actor", actor).bind("id", user.getId());
         return statement.fetch().rowsUpdated();
+    }
+
+    Mono<Boolean> sameLoginName(long id, String name) {
+        return databaseClient.sql("SELECT id FROM arte_rbac_user WHERE id = :id AND user_name = :name FOR UPDATE")
+                .bind("id", id).bind("name", name).mapValue(Long.class).one().hasElement();
+    }
+
+    Mono<Boolean> availableLoginName(String name) {
+        return databaseClient.sql("SELECT account_id FROM arte_rbac_retired_user_name WHERE user_name = :name FOR UPDATE")
+                .bind("name", name).mapValue(Long.class).one().hasElement().flatMap(retired -> {
+                    if (retired) {
+                        return Mono.just(false);
+                    }
+                    return databaseClient.sql("SELECT id FROM arte_rbac_relation WHERE source = :name AND "
+                                    + USER_BINDINGS + " LIMIT 1 FOR UPDATE")
+                            .bind("name", name).mapValue(Integer.class).one().hasElement().map(found -> !found);
+                });
+    }
+
+    Mono<Void> retireLoginName(String oldName, long accountId) {
+        return databaseClient.sql("INSERT INTO arte_rbac_retired_user_name (user_name, account_id) VALUES (:name, :id)")
+                .bind("name", oldName).bind("id", accountId).then();
+    }
+
+    Mono<Void> transferUserBindings(String oldName, String newName) {
+        return databaseClient.sql("UPDATE arte_rbac_relation SET source = :newName WHERE source = :oldName AND " + USER_BINDINGS)
+                .bind("oldName", oldName).bind("newName", newName).then();
     }
 
     Mono<String> displayName(String name) {

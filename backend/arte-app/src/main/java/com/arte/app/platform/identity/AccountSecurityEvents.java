@@ -26,7 +26,7 @@ public final class AccountSecurityEvents {
 
     private static final tools.jackson.databind.json.JsonMapper JSON = SerializerFactory.buildJsonMapperWithoutTypeProperty();
     private static final String LOCK_ACCOUNT = """
-            SELECT id, status, security_epoch, UNIX_TIMESTAMP(create_time) AS created_sec
+            SELECT id, user_name, status, security_epoch, UNIX_TIMESTAMP(create_time) AS created_sec
             FROM arte_rbac_user WHERE
             """;
     private final DatabaseClient database;
@@ -46,7 +46,7 @@ public final class AccountSecurityEvents {
     }
 
     private static Mono<Account> read(DatabaseClient.GenericExecuteSpec query) {
-        return query.map((row, metadata) -> new Account(row.get("id", Long.class), row.get("status", String.class),
+        return query.map((row, metadata) -> new Account(row.get("id", Long.class), row.get("user_name", String.class), row.get("status", String.class),
                 row.get("security_epoch", Long.class), Instant.ofEpochSecond(row.get("created_sec", Long.class)))).one();
     }
 
@@ -57,6 +57,14 @@ public final class AccountSecurityEvents {
     public Mono<Void> record(String actor, String action, String operationId, Account target, long after) {
         return record(actor, action, operationId, Map.of(
                 "targetAccountId", Long.toString(target.id()), "targetAccountCreatedAt", target.created().toString(),
+                "securityEpochBefore", Long.toString(target.epoch()), "securityEpochAfter", Long.toString(after),
+                "result", "SUCCESS"));
+    }
+
+    public Mono<Void> recordRename(String actor, String operationId, Account target, String newName, long after) {
+        return record(actor, "rbac.account.renamed", operationId, Map.of(
+                "targetAccountId", Long.toString(target.id()), "targetAccountCreatedAt", target.created().toString(),
+                "oldUserName", target.name(), "newUserName", newName,
                 "securityEpochBefore", Long.toString(target.epoch()), "securityEpochAfter", Long.toString(after),
                 "result", "SUCCESS"));
     }
@@ -76,7 +84,7 @@ public final class AccountSecurityEvents {
                         : Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, operationId)));
     }
 
-    public record Account(long id, String status, long epoch, Instant created) {
+    public record Account(long id, String name, String status, long epoch, Instant created) {
         public long afterStatus(String next, String operationId) {
             String active = StatusEnum.DOING.getValue().toString();
             return active.equals(status) && !active.equals(next) ? incrementEpoch(operationId) : epoch;

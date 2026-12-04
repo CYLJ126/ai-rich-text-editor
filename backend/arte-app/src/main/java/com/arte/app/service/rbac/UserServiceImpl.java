@@ -84,7 +84,7 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(hash -> publicTransactionRunner.required(() -> insert.apply(hash)
                         .flatMap(written -> written != 1 ? Mono.just(false)
-                                : initializeAccountDefaults(name)
+                                : requireAvailableLoginName(name, null).then(Mono.defer(() -> initializeAccountDefaults(name)))
                                         .then(caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER))
                                         .thenReturn(true))));
     }
@@ -98,6 +98,10 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
                 .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId)))
                 .then(accountSecurity.lock(user.getId()))
                 .flatMap(target -> {
+                    String nextName = user.getUserName();
+                    if (nextName != null && !nextName.equals(target.name())) {
+                        return renameAccount(actor, user, operationId, status, target, nextName);
+                    }
                     if (status == null || status.equals(target.status())) {
                         return store.update(session.getUserName(), user, null).flatMap(this::userUpdated);
                     }
@@ -107,6 +111,36 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
                                     .record(subject, "rbac.account.status.changed", operationId, target, epoch)
                                     .then(userUpdated(rows))));
                 }).defaultIfEmpty(false));
+    }
+
+    private Mono<Boolean> renameAccount(Authentication actor, UserDto user, String operationId, String status,
+            AccountSecurityEvents.Account target, String nextName) {
+        if (CharSequenceUtil.isBlank(nextName) || nextName.length() > 32) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, operationId));
+        }
+        long epoch = target.incrementEpoch(operationId);
+        return accountSecurity.actor(actor).flatMap(subject -> store.sameLoginName(target.id(), nextName)
+                .flatMap(sameName -> store.update(actor.getName(), user, epoch).flatMap(rows -> {
+                    if (rows != 1) {
+                        return Mono.just(false);
+                    }
+                    Mono<Void> moveName = sameName ? Mono.empty() : requireAvailableLoginName(nextName, operationId)
+                            .then(Mono.defer(() -> store.retireLoginName(target.name(), target.id())));
+                    Mono<Void> statusAudit = status == null || status.equals(target.status()) ? Mono.empty()
+                            : Mono.defer(() -> accountSecurity.record(subject, "rbac.account.status.changed", operationId, target, epoch));
+                    return moveName.then(Mono.defer(() -> store.transferUserBindings(target.name(), nextName)))
+                            .then(Mono.defer(() -> accountSecurity.recordRename(subject, operationId, target, nextName, epoch)))
+                            .then(statusAudit).then(Mono.defer(() -> userUpdated(rows)));
+                })));
+    }
+
+    private Mono<Void> requireAvailableLoginName(String name, String operationId) {
+        return store.availableLoginName(name).flatMap(available -> {
+            if (available) {
+                return Mono.empty();
+            }
+            return Mono.error(conflict(operationId == null ? java.util.UUID.randomUUID().toString() : operationId));
+        });
     }
 
     private Mono<Boolean> userUpdated(long updated) {

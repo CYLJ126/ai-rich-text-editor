@@ -628,7 +628,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void reactiveMenuOperationWritesPersistAuditAndInvalidateCachesOnlyOnCommit() {
+    void reactiveMenuOperationWritesPersistAuditAndInvalidateCachesOnlyOnCommit() throws Exception {
         var operations = new MenuOperationServiceImpl(db);
         ReflectionTestUtils.setField(operations, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(operations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
@@ -663,8 +663,27 @@ class R2dbcMySqlIT {
             assertEquals(StatusEnum.DOING, saved.getStatus());
             assertEquals(6L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
                     .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+            var relations = new RbacRelationServiceImpl(db);
+            ReflectionTestUtils.setField(relations, "publicTransactionRunner", transactions);
+            ReflectionTestUtils.setField(relations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+            ReflectionTestUtils.setField(relations, "caches", new RbacCaches(null, false));
+            var type = com.arte.app.common.enums.RbacRelationEnum.USER_TO_OPERATION;
+            String authority = RUN + ":view";
+            assertTrue(relations.replaceBindings(ACTOR, TARGET, List.of(authority), type).block(DEADLINE));
+            update.setStatus(StatusEnum.CLOSED);
+            try (var gate = new S1aGate()) {
+                var close = transactions.required(() -> operations.updateMenuOperation(ACTOR, update)
+                        .flatMap(changed -> s1aAwait(new AtomicReference<>(gate)).thenReturn(changed))).toFuture();
+                gate.awaitEntry();
+                var grant = relations.replaceBindings(ACTOR, TARGET, List.of(authority), type).toFuture();
+                gate.close();
+                assertTrue(close.get(DEADLINE.toMillis(), TimeUnit.MILLISECONDS));
+                assertFalse(grant.get(DEADLINE.toMillis(), TimeUnit.MILLISECONDS));
+            }
+            assertEquals(List.of(), bindingTargets(TARGET, type.getValue()));
         } finally {
-            db.sql("DELETE FROM arte_rbac_menu_operation WHERE menu_code = :menu").bind("menu", RUN).then().block(FIXTURE_DEADLINE);
+            db.sql("DELETE FROM arte_rbac_menu_operation WHERE menu_code = :menu").bind("menu", RUN).then()
+                    .then(clearGrants()).block(FIXTURE_DEADLINE);
         }
     }
 
@@ -1725,6 +1744,56 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void s1bRenameKeepsGrantsAndRetiresOldNameAtomically() {
+        String renamed = RUN + "-renamed";
+        var failed = new AtomicBoolean(true);
+        var users = s1aUsers(new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4), s1aAudit(failed));
+        var settings = new com.arte.app.config.bean.WebSecurityProperties();
+        settings.setDefaultPassword("rename-fixture-initial");
+        ReflectionTestUtils.setField(users, "webSecurityProperties", settings);
+        Long id = db.sql("SELECT id FROM arte_rbac_user WHERE user_name = :name").bind("name", TARGET)
+                .mapValue(Long.class).one().block(DEADLINE);
+        var update = new com.arte.app.pojo.rbac.UserDto();
+        update.setId(id);
+        update.setUserName(renamed);
+        var actor = authentication(actorCreatedAt, "rbac:grant");
+        try {
+            grant(TARGET, "user_to_operation", "rbac:grant").block(DEADLINE);
+            assertThrows(org.springframework.dao.DataAccessResourceFailureException.class, () ->
+                    users.updateUser(actor, update, RUN + "-rename-failed").block(DEADLINE));
+            assertEquals(List.of("rbac:grant"), bindingTargets(TARGET, "user_to_operation"));
+            assertNull(users.getDisplayByName(renamed).block(DEADLINE));
+
+            failed.set(false);
+            assertTrue(users.updateUser(actor, update, RUN + "-rename-ok").block(DEADLINE));
+            assertEquals(List.of(), bindingTargets(TARGET, "user_to_operation"));
+            assertEquals(List.of("rbac:grant"), bindingTargets(renamed, "user_to_operation"));
+            assertEquals(id, users.getDisplayByName(renamed).block(DEADLINE).getId());
+            assertEquals(1L, db.sql("""
+                            SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation
+                            AND action = 'rbac.account.renamed'
+                            AND JSON_UNQUOTE(JSON_EXTRACT(details, '$.oldUserName')) = :oldName
+                            AND JSON_UNQUOTE(JSON_EXTRACT(details, '$.newUserName')) = :newName
+                            """).bind("operation", RUN + "-rename-ok").bind("oldName", TARGET).bind("newName", renamed)
+                    .mapValue(Long.class).one().block(DEADLINE));
+            var recreate = new com.arte.app.pojo.rbac.UserDto();
+            recreate.setUserName(TARGET.toUpperCase(java.util.Locale.ROOT));
+            recreate.setStatus(StatusEnum.DOING);
+            recreate.setEmail("retired-" + RUN + "@test.invalid");
+            recreate.setMobile(RUN.substring(3) + "7");
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
+                    users.addUser(ACTOR, recreate).block(DEADLINE)).getCode());
+            assertNull(users.getDisplayByName(TARGET).block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_rbac_relation WHERE source = :name").bind("name", renamed).then()
+                    .then(db.sql("DELETE FROM arte_rbac_retired_user_name WHERE account_id = :id").bind("id", id).then())
+                    .then(db.sql("UPDATE arte_rbac_user SET user_name = :name, security_epoch = 0 WHERE id = :id")
+                            .bind("name", TARGET).bind("id", id).then())
+                    .then(clearGrants()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void rbacGrantAdministrationRechecksCurrentPermissionInsideTransaction() {
         var relations = new RbacRelationServiceImpl(db);
         ReflectionTestUtils.setField(relations, "publicTransactionRunner", transactions);
@@ -1775,7 +1844,7 @@ class R2dbcMySqlIT {
             assertFalse(relations.replaceBindings(ACTOR, RUN + "-missing", List.of("role"), userBinding).block(DEADLINE));
             assertEquals("binding rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     relations.replaceBindings(ACTOR, ACTOR, List.of(ROLE, ROLE), userBinding)
-                            .then(relations.replaceBindings(ACTOR, ROLE, List.of("menu-one", "menu-two"), roleBinding))
+                            .then(relations.replaceBindings(ACTOR, ROLE, List.of("HomePage", "Tools"), roleBinding))
                             .then(Mono.error(new IllegalStateException("binding rollback")))).block(DEADLINE)).getMessage());
             assertEquals(List.of("prior-role"), bindingTargets(ACTOR, userBinding.getValue()));
             assertEquals(List.of("prior-menu"), bindingTargets(ROLE, roleBinding.getValue()));
@@ -1783,9 +1852,13 @@ class R2dbcMySqlIT {
                     .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
 
             assertTrue(transactions.required(() -> relations.replaceBindings(ACTOR, ACTOR, List.of(ROLE, ROLE), userBinding)
-                    .then(relations.replaceBindings(ACTOR, ROLE, List.of("menu-two", "menu-one"), roleBinding))).block(DEADLINE));
+                    .then(relations.replaceBindings(ACTOR, ROLE, List.of("Tools", "HomePage"), roleBinding))).block(DEADLINE));
             assertEquals(List.of(ROLE), bindingTargets(ACTOR, userBinding.getValue()));
-            assertEquals(List.of("menu-one", "menu-two"), bindingTargets(ROLE, roleBinding.getValue()));
+            assertEquals(List.of("HomePage", "Tools"), bindingTargets(ROLE, roleBinding.getValue()));
+            assertFalse(relations.replaceBindings(ACTOR, ROLE, List.of("HomePage", "missing-menu"), roleBinding).block(DEADLINE));
+            assertFalse(relations.replaceBindings(ACTOR, RUN + "-missing", List.of("tag:list"),
+                    com.arte.app.common.enums.RbacRelationEnum.USER_TO_OPERATION).block(DEADLINE));
+            assertEquals(List.of("HomePage", "Tools"), bindingTargets(ROLE, roleBinding.getValue()));
             assertEquals(ACTOR, db.sql("""
                     SELECT create_by FROM arte_rbac_relation WHERE source = :source AND binding_type = :type
                     """).bind("source", ACTOR).bind("type", userBinding.getValue()).mapValue(String.class).one().block(DEADLINE));
@@ -1805,11 +1878,14 @@ class R2dbcMySqlIT {
 
             var reverse = new RoleParam().setRoleCode(ROLE).setUserNames(List.of(ACTOR, TARGET, TARGET, RUN + "-missing"))
                     .setAssignOrCancel(true);
+            assertFalse(relations.assignRoleToUsers(ACTOR, reverse).block(DEADLINE));
+            reverse.setUserNames(List.of(ACTOR, TARGET, TARGET));
             assertTrue(relations.assignRoleToUsers(ACTOR, reverse).block(DEADLINE));
             assertEquals(List.of(ROLE), bindingTargets(TARGET, userBinding.getValue()));
             assertFalse(relations.assignRoleToUsers(ACTOR, reverse).block(DEADLINE));
             reverse.setAssignOrCancel(false);
             db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
+            assertFalse(relations.replaceBindings(ACTOR, TARGET, List.of(ROLE), userBinding).block(DEADLINE));
             assertFalse(relations.assignRoleToUsers(ACTOR, reverse).block(DEADLINE));
             assertEquals(List.of(ROLE), bindingTargets(TARGET, userBinding.getValue()));
             db.sql("UPDATE arte_rbac_role SET status = '1' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);

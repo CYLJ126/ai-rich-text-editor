@@ -110,3 +110,11 @@ create table if not exists arte_rbac_user
         unique (user_name)
 )
     comment '用户表';
+
+create table if not exists arte_rbac_retired_user_name
+(
+    user_name varchar(64) not null primary key comment '曾经使用且禁止重新分配的站点登录名',
+    account_id bigint not null comment '改名前的账号 ID',
+    retired_at timestamp not null default CURRENT_TIMESTAMP
+)
+    comment 'RBAC 已退休登录名';

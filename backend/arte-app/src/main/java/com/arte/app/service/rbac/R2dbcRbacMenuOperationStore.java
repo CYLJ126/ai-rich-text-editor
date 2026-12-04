@@ -139,10 +139,14 @@ final class R2dbcRbacMenuOperationStore {
         if (status != StatusEnum.CLOSED) {
             return write;
         }
-        return write.then(databaseClient.sql("""
+        return write.then(clearOperationBindings(operations.stream().map(Map.Entry::getValue).distinct().toList()));
+    }
+
+    private Mono<Void> clearOperationBindings(List<String> authorities) {
+        return databaseClient.sql("""
                         DELETE FROM arte_rbac_relation WHERE binding_type IN ('role_to_operation', 'user_to_operation')
                           AND target IN (:authorities)
-                        """).bind("authorities", operations.stream().map(Map.Entry::getValue).distinct().toList()).then());
+                        """).bind("authorities", authorities).then();
     }
 
     Mono<Boolean> exists(MenuOperationDto operation) {
@@ -167,6 +171,14 @@ final class R2dbcRbacMenuOperationStore {
         return statement.fetch().rowsUpdated();
     }
 
+    private static Authority displayAuthority(Row row) {
+        return new Authority(row.get("menu_code", String.class), row.get("operation_code", String.class),
+                row.get("status", Integer.class));
+    }
+
+    private record Authority(String menu, String code, int status) {
+    }
+
     Mono<Long> update(String actor, MenuOperationDto operation) {
         Map<String, Object> fields = new LinkedHashMap<String, Object>();
         fields.put("menu_code", operation.getMenuCode());
@@ -180,7 +192,20 @@ final class R2dbcRbacMenuOperationStore {
         fields.keySet().forEach(column -> sql.append(", ").append(column).append(" = :").append(column));
         DatabaseClient.GenericExecuteSpec statement = databaseClient.sql(sql.append(" WHERE id = :id").toString()).bindValues(fields)
                 .bind("actor", actor).bind("id", operation.getId());
-        return statement.fetch().rowsUpdated();
+        return databaseClient.sql("""
+                        SELECT menu_code, operation_code, status FROM arte_rbac_menu_operation WHERE id = :id FOR UPDATE
+                        """).bind("id", operation.getId())
+                .map((row, metadata) -> displayAuthority(row)).one()
+                .flatMap(current -> statement.fetch().rowsUpdated().flatMap(rows -> {
+                    String requestedMenu = Objects.requireNonNullElse(operation.getMenuCode(), current.menu());
+                    String requestedCode = Objects.requireNonNullElse(operation.getOperationCode(), current.code());
+                    boolean renamed = !current.menu().equals(requestedMenu) || !current.code().equals(requestedCode);
+                    boolean lifecycleChanged = operation.getStatus() != null && operation.getStatus().getValue() != current.status();
+                    if (rows != 1 || !renamed && !lifecycleChanged) {
+                        return Mono.just(rows);
+                    }
+                    return clearOperationBindings(List.of(current.menu() + ":" + current.code())).thenReturn(rows);
+                })).defaultIfEmpty(0L);
     }
 
     Mono<List<Map.Entry<Integer, String>>> lockOperations(MenuOperationParam param, long offset) {
