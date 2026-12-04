@@ -99,8 +99,8 @@ export const errorConfig: RequestConfig = {
         ...(config.headers as Record<string, string> | undefined),
         'Accept-Language': getLocale(),
       };
-      if (token) {
-        headers.Authorization = 'Bearer ' + token;
+      if (token && !Object.keys(headers).some((name) => name.toLowerCase() === 'authorization')) {
+        headers.Authorization = `Bearer ${token}`;
       }
       return {...config, headers};
     },

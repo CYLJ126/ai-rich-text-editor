@@ -36,24 +36,30 @@ const ChangePasswordModal: React.FC<{
         return;
       }
 
+      const sessionToken = localStorage.getItem('user_token');
       const result = await changeAccountPassword({
         userName: currentUser.userName,
         oldPassword: GMCrypto.sm2Encrypt(values.oldPassword, pubKey),
         newPassword: GMCrypto.sm2Encrypt(values.newPassword, pubKey),
-      });
+      }, sessionToken);
 
       if (result === 'committed' || result === 'expired') {
-        const accountId = currentUser.id ?? currentUser.userid;
-        if (accountId != null) clearAccountSession(String(accountId));
-        localStorage.removeItem('user_token');
-        setInitialState((state) => ({...state, currentUser: undefined}));
+        const sameSession = localStorage.getItem('user_token') === sessionToken;
+        if (sameSession) {
+          localStorage.removeItem('user_token');
+          const accountId = currentUser.id ?? currentUser.userid;
+          if (accountId != null) clearAccountSession(String(accountId));
+          setInitialState((state) => localStorage.getItem('user_token') === null
+            ? {...state, currentUser: undefined}
+            : state);
+        }
         handleCancel();
         if (result === 'committed') {
           message.success(i18nText('app.account.components.changepasswordmodal.07487ab2'));
-        } else {
+        } else if (sameSession) {
           message.warning(i18nText('app.account.passwordChange.expired'));
         }
-        history.replace('/user/login');
+        if (sameSession) history.replace('/user/login');
       } else {
         if (result === 'unknown') {
           form.resetFields();

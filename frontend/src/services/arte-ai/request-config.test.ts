@@ -43,6 +43,14 @@ describe('复用全局请求配置', () => {
     },
   );
 
+  it.each(['Bearer submitted-token', ''])('preserves explicitly bound Authorization=%s', async (authorization) => {
+    localStorage.setItem('user_token', 'newer-token');
+    if (typeof requestInterceptor !== 'function') throw new Error('Missing request interceptor');
+    const intercept = requestInterceptor as (config: AxiosRequestConfig) => AxiosRequestConfig;
+    const config = await intercept({headers: {authorization}});
+    expect(config.headers).toEqual({authorization, 'Accept-Language': 'zh-CN'});
+  });
+
   it.each([false, true])(
     'skipErrorHandler=%s 控制全局业务错误弹窗',
     async (skipErrorHandler) => {

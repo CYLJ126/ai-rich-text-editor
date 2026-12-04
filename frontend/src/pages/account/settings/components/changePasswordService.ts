@@ -21,32 +21,32 @@ export async function changeAccountPassword(data: {
   userName: string;
   oldPassword: string;
   newPassword: string;
-}): Promise<PasswordChangeResult> {
+}, sessionToken: string | null): Promise<PasswordChangeResult> {
   try {
     const response = await request<PasswordChangeResponse>('/arte/auth/changePassword', {
       method: 'POST',
       data,
+      headers: { Authorization: sessionToken === null ? '' : `Bearer ${sessionToken}` },
       skipErrorHandler: true,
     });
     return response?.success === true && response.data === true ? 'committed' : 'unknown';
   } catch (error) {
     const response = (error as HttpError | null)?.response;
-    switch (response?.status) {
-      case 400:
+    const payload = response?.data;
+    if (payload?.success !== false) return 'unknown';
+    switch (`${response?.status}:${payload.code}`) {
+      case '400:PLATFORM_INVALID_ARGUMENT':
         return 'invalid';
-      case 401:
+      case '401:PLATFORM_UNAUTHENTICATED':
         return 'expired';
-      case 403:
+      case '403:PLATFORM_ACCESS_DENIED':
         return 'denied';
-      case 409:
+      case '409:PLATFORM_VERSION_CONFLICT':
         return 'conflict';
-      case 503: {
-        const payload = response.data;
-        return payload?.success === false && payload.code === 'PLATFORM_AUTHORITY_UNAVAILABLE'
-          && typeof payload.data === 'object' && payload.data?.commitStatus === 'NOT_COMMITTED'
+      case '503:PLATFORM_AUTHORITY_UNAVAILABLE':
+        return typeof payload.data === 'object' && payload.data?.commitStatus === 'NOT_COMMITTED'
           ? 'unavailable'
           : 'unknown';
-      }
       default:
         return 'unknown';
     }
