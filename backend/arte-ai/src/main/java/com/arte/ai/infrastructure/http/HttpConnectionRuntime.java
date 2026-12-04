@@ -318,14 +318,15 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                         if (call != null && !call.runtime().execution().equals(runtime.execution())) {
                             return Mono.error(GenerationException.beforeSend("CONNECTION_REQUEST_NOT_ALLOWED"));
                         }
-                        Mono<ConnectionDefinition> resolved = call == null ? connections.resolveCurrent(definition.definition(), runtime.execution())
-                                : connections.resolveCurrent(definition.definition(), call);
-                        // 政策门控在 next.exchange 前失败，明确记录为未发送；不能误归为未知供应商结果。
-                        return resolved.onErrorMap(AdmissionException.class,
-                                error -> GenerationException.beforeSend(error.getResultCode().name())).flatMap(current -> {
-                            if (!current.equals(definition)) {
-                                return Mono.error(GenerationException.beforeSend("CONNECTION_CONFIGURATION_CHANGED"));
-                            }
+                        Mono<Void> connectionAuthority = Mono.defer(() -> call == null
+                                ? connections.resolveCurrent(definition.definition(), runtime.execution())
+                                : connections.resolveCurrent(definition.definition(), call))
+                                .filter(definition::equals)
+                                .switchIfEmpty(Mono.error(GenerationException.beforeSend("CONNECTION_CONFIGURATION_CHANGED")))
+                                .onErrorMap(error -> !(error instanceof GenerationException),
+                                        HttpConnectionRuntime::beforeAuthorizationFailure).then();
+                        // 用户、连接和费用资格在准备阶段和传输前分别复核。
+                        return connectionAuthority.then(Mono.defer(() -> {
                             lease.active();
                             checkActive(runtime);
                             Mono<Void> outbound = OutboundInvocationAuthority.recheck().onErrorMap(
@@ -341,22 +342,27 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                             if (definition.credential() == null) {
                                 return Mono.error(GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE"));
                             }
-                            return credentials.resolve(definition.credential(), runtime.execution())
-                                    .switchIfEmpty(Mono.error(GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE")))
+                            Mono<Void> egressCheck = mode == Mode.MODEL
+                                    ? egress.requireOrigin(request.url(), Schedulers.boundedElastic())
+                                    : Mono.empty();
+                            Mono<ConnectionCredentialResolver.BearerCredential> credentialRead =
+                                    Mono.defer(() -> credentials.resolve(definition.credential(), runtime.execution()))
+                                    .onErrorMap(error -> !(error instanceof GenerationException),
+                                            error -> GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE"))
+                                    .switchIfEmpty(Mono.error(GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE")));
+                            return egressCheck.then(credentialRead)
                                     .flatMap(credential -> {
-                                        Mono<Void> egressCheck = mode == Mode.MODEL
-                                                ? egress.requireOrigin(request.url(), Schedulers.boundedElastic())
-                                                : Mono.empty();
+                                        Mono<Void> beforeSend = mode == Mode.MODEL ? connectionAuthority : Mono.empty();
                                         Mono<Void> sources = call == null ? Mono.empty() : Mono.defer(() -> connections.requireSourceEgress(call))
                                                 .onErrorMap(error -> GenerationException.beforeSend("SOURCE_UNAVAILABLE"));
-                                        return egressCheck.then(sources).then(outbound).then(Mono.defer(() -> {
+                                        return beforeSend.then(sources).then(outbound).then(Mono.defer(() -> {
                                             lease.active();
                                             checkActive(runtime);
                                             ClientRequest authenticated = ClientRequest.from(request).headers(headers -> headers.setBearerAuth(credential.token())).build();
                                             return next.exchange(authenticated);
                                         }));
                                     });
-                        });
+                        }));
                     })).build();
             lease.handle = new Handle(client, uri, definition.maxResponseBytes());
             return lease;
@@ -364,6 +370,16 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
             releaseNow(lease);
             throw error;
         }
+    }
+
+    private static GenerationException beforeAuthorizationFailure(Throwable error) {
+        if (error instanceof AdmissionException rejected) {
+            return GenerationException.beforeSend(rejected.getResultCode().name());
+        }
+        if (error instanceof org.springframework.security.access.AccessDeniedException) {
+            return GenerationException.beforeSend("AUTHORIZATION_DENIED");
+        }
+        return GenerationException.beforeSend("OUTBOUND_AUTHORITY_UNAVAILABLE");
     }
 
     /**

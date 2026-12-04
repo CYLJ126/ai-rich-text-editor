@@ -295,9 +295,15 @@ public final class ModelScopeBingToolAdapter implements McpToolAdapter {
                             });
                 })
                 .onErrorResume(error -> {
-                    log.error("Bing Search error occurred", SafeExceptionDiagnostics.forLogging(error));
                     String traceId = call.call().request().context().traceId();
-                    ExecutionError failure = new ExecutionError("UNKNOWN_ERROR", ExecutionError.Phase.INVOCATION,
+                    String code;
+                    if (error instanceof GenerationException known) {
+                        code = known.error(traceId).code();
+                    } else {
+                        log.error("Bing Search error occurred", SafeExceptionDiagnostics.forLogging(error));
+                        code = "UNKNOWN_ERROR";
+                    }
+                    ExecutionError failure = new ExecutionError(code, ExecutionError.Phase.INVOCATION,
                             false, ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, traceId);
                     return Mono.just(new ToolResult(call.call().request().input().callId(), ToolResult.Outcome.FAILED,
                             null, List.of(), List.of(), failure.sideEffect(), failure));

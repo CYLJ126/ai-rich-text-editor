@@ -215,6 +215,8 @@ class PlatformMcpToolIntegrationTest {
                 c.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(15));
                 assertNull(afterDiscovery.get());
                 assertEquals(1, toolCalls.get());
+                assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
+                assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_settlement", Integer.class));
                 int sent = requests.get();
                 rig.post(client, "tool/invokeTool", command, "one", 403);
                 assertEquals(sent, requests.get());

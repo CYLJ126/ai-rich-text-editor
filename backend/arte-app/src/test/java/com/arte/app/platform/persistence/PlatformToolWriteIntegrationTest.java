@@ -49,6 +49,39 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
     }
 
     @Test
+    void expiredConfirmationAfterApprovalCannotStartTheWrite() throws Exception {
+        try (var rig = new ToolAcceptanceRig()) {
+            rig.context().run(c -> {
+                assertNull(c.getStartupFailure());
+                var client = rig.client(c);
+                var pending = submit(rig, client, publish(rig, c, client), "0", "Expired confirmation");
+                approve(rig, client, pending);
+                var codec = c.getBean(com.arte.ai.spi.persistence.ExecutionRecordCodec.class);
+                var original = codec.decode(rig.database.scalar("SELECT snapshot FROM arte_ai_tool_approval", String.class),
+                        com.arte.ai.pojo.tool.ToolApproval.class);
+                var snapshot = codec.decode(rig.database.scalar("SELECT snapshot FROM arte_ai_tool_execution_snapshot", String.class),
+                        com.arte.ai.pojo.tool.ToolExecutionSnapshot.class);
+                // 使用已通过审批的固定内容，模拟派发领取前审批窗口已经届满。
+                var plan = new com.arte.ai.pojo.tool.ToolApproval.Plan(original.plan().mode(), original.plan().approverSubjectIds(),
+                        original.decidedAt(), original.plan().executionMargin());
+                var expired = new com.arte.ai.pojo.tool.ToolApproval(original.approvalId(), original.invocationId(), original.owner(), plan,
+                        com.arte.ai.pojo.tool.ToolApproval.digest(snapshot, plan), original.state(), original.version(), original.decidedBy(),
+                        original.createdAt(), original.decidedAt());
+                String encoded = codec.encode(expired);
+                rig.database.execute("UPDATE arte_ai_tool_approval SET expires_at=?,payload_digest=?,snapshot=? WHERE invocation_key=?",
+                        plan.expiresAt().toEpochMilli(), com.arte.ai.serialization.CanonicalJson.sha256(encoded), encoded,
+                        com.arte.ai.serialization.CanonicalJson.key(pending.id()));
+                run(c);
+                assertNotEquals("SUCCEEDED", status(rig, client, pending.id()).get("state").asString());
+                assertEquals(0, version(rig));
+                assertEquals(0, receipts(rig));
+                assertEquals(0L, rig.database.scalar("SELECT COUNT(*) FROM arte_ai_reservation", Long.class));
+                assertEquals(0L, rig.database.scalar("SELECT COUNT(*) FROM arte_ai_settlement", Long.class));
+            });
+        }
+    }
+
+    @Test
     void approvalDecisionOnSecondContextRechecksCurrentQualification() throws Exception {
         try (ToolAcceptanceRig rig = new ToolAcceptanceRig()) {
             rig.context().run(first -> {

@@ -279,7 +279,7 @@ public class GenerationGatewayTest {
             assertEquals(ExecutionError.SideEffect.NONE, failure.error().sideEffect());
             assertEquals(ExecutionError.Certainty.KNOWN, failure.error().certainty());
             assertEquals(2, rig.originChecks.get());
-            assertEquals(1, rig.credentialReads.get());
+            assertEquals(0, rig.credentialReads.get());
             assertEquals(0, rig.requests.get());
             awaitReleases(rig, 1);
         }
@@ -301,6 +301,21 @@ public class GenerationGatewayTest {
             assertEquals(ExecutionError.Certainty.KNOWN, failure.error().certainty());
             assertEquals(1, checks.get());
             assertEquals(0, rig.requests.get());
+            awaitReleases(rig, 1);
+        }
+    }
+
+    @Test
+    public void modelAccessRevokedDuringCredentialReadStaysKnownUnsent() throws Exception {
+        try (var rig = new Rig()) {
+            rig.revokeModelOnCredentialRead.set(true);
+            var failure = failed(rig.run(), "AI_CONFIGURATION_NOT_AVAILABLE");
+            assertEquals(2, rig.modelAuthorizationChecks.get());
+            assertEquals(1, rig.credentialReads.get());
+            assertEquals(0, rig.requests.get());
+            assertEquals(ExecutionError.Certainty.KNOWN, failure.error().certainty());
+            assertEquals(ExecutionError.SideEffect.NONE, failure.error().sideEffect());
+            assertFalse(failure.error().retryable());
             awaitReleases(rig, 1);
         }
     }
@@ -347,6 +362,9 @@ public class GenerationGatewayTest {
         final AtomicReference<String> requestPath = new AtomicReference<>();
         final AtomicReference<String> token = new AtomicReference<>("test-token-one");
         final AtomicInteger requests = new AtomicInteger(), credentialReads = new AtomicInteger(), releases = new AtomicInteger();
+        final AtomicInteger modelAuthorizationChecks = new AtomicInteger();
+        final java.util.concurrent.atomic.AtomicBoolean revokeModelOnCredentialRead = new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicBoolean modelRevoked = new java.util.concurrent.atomic.AtomicBoolean();
         final AtomicInteger originChecks = new AtomicInteger();
         final List<Integer> remotePorts = new java.util.concurrent.CopyOnWriteArrayList<>();
         final TestAiConfiguration properties;
@@ -458,19 +476,30 @@ public class GenerationGatewayTest {
                 if (token.get() == null) {
                     throw GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE");
                 }
+                if (revokeModelOnCredentialRead.get()) {
+                    modelRevoked.set(true);
+                }
                 return new ConnectionCredentialResolver.BearerCredential(token.get());
             });
-            com.arte.ai.api.control.ConnectionManager connections = tightenAtSend ? new com.arte.ai.api.control.ConnectionManager() {
+            com.arte.ai.api.control.ConnectionManager connections = new com.arte.ai.api.control.ConnectionManager() {
                 public Mono<ConnectionDefinition> resolve(com.arte.core.pojo.reference.DefinitionRef ref, com.arte.ai.common.execution.ExecutionContext context) {
                     return catalog.resolveConnection(ref, context);
                 }
 
                 public Mono<ConnectionDefinition> resolveCurrent(com.arte.core.pojo.reference.DefinitionRef ref, GatewayCall<?> call) {
-                    var p = policy.get();
-                    policy.set(new com.arte.ai.pojo.control.AiExecutionPolicy(p.maxInputBytes(), 64, p.maxOutputBytes(), p.maximumTimeout(), p.snapshotRetention()));
-                    return catalog.resolveCurrentConnection(ref, call);
+                    modelAuthorizationChecks.incrementAndGet();
+                    if (modelRevoked.get()) {
+                        return Mono.error(new com.arte.ai.application.support.AdmissionException(
+                                com.arte.core.enums.ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
+                    }
+                    if (tightenAtSend) {
+                        var p = policy.get();
+                        policy.set(new com.arte.ai.pojo.control.AiExecutionPolicy(p.maxInputBytes(), 64, p.maxOutputBytes(), p.maximumTimeout(), p.snapshotRetention()));
+                        return catalog.resolveCurrentConnection(ref, call);
+                    }
+                    return resolve(ref, call.runtime().execution());
                 }
-            } : catalog::resolveConnection;
+            };
             var egress = revokeEgressAtSend ? new HttpEgressPolicy(() -> {
                 throw new AssertionError("Runtime must use the live egress source");
             }, () -> 0, () -> Mono.fromSupplier(() ->

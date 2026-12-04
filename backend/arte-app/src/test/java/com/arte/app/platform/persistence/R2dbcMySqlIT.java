@@ -14225,7 +14225,8 @@ class R2dbcMySqlIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"before", "unknown", "partial", "success", "cancel-wins", "completion-wins", "paid-stop-first", "paid-terminal-first", "slow-watch"})
+    @ValueSource(strings = {"before", "unknown", "partial", "success", "cancel-wins", "completion-wins", "paid-stop-first",
+            "paid-terminal-first", "paid-revoked-before-send", "slow-watch"})
     void modelCompletionPreservesDurableEvidenceConversationAndReplay(String path) {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
@@ -14248,6 +14249,7 @@ class R2dbcMySqlIT {
         boolean success = path.equals("success") || completionWins || slowWatch;
         boolean partial = path.equals("partial");
         boolean paid = path.startsWith("paid-");
+        boolean revokedBeforeSend = path.equals("paid-revoked-before-send");
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         String budgetRef = execution + "-budget";
         String reservationId = execution + "-reservation";
@@ -14312,8 +14314,9 @@ class R2dbcMySqlIT {
                             """).bind("key", conversationKey).bind("owner", ownerKey).bind("conversation", conversation.conversationId()).then() : Mono.empty())
                     .block(FIXTURE_DEADLINE);
             if (success) assertDurableOutputBatch(events, owner, append, conversationKey);
-            var state = success ? Invocation.State.SUCCEEDED : before || partial ? Invocation.State.FAILED : Invocation.State.UNKNOWN;
-            var error = success ? null : new ExecutionError(partial ? "MODEL_OUTPUT_INCOMPLETE" : before ? "BEFORE_DISPATCH" : "UNKNOWN_EXECUTION",
+            var state = success ? Invocation.State.SUCCEEDED : before || partial || revokedBeforeSend ? Invocation.State.FAILED : Invocation.State.UNKNOWN;
+            var error = revokedBeforeSend ? com.arte.ai.infrastructure.http.GenerationException.beforeSend("AI_CONFIGURATION_NOT_AVAILABLE").error(RUN)
+                    : success ? null : new ExecutionError(partial ? "MODEL_OUTPUT_INCOMPLETE" : before ? "BEFORE_DISPATCH" : "UNKNOWN_EXECUTION",
                     partial ? ExecutionError.Phase.OUTPUT : ExecutionError.Phase.DISPATCH, false,
                     partial ? ExecutionError.SideEffect.CONFIRMED : before ? ExecutionError.SideEffect.NONE : ExecutionError.SideEffect.POSSIBLE,
                     before || partial ? ExecutionError.Certainty.KNOWN : ExecutionError.Certainty.UNKNOWN, RUN);
@@ -14354,7 +14357,7 @@ class R2dbcMySqlIT {
                         complete.completionKey(), terminal, Usage.unknown(), "model-result:wrong")).block(DEADLINE).code());
             }
             var write = before ? completions.commitCompletion(completeBefore) : completions.commitCompletion(complete);
-            if (cancellationWins || completionWins || paid) {
+            if (cancellationWins || completionWins || paid && !revokedBeforeSend) {
                 var control = new R2dbcInvocationControlStore(db, transactions, codec, budget, outbox, completions);
                 var stop = new ExecutionControlRequest(execution + "-cancel", execution, "cancel-race", ControlReceipt.Command.CANCEL);
                 var cancel = control.requestControl(owner, stop, transactions::requireWritable);
@@ -14383,6 +14386,25 @@ class R2dbcMySqlIT {
             assertEquals(success ? 3L : 1L, countOrganizationRows("arte_ai_outbox", "invocation_key", executionKey));
             assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_ai_conversation WHERE id_key = :id AND active_invocation IS NULL")
                     .bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
+            if (revokedBeforeSend) {
+                var stopped = reads.findAttempt(owner, execution, attemptId).block(DEADLINE);
+                assertEquals(Attempt.State.FAILED, stopped.state());
+                assertEquals(ExecutionError.SideEffect.NONE, stopped.error().sideEffect());
+                assertEquals(ExecutionError.Certainty.KNOWN, stopped.error().certainty());
+                assertFalse(stopped.error().retryable());
+                var zero = new Money(BigDecimal.ZERO, quote.currency());
+                var release = new BudgetSettlement(execution + "-release", reservationId,
+                        BudgetSettlement.State.RELEASED, Usage.unknown(), zero, Instant.now());
+                var evidence = stopped.dispatch() == Attempt.Dispatch.NOT_STARTED
+                        ? BudgetCommands.Evidence.PROVEN_NOT_DISPATCHED : BudgetCommands.Evidence.PROVEN_NO_EXECUTION;
+                var entry = new BudgetCommands.Settle(owner, 0, release, evidence, "dispatch:" + attemptId);
+                assertEquals(StoreOutcome.Code.APPLIED, budget.settle(entry).block(DEADLINE).code());
+                assertEquals(StoreOutcome.Code.REPLAYED, budget.settle(entry).block(DEADLINE).code());
+                assertEquals(BudgetReservation.State.RELEASED, budget.reservation(owner, reservationId).block(DEADLINE).state());
+                assertEquals(zero, budget.account(owner, budgetRef).block(DEADLINE).held());
+                assertEquals(zero, budget.account(owner, budgetRef).block(DEADLINE).charged());
+                assertEquals(1L, countOrganizationRows("arte_ai_settlement", "reservation_key", CanonicalJson.key(reservationId)));
+            }
             if (success) {
                 assertEquals(Attempt.Dispatch.CONFIRMED, reads.findAttempt(owner, execution, attemptId).block(DEADLINE).dispatch());
                 var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budget);
