@@ -7,6 +7,7 @@ export default {
   'pages.login.failure':
     'ورود به سیستم با شکست مواجه شد، لطفا دوباره سعی کنید!',
   'pages.login.success': 'ورود موفق!',
+  'pages.login.unavailable': 'سرویس ورود موقتاً در دسترس نیست. لطفاً بعداً دوباره تلاش کنید.',
   'pages.login.username.placeholder': 'نام کاربری: مدیر یا کاربر',
   'pages.login.username.required': 'لطفا نام کاربری خود را وارد کنید!',
   'pages.login.password.placeholder': 'رمز عبور: ant.design',

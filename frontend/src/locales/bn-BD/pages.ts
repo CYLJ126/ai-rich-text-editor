@@ -5,6 +5,7 @@ export default {
   'pages.login.accountLogin.errorMessage':
     'ভুল ব্যবহারকারীর নাম/পাসওয়ার্ড(admin/ant.design)',
   'pages.login.failure': 'লগইন ব্যর্থ হয়েছে। আবার চেষ্টা করুন!',
+  'pages.login.unavailable': 'লগইন সেবা সাময়িকভাবে অনুপলব্ধ। পরে আবার চেষ্টা করুন।',
   'pages.login.success': 'সফল লগইন!',
   'pages.login.username.placeholder': 'ব্যবহারকারীর নাম: admin or user',
   'pages.login.username.required': 'আপনার ব্যবহারকারীর নাম ইনপুট করুন!',

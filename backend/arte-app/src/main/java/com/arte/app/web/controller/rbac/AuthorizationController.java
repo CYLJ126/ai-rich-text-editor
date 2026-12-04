@@ -1,7 +1,6 @@
 package com.arte.app.web.controller.rbac;
 
 import cn.hutool.core.bean.BeanUtil;
-import cn.hutool.core.lang.Assert;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.arte.app.api.rbac.OnlineService;
 import com.arte.app.api.rbac.PasswordChangeUnavailable;
@@ -9,14 +8,11 @@ import com.arte.app.api.rbac.TokenService;
 import com.arte.app.api.rbac.UserService;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.UserPo;
-import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.app.service.rbac.ReactiveOnlineSessions;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.core.annotations.AnonymousAccess;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
-import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.i18n.MessageUtils;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.UserOnlineInfo;
 import jakarta.annotation.Resource;
@@ -24,12 +20,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.crypto.InvalidCipherTextException;
 import org.bouncycastle.util.encoders.DecoderException;
 import org.springframework.http.HttpHeaders;
+import org.redisson.client.RedisException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.AccountStatusException;
 import org.springframework.security.authentication.ReactiveAuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -70,16 +69,53 @@ public class AuthorizationController {
 
     @PostMapping(value = "/login", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     @AnonymousAccess
-    public Mono<ResultContext<String>> login(@RequestBody UserPo param, @RequestHeader HttpHeaders headers, Locale locale) {
-        return authenticate(param.getUserName(), param.getPassword()).filterWhen(userService::confirmLogin).flatMap(authentication -> {
+    public Mono<ResponseEntity<ResultContext<String>>> login(@RequestBody UserPo param, @RequestHeader HttpHeaders headers,
+            Locale locale, ServerWebExchange exchange) {
+        var rejected = ResponseEntity.ok(ResultContext.<String>fail(ResultCodeEnum.FAIL_AUTH, locale));
+        if (CharSequenceUtil.isBlank(param.getUserName()) || CharSequenceUtil.isBlank(param.getPassword())) {
+            return Mono.just(rejected);
+        }
+        return decrypt(tokenService, param.getPassword())
+                .onErrorResume(AuthorizationController::isInvalidCiphertext, invalid -> Mono.empty())
+                .filter(CharSequenceUtil::isNotBlank)
+                .flatMap(password -> authenticateDecoded(authenticationManager, param.getUserName(), password))
+                .filterWhen(userService::confirmLogin)
+                .flatMap(authentication -> {
                     String token = tokenService.createToken(authentication);
                     return onlineService.saveOnlineInfo(authentication, token, headers.getFirst(HttpHeaders.USER_AGENT))
-                            .thenReturn(ResultContext.success(token, ResultCodeEnum.SUCCESS, locale));
-                }).defaultIfEmpty(ResultContext.fail(ResultCodeEnum.FAIL_AUTH, locale))
-                .onErrorResume(error -> {
-                    log.warn("Login failed, type={}", error.getClass().getSimpleName());
-                    return Mono.just(ResultContext.fail(ResultCodeEnum.FAIL_AUTH, locale));
-                });
+                            .thenReturn(ResponseEntity.ok(ResultContext.success(token, ResultCodeEnum.SUCCESS, locale)));
+                })
+                .defaultIfEmpty(rejected)
+                .onErrorReturn(AuthorizationController::isLoginRejection, rejected)
+                .onErrorResume(error -> PasswordChangeUnavailable.isAvailabilityFailure(error) || error instanceof RedisException,
+                        error -> {
+                            String traceId = PlatformHttpContext.traceId(exchange);
+                            log.warn("Login dependency unavailable, traceId={}, type={}", traceId, error.getClass().getSimpleName());
+                            var code = PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
+                            return Mono.just(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                                    .header(HttpHeaders.CACHE_CONTROL, "no-store").header("X-Trace-Id", traceId)
+                                    .body(ResultContext.<String>fail(ResultCodeEnum.FAIL, code.getDescription(), locale)
+                                            .setCode("PLATFORM_" + code.name())));
+                        });
+    }
+
+    private static boolean isLoginRejection(Throwable error) {
+        return error instanceof BadCredentialsException || error instanceof UsernameNotFoundException
+                || error instanceof AccountStatusException || error instanceof ReactiveOnlineSessions.SessionSuperseded;
+    }
+
+    static boolean isInvalidCiphertext(Throwable error) {
+        return error instanceof IllegalArgumentException || error.getCause() instanceof IllegalArgumentException
+                || error.getCause() instanceof InvalidCipherTextException || error.getCause() instanceof DecoderException;
+    }
+
+    static Mono<Authentication> authenticateDecoded(ReactiveAuthenticationManager manager, String username, String password) {
+        return manager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, password))
+                .filter(Authentication::isAuthenticated);
+    }
+
+    static Mono<String> decrypt(TokenService tokens, String password) {
+        return Mono.fromCallable(() -> tokens.decrypt(password)).subscribeOn(Schedulers.boundedElastic());
     }
 
     @PostMapping("/logout")
@@ -102,53 +138,6 @@ public class AuthorizationController {
         info.setPassword(CharSequenceUtil.EMPTY);
         info.setAvatar("https://gw.alipayobjects.com/zos/antfincdn/XAosXuNZyF/BiazfanxmamNRoxxVxka.png");
         return Mono.just(ResultContext.success(info, ResultCodeEnum.SUCCESS, locale));
-    }
-
-    @PostMapping("/changePassword")
-    @PreAuthorize("isAuthenticated()")
-    public Mono<ResultContext<Boolean>> changePassword(Authentication current, @RequestBody UserParam param, Locale locale,
-            ServerWebExchange exchange) {
-        Assert.notBlank(param.getUserName(), MessageUtils.get(locale, "error.field.userNameRequired"));
-        Assert.notBlank(param.getOldPassword(), MessageUtils.get(locale, "error.field.oldPasswordRequired"));
-        Assert.notBlank(param.getNewPassword(), MessageUtils.get(locale, "error.field.newPasswordRequired"));
-        String operationId = PlatformHttpContext.traceId(exchange);
-        if (current == null || !(current.getPrincipal() instanceof JwtUserDto session) || session.userOnlineInfo().getSecurityEpoch() == null) {
-            return Mono.error(new PlatformException(PlatformErrorCodeEnum.UNAUTHENTICATED, operationId));
-        }
-        if (!current.getName().equals(param.getUserName())) {
-            return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId));
-        }
-        return passwordInput(param.getOldPassword(), operationId)
-                .flatMap(password -> authenticateDecoded(current.getName(), password))
-                .onErrorMap(error -> error instanceof BadCredentialsException || error instanceof UsernameNotFoundException,
-                        error -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId))
-                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, operationId)))
-                .onErrorMap(PasswordChangeUnavailable::isAvailabilityFailure, error -> new PasswordChangeUnavailable(error, false))
-                .flatMap(verified -> passwordInput(param.getNewPassword(), operationId)
-                        .onErrorMap(PasswordChangeUnavailable::isAvailabilityFailure, error -> new PasswordChangeUnavailable(error, false))
-                        .flatMap(password -> userService.changePassword(current, verified, password, operationId)))
-                .thenReturn(ResultContext.success(true, ResultCodeEnum.SUCCESS, locale));
-    }
-
-    private Mono<Authentication> authenticate(String username, String password) {
-        return decrypt(password).flatMap(plain -> authenticateDecoded(username, plain));
-    }
-
-    private Mono<Authentication> authenticateDecoded(String username, String password) {
-        return authenticationManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, password))
-                .filter(Authentication::isAuthenticated);
-    }
-
-    private Mono<String> passwordInput(String encrypted, String operationId) {
-        return decrypt(encrypted).filter(CharSequenceUtil::isNotBlank)
-                .onErrorMap(error -> error instanceof IllegalArgumentException || error.getCause() instanceof IllegalArgumentException
-                                || error.getCause() instanceof InvalidCipherTextException || error.getCause() instanceof DecoderException,
-                        error -> new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, operationId))
-                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, operationId)));
-    }
-
-    private Mono<String> decrypt(String password) {
-        return Mono.fromCallable(() -> tokenService.decrypt(password)).subscribeOn(Schedulers.boundedElastic());
     }
 
     @PostMapping("/getPubKey")

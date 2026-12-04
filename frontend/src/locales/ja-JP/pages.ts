@@ -5,6 +5,7 @@ export default {
   'pages.login.accountLogin.errorMessage':
     'ユーザー名/パスワードが正しくありません(admin/ant.design)',
   'pages.login.failure': 'ログインに失敗したら、もう一度試してください!',
+  'pages.login.unavailable': 'ログインサービスは一時的に利用できません。しばらくしてから再試行してください。',
   'pages.login.success': 'ログイン成功!',
   'pages.login.username.placeholder': 'ユーザー名：adminまたはuser',
   'pages.login.username.required': 'ユーザー名を入力してください！',

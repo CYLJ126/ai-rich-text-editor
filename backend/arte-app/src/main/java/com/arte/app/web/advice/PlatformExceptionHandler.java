@@ -2,7 +2,7 @@ package com.arte.app.web.advice;
 
 import com.arte.app.api.rbac.PasswordChangeUnavailable;
 import com.arte.app.web.controller.platform.*;
-import com.arte.app.web.controller.rbac.AuthorizationController;
+import com.arte.app.web.controller.rbac.PasswordChangeController;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.core.diagnostics.SafeExceptionDiagnostics;
 import com.arte.core.enums.ResultCodeEnum;
@@ -42,7 +42,7 @@ import java.util.concurrent.RejectedExecutionException;
 @RestControllerAdvice(assignableTypes = {WorkspaceController.class, WorkspaceLifecycleController.class, TenantDirectoryController.class, WorkspaceAccessController.class, MembershipGovernanceController.class,
         WorkspaceAiConfigurationController.class, ResourceAccessController.class, ResourceTagController.class, ModelResourceController.class,
         ModelDraftController.class, ModelPublicationController.class, ReviewedModelPlanController.class, ModelSharingController.class,
-        ModelUsagePreparationController.class, AssistantManagementController.class, AssistantTrialController.class, AuthorizationController.class})
+        ModelUsagePreparationController.class, AssistantManagementController.class, AssistantTrialController.class, PasswordChangeController.class})
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @Slf4j
 public class PlatformExceptionHandler {

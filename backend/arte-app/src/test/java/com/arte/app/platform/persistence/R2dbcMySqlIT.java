@@ -921,6 +921,7 @@ class R2dbcMySqlIT {
             web.getBeanFactory().registerSingleton("userService", users);
             web.register(ReactiveSecurityFixture.class, com.arte.app.config.ReactiveWebSecurityConfig.class, ReactiveSecurityEndpoints.class,
                     com.arte.app.web.controller.rbac.AuthorizationController.class,
+                    com.arte.app.web.controller.rbac.PasswordChangeController.class,
                     com.arte.app.web.advice.PlatformExceptionHandler.class);
             web.refresh();
             var http = org.springframework.test.web.reactive.server.WebTestClient.bindToApplicationContext(web)
@@ -1139,14 +1140,24 @@ class R2dbcMySqlIT {
         properties.setTokenStartWith("Bearer");
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
         var failAudit = new AtomicBoolean();
-        var auditDatabase = org.mockito.Mockito.mock(DatabaseClient.class, org.mockito.Mockito.withSettings()
-                .mockMaker(org.mockito.MockMakers.PROXY).defaultAnswer(org.mockito.AdditionalAnswers.delegatesTo(db)));
-        org.mockito.Mockito.doAnswer(call -> {
-            if (failAudit.get()) throw new org.springframework.dao.DataAccessResourceFailureException("fixture audit unavailable");
-            return db.sql(call.getArgument(0, String.class));
-        }).when(auditDatabase).sql(org.mockito.ArgumentMatchers.contains("INSERT INTO arte_platform_audit"));
-        var failingAudit = new AccountSecurityEvents(auditDatabase, context.getBean(R2dbcRbacIdentityService.class));
-        var firstUsers = s1aUsers(encoder, failingAudit);
+        var firstUsers = s1aUsers(encoder, s1aAudit(failAudit));
+        var killBeforeCommit = new AtomicBoolean();
+        var reachedCommit = new AtomicBoolean();
+        var outbox = context.getBean(PublicOutboxStore.class);
+        ReflectionTestUtils.setField(firstUsers, "publicOutboxStore", (PublicOutboxStore) event -> outbox.append(event)
+                .then(Mono.defer(() -> {
+                    if (!killBeforeCommit.get()) return Mono.empty();
+                    return connectionId().flatMap(id ->
+                            org.springframework.transaction.reactive.TransactionSynchronizationManager.forCurrentTransaction()
+                                    .doOnNext(manager -> manager.registerSynchronization(
+                                            new org.springframework.transaction.reactive.TransactionSynchronization() {
+                                                @Override
+                                                public Mono<Void> beforeCommit(boolean readOnly) {
+                                                    return separately("KILL CONNECTION " + id)
+                                                            .doOnSuccess(ignored -> reachedCommit.set(true));
+                                                }
+                                            }))).then();
+                })));
         var secondUsers = s1aUsers(encoder, context.getBean(AccountSecurityEvents.class));
         byte[] key = new byte[32];
         new java.security.SecureRandom().nextBytes(key);
@@ -1178,19 +1189,32 @@ class R2dbcMySqlIT {
                             .jsonPath("$.success").isEqualTo(false).jsonPath("$.data.commitStatus").isEqualTo("NOT_COMMITTED")
                             .jsonPath("$.data.retryableWithSameKey").isEqualTo(false);
                     assertEquals(0L, s1aEpoch(name));
-                    second.get().uri("/r6-probe/role").headers(h -> h.setBearerAuth(b)).exchange().expectStatus().isOk();
+                    s1aProtected(second, b).expectStatus().isOk().expectBody(String.class).isEqualTo(name);
 
                     failAudit.set(false);
+                    killBeforeCommit.set(true);
+                    first.post().uri("/auth/changePassword").headers(h -> h.setBearerAuth(a)).bodyValue(change)
+                            .exchange().expectStatus().isEqualTo(503).expectBody()
+                            .jsonPath("$.success").isEqualTo(false).jsonPath("$.code").isEqualTo("PLATFORM_AUTHORITY_UNAVAILABLE")
+                            .jsonPath("$.data.commitStatus").isEqualTo("UNKNOWN").jsonPath("$.data.retryableWithSameKey").isEqualTo(false);
+                    assertTrue(reachedCommit.get());
+                    assertEquals(0L, s1aEpoch(name));
+                    killBeforeCommit.set(false);
                     var losingResponse = first.mutate().filter((request, next) -> next.exchange(request)
                             .flatMap(response -> {
                                 assertEquals(200, response.statusCode().value());
-                                return response.releaseBody().then(Mono.error(new IllegalStateException("fixture lost response")));
+                                return response.bodyToMono(String.class).flatMap(body -> {
+                                    var receipt = tools.jackson.databind.json.JsonMapper.builder().build().readTree(body);
+                                    assertTrue(receipt.path("success").asBoolean());
+                                    assertTrue(receipt.path("data").asBoolean());
+                                    return Mono.error(new IllegalStateException("fixture lost response"));
+                                });
                             })).build();
                     assertThrows(IllegalStateException.class, () -> losingResponse.post().uri("/auth/changePassword")
                             .headers(h -> h.setBearerAuth(a)).bodyValue(change).exchange());
                     assertEquals(1L, s1aEpoch(name));
-                    first.get().uri("/r6-probe/role").headers(h -> h.setBearerAuth(a)).exchange().expectStatus().isUnauthorized();
-                    second.get().uri("/r6-probe/role").headers(h -> h.setBearerAuth(b)).exchange().expectStatus().isUnauthorized();
+                    s1aProtected(first, a).expectStatus().isUnauthorized().expectBody();
+                    s1aProtected(second, b).expectStatus().isUnauthorized().expectBody();
                     first.post().uri("/auth/login").bodyValue(login).exchange().expectStatus().isOk()
                             .expectBody().jsonPath("$.success").isEqualTo(false);
                     assertNotNull(loginBearer(second, Map.of("userName", name, "password", firstTokens.encrypt(newPassword))));
@@ -1217,6 +1241,345 @@ class R2dbcMySqlIT {
     private static long s1aEpoch(String name) {
         return db.sql("SELECT security_epoch FROM arte_rbac_user WHERE user_name = :name").bind("name", name)
                 .mapValue(Long.class).one().block(DEADLINE);
+    }
+
+    private static AccountSecurityEvents s1aAudit(AtomicBoolean fail) {
+        var auditDatabase = Mockito.mock(DatabaseClient.class, Mockito.withSettings()
+                .mockMaker(org.mockito.MockMakers.PROXY).defaultAnswer(org.mockito.AdditionalAnswers.delegatesTo(db)));
+        Mockito.doAnswer(call -> {
+            if (fail.get()) throw new org.springframework.dao.DataAccessResourceFailureException("fixture audit unavailable");
+            return db.sql(call.getArgument(0, String.class));
+        }).when(auditDatabase).sql(org.mockito.ArgumentMatchers.contains("INSERT INTO arte_platform_audit"));
+        return new AccountSecurityEvents(auditDatabase, context.getBean(R2dbcRbacIdentityService.class));
+    }
+
+    @Test
+    void s1aHttpLoginAndPasswordChangeHonorTheRealCommitOrder() throws Exception {
+        var beforeConfirmation = new AtomicReference<S1aGate>();
+        var afterConfirmation = new AtomicReference<S1aGate>();
+        var beforeChange = new AtomicReference<S1aGate>();
+        var failConfirmation = new AtomicBoolean();
+        var gatedUsers = new UserServiceImpl(db) {
+            @Override
+            public Mono<Boolean> confirmLogin(Authentication verified) {
+                if (failConfirmation.get()) return Mono.error(new org.springframework.dao.DataAccessResourceFailureException("fixture"));
+                return s1aAwait(beforeConfirmation).then(Mono.defer(() -> super.confirmLogin(verified)))
+                        .delayUntil(confirmed -> s1aAwait(afterConfirmation));
+            }
+
+            @Override
+            public Mono<Void> changePassword(Authentication current, Authentication verified, String password, String operationId) {
+                return s1aAwait(beforeChange).then(Mono.defer(() -> super.changePassword(current, verified, password, operationId)));
+            }
+        };
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
+        var security = context.getBean(AccountSecurityEvents.class);
+        s1aUsers(gatedUsers, encoder, security);
+        var baselineUsers = s1aUsers(encoder, security);
+        var redis = s1aRedis();
+        var properties = s1aProperties("race");
+        var sm2 = com.arte.core.utils.crypto.Sm2Util.generateKeyPair();
+        var firstTokens = s1aTokens(new byte[32], properties, redis.reactive(), gatedUsers, sm2.privateKey(), sm2.publicKey());
+        var secondTokens = s1aTokens(new byte[32], properties, redis.reactive(), baselineUsers, sm2.privateKey(), sm2.publicKey());
+        var sessions = (com.arte.app.service.rbac.ReactiveOnlineSessions) ReflectionTestUtils.getField(firstTokens, "onlineSessions");
+        String oldPassword = "fixture-old-password";
+        String nextPassword = "fixture-next-password";
+        String newerPassword = "fixture-newer-password";
+        String finalPassword = "fixture-final-password";
+        s1aPassword(TARGET, encoder.encode(oldPassword));
+        grant(TARGET, "user_to_operation", "tag:list").block(DEADLINE);
+        try (var first = new S1aNode(firstTokens, gatedUsers, accounts); var second = new S1aNode(secondTokens, baselineUsers, accounts)) {
+            var oldLogin = s1aLogin(firstTokens, TARGET, oldPassword);
+            String current = loginBearer(second.http, oldLogin);
+            failConfirmation.set(true);
+            first.http.post().uri("/auth/login").bodyValue(oldLogin).exchange().expectStatus().isEqualTo(503)
+                    .expectHeader().exists("X-Trace-Id").expectBody().jsonPath("$.success").isEqualTo(false)
+                    .jsonPath("$.code").isEqualTo("PLATFORM_AUTHORITY_UNAVAILABLE");
+            failConfirmation.set(false);
+
+            try (var gate = new S1aGate()) {
+                beforeConfirmation.set(gate);
+                var pending = CompletableFuture.runAsync(() -> first.http.post().uri("/auth/login").bodyValue(oldLogin)
+                        .exchange().expectStatus().isOk().expectBody().jsonPath("$.success").isEqualTo(false));
+                gate.awaitEntry();
+                long keys = redis.reactive().getKeys().getKeysByPattern(properties.getOnlineKey() + "v2:token:*").count().block(DEADLINE);
+                s1aChange(second.http, current, s1aChange(secondTokens, TARGET, oldPassword, nextPassword))
+                        .expectStatus().isOk().expectBody().jsonPath("$.data").isEqualTo(true);
+                gate.close();
+                pending.get(DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+                assertEquals(keys, redis.reactive().getKeys().getKeysByPattern(properties.getOnlineKey() + "v2:token:*").count().block(DEADLINE));
+            }
+
+            var nextLogin = s1aLogin(firstTokens, TARGET, nextPassword);
+            current = loginBearer(second.http, nextLogin);
+            try (var gate = new S1aGate()) {
+                afterConfirmation.set(gate);
+                var pending = CompletableFuture.supplyAsync(() -> loginBearer(first.http, nextLogin));
+                gate.awaitEntry();
+                s1aChange(second.http, current, s1aChange(secondTokens, TARGET, nextPassword, newerPassword))
+                        .expectStatus().isOk().expectBody().jsonPath("$.data").isEqualTo(true);
+                gate.close();
+                String lateToken = pending.get(DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+                assertEquals(1L, sessions.find(lateToken).block(DEADLINE).getSecurityEpoch());
+                var lateKey = redis.reactive().getBucket(properties.getOnlineKey() + "v2:token:"
+                        + cn.hutool.crypto.digest.DigestUtil.sha256Hex(lateToken));
+                assertTrue(lateKey.expire(Duration.ofSeconds(20)).block(DEADLINE));
+                for (var http : List.of(first.http, second.http)) {
+                    s1aProtected(http, lateToken).expectStatus().isUnauthorized()
+                            .expectBody().jsonPath("$.code").isEqualTo("PLATFORM_UNAUTHENTICATED");
+                }
+                assertTrue(lateKey.remainTimeToLive().block(DEADLINE) <= 20_000L);
+            }
+
+            String verifiedSession = loginBearer(second.http, s1aLogin(secondTokens, TARGET, newerPassword));
+            try (var gate = new S1aGate()) {
+                beforeChange.set(gate);
+                var pending = CompletableFuture.runAsync(() ->
+                        s1aChange(first.http, verifiedSession, s1aChange(firstTokens, TARGET, newerPassword, "fixture-conflicting-password"))
+                                .expectStatus().isEqualTo(409).expectBody().jsonPath("$.success").isEqualTo(false)
+                                .jsonPath("$.code").isEqualTo("PLATFORM_VERSION_CONFLICT")
+                                .jsonPath("$.data.retryableWithSameKey").isEqualTo(false));
+                gate.awaitEntry();
+                s1aChange(second.http, verifiedSession, s1aChange(secondTokens, TARGET, newerPassword, finalPassword))
+                        .expectStatus().isOk().expectBody().jsonPath("$.success").isEqualTo(true).jsonPath("$.data").isEqualTo(true);
+                gate.close();
+                pending.get(DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+                assertEquals(3L, s1aEpoch(TARGET));
+                assertNotNull(loginBearer(first.http, s1aLogin(firstTokens, TARGET, finalPassword)));
+            }
+        } finally {
+            redis.shutdown();
+            s1aPassword(TARGET, "unused");
+        }
+    }
+
+    @Test
+    void s1aHttpAccountStatusEntriesRollBackWithAuditAndRetireOnlyCommittedSessions() throws Exception {
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
+        var auditFails = new AtomicBoolean();
+        var audit = s1aAudit(auditFails);
+        var reauthenticated = new AtomicReference<S1aGate>();
+        var loginVerified = new AtomicReference<S1aGate>();
+        var users = s1aUsers(new UserServiceImpl(db) {
+            @Override
+            public Mono<Boolean> confirmLogin(Authentication verified) {
+                return s1aAwait(loginVerified).then(Mono.defer(() -> super.confirmLogin(verified)));
+            }
+
+            @Override
+            public Mono<Void> changePassword(Authentication current, Authentication verified, String password, String operationId) {
+                return s1aAwait(reauthenticated).then(Mono.defer(() -> super.changePassword(current, verified, password, operationId)));
+            }
+        }, encoder, audit);
+        var accountService = new R2dbcRbacAccountService(db, transactions, context.getBean(PublicOutboxStore.class), audit);
+        var redis = s1aRedis();
+        var sm2 = com.arte.core.utils.crypto.Sm2Util.generateKeyPair();
+        var tokens = s1aTokens(new byte[32], s1aProperties("status"), redis.reactive(), users, sm2.privateKey(), sm2.publicKey());
+        String password = "fixture-target-password";
+        String adminPassword = "fixture-admin-password";
+        s1aPassword(ACTOR, encoder.encode(adminPassword));
+        String targetHash = encoder.encode(password);
+        s1aPassword(TARGET, targetHash);
+        grant(ACTOR, "user_to_operation", "admin").then(grant(TARGET, "user_to_operation", "tag:list")).block(DEADLINE);
+        long targetId = users.getDisplayByName(TARGET).block(DEADLINE).getId();
+        try (var node = new S1aNode(tokens, users, accountService)) {
+            String admin = loginBearer(node.http, s1aLogin(tokens, ACTOR, adminPassword));
+            String originalSession = loginBearer(node.http, s1aLogin(tokens, TARGET, password));
+            s1aChange(node.http, admin, s1aChange(tokens, TARGET, password, "fixture-forbidden-password"))
+                    .expectStatus().isForbidden().expectBody().jsonPath("$.code").isEqualTo("PLATFORM_ACCESS_DENIED");
+            assertEquals(0L, s1aEpoch(ACTOR));
+            var updatePath = "/rbac/user/updateUser";
+            var deactivatePath = "/rbac/user/deactivateUser";
+            var update = Map.of("id", targetId, "status", StatusEnum.CLOSED.getValue());
+            var restore = Map.of("id", targetId, "status", StatusEnum.DOING.getValue());
+            var deactivate = Map.of("userName", TARGET);
+            long committedEpoch = 0;
+            for (var path : List.of(updatePath, deactivatePath)) {
+                var command = path.equals(updatePath) ? update : deactivate;
+                String session = loginBearer(node.http, s1aLogin(tokens, TARGET, password));
+                s1aPost(node.http, path, session, command).expectStatus().isForbidden()
+                        .expectBody().jsonPath("$.code").isEqualTo("PLATFORM_ACCESS_DENIED");
+                long auditCount = s1aAccountAuditCount(targetId);
+                auditFails.set(true);
+                s1aPost(node.http, path, admin, command).expectStatus().isOk()
+                        .expectBody().jsonPath("$.success").isEqualTo(false);
+                assertEquals("1", status().block(DEADLINE));
+                assertEquals(committedEpoch, s1aEpoch(TARGET));
+                assertEquals(auditCount, s1aAccountAuditCount(targetId));
+                s1aProtected(node.http, session).expectStatus().isOk().expectBody(String.class).isEqualTo(TARGET);
+                auditFails.set(false);
+
+                try (var gate = new S1aGate(); var loginGate = new S1aGate()) {
+                    reauthenticated.set(gate);
+                    loginVerified.set(loginGate);
+                    var pending = CompletableFuture.runAsync(() -> s1aChange(node.http, session,
+                            s1aChange(tokens, TARGET, password, "fixture-interrupted-password"))
+                            .expectStatus().isEqualTo(409).expectBody().jsonPath("$.code").isEqualTo("PLATFORM_VERSION_CONFLICT"));
+                    var pendingLogin = CompletableFuture.runAsync(() -> node.http.post().uri("/auth/login")
+                            .bodyValue(s1aLogin(tokens, TARGET, password)).exchange().expectStatus().isOk()
+                            .expectBody().jsonPath("$.success").isEqualTo(false));
+                    gate.awaitEntry();
+                    loginGate.awaitEntry();
+                    s1aPost(node.http, path, admin, command).expectStatus().isOk()
+                            .expectBody().jsonPath("$.data").isEqualTo(true);
+                    assertEquals("3", status().block(DEADLINE));
+                    s1aPost(node.http, updatePath, admin, restore).expectStatus().isOk()
+                            .expectBody().jsonPath("$.data").isEqualTo(true);
+                    gate.close();
+                    loginGate.close();
+                    pending.get(DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+                    pendingLogin.get(DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+                }
+                assertEquals(++committedEpoch, s1aEpoch(TARGET));
+                assertEquals(auditCount + 2, s1aAccountAuditCount(targetId));
+                s1aProtected(node.http, session).expectStatus().isUnauthorized().expectBody();
+                s1aProtected(node.http, originalSession).expectStatus().isUnauthorized().expectBody();
+                s1aProtected(node.http, admin).expectStatus().isOk().expectBody(String.class).isEqualTo(ACTOR);
+                assertEquals(targetHash, db.sql("SELECT password FROM arte_rbac_user WHERE id = :id")
+                        .bind("id", targetId).mapValue(String.class).one().block(DEADLINE));
+            }
+        } finally {
+            redis.shutdown();
+            s1aPassword(ACTOR, "unused");
+            s1aPassword(TARGET, "unused");
+        }
+    }
+
+    private static long s1aAccountAuditCount(long accountId) {
+        return db.sql("""
+                        SELECT COUNT(*) FROM arte_platform_audit
+                        WHERE JSON_UNQUOTE(JSON_EXTRACT(details, '$.targetAccountId')) = :id
+                        """).bind("id", Long.toString(accountId)).mapValue(Long.class).one().block(DEADLINE);
+    }
+
+    private static Mono<Void> s1aAwait(AtomicReference<S1aGate> next) {
+        return Mono.defer(() -> {
+            var gate = next.getAndSet(null);
+            if (gate == null) return Mono.empty();
+            gate.entered.complete(null);
+            return gate.resume.asMono().timeout(DEADLINE);
+        });
+    }
+
+    private static final class S1aGate implements AutoCloseable {
+        private final CompletableFuture<Void> entered = new CompletableFuture<>();
+        private final Sinks.Empty<Void> resume = Sinks.empty();
+
+        void awaitEntry() throws Exception {
+            entered.get(DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+        }
+
+        @Override
+        public void close() {
+            resume.tryEmitEmpty();
+        }
+    }
+
+    @Test
+    void s1aReadinessFailsWithPreMigrationSchemaOrUnavailableRedis() {
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
+        var users = s1aUsers(encoder, context.getBean(AccountSecurityEvents.class));
+        var redis = s1aRedis();
+        var properties = s1aProperties("readiness");
+        var sm2 = com.arte.core.utils.crypto.Sm2Util.generateKeyPair();
+        var tokens = s1aTokens(new byte[32], properties, redis.reactive(), users, sm2.privateKey(), sm2.publicKey());
+        String probe = com.arte.app.web.controller.rbac.AccountSessionReadinessController.PATH;
+        String password = "fixture-readiness-password";
+        s1aPassword(ACTOR, encoder.encode(password));
+        try (var node = new S1aNode(tokens, users, accounts)) {
+            node.http.get().uri(probe).exchange().expectStatus().isOk().expectHeader().valueEquals("Cache-Control", "no-store")
+                    .expectBody().isEmpty();
+            assertFalse(redis.reactive().getBucket(properties.getOnlineKey() + "v2:readiness").isExists().block(DEADLINE));
+            db.sql("ALTER TABLE arte_platform_audit RENAME COLUMN details TO fixture_s1a_details").then().block(DEADLINE);
+            try {
+                node.http.get().uri(probe).exchange().expectStatus().isEqualTo(503).expectBody().isEmpty();
+            } finally {
+                db.sql("ALTER TABLE arte_platform_audit RENAME COLUMN fixture_s1a_details TO details").then().block(DEADLINE);
+            }
+            node.http.get().uri(probe).exchange().expectStatus().isOk();
+            assertNotNull(loginBearer(node.http, s1aLogin(tokens, ACTOR, password)));
+            redis.shutdown();
+            node.http.get().uri(probe).exchange().expectStatus().isEqualTo(503).expectBody().isEmpty();
+            node.http.post().uri("/auth/login").bodyValue(s1aLogin(tokens, ACTOR, password))
+                    .exchange().expectStatus().isEqualTo(503).expectBody()
+                    .jsonPath("$.success").isEqualTo(false).jsonPath("$.code").isEqualTo("PLATFORM_AUTHORITY_UNAVAILABLE");
+            node.http.post().uri("/auth/login").bodyValue(s1aLogin(tokens, ACTOR, "fixture-wrong-password"))
+                    .exchange().expectStatus().isOk().expectBody().jsonPath("$.success").isEqualTo(false);
+        } finally {
+            if (!redis.isShutdown()) redis.shutdown();
+            s1aPassword(ACTOR, "unused");
+        }
+    }
+
+    private static org.redisson.api.RedissonClient s1aRedis() {
+        String address = System.getenv("ARTE_R3_TEST_REDIS_URL");
+        assumeTrue(address != null, "Set ARTE_R3_TEST_REDIS_URL to the isolated Redis instance");
+        assertTrue(Set.of("127.0.0.1", "localhost").contains(URI.create(address).getHost()));
+        var config = new Config();
+        config.useSingleServer().setAddress(address).setConnectionMinimumIdleSize(1).setConnectionPoolSize(4);
+        return Redisson.create(config);
+    }
+
+    private static com.arte.app.config.bean.WebSecurityProperties s1aProperties(String scenario) {
+        var properties = new com.arte.app.config.bean.WebSecurityProperties();
+        properties.setOnlineKey(RUN + ":" + scenario + ":");
+        properties.setHeader("Authorization");
+        properties.setTokenStartWith("Bearer");
+        return properties;
+    }
+
+    private static void s1aPassword(String name, String hash) {
+        db.sql("UPDATE arte_rbac_user SET password = :hash WHERE user_name = :name")
+                .bind("name", name).bind("hash", hash).then().block(DEADLINE);
+    }
+
+    private static Map<String, String> s1aLogin(com.arte.app.service.rbac.TokenServiceImpl tokens, String name, String password) {
+        return Map.of("userName", name, "password", tokens.encrypt(password));
+    }
+
+    private static Map<String, String> s1aChange(com.arte.app.service.rbac.TokenServiceImpl tokens, String name, String oldPassword, String nextPassword) {
+        return Map.of("userName", name, "oldPassword", tokens.encrypt(oldPassword), "newPassword", tokens.encrypt(nextPassword));
+    }
+
+    private static org.springframework.test.web.reactive.server.WebTestClient.ResponseSpec s1aPost(
+            org.springframework.test.web.reactive.server.WebTestClient http, String path, String token, Object body) {
+        return http.post().uri(path).headers(headers -> headers.setBearerAuth(token)).bodyValue(body).exchange();
+    }
+
+    private static org.springframework.test.web.reactive.server.WebTestClient.ResponseSpec s1aChange(
+            org.springframework.test.web.reactive.server.WebTestClient http, String token, Map<String, String> body) {
+        return s1aPost(http, "/auth/changePassword", token, body);
+    }
+
+    private static org.springframework.test.web.reactive.server.WebTestClient.ResponseSpec s1aProtected(
+            org.springframework.test.web.reactive.server.WebTestClient http, String token) {
+        return http.get().uri("/r6-probe/role").headers(headers -> headers.setBearerAuth(token)).exchange();
+    }
+
+    private static final class S1aNode implements AutoCloseable {
+        private final org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext web;
+        private final reactor.netty.DisposableServer server;
+        private final org.springframework.test.web.reactive.server.WebTestClient http;
+
+        S1aNode(com.arte.app.service.rbac.TokenServiceImpl tokens, UserServiceImpl users, R2dbcRbacAccountService accountService) {
+            web = s1aWeb(tokens, users, accountService);
+            try {
+                server = s1aListener(web);
+                http = s1aHttp(server.port());
+            } catch (RuntimeException failure) {
+                web.close();
+                throw failure;
+            }
+        }
+
+        @Override
+        public void close() {
+            try {
+                server.disposeNow();
+            } finally {
+                web.close();
+            }
+        }
     }
 
     @Test
@@ -1249,7 +1612,11 @@ class R2dbcMySqlIT {
 
     private static UserServiceImpl s1aUsers(org.springframework.security.crypto.password.PasswordEncoder encoder,
             AccountSecurityEvents security) {
-        var users = new UserServiceImpl(db);
+        return s1aUsers(new UserServiceImpl(db), encoder, security);
+    }
+
+    private static UserServiceImpl s1aUsers(UserServiceImpl users, org.springframework.security.crypto.password.PasswordEncoder encoder,
+            AccountSecurityEvents security) {
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, false));
@@ -1278,15 +1645,28 @@ class R2dbcMySqlIT {
 
     private static org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext s1aWeb(
             com.arte.app.service.rbac.TokenServiceImpl tokens, UserServiceImpl users) {
+        return s1aWeb(tokens, users, accounts);
+    }
+
+    private static org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext s1aWeb(
+            com.arte.app.service.rbac.TokenServiceImpl tokens, UserServiceImpl users, R2dbcRbacAccountService accountService) {
         var web = new org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext();
         web.getBeanFactory().registerSingleton("tokenService", tokens);
         web.getBeanFactory().registerSingleton("onlineSessions", ReflectionTestUtils.getField(tokens, "onlineSessions"));
         web.getBeanFactory().registerSingleton("onlineService", ReflectionTestUtils.getField(tokens, "onlineService"));
         web.getBeanFactory().registerSingleton("userService", users);
+        web.getBeanFactory().registerSingleton("databaseClient", db);
+        var relations = new RbacRelationServiceImpl(db);
+        web.getBeanFactory().registerSingleton("rbacRelationService", relations);
+        web.getBeanFactory().registerSingleton("r2dbcAccounts", accountService);
+        web.getBeanFactory().registerSingleton("grants", new RbacGrantAdministration(db, transactions, relations));
         web.getBeanFactory().registerSingleton("authenticationManager", new com.arte.app.config.WebConfig()
                 .reactiveAuthenticationManager(users, new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4)));
         web.register(ReactiveSecurityFixture.class, ReactiveSecurityEndpoints.class, com.arte.app.config.ReactiveWebSecurityConfig.class,
-                com.arte.app.web.controller.rbac.AuthorizationController.class, com.arte.app.web.advice.PlatformExceptionHandler.class);
+                com.arte.app.web.controller.rbac.AuthorizationController.class, com.arte.app.web.controller.rbac.PasswordChangeController.class,
+                com.arte.app.web.controller.rbac.UserController.class,
+                com.arte.app.web.controller.rbac.AccountSessionReadinessController.class,
+                com.arte.app.web.advice.PlatformExceptionHandler.class, com.arte.app.web.advice.GlobalExceptionHandler.class);
         web.refresh();
         return web;
     }
@@ -19748,8 +20128,8 @@ class R2dbcMySqlIT {
     }
 
     private static Mono<Void> clearGrants() {
-        return db.sql("DELETE FROM arte_rbac_relation WHERE source IN (:actor, :role)")
-                .bind("actor", ACTOR).bind("role", ROLE).then()
+        return db.sql("DELETE FROM arte_rbac_relation WHERE source IN (:actor, :target, :role)")
+                .bind("actor", ACTOR).bind("target", TARGET).bind("role", ROLE).then()
                 .then(db.sql("DELETE FROM arte_rbac_role WHERE role_code = :role").bind("role", ROLE).then());
     }
 

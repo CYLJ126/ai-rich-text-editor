@@ -15,7 +15,7 @@
 | --- | --- |
 | `POST /auth/login`、`/auth/getPubKey` | `AuthorizationController` 处理凭据登录及现有公钥。`UserServiceImpl` 和 `R2dbcRbacUserStore` 读账号，`OnlineServiceImpl` 安装 Redis 会话。登录加入签发前条件复核，保留现有凭据传输。 |
 | 普通受保护请求、`/auth/onlineInfo`、续期、`/auth/logout` | 安全链恢复认证，`ReactiveOnlineSessions` 查找、续期和退出。旧 MCP 和 WebSocket 的初始站点身份纳入盘点，已有连接的后续交付按领域专项处理。 |
-| `POST /auth/changePassword` | `AuthorizationController` 到 `UserServiceImpl.changePassword`，密码写入 `R2dbcRbacUserStore.updatePassword`。现有旧哈希条件、缓存失效及端到端响应纳入回归。 |
+| `POST /auth/changePassword` | `PasswordChangeController` 到 `UserServiceImpl.changePassword`，密码写入 `R2dbcRbacUserStore.updatePassword`。现有旧哈希条件、缓存失效及端到端响应纳入回归。 |
 | `POST /rbac/user/updateUser` | `RbacGrantAdministration` 校验 `admin` 或 `rbac:grant`，`R2dbcRbacUserStore.update` 可写账号状态和用户名。审批、状态转换、代次和审计在同源事务落实。用户名仍按既有账号匹配规则处理。 |
 | `POST /rbac/user/deactivateUser` | `R2dbcRbacAccountService` 在事务内复核 `admin` 或 `user:delete`，经独立 SQL 写入停用状态，与通用入口共享状态转换和审计规则。 |
 | `POST /rbac/user/addUser`、MySQL 初始化 | 应用新增和 `arte-rbac-dml-mysql.sql` 为已定位的账号创建来源，使用 `security_epoch` 默认值，禁止复用已退休身份。新装更新 `arte-rbac-ddl-mysql.sql` 和平台审计 DDL，已有库走受控升级脚本。 |
@@ -27,6 +27,14 @@
 JDK 21、Maven `-Pdev,arte-reactive-it` 定向 `verify` 通过 45 项，失败、错误及跳过均为 0。41 项覆盖响应式安全链、会话身份、H2 账号绑定及既有 MCP 配置和工具适配。另有 2 项 MySQL 回归覆盖会话重查当前账号和改密条件更新及回滚，2 项 Redis 回归覆盖登录存储、续期和退出。真实存储使用本机回环随机端口的临时 MySQL 8.4 和 Redis 7.4，用后清理。另行重跑 `PlatformMcpToolIntegrationTest`，4 项本地测试通过，1 项外部供应商测试按配置跳过。首次运行的回环监听问题在获准的本机执行中消失。
 
 S1a 实现后在本机临时 MySQL、Redis 和两个独立 WebFlux HTTP 监听上复验。审计故障使改密回滚并返回 `NOT_COMMITTED`。提交后的响应在客户端测试夹具中丢弃，两个节点上的旧会话均被拒绝，新密码可登录，数据库只推进一次代次并写一条成功审计。定向用例也覆盖账号停用与恢复、并发改密、单点替换、旧会话续期与退出和 Redis 恢复命名空间隔离。部署脚本在隔离的新旧结构上验证检查、迁移及重跑。目标代理的实际摘流、持久备份恢复、容量和公网放行仍需按部署验收。[维护窗口操作](../../../deploy/DOCKER_DEPLOY.md#account-session-cutover)
+
+### 独立复核后的回归与放行条件
+
+隔离回归覆盖签发前复核与改密的两种交错、两个管理入口的授权与审计失败回滚、停用恢复期间的登录及改密，以及 `200`、`400`、`401`、`403`、`409`、`503` 的改密响应和界面行为。提交阶段断开数据库连接时返回 `UNKNOWN`。迟到的改密响应保留新登录的会话。登录依赖故障返回 `503 PLATFORM_AUTHORITY_UNAVAILABLE`。容器回环就绪探针在迁移字段缺失或 Redis 会话操作失败时返回 `503`。
+
+- 目标环境须验证实际接入的 MySQL 主库、迁移权限、DDL 锁等待与耗时，核对 Redis 脚本权限、会话命名空间和单点登录配置。按发布清单确认旧节点、代理流量及账号后台写入已经排空，并在关闭的入口验证上线制品的会话行为。
+- 在目标副本演练旧快照恢复、密码及停用事实对账、新 Redis 命名空间和保留代次校验的回退。故障时维持受保护入口关闭。
+- 按目标拓扑验证认证限流、密码计算争用、鉴权延迟和故障容量，检查凭据脱敏及真实告警送达。公网放行仍需高权限 MFA 和恢复、会话绝对有效期、密钥轮换及实际发布制品的安全扫描。
 
 ## OAuth 阶段 0
 

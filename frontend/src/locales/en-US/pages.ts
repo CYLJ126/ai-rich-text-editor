@@ -5,6 +5,7 @@ export default {
   'pages.login.accountLogin.errorMessage':
     'Incorrect username/password(admin/ant.design)',
   'pages.login.failure': 'Login failed, please try again!',
+  'pages.login.unavailable': 'Sign-in is temporarily unavailable. Please try again later.',
   'pages.login.success': 'Login successful!',
   'pages.login.username.placeholder': 'Username: admin or user',
   'pages.login.username.required': 'Please input your username!',

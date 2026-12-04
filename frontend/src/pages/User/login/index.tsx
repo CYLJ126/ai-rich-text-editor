@@ -169,7 +169,9 @@ const Login: React.FC = () => {
         userName: values.username,
         password: encryptPassword,
         autoLogin: values.autoLogin,
-      });
+      }, { skipErrorHandler: true }) as API.LoginResult & (
+        { success: true; data: string } | { success: false; desc?: string }
+      );
       if (msg.success) {
         const defaultLoginSuccessMessage = intl.formatMessage({
           id: 'pages.login.success',
@@ -187,12 +189,12 @@ const Login: React.FC = () => {
       }
       // 如果失败去设置用户错误信息
       setUserLoginState(msg);
-    } catch {
-      const defaultLoginFailureMessage = intl.formatMessage({
-        id: 'pages.login.failure',
-        defaultMessage: '登录失败，请重试！',
-      });
-      message.error(defaultLoginFailureMessage);
+      message.error(msg.desc || intl.formatMessage({ id: 'pages.login.failure' }));
+    } catch (error) {
+      const response = (error as { response?: { status?: number } } | null)?.response;
+      message.error(intl.formatMessage({
+        id: response?.status === 503 ? 'pages.login.unavailable' : 'pages.login.failure',
+      }));
     }
   };
   const { status, type: loginType } = userLoginState;
