@@ -1,6 +1,6 @@
 # ARTE S1a 认证会话开工记录
 
-2026-12-04 · 代码基线 `1a2b170b7`。S1a 四项实施决定已收口，首轮 S0 入口盘点和定向回归通过。S1a 可在隔离工作区进入实现；目标部署的配置、容量和迁移另按[会话专项](ARTE%20认证会话与撤销整改设计.md)验收。OAuth 工作范围为阶段 0 协议探针。
+2026-12-04 · 代码基线 `1a2b170b7`。S1a 四项实施决定已收口，首轮 S0 入口盘点和定向回归通过。S1a 站点会话主链已实现并通过隔离回归。新库历史导入路径已实现，目标应用联验按[会话专项](ARTE%20认证会话与撤销整改设计.md)执行。OAuth 工作范围为阶段 0 协议探针。
 
 ## 四项实施决定
 
@@ -14,11 +14,11 @@
 | 入口或来源 | 当前路径及 S1a 边界 |
 | --- | --- |
 | `POST /auth/login`、`/auth/getPubKey` | `AuthorizationController` 处理凭据登录及现有公钥。`UserServiceImpl` 和 `R2dbcRbacUserStore` 读账号，`OnlineServiceImpl` 安装 Redis 会话。登录加入签发前条件复核，保留现有凭据传输。 |
-| 普通受保护请求、`/auth/onlineInfo`、续期、`/auth/logout` | 安全链恢复认证，`ReactiveOnlineSessions` 查找、续期和退出。旧 MCP 和 WebSocket 的初始站点身份纳入盘点，已有连接的后续交付按领域专项处理。 |
+| 普通受保护请求、`/auth/onlineInfo`、续期、`/auth/logout` | 安全链恢复认证，`ReactiveOnlineSessions` 查找、续期和退出。旧文章 MCP 的调用身份和已有连接的后续交付按 S2a 入口核对。安全链保留 WebSocket 路径规则，当前仓库未定位对应服务端处理器。 |
 | `POST /auth/changePassword` | `PasswordChangeController` 到 `UserServiceImpl.changePassword`，密码写入 `R2dbcRbacUserStore.updatePassword`。现有旧哈希条件、缓存失效及端到端响应纳入回归。 |
 | `POST /rbac/user/updateUser` | `RbacGrantAdministration` 校验 `admin` 或 `rbac:grant`，`R2dbcRbacUserStore.update` 可写账号状态和用户名。审批、状态转换、代次和审计在同源事务落实。用户名仍按既有账号匹配规则处理。 |
 | `POST /rbac/user/deactivateUser` | `R2dbcRbacAccountService` 在事务内复核 `admin` 或 `user:delete`，经独立 SQL 写入停用状态，与通用入口共享状态转换和审计规则。 |
-| `POST /rbac/user/addUser`、MySQL 初始化 | 应用新增和 `arte-rbac-dml-mysql.sql` 为已定位的账号创建来源，使用 `security_epoch` 默认值，禁止复用已退休身份。新装更新 `arte-rbac-ddl-mysql.sql` 和平台审计 DDL，已有库走受控升级脚本。 |
+| `POST /rbac/user/addUser`、MySQL 初始化 | 应用新增和 `arte-rbac-dml-mysql.sql` 为已定位的账号创建来源，使用 `security_epoch` 默认值，禁止复用已退休身份。本次按同版本 deploy 清单创建新库，通过迁移工具导入历史账号。 |
 
 在当前生产源码和仓库部署 SQL 中，状态及密码的既有业务写入集中于上表三条变更路径。未定位独立管理员重置、硬删除或账号自助注销写入口。测试夹具的直接 SQL 单列，不视为生产入口。外部运维与批处理需在目标环境发布清单核实。目标部署还要记录 `login.single-login` 的实际值、会话命名空间及数据库版本。[站点入口](../../../backend/arte-app/src/main/java/com/arte/app/web/controller/rbac/AuthorizationController.java) · [账号管理入口](../../../backend/arte-app/src/main/java/com/arte/app/web/controller/rbac/UserController.java) · [账号存储](../../../backend/arte-app/src/main/java/com/arte/app/service/rbac/R2dbcRbacUserStore.java) · [专用停用](../../../backend/arte-app/src/main/java/com/arte/app/platform/identity/R2dbcRbacAccountService.java) · [新装 SQL 清单](../../../deploy/mysql/sql/arte-current-schema.sql)
 
@@ -34,6 +34,12 @@ S1a 实现后在本机临时 MySQL、Redis 和两个独立 WebFlux HTTP 监听�
 
 - 本次采用新代码和全新数据库。按同版本清单初始化，在确定的源库快照上完成导入和对账。核对 MySQL 主库、Redis 脚本权限、独立会话命名空间和单点登录配置。新入口开放前验证身份、权限、新凭据登录及改密后的会话撤销。[历史数据迁移](../../../migration/README.md)
 - 按目标拓扑验证认证限流、密码计算争用、鉴权延迟和故障容量，检查凭据脱敏及真实告警送达。公网放行仍需高权限 MFA 和恢复、会话绝对有效期、密钥轮换及实际发布制品的安全扫描。
+
+## 后续阶段开工决定
+
+- S1b 保留 `rbac:grant` 的既有受信管理员权限。高权写入在事务内复核当前账号、会话代次及权限，并记录同源审计。新建账号、默认标签、菜单和操作权限同事务完成。
+- S2a 按交付配置核对当前数据交付入口。受保护流在适用的撤权后停止交付；已经受理的后台任务继续按执行及费用契约处理。
+- S2b 按交付 Compose 的默认启用入口验收，包括旧文章 MCP、AI 自动化和 Agent，工具沿用现有风险审批。容量和公网安全验收暂缓，历史导入沿用现有迁移工具。
 
 ## OAuth 阶段 0
 
