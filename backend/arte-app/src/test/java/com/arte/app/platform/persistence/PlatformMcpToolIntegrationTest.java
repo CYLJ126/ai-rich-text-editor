@@ -136,6 +136,8 @@ class PlatformMcpToolIntegrationTest {
     @Test
     void publicMcpSubmissionUsesCurrentHostPermissionsAndFreeDispatch() throws Exception {
         var requests = new AtomicInteger();
+        var toolCalls = new AtomicInteger();
+        var afterDiscovery = new java.util.concurrent.atomic.AtomicReference<Runnable>();
         var metadataHolder = new java.util.concurrent.atomic.AtomicReference<McpHealthToolAdapter>();
         var json = com.arte.ai.infrastructure.http.GenerationJson.mapper(65536);
         var server = HttpServer.create().host("127.0.0.1").port(0).handle((req, res) -> {
@@ -153,9 +155,15 @@ class PlatformMcpToolIntegrationTest {
                     var defs = metadataHolder.get().definitions().schemas();
                     result = Map.of("tools", List.of(Map.of("name", "health", "inputSchema", com.arte.ai.serialization.ToolCatalogDigests.jsonValue(defs.get(0).document()),
                             "outputSchema", com.arte.ai.serialization.ToolCatalogDigests.jsonValue(defs.get(1).document()))));
-                } else
+                } else {
+                    toolCalls.incrementAndGet();
                     result = Map.of("content", List.of(Map.of("type", "text", "text", "{\"status\":\"UP\"}")), "structuredContent", Map.of("status", "UP"), "_meta", Map.of("private", "private"));
-                return res.header("Content-Type", "application/json").sendString(Mono.just(json.writeValueAsString(Map.of("jsonrpc", "2.0", "id", node.path("id").asString(), "result", result)))).then();
+                }
+                Runnable change = method.equals("tools/list") ? afterDiscovery.getAndSet(null) : null;
+                Mono<Void> changeAuthority = change == null ? Mono.empty()
+                        : Mono.fromRunnable(change).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()).then();
+                return changeAuthority.then(Mono.defer(() -> res.header("Content-Type", "application/json")
+                        .sendString(Mono.just(json.writeValueAsString(Map.of("jsonrpc", "2.0", "id", node.path("id").asString(), "result", result)))).then()));
             });
         }).bindNow();
         try (var rig = new ToolAcceptanceRig()) {
@@ -200,10 +208,16 @@ class PlatformMcpToolIntegrationTest {
                 assertFalse(result.toString().contains("private"));
                 assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
                 assertEquals(0, rig.base.f.fixtureSql.queryForObject("SELECT COUNT(*) FROM arte_ai_settlement", Integer.class));
-                // 当前撤权阻止新受理及原键重放；不因免费或旧调用成功继续外联。
-                rig.base.f.fixtureSql.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
+                assertEquals(1, toolCalls.get());
+                // 第二次调用在完成工具目录读取后撤权，本地重新核对后不得发送 tools/call。
+                afterDiscovery.set(() -> rig.base.f.fixtureSql.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'"));
+                rig.post(client, "tool/invokeTool", command, "revoked-before-send", 202);
+                c.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(15));
+                assertNull(afterDiscovery.get());
+                assertEquals(1, toolCalls.get());
+                int sent = requests.get();
                 rig.post(client, "tool/invokeTool", command, "one", 403);
-                assertEquals(5, requests.get());
+                assertEquals(sent, requests.get());
             });
         } finally {
             server.disposeNow();

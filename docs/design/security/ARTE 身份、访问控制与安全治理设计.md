@@ -18,11 +18,11 @@
 | 密码修改 | 当前会话和旧密码验证绑定到同一账号。改密、代次递增和审计同事务提交，隔离双节点验证旧会话撤销。[入口](../../../backend/arte-app/src/main/java/com/arte/app/web/controller/rbac/PasswordChangeController.java) · [开工及复验记录](ARTE%20S1a%20认证会话开工记录.md) | 用新库发布版验证迁入账号的登录和撤销行为。 |
 | 默认初始化 | 新建账号、默认标签、菜单和操作权限同事务提交。高权写入复核当前会话代次和权限，授权变更与审计同事务提交。[账号服务](../../../backend/arte-app/src/main/java/com/arte/app/service/rbac/UserServiceImpl.java) · [高权门控](../../../backend/arte-app/src/main/java/com/arte/app/service/rbac/RbacGrantAdministration.java) | S1b 隔离回归覆盖失败回滚和旧会话拒绝。 |
 | 空间与资源 | 存在成员、资源授权与授权代次，部分写入复核当前事实。[ACL 存储](../../../backend/arte-app/src/main/java/com/arte/app/platform/persistence/R2dbcResourceAcl.java) | 核对所有交付入口和多实例撤权；代次存在不等于所有链路均已使用。 |
-| AI 执行 | 派发代码检查执行范围、模型、预算等资格。[派发授权](../../../backend/arte-app/src/main/java/com/arte/app/platform/ai/R2dbcGenerationDispatchAuthorization.java) | 用真实资料和权限变化验证从资料选择到外发、工具与采纳的完整链路。 |
+| AI 执行 | 派发检查执行范围、模型和预算。模型资料及远端工具在发送前复核。见第 10 节的入口契约。[派发授权](../../../backend/arte-app/src/main/java/com/arte/app/platform/ai/R2dbcGenerationDispatchAuthorization.java) · [HTTP 发送](../../../backend/arte-ai/src/main/java/com/arte/ai/infrastructure/http/HttpConnectionRuntime.java) | 目标环境的供应商、出口策略和费用恢复联验。 |
 | OAuth | 专项明确为目标设计，首期验收待记录。 | 完成前不宣称已支持第三方 OAuth 试点。 |
 | 生产保障 | S14 已记录隔离多实例撤权、故障切换和恢复。正式生产接流、实际值班告警送达和七牛实环境仍有待验项。[S14 验收](../../verification/ARTE%20响应式持久层改造任务清单.md#生产放行准备) | 将适用的既有证据绑定到实际启用能力和发布制品，补齐新增安全行为、目标容量与恢复演练。 |
 
-本基线来自代码与文档抽样，不是完整安全审计，也不代表已运行测试。登录限流、MFA、审计覆盖和外部网关能力需按部署清单核实；未在抽样中找到不能单独证明不存在。当前证据不足以认定面向公网的多租户 AI 服务已生产就绪。
+以上按当前代码和各阶段验收记录更新。登录限流、MFA、审计覆盖和外部网关能力仍按部署清单核实。公网放行按单独验收记录签核。
 
 ## 3. 信任边界与威胁
 
@@ -89,7 +89,7 @@ flowchart LR
 
 OAuth 是用户给予特定客户端的有限委托，授权范围必须同时满足客户端许可、用户同意、目标资源与 scope、当前账号及成员资格、资源 ACL 和出口政策。站点登录令牌与 OAuth 令牌分入口验证，不得因为令牌有效而扩大业务权限。首期文章 MCP 的授权码、PKCE、客户端登记、受众、发现、工具白名单、生命周期和实际协议验收以[专项](ARTE%20授权认证.md)为准。
 
-现有 MCP 和 WebSocket 路由的公开握手不代表业务数据允许匿名访问；需要逐入口验证身份提取、工具发现、直接调用和连接后复核。服务间 Client Credentials、服务主体登记、授权和凭据轮换属于后续独立交付，不借用个人长期会话替代。
+旧文章 MCP 保留公开握手，业务工具提取当前传输请求的站点身份，并在交付结果前复核。安全链保留 WebSocket 路径规则，当前仓库未定位对应服务端处理器。服务间 Client Credentials、服务主体登记、授权和凭据轮换属于后续独立交付，不借用个人长期会话替代。
 
 ## 10. AI 资料、外发、工具与写入
 
@@ -109,6 +109,17 @@ S2b 按实际启用的任务入口逐项登记以下契约。实现优先绑定�
 | 失败与恢复 | 声明单次和总期限、最大尝试次数、允许重试的错误、幂等依据、部分输出处置和人工核对条件。远端结果未知时保留原调用引用与费用占用，通过领域恢复流程确认结果。 |
 | 费用 | 外发前核验每次调用及整条任务的硬预算，明确调用数、输入输出用量或费用限制、重试共用额度、预留与结算规则。达到上限时拒绝后续执行，保留已合法产生的费用和结果。 |
 | 人工确认 | 明确何处由本人确认或独立审批，展示固定来源、目标、操作影响、目的地、费用上限和期限。审批后再核验当前资格与操作摘要；内容、范围或目标实质变更时重新确认。 |
+
+S2b 使用交付制品启用的入口核对已版本化的任务契约。
+
+| 任务入口 | 现行控制及本次专项 |
+| --- | --- |
+| 模型与引用资料 | 输入绑定调用、固定版本和选区，权威资格、模型、预算与来源在发送前检查。视觉资料在 HTTP 实际发送前复核。流按部分输出与终态交付，远端未知结果沿用原调用和费用对账。 |
+| 工具与工具聊天 | 固定绑定、参数及输出 Schema，校验期限、次数、预算和风险审批。远端 HTTP 或 MCP 在实际请求前复核固定绑定、当前调用者权限和适用审批。模型提出的工具参数仍走同一约束。 |
+| 自动化与 Agent | 沿用已有固定输入、步骤和费用上限。根据任务契约确认提纲与下一步，越界、资料不可读或费用未知时停止推进。 |
+| 文章结果采纳 | 固定候选、目标版本和操作摘要，走既有确认及幂等回执。权限或目标版本变化时拒绝写入，保留候选和核对依据。 |
+
+S2b 隔离回归使用 MySQL 8.4、Redis 7.4 和本地模拟上游，207 项通过。验证包括模型请求被拦截、MCP 读取目录后撤权并阻止工具调用、自动化和 Agent 的执行预算、费用核对及文章结果采纳。真实 ModelScope 用例按隔离范围跳过。定向复验排除了既有 DDL 文本断言，两份建表语句仅有 `engine` 等号空格差异。目标环境仍需验证实际启用的供应商和出口策略。
 
 ## 11. 撤权、一致性与故障
 
@@ -180,7 +191,7 @@ S2b 按实际启用的任务入口逐项登记以下契约。实现优先绑定�
 | 默认初始化 | 新建账号及默认标签、菜单、操作权限由同一 MySQL 事务完成，初始化失败整笔回滚。历史导入账号沿用迁移配置和既有授权规则。 | [公共持久化](../../../backend/arte-app/docs/platform/platform-persistence.md)及账号整改记录，已实现并通过隔离事务回归。 |
 | 资源与治理授权 | 复用现有主体、空间及 ACL，按领域动作检查；不预设引入通用策略引擎。 | 本文为共同规则，[资源 ACL](../../../backend/arte-app/docs/platform/platform-resource-acl.md)和领域专项为实施契约。 |
 | OAuth | 独立 Servlet 授权应用是首期自建基线，主应用复用 WebFlux 资源端及领域授权。阶段 0 记录账号复用、现有身份服务适用性和两应用运行成本。 | [OAuth 专项](ARTE%20授权认证.md)，阶段 0 待冻结。 |
-| AI 使用与外发 | 分别校验读取、用途、目的地、模型、工具及预算；不以模型输出授予能力。 | [文章设计](../article/ARTE%20文章.md)、[模型配置](../ai/ARTE%20AI%20模型配置.md)、[工具设计](../ai/ARTE%20AI%20工具.md)，完整链路待联验。 |
+| AI 使用与外发 | 分别校验读取、用途、目的地、模型、工具及预算；不以模型输出授予能力。 | [文章设计](../article/ARTE%20文章.md)、[模型配置](../ai/ARTE%20AI%20模型配置.md)、[工具设计](../ai/ARTE%20AI%20工具.md)和第 10 节的交付入口。 |
 
 每项决策记录方案、复用能力、代价、拒绝选项、适用部署、所有者及验证。各入口状态以对应实现和验收记录为准。冲突登记后由文档所有者共同修订。
 
@@ -194,8 +205,8 @@ S2b 按实际启用的任务入口逐项登记以下契约。实现优先绑定�
 | AI 实时事件、文本及思考流 | 原站点会话、当前主体、工作空间与调用的读取资格 | 事件分页、文本增量、思考轮询及空闲连接继续检查适用资格。认证或访问失败时终止交付，客户端以新认证重连。 | [执行事件](../../../backend/arte-ai/src/main/java/com/arte/ai/application/execution/DefaultExecutionEventService.java) · [流式入口](../../../backend/arte-ai/src/main/java/com/arte/ai/web/controller/AiInvocationController.java) |
 | 旧文章 MCP | 本次传输请求的站点认证、当前文章或集合权限 | 各工具执行领域授权，结果返回前复核同一个请求的站点会话。 | [工具入口](../../../backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java) |
 | OAuth MCP | 客户端、授权记录、受众、scope、当前成员、ACL 和出口政策 | 协议认证和 scope 失败与领域不可见分别处理；两类凭据不得串用。 | [OAuth 专项](ARTE%20授权认证.md)，目标待实施。 |
-| AI 派发与外发 | 固定输入版本与来源、当前资格、目的地、模型、凭据和预算 | 事实不可确认则暂停；实际发送前按调用契约复核，已发送内容不可收回。 | 文章与 AI 专项；复核责任和网络发送线性化点待联验。 |
-| 工具及采纳 | 工具版本、参数、当前主体和资源动作、审批；目标版本和单次授权 | 越权或审批不符拒绝，版本冲突保留候选，重复命令按回执处理。 | [工具设计](../ai/ARTE%20AI%20工具.md)及文章专项，待联验。 |
+| AI 派发与外发 | 固定输入版本与来源、当前资格、目的地、模型、凭据和预算 | 事实不可确认则暂停；HTTP 适配器发送前检查连接和资料，视觉资料在交给 HTTP 客户端前复核。已发送内容不可收回。 | [模型网关](../../../backend/arte-ai/src/main/java/com/arte/ai/application/gateway/DefaultModelGateway.java) · [发送边界回归](../../../backend/arte-ai/src/test/java/com/arte/ai/admission/GenerationGatewayTest.java) |
+| 工具及采纳 | 工具版本、参数、当前主体和资源动作、审批；目标版本和单次授权 | 受控 HTTP／MCP 在实际请求前复核固定工具、调用权限和适用审批。采纳权限变化或版本冲突时保留候选，重复命令按回执处理。 | [工具网关](../../../backend/arte-ai/src/main/java/com/arte/ai/application/gateway/DefaultToolGateway.java) · [MCP 回归](../../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/PlatformMcpToolIntegrationTest.java) · [文章设计](../article/ARTE%20文章.md) |
 
 新请求指撤权提交后开始的请求；并发中请求以领域事务和交付边界确定先后。流式“批次复核”为目标，须逐入口核实实际实现；当前空闲周期记载不代表目标环境已验收。变更评审逐项列出数据库、Redis、令牌、API、前端、Worker、OAuth、日志审计、部署配置、迁移及回退影响，注明不受影响的证据。
 

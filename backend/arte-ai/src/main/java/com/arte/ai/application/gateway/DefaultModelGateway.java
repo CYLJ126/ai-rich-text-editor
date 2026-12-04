@@ -16,6 +16,7 @@ import com.arte.ai.spi.adapter.GenerationRoute;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.persistence.ProviderContinuationStore;
 import com.arte.ai.spi.vision.ChatImages;
+import com.arte.ai.spi.auth.OutboundInvocationAuthority;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -247,18 +248,24 @@ public final class DefaultModelGateway implements ModelGateway {
                             .map(payload -> payload.isEmpty() ? route.provider().mapRequest(call)
                                     : route.provider().mapVisionRequest(call, payload));
                 }
+                Mono<Void> visionAuthority = vision == null ? Mono.empty() : Mono.defer(() -> access.authorize(call.runtime().execution(), vision))
+                        .onErrorMap(error -> GenerationException.beforeSend("IMAGE_CONTENT_UNAVAILABLE"));
                 return mapped.flatMapMany(request -> Flux.usingWhen(runtime.acquire(connection, call.runtime()),
                                 lease -> {
                                     if (vision == null) {
                                         return route.protocol().exchange(request, lease, call);
                                     }
-                                    return access.authorize(call.runtime().execution(), vision)
-                                            .onErrorMap(error -> GenerationException.beforeSend("IMAGE_CONTENT_UNAVAILABLE"))
+                                    return visionAuthority
                                             .thenMany(Flux.defer(() -> route.protocol().exchange(request, lease, call)));
                                 }, runtime::release,
                                 (lease, error) -> runtime.release(lease), runtime::release)
-                        .contextWrite(values -> tools == null ? values.put(GatewayCall.class, call)
-                                : values.put(GatewayCall.class, call).put(ToolSetSnapshot.class, tools)));
+                        .contextWrite(values -> {
+                            var withCall = values.put(GatewayCall.class, call);
+                            if (tools != null) {
+                                withCall = withCall.put(ToolSetSnapshot.class, tools);
+                            }
+                            return vision == null ? withCall : OutboundInvocationAuthority.bind(withCall, visionAuthority);
+                        }));
             }).takeUntilOther(stop).concatWith(Flux.defer(() -> interruption.get() == null
                     ? Flux.empty() : Flux.error(interruption.get())));
             return route.provider().mapStream(frames, call, tools);

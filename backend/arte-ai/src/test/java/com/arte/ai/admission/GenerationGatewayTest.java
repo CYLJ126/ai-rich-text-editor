@@ -286,6 +286,26 @@ public class GenerationGatewayTest {
     }
 
     @Test
+    public void outboundAuthorityRevokedBeforeSendNeverReachesTheProvider() throws Exception {
+        try (var rig = new Rig()) {
+            var checks = new AtomicInteger();
+            Mono<Void> authority = Mono.defer(() -> {
+                checks.incrementAndGet();
+                return Mono.error(new org.springframework.security.access.AccessDeniedException("fixture revoked"));
+            });
+            var signals = rig.gateway.generate(rig.call())
+                    .contextWrite(context -> com.arte.ai.spi.auth.OutboundInvocationAuthority.bind(context, authority))
+                    .collectList().block(WAIT);
+            var failure = failed(signals, "OUTBOUND_AUTHORIZATION_CHANGED");
+            assertEquals(ExecutionError.SideEffect.NONE, failure.error().sideEffect());
+            assertEquals(ExecutionError.Certainty.KNOWN, failure.error().certainty());
+            assertEquals(1, checks.get());
+            assertEquals(0, rig.requests.get());
+            awaitReleases(rig, 1);
+        }
+    }
+
+    @Test
     public void resourceWarmupDoesNotSendAndDoneWithAnOpenHttpTailHasBoundedDrain() throws Exception {
         try (var rig = new Rig()) {
             rig.runtime.warmupResources();

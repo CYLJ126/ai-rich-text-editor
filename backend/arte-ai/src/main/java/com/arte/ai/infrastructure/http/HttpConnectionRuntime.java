@@ -8,6 +8,7 @@ import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.config.HttpRuntimeOptions;
 import com.arte.ai.context.ExecutionRuntimeContext;
+import com.arte.ai.spi.auth.OutboundInvocationAuthority;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.execution.GatewayCall;
 import com.arte.ai.pojo.tool.ToolDefinitionRevision;
@@ -327,8 +328,15 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                             }
                             lease.active();
                             checkActive(runtime);
+                            Mono<Void> outbound = OutboundInvocationAuthority.recheck().onErrorMap(
+                                    error -> !(error instanceof GenerationException),
+                                    error -> GenerationException.beforeSend("OUTBOUND_AUTHORIZATION_CHANGED"));
                             if (mode == Mode.GET || mode == Mode.MCP && definition.credential() == null) {
-                                return next.exchange(request);
+                                return outbound.then(Mono.defer(() -> {
+                                    lease.active();
+                                    checkActive(runtime);
+                                    return next.exchange(request);
+                                }));
                             }
                             if (definition.credential() == null) {
                                 return Mono.error(GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE"));
@@ -341,7 +349,7 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                                                 : Mono.empty();
                                         Mono<Void> sources = call == null ? Mono.empty() : Mono.defer(() -> connections.requireSourceEgress(call))
                                                 .onErrorMap(error -> GenerationException.beforeSend("SOURCE_UNAVAILABLE"));
-                                        return egressCheck.then(sources).then(Mono.defer(() -> {
+                                        return egressCheck.then(sources).then(outbound).then(Mono.defer(() -> {
                                             lease.active();
                                             checkActive(runtime);
                                             ClientRequest authenticated = ClientRequest.from(request).headers(headers -> headers.setBearerAuth(credential.token())).build();

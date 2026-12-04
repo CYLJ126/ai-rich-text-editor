@@ -19,6 +19,7 @@ import com.arte.ai.serialization.ToolReleaseDigests;
 import com.arte.ai.spi.adapter.BusinessToolAdapter;
 import com.arte.ai.spi.adapter.RemoteToolAdapter;
 import com.arte.ai.spi.auth.ToolExecutionAccess;
+import com.arte.ai.spi.auth.OutboundInvocationAuthority;
 import com.arte.ai.spi.gateway.ToolGateway;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.ToolCatalogStore;
@@ -155,9 +156,7 @@ public final class DefaultToolGateway implements ToolGateway {
         active(call);
         return ToolObservation.mono(GATEWAY_PREFLIGHT, call.runtime().execution(), () -> Mono.defer(() -> prepare(call, binding)).flatMap(prepared -> {
                             phase.set(ExecutionError.Phase.AUTHORIZATION);
-                            return Mono.defer(() -> binding.tool().tool().price() != null ? access.authorizeCharged(prepared.call()) : prepared.call() instanceof LocalToolCall local ? access.authorize(local) : access.authorizeRemote((RemoteToolCall) prepared.call()))
-                                    .switchIfEmpty(Mono.error(new Rejected("TOOL_ACCESS_DENIED")))
-                                    .map(authorization -> authorized(prepared, authorization));
+                            return reauthorize(prepared);
                         })
                         // 授权或元数据读取可能等待；真正进入领域适配前再次复核治理／节点状态，不能重选版本。
                         .flatMap(prepared -> fixed(prepared.call().call()).map(current -> {
@@ -165,8 +164,7 @@ public final class DefaultToolGateway implements ToolGateway {
                             return prepared;
                         })))
                 // 调用已登记的本地、受控 HTTP 或 MCP 适配器
-                .flatMap(prepared -> (binding.effectivePolicy().approvalMode() == ToolExecutionPolicy.ApprovalMode.NONE
-                        ? Mono.<Void>empty() : approvals.apply(prepared.call().call())).then(Mono.defer(() -> invokeAdapter(prepared, entry, phase, charge))))
+                .flatMap(prepared -> requireApproval(prepared).then(Mono.defer(() -> invokeAdapter(prepared, entry, phase, charge))))
                 // 调用超时检查
                 .timeout(remaining(call));
     }
@@ -261,6 +259,33 @@ public final class DefaultToolGateway implements ToolGateway {
         return new Prepared(executionCall(current, local.binding()), prepared.adapter(), prepared.output());
     }
 
+    private Mono<Prepared> reauthorize(Prepared prepared) {
+        ToolExecutionCall call = prepared.call();
+        return Mono.defer(() -> {
+            if (call.binding().tool().tool().price() != null) {
+                return access.authorizeCharged(call);
+            }
+            return call instanceof LocalToolCall local ? access.authorize(local) : access.authorizeRemote((RemoteToolCall) call);
+        }).switchIfEmpty(Mono.error(new Rejected("TOOL_ACCESS_DENIED")))
+                .map(authorization -> authorized(prepared, authorization));
+    }
+
+    private Mono<Void> requireApproval(Prepared prepared) {
+        return prepared.call().binding().effectivePolicy().approvalMode() == ToolExecutionPolicy.ApprovalMode.NONE
+                ? Mono.empty() : Mono.defer(() -> approvals.apply(prepared.call().call()));
+    }
+
+    private Mono<Void> recheckRemoteSend(Prepared prepared) {
+        GatewayCall<ToolInvocation> call = prepared.call().call();
+        return fixed(call).filter(prepared.call().binding()::equals)
+                .switchIfEmpty(Mono.error(new Rejected("TOOL_FIXED_BINDING_CHANGED")))
+                .then(Mono.defer(() -> reauthorize(prepared))).flatMap(current -> {
+                    require(current.call().call().runtime().execution().authorization().equals(call.runtime().execution().authorization()),
+                            "TOOL_ACCESS_DENIED");
+                    return requireApproval(current);
+                });
+    }
+
     private Mono<ToolResult> invokeAdapter(Prepared prepared, AtomicInteger entry, AtomicReference<ExecutionError.Phase> phase, AtomicReference<ToolCharge> charge) {
         return Mono.defer(() -> {
             var call = prepared.call().call();
@@ -272,8 +297,12 @@ public final class DefaultToolGateway implements ToolGateway {
                         active(call);
                         require(entry.compareAndSet(0, 1), "TOOL_CANCELLED");
                         // 保持本地领域入口与远端入口的授权材料类型隔离
-                        return Objects.requireNonNull(prepared.call() instanceof LocalToolCall local
-                                ? prepared.adapter().invoke(local) : ((RemoteToolAdapter) prepared.adapter()).invoke((RemoteToolCall) prepared.call()));
+                        if (prepared.call() instanceof LocalToolCall local) {
+                            return Objects.requireNonNull(prepared.adapter().invoke(local));
+                        }
+                        RemoteToolCall remote = (RemoteToolCall) prepared.call();
+                        return Objects.requireNonNull(((RemoteToolAdapter) prepared.adapter()).invoke(remote))
+                                .contextWrite(context -> OutboundInvocationAuthority.bind(context, Mono.defer(() -> recheckRemoteSend(prepared))));
                     }).subscribeOn(scheduler).switchIfEmpty(Mono.error(new Rejected("TOOL_RESULT_EMPTY"))))
                     // 输出结果检查
                     .doOnNext(value -> {
