@@ -7,7 +7,6 @@ import com.arte.core.i18n.MessageUtils;
 
 import cn.hutool.core.lang.Assert;
 import com.arte.app.api.rbac.UserService;
-import com.arte.app.api.rbac.RbacRelationService;
 import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
 import com.arte.app.service.rbac.RbacGrantAdministration;
@@ -28,6 +27,8 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
@@ -45,9 +46,6 @@ public class UserController {
     private UserService userService;
 
     @Resource
-    private RbacRelationService rbacRelationService;
-
-    @Resource
     private R2dbcRbacAccountService r2dbcAccounts;
 
     @Resource
@@ -55,8 +53,10 @@ public class UserController {
 
     @PostMapping("/addUser")
     @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
-    public Mono<ResultContext<Boolean>> addUser(Authentication authentication, @RequestBody UserDto param, Locale locale) {
-        return write(() -> grants.maintainIdentity(authentication, () -> userService.addUser(authentication.getName(), param)), locale);
+    public Mono<ResultContext<Boolean>> addUser(Authentication authentication, @RequestBody UserDto param, Locale locale,
+            ServerWebExchange exchange) {
+        return write(() -> grants.change(authentication, "rbac:grant", "rbac.account.created", PlatformHttpContext.traceId(exchange),
+                Map.of("target", Objects.toString(param.getUserName(), "")), () -> userService.addUser(authentication.getName(), param)), locale);
     }
 
     @PostMapping("/updateUser")
@@ -100,30 +100,28 @@ public class UserController {
 
     @PostMapping("/assignRolesToUser")
     @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
-    public Mono<ResultContext<Boolean>> assignRolesToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
+    public Mono<ResultContext<Boolean>> assignRolesToUser(Authentication authentication, @RequestBody UserParam param, Locale locale, ServerWebExchange exchange) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
-        return replaceBindings(authentication, param.getUserName(), param.getRoles(), RbacRelationEnum.USER_TO_ROLE, locale);
+        return replaceBindings(authentication, param.getUserName(), param.getRoles(), RbacRelationEnum.USER_TO_ROLE, locale, exchange);
     }
 
     @PostMapping("/assignMenusToUser")
     @PreAuthorize("hasAnyAuthority('admin','user:update')")
-    public Mono<ResultContext<Boolean>> assignMenusToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
+    public Mono<ResultContext<Boolean>> assignMenusToUser(Authentication authentication, @RequestBody UserParam param, Locale locale, ServerWebExchange exchange) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
-        return replaceBindings(authentication, param.getUserName(), param.getMenus(), RbacRelationEnum.USER_TO_MENU, locale);
+        return replaceBindings(authentication, param.getUserName(), param.getMenus(), RbacRelationEnum.USER_TO_MENU, locale, exchange);
     }
 
     @PostMapping("/assignOperationsToUser")
     @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
-    public Mono<ResultContext<Boolean>> assignOperationsToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
+    public Mono<ResultContext<Boolean>> assignOperationsToUser(Authentication authentication, @RequestBody UserParam param, Locale locale, ServerWebExchange exchange) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
-        return replaceBindings(authentication, param.getUserName(), param.getMenuOperations(), RbacRelationEnum.USER_TO_OPERATION, locale);
+        return replaceBindings(authentication, param.getUserName(), param.getMenuOperations(), RbacRelationEnum.USER_TO_OPERATION, locale, exchange);
     }
 
     private Mono<ResultContext<Boolean>> replaceBindings(Authentication authentication, String source, List<String> targets,
-                                                         RbacRelationEnum type, Locale locale) {
-        return write(() -> type == RbacRelationEnum.USER_TO_MENU
-                ? rbacRelationService.replaceBindings(authentication.getName(), source, targets, type)
-                : grants.replace(authentication, source, targets, type), locale);
+                                                         RbacRelationEnum type, Locale locale, ServerWebExchange exchange) {
+        return write(() -> grants.replace(authentication, source, targets, type, PlatformHttpContext.traceId(exchange)), locale);
     }
 
     private static Mono<ResultContext<Boolean>> write(Supplier<Mono<Boolean>> operation, Locale locale) {

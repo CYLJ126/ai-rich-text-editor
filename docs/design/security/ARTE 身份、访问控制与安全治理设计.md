@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 站点认证 | 登录签发前复核凭据和安全代次，受保护请求读取 MySQL 当前账号与权限。隔离回归覆盖依赖故障、并发登录与迟到的 Redis 写入。[安全链](../../../backend/arte-app/src/main/java/com/arte/app/config/ReactiveWebSecurityConfig.java) | 新库发布版联验及认证指标。 |
 | 密码修改 | 当前会话和旧密码验证绑定到同一账号。改密、代次递增和审计同事务提交，隔离双节点验证旧会话撤销。[入口](../../../backend/arte-app/src/main/java/com/arte/app/web/controller/rbac/PasswordChangeController.java) · [开工及复验记录](ARTE%20S1a%20认证会话开工记录.md) | 用新库发布版验证迁入账号的登录和撤销行为。 |
-| 默认初始化 | 账号提交后通过独立订阅初始化部分默认配置，失败记日志。[实现](../../../backend/arte-app/src/main/java/com/arte/app/service/rbac/UserServiceImpl.java) | 确定必要配置的原子性或持久重试，核对已有修复与补偿。 |
+| 默认初始化 | 新建账号、默认标签、菜单和操作权限同事务提交。高权写入复核当前会话代次和权限，授权变更与审计同事务提交。[账号服务](../../../backend/arte-app/src/main/java/com/arte/app/service/rbac/UserServiceImpl.java) · [高权门控](../../../backend/arte-app/src/main/java/com/arte/app/service/rbac/RbacGrantAdministration.java) | S1b 隔离回归覆盖失败回滚和旧会话拒绝。 |
 | 空间与资源 | 存在成员、资源授权与授权代次，部分写入复核当前事实。[ACL 存储](../../../backend/arte-app/src/main/java/com/arte/app/platform/persistence/R2dbcResourceAcl.java) | 核对所有交付入口和多实例撤权；代次存在不等于所有链路均已使用。 |
 | AI 执行 | 派发代码检查执行范围、模型、预算等资格。[派发授权](../../../backend/arte-app/src/main/java/com/arte/app/platform/ai/R2dbcGenerationDispatchAuthorization.java) | 用真实资料和权限变化验证从资料选择到外发、工具与采纳的完整链路。 |
 | OAuth | 专项明确为目标设计，首期验收待记录。 | 完成前不宣称已支持第三方 OAuth 试点。 |
@@ -177,7 +177,7 @@ S2b 按实际启用的任务入口逐项登记以下契约。实现优先绑定�
 | 决策 | 候选及选择条件 | 权威文档与状态 |
 | --- | --- | --- |
 | 会话撤销 | 选用数据库独立安全代次；Redis 全会话扫描或缩短 TTL 不能单独满足下一请求撤销，不新增服务。查询成本须实测。 | [认证会话专项](ARTE%20认证会话与撤销整改设计.md)，站点主链已实现，隔离回归通过。 |
-| 默认初始化 | 新建账号及默认标签、菜单、操作权限由同一 MySQL 事务完成，初始化失败整笔回滚。历史导入账号沿用迁移配置和既有授权规则。 | [公共持久化](../../../backend/arte-app/docs/platform/platform-persistence.md)及账号整改记录，S1b 开工规则已确认。 |
+| 默认初始化 | 新建账号及默认标签、菜单、操作权限由同一 MySQL 事务完成，初始化失败整笔回滚。历史导入账号沿用迁移配置和既有授权规则。 | [公共持久化](../../../backend/arte-app/docs/platform/platform-persistence.md)及账号整改记录，已实现并通过隔离事务回归。 |
 | 资源与治理授权 | 复用现有主体、空间及 ACL，按领域动作检查；不预设引入通用策略引擎。 | 本文为共同规则，[资源 ACL](../../../backend/arte-app/docs/platform/platform-resource-acl.md)和领域专项为实施契约。 |
 | OAuth | 独立 Servlet 授权应用是首期自建基线，主应用复用 WebFlux 资源端及领域授权。阶段 0 记录账号复用、现有身份服务适用性和两应用运行成本。 | [OAuth 专项](ARTE%20授权认证.md)，阶段 0 待冻结。 |
 | AI 使用与外发 | 分别校验读取、用途、目的地、模型、工具及预算；不以模型输出授予能力。 | [文章设计](../article/ARTE%20文章.md)、[模型配置](../ai/ARTE%20AI%20模型配置.md)、[工具设计](../ai/ARTE%20AI%20工具.md)，完整链路待联验。 |

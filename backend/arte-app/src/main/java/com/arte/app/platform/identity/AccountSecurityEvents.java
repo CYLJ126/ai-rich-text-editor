@@ -3,6 +3,7 @@ package com.arte.app.platform.identity;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.serialize.SerializerFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -22,6 +24,7 @@ import java.util.UUID;
 @Component
 public final class AccountSecurityEvents {
 
+    private static final tools.jackson.databind.json.JsonMapper JSON = SerializerFactory.buildJsonMapperWithoutTypeProperty();
     private static final String LOCK_ACCOUNT = """
             SELECT id, status, security_epoch, UNIX_TIMESTAMP(create_time) AS created_sec
             FROM arte_rbac_user WHERE
@@ -52,18 +55,22 @@ public final class AccountSecurityEvents {
     }
 
     public Mono<Void> record(String actor, String action, String operationId, Account target, long after) {
+        return record(actor, action, operationId, Map.of(
+                "targetAccountId", Long.toString(target.id()), "targetAccountCreatedAt", target.created().toString(),
+                "securityEpochBefore", Long.toString(target.epoch()), "securityEpochAfter", Long.toString(after),
+                "result", "SUCCESS"));
+    }
+
+    public Mono<Void> record(String actor, String action, String operationId, Map<String, ?> details) {
         Instant occurred = Instant.now();
         return database.sql("""
                         INSERT INTO arte_platform_audit
                           (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason,
                            occurred_sec, occurred_nano, details)
-                        VALUES (:id, :subject, NULL, NULL, :action, :operation, :action, :sec, :nano,
-                           JSON_OBJECT('targetAccountId', :target, 'targetAccountCreatedAt', :created,
-                               'securityEpochBefore', :before, 'securityEpochAfter', :after, 'result', 'SUCCESS'))
+                        VALUES (:id, :subject, NULL, NULL, :action, :operation, :action, :sec, :nano, CAST(:details AS JSON))
                         """).bind("id", UUID.randomUUID().toString()).bind("subject", actor).bind("action", action)
                 .bind("operation", operationId).bind("sec", occurred.getEpochSecond()).bind("nano", occurred.getNano())
-                .bind("target", Long.toString(target.id())).bind("created", target.created().toString())
-                .bind("before", Long.toString(target.epoch())).bind("after", Long.toString(after))
+                .bind("details", JSON.writeValueAsString(details))
                 .fetch().rowsUpdated()
                 .flatMap(rows -> rows == 1 ? Mono.empty()
                         : Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, operationId)));

@@ -8,6 +8,8 @@ import com.arte.app.api.rbac.MenuService;
 import com.arte.app.pojo.rbac.MenuDto;
 import com.arte.app.pojo.rbac.param.MenuParam;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
+import com.arte.app.service.rbac.RbacGrantAdministration;
+import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
@@ -19,9 +21,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ServerWebExchange;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * <p>
@@ -39,6 +44,9 @@ public class MenuController {
     @Resource
     private MenuService menuService;
 
+    @Resource
+    private RbacGrantAdministration grants;
+
     @PostMapping("/listRecursiveMenus")
     @PreAuthorize("hasAnyAuthority('admin','menu:list')")
     public Mono<ResultContext<List<MenuDto>>> listRecursiveMenus(@RequestBody MenuDto param, Locale locale) {
@@ -48,27 +56,33 @@ public class MenuController {
 
     @PostMapping("/addMenu")
     @PreAuthorize("hasAnyAuthority('admin','menu:add')")
-    public Mono<ResultContext<Boolean>> addMenu(Authentication authentication, @RequestBody MenuDto param, Locale locale) {
-        return Mono.defer(() -> menuService.addMenu(authentication.getName(), param))
+    public Mono<ResultContext<Boolean>> addMenu(Authentication authentication, @RequestBody MenuDto param, Locale locale, ServerWebExchange exchange) {
+        return Mono.defer(() -> grants.change(authentication, "menu:add", "rbac.menu.created",
+                        PlatformHttpContext.traceId(exchange), Map.of("target", Objects.toString(param.getMenuCode(), "")),
+                        () -> menuService.addMenu(authentication.getName(), param)))
                 .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
                 .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/updateMenu")
     @PreAuthorize("hasAnyAuthority('admin','menu:update')")
-    public Mono<ResultContext<Boolean>> updateMenu(Authentication authentication, @RequestBody MenuDto param, Locale locale) {
+    public Mono<ResultContext<Boolean>> updateMenu(Authentication authentication, @RequestBody MenuDto param, Locale locale, ServerWebExchange exchange) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.menuIdRequired"));
-        return Mono.defer(() -> menuService.updateMenu(authentication.getName(), param))
+        return Mono.defer(() -> grants.change(authentication, "menu:update", "rbac.menu.updated",
+                        PlatformHttpContext.traceId(exchange), Map.of("target", Objects.toString(param.getId(), "")),
+                        () -> menuService.updateMenu(authentication.getName(), param)))
                 .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
                 .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/deactivateMenu")
     @PreAuthorize("hasAnyAuthority('admin','menu:delete')")
-    public Mono<ResultContext<Boolean>> deactivateMenu(Authentication authentication, @RequestBody MenuParam param, Locale locale) {
+    public Mono<ResultContext<Boolean>> deactivateMenu(Authentication authentication, @RequestBody MenuParam param, Locale locale, ServerWebExchange exchange) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.menuIdRequired"));
         Assert.notBlank(param.getMenuCode(), MessageUtils.get("error.field.menuCodeRequired"));
-        return Mono.defer(() -> menuService.deactivateMenu(authentication.getName(), param))
+        return Mono.defer(() -> grants.change(authentication, "menu:delete", "rbac.menu.deactivated",
+                        PlatformHttpContext.traceId(exchange), Map.of("target", Objects.toString(param.getMenuCode(), "")),
+                        () -> menuService.deactivateMenu(authentication.getName(), param)))
                 .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
                 .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }

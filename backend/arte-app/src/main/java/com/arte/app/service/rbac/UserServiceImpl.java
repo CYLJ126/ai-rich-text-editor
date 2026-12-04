@@ -22,7 +22,6 @@ import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import jakarta.annotation.Resource;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.ReactiveUserDetailsService;
@@ -30,8 +29,6 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.reactive.TransactionSynchronization;
-import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -45,7 +42,6 @@ import java.util.function.Function;
  * @author zhangsc
  * @since 2025/1/15 13:40
  */
-@Slf4j
 @Service
 public class UserServiceImpl implements UserService, ReactiveUserDetailsService {
 
@@ -87,10 +83,10 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
         return Mono.fromCallable(() -> bCryptPasswordEncoder.encode(initialPassword))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(hash -> publicTransactionRunner.required(() -> insert.apply(hash)
-                        .flatMap(written -> written != 1 ? Mono.just(false) : store.insertedId(name)
-                                .switchIfEmpty(Mono.error(() -> new IllegalStateException("Inserted user is missing")))
-                                .flatMap(id -> caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER)
-                                        .then(initializeAfterCommit(id, name)).thenReturn(true)))));
+                        .flatMap(written -> written != 1 ? Mono.just(false)
+                                : initializeAccountDefaults(name)
+                                        .then(caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER))
+                                        .thenReturn(true))));
     }
 
     @Override
@@ -233,28 +229,19 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
         return new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, operationId);
     }
 
-    private Mono<Void> initializeAfterCommit(Long id, String name) {
-        return TransactionSynchronizationManager.forCurrentTransaction().doOnNext(manager ->
-                manager.registerSynchronization(new TransactionSynchronization() {
-                    @Override
-                    public Mono<Void> afterCommit() {
-                        // 使用独立订阅，避免复用已提交的事务上下文。
-                        return Mono.fromRunnable(() -> Mono.defer(() -> initializeAccountDefaults(id, name)).subscribe(null,
-                                failure -> log.error("用户默认配置未写入, userId={}, errorType={}",
-                                        id, failure.getClass().getSimpleName())));
-                    }
-                })).then();
+    private Mono<Void> initializeAccountDefaults(String name) {
+        TagTypeEnum[] types = TagTypeEnum.values();
+        return Flux.range(0, types.length)
+                .concatMap(index -> store.insertDefaultTag(name, types[index].getDescription(), index + 1), 1)
+                .then(initializeBindings(name, List.of("HomePage", "Tools", "TextFormatter"), RbacRelationEnum.USER_TO_MENU))
+                .then(initializeBindings(name, List.of("tag:list", "menu:list", "website:list", "website:refresh"),
+                        RbacRelationEnum.USER_TO_OPERATION));
     }
 
-    private Mono<Void> initializeAccountDefaults(Long id, String name) {
-        TagTypeEnum[] types = TagTypeEnum.values();
-        return publicTransactionRunner.required(() -> store.lockNewAccount(id, name)
-                .flatMap(ignored -> Flux.range(0, types.length).concatMap(index -> store.insertDefaultTag(name, types[index].getDescription(), index + 1), 1)
-                        .then(Mono.defer(() -> rbacRelationService.replaceBindings(name, name,
-                                List.of("HomePage", "Tools", "TextFormatter"), RbacRelationEnum.USER_TO_MENU)))
-                        .then(Mono.defer(() -> rbacRelationService.replaceBindings(name, name,
-                                List.of("tag:list", "menu:list", "website:list", "website:refresh"),
-                                RbacRelationEnum.USER_TO_OPERATION)))
-                        .then()));
+    private Mono<Void> initializeBindings(String name, List<String> targets, RbacRelationEnum type) {
+        return Mono.defer(() -> rbacRelationService.replaceBindings(name, name, targets, type))
+                .filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(() -> new IllegalStateException("Could not initialize account " + type.getValue())))
+                .then();
     }
 }

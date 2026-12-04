@@ -705,7 +705,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void reactiveAccountCreationInitializesDefaultsOnlyAfterCommit() {
+    void reactiveAccountCreationCommitsDefaultsWithTheAccount() {
         var users = new UserServiceImpl(db);
         var relations = new RbacRelationServiceImpl(db);
         var caches = new RbacCaches(null, false);
@@ -758,11 +758,10 @@ class R2dbcMySqlIT {
             assertEquals(List.of("user_to_menu:HomePage", "user_to_menu:TextFormatter", "user_to_menu:Tools",
                             "user_to_operation:menu:list", "user_to_operation:tag:list", "user_to_operation:website:list",
                             "user_to_operation:website:refresh"),
-                    defaults.filter(grants -> grants.size() == 7)
-                            .repeatWhenEmpty(retries -> retries.delayElements(Duration.ofMillis(25))).block(DEADLINE));
+                    defaults.block(DEADLINE));
             assertEquals(Arrays.stream(com.arte.app.common.enums.TagTypeEnum.values())
                     .map(com.arte.app.common.enums.TagTypeEnum::getDescription).toList(), labels.block(DEADLINE));
-            assertEquals(2L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+            assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
                     .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
         } finally {
             db.sql("DELETE FROM arte_rbac_relation WHERE source = :name").bind("name", name).then()
@@ -1593,7 +1592,7 @@ class R2dbcMySqlIT {
                 .bind("operation", deactivate).mapValue(Long.class).one().block(DEADLINE));
 
         grant(ACTOR, "user_to_operation", "rbac:grant").block(DEADLINE);
-        var governance = new com.arte.app.service.rbac.RbacGrantAdministration(db, transactions, null);
+        var governance = new RbacGrantAdministration(db, transactions, null, context.getBean(AccountSecurityEvents.class));
         var users = s1aUsers(new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4),
                 context.getBean(AccountSecurityEvents.class));
         var target = users.getDisplayByName(TARGET).block(DEADLINE);
@@ -1659,7 +1658,7 @@ class R2dbcMySqlIT {
         var relations = new RbacRelationServiceImpl(db);
         web.getBeanFactory().registerSingleton("rbacRelationService", relations);
         web.getBeanFactory().registerSingleton("r2dbcAccounts", accountService);
-        web.getBeanFactory().registerSingleton("grants", new RbacGrantAdministration(db, transactions, relations));
+        web.getBeanFactory().registerSingleton("grants", new RbacGrantAdministration(db, transactions, relations, context.getBean(AccountSecurityEvents.class)));
         web.getBeanFactory().registerSingleton("authenticationManager", new com.arte.app.config.WebConfig()
                 .reactiveAuthenticationManager(users, new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4)));
         web.register(ReactiveSecurityFixture.class, ReactiveSecurityEndpoints.class, com.arte.app.config.ReactiveWebSecurityConfig.class,
@@ -1731,18 +1730,26 @@ class R2dbcMySqlIT {
         ReflectionTestUtils.setField(relations, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(relations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
         ReflectionTestUtils.setField(relations, "caches", new RbacCaches(null, false));
-        var administration = new com.arte.app.service.rbac.RbacGrantAdministration(db, transactions, relations);
-        var actor = authenticationFor(ACTOR);
+        var failAudit = new AtomicBoolean();
+        var administration = new RbacGrantAdministration(db, transactions, relations, s1aAudit(failAudit));
+        var actor = authentication(actorCreatedAt, "rbac:grant");
         var type = com.arte.app.common.enums.RbacRelationEnum.USER_TO_OPERATION;
         try {
             clearGrants().block(DEADLINE);
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
-                    () -> administration.replace(actor, TARGET, List.of("admin"), type).block(DEADLINE));
+                    () -> administration.replace(actor, TARGET, List.of("admin"), type, RUN + "-grant-denied").block(DEADLINE));
             grant(ACTOR, "user_to_operation", "rbac:grant").block(DEADLINE);
-            assertTrue(administration.replace(actor, TARGET, List.of("tag:list"), type).block(DEADLINE));
-            clearGrants().block(DEADLINE);
+            assertTrue(administration.replace(actor, TARGET, List.of("tag:list"), type, RUN + "-grant-ok").block(DEADLINE));
+            assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation AND action = 'rbac.binding.replaced'")
+                    .bind("operation", RUN + "-grant-ok").mapValue(Long.class).one().block(DEADLINE));
+            failAudit.set(true);
+            assertThrows(org.springframework.dao.DataAccessResourceFailureException.class,
+                    () -> administration.replace(actor, TARGET, List.of("admin"), type, RUN + "-grant-rollback").block(DEADLINE));
+            failAudit.set(false);
+            db.sql("UPDATE arte_rbac_user SET security_epoch = 1 WHERE id = :id")
+                    .bind("id", actorId).then().block(DEADLINE);
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
-                    () -> administration.replace(actor, TARGET, List.of("admin"), type).block(DEADLINE));
+                    () -> administration.replace(actor, TARGET, List.of("admin"), type, RUN + "-grant-old-session").block(DEADLINE));
             assertEquals(List.of("tag:list"), bindingTargets(TARGET, type.getValue()));
         } finally {
             db.sql("DELETE FROM arte_rbac_relation WHERE source = :source AND binding_type = 'user_to_operation'")

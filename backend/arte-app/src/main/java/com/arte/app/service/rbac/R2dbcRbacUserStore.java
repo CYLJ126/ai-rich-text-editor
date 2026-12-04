@@ -47,11 +47,6 @@ final class R2dbcRbacUserStore {
         return hash -> insert.bind("password", hash).fetch().rowsUpdated();
     }
 
-    Mono<Long> insertedId(String name) {
-        return databaseClient.sql("SELECT id FROM arte_rbac_user WHERE user_name = :name")
-                .bind("name", name).mapValue(Long.class).one();
-    }
-
     Mono<Long> update(String actor, UserDto user, Long securityEpoch) {
         Map<String, Object> fields = new LinkedHashMap<String, Object>();
         fields.put("user_name", user.getUserName());
@@ -217,21 +212,18 @@ final class R2dbcRbacUserStore {
                 .bind("epoch", verified.getSecurityEpoch()).bind("hash", verified.getPassword()).mapValue(Long.class).one();
     }
 
-    Mono<Long> lockActiveAccount(long id, String name, LocalDateTime createdAt) {
-        return activeAccount(id, name, createdAt, null, true).mapValue(Long.class).one();
-    }
-
     Mono<Long> lockActiveAccount(long id, String name, LocalDateTime createdAt, long epoch) {
         return activeAccount(id, name, createdAt, epoch, true).mapValue(Long.class).one();
     }
 
-    private DatabaseClient.GenericExecuteSpec activeAccount(long id, String name, LocalDateTime createdAt, Long epoch, boolean lock) {
-        var query = databaseClient.sql("""
+    private DatabaseClient.GenericExecuteSpec activeAccount(long id, String name, LocalDateTime createdAt, long epoch, boolean lock) {
+        return databaseClient.sql("""
                         SELECT id FROM arte_rbac_user
-                        WHERE id = :id AND BINARY user_name = BINARY :name AND create_time = :createdAt AND status = :active
-                        """ + (epoch == null ? "" : " AND security_epoch = :epoch") + (lock ? " FOR UPDATE" : ""))
-                .bind("id", id).bind("name", name).bind("createdAt", createdAt).bind("active", StatusEnum.DOING.getValue().toString());
-        return epoch == null ? query : query.bind("epoch", epoch);
+                        WHERE id = :id AND BINARY user_name = BINARY :name AND create_time = :createdAt
+                          AND status = :active AND security_epoch = :epoch
+                        """ + (lock ? " FOR UPDATE" : ""))
+                .bind("id", id).bind("name", name).bind("createdAt", createdAt)
+                .bind("active", StatusEnum.DOING.getValue().toString()).bind("epoch", epoch);
     }
 
     Mono<Map<String, Collection<String>>> inheritedRelations(String name, boolean includeInheritedMenus) {
@@ -261,12 +253,6 @@ final class R2dbcRbacUserStore {
                         .bind("active", StatusEnum.DOING.getValue().toString()).bind("epoch", verified.getSecurityEpoch())
                         .bind("oldHash", verified.getPassword())
                         .fetch().rowsUpdated();
-    }
-
-    Mono<Long> lockNewAccount(long id, String name) {
-        return databaseClient.sql("""
-                        SELECT id FROM arte_rbac_user WHERE id = :id AND BINARY user_name = BINARY :name FOR UPDATE
-                        """).bind("id", id).bind("name", name).mapValue(Long.class).one();
     }
 
     Mono<Void> insertDefaultTag(String name, String label, int position) {

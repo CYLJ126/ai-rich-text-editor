@@ -3,10 +3,10 @@ package com.arte.app.web.controller.rbac;
 import reactor.core.publisher.Mono;
 
 import com.arte.core.i18n.MessageUtils;
+import com.arte.app.web.platform.PlatformHttpContext;
 
 import cn.hutool.core.lang.Assert;
 import com.arte.app.api.rbac.RoleService;
-import com.arte.app.api.rbac.RbacRelationService;
 import com.arte.app.service.rbac.RbacGrantAdministration;
 import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.pojo.rbac.RoleDto;
@@ -22,9 +22,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ServerWebExchange;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -45,30 +48,30 @@ public class RoleController {
     private RoleService roleService;
 
     @Resource
-    private RbacRelationService rbacRelationService;
-
-    @Resource
     private RbacGrantAdministration grants;
 
     @PostMapping("/addRole")
     @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
-    public Mono<ResultContext<Boolean>> addRole(Authentication authentication, @RequestBody RoleDto param, Locale locale) {
-        return write(() -> grants.maintainIdentity(authentication, () -> roleService.addRole(authentication.getName(), param)), locale);
+    public Mono<ResultContext<Boolean>> addRole(Authentication authentication, @RequestBody RoleDto param, Locale locale, ServerWebExchange exchange) {
+        return write(() -> grants.change(authentication, "rbac:grant", "rbac.role.created", PlatformHttpContext.traceId(exchange),
+                Map.of("target", Objects.toString(param.getRoleCode(), "")), () -> roleService.addRole(authentication.getName(), param)), locale);
     }
 
     @PostMapping("/updateRole")
     @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
-    public Mono<ResultContext<Boolean>> updateRole(Authentication authentication, @RequestBody RoleDto param, Locale locale) {
+    public Mono<ResultContext<Boolean>> updateRole(Authentication authentication, @RequestBody RoleDto param, Locale locale, ServerWebExchange exchange) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.roleIdRequired"));
-        return write(() -> grants.maintainIdentity(authentication, () -> roleService.updateRole(authentication.getName(), param)), locale);
+        return write(() -> grants.change(authentication, "rbac:grant", "rbac.role.updated", PlatformHttpContext.traceId(exchange),
+                Map.of("target", Objects.toString(param.getId(), "")), () -> roleService.updateRole(authentication.getName(), param)), locale);
     }
 
     @PostMapping("/deactivateRole")
     @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
-    public Mono<ResultContext<Boolean>> deactivateRole(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
+    public Mono<ResultContext<Boolean>> deactivateRole(Authentication authentication, @RequestBody RoleParam param, Locale locale, ServerWebExchange exchange) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.roleIdRequired"));
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
-        return write(() -> grants.maintainIdentity(authentication, () -> roleService.deactivateRole(authentication.getName(), param)), locale);
+        return write(() -> grants.change(authentication, "rbac:grant", "rbac.role.deactivated", PlatformHttpContext.traceId(exchange),
+                Map.of("target", Objects.toString(param.getRoleCode(), "")), () -> roleService.deactivateRole(authentication.getName(), param)), locale);
     }
 
     @PostMapping("/getRole")
@@ -94,23 +97,23 @@ public class RoleController {
 
     @PostMapping("/assignRoleToUsers")
     @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
-    public Mono<ResultContext<Boolean>> assignRoleToUsers(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
+    public Mono<ResultContext<Boolean>> assignRoleToUsers(Authentication authentication, @RequestBody RoleParam param, Locale locale, ServerWebExchange exchange) {
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
-        return write(() -> grants.assignRole(authentication, param), locale);
+        return write(() -> grants.assignRole(authentication, param, PlatformHttpContext.traceId(exchange)), locale);
     }
 
     @PostMapping("/assignMenusToRole")
     @PreAuthorize("hasAnyAuthority('admin','role:update')")
-    public Mono<ResultContext<Boolean>> assignMenusToRole(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
+    public Mono<ResultContext<Boolean>> assignMenusToRole(Authentication authentication, @RequestBody RoleParam param, Locale locale, ServerWebExchange exchange) {
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
-        return replaceBindings(authentication, param.getRoleCode(), param.getMenus(), RbacRelationEnum.ROLE_TO_MENU, locale);
+        return replaceBindings(authentication, param.getRoleCode(), param.getMenus(), RbacRelationEnum.ROLE_TO_MENU, locale, exchange);
     }
 
     @PostMapping("/assignOperationsToRole")
     @PreAuthorize("hasAnyAuthority('admin','rbac:grant')")
-    public Mono<ResultContext<Boolean>> assignOperationsToRole(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
+    public Mono<ResultContext<Boolean>> assignOperationsToRole(Authentication authentication, @RequestBody RoleParam param, Locale locale, ServerWebExchange exchange) {
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
-        return replaceBindings(authentication, param.getRoleCode(), param.getMenuOperations(), RbacRelationEnum.ROLE_TO_OPERATION, locale);
+        return replaceBindings(authentication, param.getRoleCode(), param.getMenuOperations(), RbacRelationEnum.ROLE_TO_OPERATION, locale, exchange);
     }
 
     @PostMapping("/listRolesByUser")
@@ -126,10 +129,8 @@ public class RoleController {
 
 
     private Mono<ResultContext<Boolean>> replaceBindings(Authentication authentication, String source, List<String> targets,
-                                                         RbacRelationEnum type, Locale locale) {
-        return write(() -> type == RbacRelationEnum.ROLE_TO_MENU
-                ? rbacRelationService.replaceBindings(authentication.getName(), source, targets, type)
-                : grants.replace(authentication, source, targets, type), locale);
+                                                         RbacRelationEnum type, Locale locale, ServerWebExchange exchange) {
+        return write(() -> grants.replace(authentication, source, targets, type, PlatformHttpContext.traceId(exchange)), locale);
     }
 
     private static Mono<ResultContext<Boolean>> write(Supplier<Mono<Boolean>> operation, Locale locale) {
