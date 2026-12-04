@@ -9,3 +9,14 @@
 本机 Inspector 源码提交为 `2069a1a4`，实际启动器报告 `2.17.0`，依赖的 MCP Client SDK 为 `2.4.0`。以 `2025-11-25`、授权码、PKCE S256 和预注册为首期兼容候选，按实际客户端探针确认。
 
 响应式前置证据包括 S14 隔离恢复、S1a 登录与会话撤销、S1b 账号改名和 S2a 跨实例交付保护。正式生产接流仍按发布门槛签核。现行应用的 WebFlux base path 为 `/arte`，Spring AI 使用异步 Streamable HTTP。新入口使用精确路径 `/arte/mcp/article`，探针单独配置代理及发现路径。[响应式前置验收](ARTE%20响应式持久层改造任务清单.md#生产放行准备) · [账号与跨实例联验](../design/security/ARTE%20S1a%20认证会话开工记录.md#目标环境与成员邀请复验) · [OAuth 专项](../design/security/ARTE%20授权认证.md#4-实施阶段与验收)
+
+## 0.2 Inspector 协议探针
+
+用 JAR 内的实际依赖编译独立 Java WebFlux 夹具。Inspector CLI 本体收到 `401` 后发现资源和模拟授权端，使用预注册的公开客户端及 PKCE S256。隔离 Chromium 完成合成同意并回调 Inspector 的独立回环端口，校验回调的 `state`、`iss`。Inspector 兑换临时签名令牌后发现并调用 `probe.status`，返回 `arte-phase0-ok`。WebFlux 观察到实际协商的 `2025-11-25` 和后续请求携带 MCP 会话标识。发现、回调和调用均通过真实 HTTP。模拟授权端、合成工具及临时密钥仅用于测试。
+
+使用已构建的 Inspector 源码和 Arte 交付 JAR 复验。运行需要 JDK 21、Node、Python 3、OpenSSL、`curl`、`unzip`，以及 Inspector Web checkout 中安装的 Playwright。macOS 默认使用已安装的 Google Chrome，可通过 `ARTE_PROBE_BROWSER` 指定隔离测试用 Chromium。脚本退出后删除本轮浏览器及客户端临时凭据。
+
+```bash
+INSPECTOR_DIR=/path/to/MCP_Inspector JAVA_HOME=/path/to/jdk-21 \
+  bash backend/arte-app/src/test/fixtures/oauth-phase0/run.sh /path/to/arte-app-boot.jar
+```
