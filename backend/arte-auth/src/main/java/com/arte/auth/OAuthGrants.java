@@ -48,7 +48,7 @@ final class OAuthGrants {
     }
 
     Grant pending(String authorization, String code, String subject, long accountEpoch, String clientId,
-            long clientEpoch, String resource, AccountAuthority.Membership membership) {
+            long clientEpoch, String resource, String scope, AccountAuthority.Membership membership) {
         String id = UUID.randomUUID().toString();
         sql.sql("""
                 INSERT INTO arte_oauth_grant (grant_id, authorization_id, code_digest, subject_id, account_epoch,
@@ -58,7 +58,7 @@ final class OAuthGrants {
                     :tenant, :workspace, :tenantGeneration, :workspaceGeneration, 'PENDING', CURRENT_TIMESTAMP(6) + INTERVAL 8 HOUR)
                 """).param("id", id).param("authorization", authorization).param("code", digest(code))
                 .param("subject", subject).param("account", accountEpoch).param("client", clientId)
-                .param("clientEpoch", clientEpoch).param("resource", resource).param("scope", AuthorizationSettings.SCOPE)
+                .param("clientEpoch", clientEpoch).param("resource", resource).param("scope", scope)
                 .param("tenant", membership.tenant()).param("workspace", membership.workspace())
                 .param("tenantGeneration", membership.tenantGeneration())
                 .param("workspaceGeneration", membership.workspaceGeneration()).update();

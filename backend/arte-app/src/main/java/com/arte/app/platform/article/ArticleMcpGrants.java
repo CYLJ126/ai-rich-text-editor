@@ -12,7 +12,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.dao.DataAccessException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -27,7 +27,7 @@ import reactor.core.publisher.Mono;
  * @since 2026/12/04 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.article.mcp.oauth", name = "enabled", havingValue = "true")
+@ConditionalOnExpression("${arte.article.mcp.oauth.enabled:false} || ${arte.article.mcp.oauth.tools-enabled:false}")
 public final class ArticleMcpGrants {
     private static final Logger LOG = LoggerFactory.getLogger(ArticleMcpGrants.class);
     private static final Duration LOOKUP_TIMEOUT = Duration.ofSeconds(4);
@@ -58,7 +58,7 @@ public final class ArticleMcpGrants {
 
     private Mono<Grant> lookup(TokenFacts facts) {
         return sql.sql("""
-                SELECT g.tenant_id, g.workspace_id, g.expires_at
+                SELECT g.tenant_id, g.workspace_id, g.expires_at, u.user_name
                 FROM arte_oauth_grant g
                 JOIN arte_oauth_client_state c ON c.client_id = g.client_id
                 JOIN arte_platform_principal_identity p ON p.subject_id = g.subject_id AND p.provider = 'arte-rbac'
@@ -78,10 +78,10 @@ public final class ArticleMcpGrants {
                 """).bind("id", facts.id()).bind("subject", facts.subject()).bind("client", facts.client())
                 .bind("resource", facts.resource()).bind("scope", facts.scope())
                 .map((row, metadata) -> new AuthorityRow(new Scope(row.get("tenant_id", String.class),
-                        row.get("workspace_id", String.class)), row.get("expires_at", Instant.class))).one()
+                        row.get("workspace_id", String.class)), row.get("expires_at", Instant.class), row.get("user_name", String.class))).one()
                 .filter(row -> !facts.expiresAt().isAfter(row.expiresAt()) && facts.expiresAt().plusSeconds(30).isAfter(Instant.now()))
                 .map(row -> new Grant(facts, row.scope(), new TrustedActor(
-                        new Principal(facts.subject(), PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), Instant.now())));
+                        new Principal(facts.subject(), PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), Instant.now()), row.accountName()));
     }
 
     private static boolean authorityFailure(Throwable failure) {
@@ -93,11 +93,11 @@ public final class ArticleMcpGrants {
         return new AuthorityUnavailable();
     }
 
-    private record AuthorityRow(Scope scope, Instant expiresAt) {}
+    private record AuthorityRow(Scope scope, Instant expiresAt, String accountName) {}
 
     public record TokenFacts(String id, String subject, String client, String resource, String scope, Instant expiresAt) {}
 
-    public record Grant(TokenFacts facts, Scope scope, TrustedActor actor) {}
+    public record Grant(TokenFacts facts, Scope scope, TrustedActor actor, String accountName) {}
 
     public static final class InvalidGrant extends RuntimeException {
         public InvalidGrant() {

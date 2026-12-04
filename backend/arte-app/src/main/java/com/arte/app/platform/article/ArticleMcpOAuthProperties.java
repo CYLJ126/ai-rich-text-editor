@@ -10,7 +10,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @since 2026/12/04 ✾
  */
 @ConfigurationProperties("arte.article.mcp.oauth")
-public record ArticleMcpOAuthProperties(boolean enabled, URI issuer, URI jwkSetUri, boolean catalogEnabled) {
+public record ArticleMcpOAuthProperties(boolean enabled, URI issuer, URI jwkSetUri, boolean catalogEnabled, boolean toolsEnabled) {
     public static final String PATH = "/mcp/article";
     public static final String PUBLIC_PATH = "/arte" + PATH;
     public static final String METADATA_PATH = "/.well-known/oauth-protected-resource" + PUBLIC_PATH;
@@ -18,9 +18,13 @@ public record ArticleMcpOAuthProperties(boolean enabled, URI issuer, URI jwkSetU
     public static final String CATALOG_PATH = "/mcp/article-catalog";
     public static final String CATALOG_METADATA_PATH = "/.well-known/oauth-protected-resource/arte" + CATALOG_PATH;
     public static final String CATALOG_SCOPE = "mcp:article-catalog:read";
+    public static final String TOOL_PATH = "/mcp/tools";
+    public static final String TOOL_METADATA_PATH = "/.well-known/oauth-protected-resource/arte" + TOOL_PATH;
+    public static final String TOOL_SCOPE = "mcp:tools:invoke";
+    public static final String TOOL_CLIENT = "arte-inspector-tools";
 
     public ArticleMcpOAuthProperties {
-        if (enabled || catalogEnabled) {
+        if (enabled || catalogEnabled || toolsEnabled) {
             requireHttps(issuer);
             if (!issuer.toString().equals("https://" + issuer.getRawAuthority())) {
                 throw new IllegalArgumentException("Article MCP issuer requires a canonical HTTPS origin");

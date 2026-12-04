@@ -42,7 +42,7 @@ class ArticleMcpOAuthToolsTest {
     private final Principal principal = new Principal("subject", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE);
     private final ArticleMcpGrants.Grant grant = new ArticleMcpGrants.Grant(new ArticleMcpGrants.TokenFacts(
             "grant", "subject", "client", "https://issuer.invalid/arte/mcp/article", "mcp:article:read", Instant.MAX),
-            scope, new TrustedActor(principal, Instant.EPOCH));
+            scope, new TrustedActor(principal, Instant.EPOCH), "account");
     private final ArticleMcpGrants grants = mock(ArticleMcpGrants.class);
     private final R2dbcArticleWritingQueries queries = mock(R2dbcArticleWritingQueries.class);
     private final R2dbcArticleSourceAuthorization sources = mock(R2dbcArticleSourceAuthorization.class);

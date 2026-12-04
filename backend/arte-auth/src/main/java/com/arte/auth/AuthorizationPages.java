@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -57,16 +58,18 @@ final class AuthorizationPages {
             @RequestParam("client_id") String clientId, @RequestParam String state) {
         String authorizationId = grants.consentAuthorization(state, false);
         OAuth2Authorization authorization = authorizationId == null ? null : authorizations.findById(authorizationId);
-        if (authorization == null || !authorization.getPrincipalName().equals(user.getName())
-                || !settings.clientId().equals(clientId) || !clientId.equals(authorization.getRegisteredClientId())) {
+        OAuth2AuthorizationRequest original = authorization == null ? null : authorization.getAttribute(OAuth2AuthorizationRequest.class.getName());
+        AuthorizationSettings.InteractiveResource resource = original == null ? null :
+                settings.resource(clientId, original.getAdditionalParameters().get("resource"), original.getScopes());
+        if (resource == null || !authorization.getPrincipalName().equals(user.getName()) || !clientId.equals(authorization.getRegisteredClientId())) {
             return ResponseEntity.badRequest().build();
         }
         List<AccountAuthority.Membership> workspaces = accounts.workspaces(user.getName());
         StringBuilder form = new StringBuilder("""
-                <p>MCP Inspector 请求读取所选工作空间中允许外发的文章与集合。</p>
+                <p>%s</p>
                 <form method="post" action="/oauth2/authorize">
                 %s%s%s
-                """.formatted(csrf(request), hidden("client_id", clientId), hidden("state", state)));
+                """.formatted(escape(resource.description()), csrf(request), hidden("client_id", clientId), hidden("state", state)));
         if (workspaces.isEmpty()) {
             form.append("<p>当前账号没有可授权的工作空间。</p>");
         } else {
@@ -76,10 +79,10 @@ final class AuthorizationPages {
                         .append(escape(membership.name())).append(" · ").append(escape(membership.workspace())).append("</option>");
             }
             form.append("</select></label> <button type=submit name=scope value=\"")
-                    .append(AuthorizationSettings.SCOPE).append("\">同意授权</button>");
+                    .append(escape(resource.scope())).append("\">同意授权</button>");
         }
         form.append(" <button type=submit formnovalidate>拒绝</button></form>");
-        return page("授予文章访问权限", form.toString(), "'self' " + settings.callback());
+        return page(resource.title(), form.toString(), "'self' " + settings.callback());
     }
 
     @GetMapping("/oauth2/grants")

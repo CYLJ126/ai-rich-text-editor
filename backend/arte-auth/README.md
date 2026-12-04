@@ -1,8 +1,8 @@
 # ARTE OAuth 授权服务
 
-`arte-auth` 用 Spring Security 的 Servlet 授权服务器实现文章 MCP 试点的授权端。它独立启动，复用 `arte-app` 的账号、稳定主体及成员资格。首期只登记一个 Inspector 公开客户端，使用授权码和 PKCE S256。授权端职责止于签发和 grant 生命周期，文章 OAuth 资源端由 1B 接入。
+`arte-auth` 用 Spring Security 的 Servlet 授权服务器实现 MCP 试点的授权端。它独立启动，复用 `arte-app` 的账号、稳定主体及成员资格。文章 Inspector 公开客户端使用授权码和 PKCE S256，文章 OAuth 资源端由 1B 接入。
 
-阶段 2 增加独立的 `arte-catalog-check` 机密客户端。它使用 `client_secret_basic` 和 Client Credentials，授权范围是一个现存工作空间的目录元数据。两个客户端分别拥有授权方式、scope 和令牌受众。
+阶段 2 增加独立的 `arte-catalog-check` 机密客户端，使用 `client_secret_basic` 和 Client Credentials 访问一个工作空间的目录元数据。S12 增加 `arte-inspector-tools` 公开客户端，使用授权码和 PKCE S256 调用固定的本地文本统计工具。三个客户端各自绑定资源受众和 scope。
 
 ## 本地构建与隔离验收
 
@@ -41,3 +41,13 @@ INSPECTOR_DIR=/path/to/MCP_Inspector JAVA_HOME=/path/to/jdk-21 \
 5. 周期性调用 `node backend/arte-auth/tools/arte-catalog-check.cjs`。任务进程配置 `ARTE_CATALOG_ISSUER`、`ARTE_CATALOG_TENANT_ID`、`ARTE_CATALOG_WORKSPACE_ID`、`ARTE_CATALOG_CLIENT_SECRET_FILE` 并信任发行者 HTTPS 证书。每次取新令牌并校验目录分页，最多 10 页、45 秒。巡检只输出 `status` 和 `elapsedMs`，失败非零退出。
 
 隔离脚本末尾传 `2` 执行目录开发回归，传 `joint` 集中验证 1B 与阶段 2。生产调度、代理启用、凭据轮换和发布签核按目标环境办理。[阶段 2 契约](../../docs/design/security/ARTE%20授权认证.md#阶段-2-首个无人值守用例)
+
+## S12 互动文本工具
+
+授权端通过 `ARTE_AUTH_TOOLS_ENABLED=true` 启用固定客户端 `arte-inspector-tools`，与文章 Inspector 使用相同登记回调。资源端通过 `arte.article.mcp.oauth.tools-enabled=true` 启用 `/arte/mcp/tools`，使用相同 HTTPS issuer 和 JWK。两个开关默认关闭。代理将 `/.well-known/oauth-protected-resource/arte/mcp/tools` 转发到应用 base path `/arte` 下的同名路径。
+
+工具令牌受众为 `{issuer}/arte/mcp/tools`，scope 为 `mcp:tools:invoke`。每笔授权绑定用户选择的一个工作空间。工具调用需提供 `scope`、本人当前文本工具 `bindingId`、`operationId` 和 `text`。先通过现有站点工具管理发布 `text.countCodePoints@v1` 并准备该空间内的个人绑定。执行使用原有免费策略和工具 Worker，Worker 配置经审核的工具清单摘要。[现有工具部署路径](../arte-ai/docs/runbooks/tool-deployment.md)
+
+`text.countCodePoints` 返回 `succeeded` 和 `codePoints`，或返回 `pending`。收到 `pending` 时在同一授权下使用相同 `operationId` 和参数重试以读取原调用，操作键不延长总执行期限。受理、派发、调用本地适配器和结果交付均复核当前授权。请求的工具文本按现有 Invocation 快照策略保存，审计日志记录授权和调用关联字段。
+
+隔离脚本末尾传 `3` 验证实际 Inspector 调用、同一授权内的幂等重放和排队撤权。用 `ToolManifestCalculatorTest` 计算清单时同时设置 `ARTE_AI_ENABLED=true` 和 `ARTE_ARTICLE_WRITING_ENABLED=true`。将该轮摘要传给 `ARTE_AI_EXECUTION_SCHEDULING_TOOL_MANIFEST`，与两个测试节点的实际工具清单保持一致。试点放行前另核对目标环境的工具发布、本人绑定、代理及运行保障。[S12 验证记录](../../docs/verification/ARTE%20OAuth%20S12%20文本工具隔离验证记录.md)

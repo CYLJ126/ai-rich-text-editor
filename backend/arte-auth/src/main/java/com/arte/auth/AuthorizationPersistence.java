@@ -26,7 +26,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 装配框架 JDBC 持久化及启动时的单客户端预注册。
+ * 装配框架 JDBC 持久化及启动时的固定客户端预注册。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/12/04 ✾
@@ -76,31 +76,38 @@ class AuthorizationPersistence {
             JdbcClient sql, OAuthGrants grants, AccountAuthority accounts, PlatformTransactionManager manager) {
         return args -> new TransactionTemplate(manager).executeWithoutResult(status -> {
             accounts.verifyTimeZone();
-            RegisteredClient expected = RegisteredClient.withId(settings.clientId())
-                    .clientId(settings.clientId()).clientName("MCP Inspector")
-                    .clientAuthenticationMethod(ClientAuthenticationMethod.NONE)
-                    .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-                    .redirectUri(settings.callback().toString()).scope(AuthorizationSettings.SCOPE)
-                    .clientSettings(ClientSettings.builder().requireProofKey(true).requireAuthorizationConsent(true).build())
-                    .tokenSettings(TokenSettings.builder().authorizationCodeTimeToLive(Duration.ofSeconds(60))
-                            .accessTokenTimeToLive(Duration.ofMinutes(5)).build())
-                    .build();
-            RegisteredClient prior = clients.findByClientId(settings.clientId());
-            if (prior == null) {
-                clients.save(expected);
-                sql.sql("INSERT INTO arte_oauth_client_state (client_id, enabled, disable_epoch) VALUES (:id, true, 0)")
-                        .param("id", expected.getClientId()).update();
-                return;
-            }
-            if (!prior.getId().equals(expected.getId()) || !prior.getRedirectUris().equals(expected.getRedirectUris())
-                    || !prior.getScopes().equals(expected.getScopes()) || prior.getClientSecret() != null
-                    || !prior.getClientAuthenticationMethods().equals(Set.of(ClientAuthenticationMethod.NONE))
-                    || !prior.getAuthorizationGrantTypes().equals(Set.of(AuthorizationGrantType.AUTHORIZATION_CODE))
-                    || !prior.getClientSettings().equals(expected.getClientSettings())
-                    || !prior.getTokenSettings().equals(expected.getTokenSettings())
-                    || grants.client(prior.getClientId(), false) == null) {
-                throw new IllegalStateException("Stored OAuth client differs from the authorized registration");
+            for (AuthorizationSettings.InteractiveResource resource : settings.resources()) {
+                registerInspectorResource(clients, settings, sql, grants, resource);
             }
         });
+    }
+
+    private static void registerInspectorResource(RegisteredClientRepository clients, AuthorizationSettings settings,
+            JdbcClient sql, OAuthGrants grants, AuthorizationSettings.InteractiveResource resource) {
+        RegisteredClient expected = RegisteredClient.withId(resource.client())
+                .clientId(resource.client()).clientName("MCP Inspector")
+                .clientAuthenticationMethod(ClientAuthenticationMethod.NONE)
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .redirectUri(settings.callback().toString()).scope(resource.scope())
+                .clientSettings(ClientSettings.builder().requireProofKey(true).requireAuthorizationConsent(true).build())
+                .tokenSettings(TokenSettings.builder().authorizationCodeTimeToLive(Duration.ofSeconds(60))
+                        .accessTokenTimeToLive(Duration.ofMinutes(5)).build())
+                .build();
+        RegisteredClient prior = clients.findByClientId(resource.client());
+        if (prior == null) {
+            clients.save(expected);
+            sql.sql("INSERT INTO arte_oauth_client_state (client_id, enabled, disable_epoch) VALUES (:id, true, 0)")
+                    .param("id", expected.getClientId()).update();
+            return;
+        }
+        if (!prior.getId().equals(expected.getId()) || !prior.getRedirectUris().equals(expected.getRedirectUris())
+                || !prior.getScopes().equals(expected.getScopes()) || prior.getClientSecret() != null
+                || !prior.getClientAuthenticationMethods().equals(Set.of(ClientAuthenticationMethod.NONE))
+                || !prior.getAuthorizationGrantTypes().equals(Set.of(AuthorizationGrantType.AUTHORIZATION_CODE))
+                || !prior.getClientSettings().equals(expected.getClientSettings())
+                || !prior.getTokenSettings().equals(expected.getTokenSettings())
+                || grants.client(prior.getClientId(), false) == null) {
+            throw new IllegalStateException("Stored OAuth client differs from the authorized registration");
+        }
     }
 }

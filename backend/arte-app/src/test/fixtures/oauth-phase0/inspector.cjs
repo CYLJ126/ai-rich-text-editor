@@ -12,10 +12,11 @@ const callback = new URL(process.env.ARTE_PROBE_CALLBACK);
 assert.ok([resource, issuer, callback].every(url => url.hostname === '127.0.0.1'));
 const {chromium} = require(join(checkout, 'clients/web/node_modules/playwright'));
 const launcher = join(checkout, 'clients/launcher/build/index.js');
-const scope = 'mcp:article:read';
+const scope = process.env.ARTE_PROBE_SCOPE ?? 'mcp:article:read';
 const clientId = process.env.ARTE_PROBE_CLIENT_ID ?? 'arte-inspector-phase0';
 const loginFixture = process.env.ARTE_PROBE_ARTE_LOGIN;
 const articleCall = process.env.ARTE_PROBE_INSPECTOR_ARTICLE ? JSON.parse(process.env.ARTE_PROBE_INSPECTOR_ARTICLE) : null;
+const textCall = process.env.ARTE_PROBE_INSPECTOR_TEXT ? JSON.parse(process.env.ARTE_PROBE_INSPECTOR_TEXT) : null;
 const authCache = join(runtime, 'oauth.json');
 const clientConfig = join(runtime, 'client.json');
 mkdirSync(runtime, {mode: 0o700, recursive: true});
@@ -86,8 +87,9 @@ function runInspector(method, interactive) {
     const options = [launcher, '--cli', '--server-url', resource.href, '--transport', 'http', '--protocol-era', 'modern',
       '--client-id', clientId, '--callback-url', callback.href, '--method', method, '--format', 'json'];
     if (!interactive) {
-      options.push('--stored-auth-only', '--tool-name', articleCall ? 'article.v1.read_version' : 'probe.status');
-      if (articleCall) options.push('--tool-args-json', JSON.stringify(articleCall.arguments));
+      const tool = textCall ? 'text.countCodePoints' : articleCall ? 'article.v1.read_version' : 'probe.status';
+      options.push('--stored-auth-only', '--tool-name', tool);
+      if (textCall || articleCall) options.push('--tool-args-json', JSON.stringify((textCall ?? articleCall).arguments));
     }
     const command = interactive ? 'python3' : process.execPath;
     const args = interactive ? [join(__dirname, 'inspector-tty.py'), process.execPath, ...options] : options;
@@ -140,6 +142,18 @@ function runInspector(method, interactive) {
 }
 
 async function main() {
+  if (textCall) {
+    assert.match(await runInspector('tools/list', true), /"name"\s*:\s*"text\.countCodePoints"/);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const response = await runInspector('tools/call', false);
+      if (/"codePoints"\s*:\s*3\b/.test(response)) {
+        console.log(JSON.stringify({client: 'Inspector CLI', browserCallback: true, localTextCodePoints: 3}));
+        return;
+      }
+      assert.ok(/"status"\s*:\s*"pending"/.test(response), 'Inspector did not return a count or pending receipt');
+    }
+    throw new Error('Inspector text tool did not finish within its original execution deadline');
+  }
   if (articleCall) {
     const catalog = await runInspector('tools/list', true);
     for (const tool of ['article.v1.read_version', 'article.v1.search', 'article.v1.list_collections']) assert.ok(catalog.includes(tool));

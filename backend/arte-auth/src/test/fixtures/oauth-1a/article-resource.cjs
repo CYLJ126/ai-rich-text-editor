@@ -79,12 +79,12 @@ function call(node, token, name, args) {
   return rpc(node, token, 'tools/call', {name, arguments: args});
 }
 
-async function issue(page, user = account, authorizedScope = scope) {
+async function issue(page, user = account, authorizedScope = scope, target = {client, resource, scopeName}) {
   const verifier = randomBytes(40).toString('base64url');
   const state = randomBytes(18).toString('base64url');
   const request = new URL('/oauth2/authorize', origin);
-  request.search = new URLSearchParams({response_type: 'code', client_id: client, redirect_uri: callback.href,
-    resource: resource.href, scope: scopeName, state, code_challenge_method: 'S256',
+  request.search = new URLSearchParams({response_type: 'code', client_id: target.client, redirect_uri: callback.href,
+    resource: target.resource.href, scope: target.scopeName, state, code_challenge_method: 'S256',
     code_challenge: createHash('sha256').update(verifier).digest('base64url')});
   await page.goto(request.href);
   if (new URL(page.url()).pathname === '/oauth2/login') {
@@ -95,15 +95,15 @@ async function issue(page, user = account, authorizedScope = scope) {
   await page.waitForURL(url => url.pathname === '/oauth2/consent');
   const csrf = await page.locator('input[name="_csrf"]').getAttribute('value');
   const consent = await page.request.post(new URL('/oauth2/authorize', origin).href, {maxRedirects: 0,
-    form: {_csrf: csrf, client_id: client, state: new URL(page.url()).searchParams.get('state'), scope: scopeName, workspace: authorizedScope.workspaceId}});
+    form: {_csrf: csrf, client_id: target.client, state: new URL(page.url()).searchParams.get('state'), scope: target.scopeName, workspace: authorizedScope.workspaceId}});
   assert.equal(consent.status(), 303);
   const returned = new URL(consent.headers().location);
   assert.equal(returned.origin + returned.pathname, callback.href);
   assert.equal(returned.searchParams.get('state'), state);
   assert.equal(returned.searchParams.get('iss'), origin.origin);
   const token = await fetch(new URL('/oauth2/token', origin), {method: 'POST', body: new URLSearchParams({
-    grant_type: 'authorization_code', client_id: client, code: returned.searchParams.get('code'),
-    code_verifier: verifier, resource: resource.href, redirect_uri: callback.href}), signal: AbortSignal.timeout(10000)});
+    grant_type: 'authorization_code', client_id: target.client, code: returned.searchParams.get('code'),
+    code_verifier: verifier, resource: target.resource.href, redirect_uri: callback.href}), signal: AbortSignal.timeout(10000)});
   assert.equal(token.status, 200);
   const json = await token.json();
   assert.ok(json.access_token);
@@ -284,7 +284,7 @@ async function main() {
   }
 }
 
-module.exports = {issue, call, rpc, result, rejected, sql};
+module.exports = {issue, call, rpc, result, rejected, sql, jwtBody, signedFixture};
 
 if (require.main === module) main().catch(error => {
   console.error(error.message.replace(/https?:\/\/[^\s"<>]+/g, '[loopback URL]'));

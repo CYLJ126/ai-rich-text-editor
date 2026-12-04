@@ -20,6 +20,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.web.server.WebFilterChainProxy;
+import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -49,20 +50,24 @@ class WebSecurityConfigTest {
     @Test
     void disabledArticleOAuthPathDoesNotFallThroughToSiteChain() {
         var beans = new DefaultListableBeanFactory();
-        var settings = new ArticleMcpOAuthProperties(false, null, null, false);
+        ArticleMcpOAuthProperties settings = new ArticleMcpOAuthProperties(false, null, null, false, false);
         var config = new ArticleMcpOAuthSecurity();
         var oauth = config.articleMcpOAuthChain(ServerHttpSecurity.http(), settings, beans.getBeanProvider(ArticleMcpGrants.class));
         var catalog = config.articleCatalogMcpOAuthChain(ServerHttpSecurity.http(), settings, beans.getBeanProvider(ArticleCatalogAuthority.class));
+        SecurityWebFilterChain tools = config.toolMcpOAuthChain(ServerHttpSecurity.http(), settings, beans.getBeanProvider(ArticleMcpGrants.class));
         var fallback = ServerHttpSecurity.http().csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .authorizeExchange(routes -> routes.anyExchange().permitAll()).build();
         var http = WebTestClient.bindToWebHandler(exchange -> exchange.getResponse().setComplete())
-                .webFilter(new WebFilterChainProxy(oauth, catalog, fallback)).build();
+                .webFilter(new WebFilterChainProxy(oauth, catalog, tools, fallback)).build();
         http.post().uri(ArticleMcpOAuthProperties.PATH).exchange().expectStatus().isNotFound();
         http.post().uri(ArticleMcpOAuthProperties.PATH + "/child").exchange().expectStatus().isNotFound();
         http.get().uri(ArticleMcpOAuthProperties.METADATA_PATH).exchange().expectStatus().isNotFound();
         http.post().uri(ArticleMcpOAuthProperties.CATALOG_PATH).exchange().expectStatus().isNotFound();
         http.post().uri(ArticleMcpOAuthProperties.CATALOG_PATH + "/child").exchange().expectStatus().isNotFound();
         http.get().uri(ArticleMcpOAuthProperties.CATALOG_METADATA_PATH).exchange().expectStatus().isNotFound();
+        http.post().uri(ArticleMcpOAuthProperties.TOOL_PATH).exchange().expectStatus().isNotFound();
+        http.post().uri(ArticleMcpOAuthProperties.TOOL_PATH + "/child").exchange().expectStatus().isNotFound();
+        http.get().uri(ArticleMcpOAuthProperties.TOOL_METADATA_PATH).exchange().expectStatus().isNotFound();
         http.post().uri("/mcp").exchange().expectStatus().isOk();
     }
 

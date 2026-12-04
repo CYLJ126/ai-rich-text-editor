@@ -87,10 +87,14 @@ final class AuthorizationTransactions {
         Authentication principal = (Authentication) request.getPrincipal();
         long epoch = accounts.epoch(principal);
         OAuth2Authorization authorization = authorizationId == null ? null : authorizations.findById(authorizationId);
-        if (authorization == null || epoch < 0 || !authorization.getPrincipalName().equals(principal.getName())
+        OAuth2AuthorizationRequest originalRequest = authorization == null ? null : authorization.getAttribute(OAuth2AuthorizationRequest.class.getName());
+        AuthorizationSettings.InteractiveResource resource = originalRequest == null ? null :
+                settings.resource(request.getClientId(), originalRequest.getAdditionalParameters().get("resource"), originalRequest.getScopes());
+        if (resource == null || epoch < 0 || !authorization.getPrincipalName().equals(principal.getName())
+                || !request.getClientId().equals(authorization.getRegisteredClientId())
                 || !(authorization.getAttribute(Principal.class.getName()) instanceof Authentication original)
                 || accounts.epoch(original) != epoch
-                || !settings.clientId().equals(request.getClientId()) || !accounts.current(principal.getName(), epoch, true)) {
+                || !accounts.current(principal.getName(), epoch, true)) {
             throw consentError(OAuth2ErrorCodes.INVALID_REQUEST);
         }
         OAuthGrants.Client client = grants.client(request.getClientId(), true);
@@ -108,7 +112,7 @@ final class AuthorizationTransactions {
                 return Outcome.rejected(denied);
             }
         }
-        if (!Set.of(AuthorizationSettings.SCOPE).equals(request.getScopes())
+        if (!Set.of(resource.scope()).equals(request.getScopes())
                 || !(request.getAdditionalParameters().get("workspace") instanceof String workspace)
                 || workspace.isBlank() || workspace.length() > 256) {
             throw consentError(OAuth2ErrorCodes.INVALID_REQUEST);
@@ -120,19 +124,19 @@ final class AuthorizationTransactions {
         OAuth2AuthorizationCodeRequestAuthenticationToken response =
                 (OAuth2AuthorizationCodeRequestAuthenticationToken) framework.authenticate(request);
         OAuthGrants.Grant grant = grants.pending(authorizationId, response.getAuthorizationCode().getTokenValue(),
-                principal.getName(), epoch, request.getClientId(), client.epoch(), settings.resource(), membership);
+                principal.getName(), epoch, request.getClientId(), client.epoch(), resource.uri(), resource.scope(), membership);
         return Outcome.accepted(response, grant.id(), "pending");
     }
 
     private Outcome exchange(AuthenticationProvider framework, OAuth2AuthorizationCodeAuthenticationToken request) {
-        if (!settings.resource().equals(request.getAdditionalParameters().get("resource"))) {
+        OAuth2ClientAuthenticationToken principal = (OAuth2ClientAuthenticationToken) request.getPrincipal();
+        Object resource = request.getAdditionalParameters().get("resource");
+        if (settings.resources().stream().noneMatch(item -> item.client().equals(principal.getName()) && item.uri().equals(resource))) {
             throw new OAuth2AuthenticationException("invalid_target");
         }
         OAuthGrants.Grant grant = grants.lockCode(request.getCode());
-        OAuth2ClientAuthenticationToken principal = (OAuth2ClientAuthenticationToken) request.getPrincipal();
-        if (grant == null || "REVOKED".equals(grant.state()) || !settings.clientId().equals(grant.client())
-                || !grant.client().equals(principal.getName())
-                || !grant.resource().equals(settings.resource())) {
+        if (grant == null || "REVOKED".equals(grant.state()) || !grant.client().equals(principal.getName())
+                || settings.resource(grant.client(), resource, Set.of(grant.scope())) == null || !grant.resource().equals(resource)) {
             throw invalidGrant();
         }
         OAuth2Authorization authorization = authorizations.findById(grant.authorization());

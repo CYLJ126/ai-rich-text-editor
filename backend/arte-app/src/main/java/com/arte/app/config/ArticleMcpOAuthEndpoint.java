@@ -1,5 +1,11 @@
 package com.arte.app.config;
 
+import com.arte.ai.application.tool.admission.ToolAdmissionService;
+import com.arte.ai.spi.persistence.ExecutionLookupStore;
+import com.arte.ai.spi.persistence.ExecutionResultStore;
+import com.arte.app.platform.ai.McpToolAuthorization;
+import com.arte.app.platform.ai.R2dbcToolUseAuthorization;
+import com.arte.app.platform.ai.TextMcpTool;
 import com.arte.app.platform.article.ArticleMcpGrants;
 import com.arte.app.platform.article.ArticleCatalogAuthority;
 import com.arte.app.platform.article.ArticleCatalogMcpTools;
@@ -16,6 +22,7 @@ import io.modelcontextprotocol.modern.McpSchema.Implementation;
 import io.modelcontextprotocol.modern.server.McpServer;
 import io.modelcontextprotocol.modern.server.feature.McpAsyncTool;
 import io.modelcontextprotocol.modern.server.feature.ToolsFeature;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +54,9 @@ import static com.arte.app.platform.article.ArticleMcpOAuthProperties.CATALOG_PA
 import static com.arte.app.platform.article.ArticleMcpOAuthProperties.CATALOG_SCOPE;
 import static com.arte.app.platform.article.ArticleMcpOAuthProperties.PATH;
 import static com.arte.app.platform.article.ArticleMcpOAuthProperties.READ_SCOPE;
+import static com.arte.app.platform.article.ArticleMcpOAuthProperties.TOOL_METADATA_PATH;
+import static com.arte.app.platform.article.ArticleMcpOAuthProperties.TOOL_PATH;
+import static com.arte.app.platform.article.ArticleMcpOAuthProperties.TOOL_SCOPE;
 import static com.arte.app.platform.article.ArticleMcpOAuthTools.GRANT_ATTRIBUTE;
 import static com.arte.app.platform.article.ArticleMcpOAuthTools.REQUEST_ID_ATTRIBUTE;
 import static com.arte.app.platform.article.ArticleMcpOAuthTools.AUTHORITY_UNAVAILABLE;
@@ -84,11 +94,20 @@ public class ArticleMcpOAuthEndpoint {
                 Set.of(ArticleCatalogMcpTools.TOOL));
     }
 
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(prefix = "arte.article.mcp.oauth", name = "tools-enabled", havingValue = "true")
+    OAuthTransport textToolTransport(ToolAdmissionService admission, ExecutionLookupStore executions, ExecutionResultStore results,
+            R2dbcToolUseAuthorization platform, McpToolAuthorization authority, @Qualifier("aiClock") Clock clock,
+            @Qualifier("mcpServerJsonMapper") ObjectProvider<JsonMapper> stationMapper) {
+        JsonMapper json = stationMapper.getIfAvailable(() -> new McpServerJsonMapperAutoConfiguration().mcpServerJsonMapper());
+        return transport(json, TOOL_PATH, "arte-text-tools", new TextMcpTool(admission, executions, results, platform, authority, clock), Set.of(TextMcpTool.NAME));
+    }
+
     private static OAuthTransport transport(JsonMapper json, String path, String name, Object handlers, Set<String> allowlist) {
         List<McpAsyncTool> tools = new AsyncModernMcpToolProvider(List.of(handlers)).getTools();
         if (tools.size() != allowlist.size() || !tools.stream().map(tool -> tool.definition().name())
                 .collect(Collectors.toUnmodifiableSet()).equals(allowlist)) {
-            throw new IllegalStateException("Unexpected article OAuth tool catalogue");
+            throw new IllegalStateException("Unexpected OAuth MCP tool catalogue");
         }
         JacksonMcpJsonMapper mapper = new JacksonMcpJsonMapper(json);
         McpServer server = McpServer.builder().serverInfo(Implementation.builder(name, "1").build())
@@ -122,6 +141,12 @@ public class ArticleMcpOAuthEndpoint {
     RouterFunction<ServerResponse> articleCatalogMcpRoutes(@Qualifier("articleCatalogTransport") OAuthTransport oauth,
             ArticleMcpOAuthProperties properties) {
         return routes(oauth, properties, CATALOG_PATH, CATALOG_METADATA_PATH, CATALOG_SCOPE, ArticleCatalogAuthority.Access.class);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.article.mcp.oauth", name = "tools-enabled", havingValue = "true")
+    RouterFunction<ServerResponse> toolMcpRoutes(@Qualifier("textToolTransport") OAuthTransport oauth, ArticleMcpOAuthProperties properties) {
+        return routes(oauth, properties, TOOL_PATH, TOOL_METADATA_PATH, TOOL_SCOPE, ArticleMcpGrants.Grant.class);
     }
 
     private static RouterFunction<ServerResponse> routes(OAuthTransport oauth, ArticleMcpOAuthProperties properties,

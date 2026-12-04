@@ -8,6 +8,8 @@ import com.arte.ai.pojo.tool.ToolApproval;
 import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ai.spi.auth.ToolManagementAccess;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
+import com.arte.app.platform.ai.tool.LocalTextTools;
+import com.arte.app.platform.article.ArticleMcpGrants;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -20,6 +22,8 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
@@ -55,9 +59,16 @@ public final class R2dbcToolUseAuthorization {
     private final R2dbcCurrentOperations operations;
     private final PlatformJson json;
     private final Clock clock;
+    private final ObjectProvider<McpToolAuthorization> mcp;
 
     public R2dbcToolUseAuthorization(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                       PlatformJson json, @Qualifier("aiClock") Clock clock) {
+        this(database, transactions, identities, json, clock, null);
+    }
+
+    @Autowired
+    public R2dbcToolUseAuthorization(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                      PlatformJson json, @Qualifier("aiClock") Clock clock, ObjectProvider<McpToolAuthorization> mcp) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -65,6 +76,7 @@ public final class R2dbcToolUseAuthorization {
         this.operations = new R2dbcCurrentOperations(database);
         this.json = json;
         this.clock = clock;
+        this.mcp = mcp;
     }
 
     Mono<Set<String>> authorize(ExecutionContext context, DefinitionRef tool, Set<String> required) {
@@ -76,7 +88,16 @@ public final class R2dbcToolUseAuthorization {
     }
 
     Mono<Set<String>> require(ExecutionContext context, DefinitionRef tool, Set<String> required) {
-        return require(context, LocalWorkspaceTools.TOOL.equals(tool), required);
+        Mono<Set<String>> platform = require(context, LocalWorkspaceTools.TOOL.equals(tool), required);
+        if (!McpToolAuthorization.delegated(context)) {
+            return platform;
+        }
+        McpToolAuthorization authority = mcp == null ? null : mcp.getIfAvailable();
+        if (authority == null || !LocalTextTools.TOOL.equals(tool)) {
+            return Mono.error(denied());
+        }
+        return transactions.requireWritable().then(authority.require(context))
+                .onErrorMap(ArticleMcpGrants.InvalidGrant.class, failure -> denied()).then(platform);
     }
 
     private Mono<Set<String>> require(ExecutionContext context, boolean workspaceWrite, Set<String> required) {

@@ -54,6 +54,10 @@ import static com.arte.app.platform.article.ArticleMcpOAuthProperties.CATALOG_PA
 import static com.arte.app.platform.article.ArticleMcpOAuthProperties.CATALOG_SCOPE;
 import static com.arte.app.platform.article.ArticleMcpOAuthProperties.PATH;
 import static com.arte.app.platform.article.ArticleMcpOAuthProperties.READ_SCOPE;
+import static com.arte.app.platform.article.ArticleMcpOAuthProperties.TOOL_CLIENT;
+import static com.arte.app.platform.article.ArticleMcpOAuthProperties.TOOL_METADATA_PATH;
+import static com.arte.app.platform.article.ArticleMcpOAuthProperties.TOOL_PATH;
+import static com.arte.app.platform.article.ArticleMcpOAuthProperties.TOOL_SCOPE;
 
 /**
  * 在站点令牌链之前处理独立文章 MCP 的 OAuth 访问令牌和发现响应。
@@ -75,8 +79,7 @@ public class ArticleMcpOAuthSecurity {
     SecurityWebFilterChain articleMcpOAuthChain(ServerHttpSecurity http, ArticleMcpOAuthProperties settings,
             ObjectProvider<ArticleMcpGrants> grants) {
         return chain(http, settings, PATH, METADATA_PATH, READ_SCOPE, settings.enabled(),
-                settings.enabled() ? grants.getObject()::authenticate : null,
-                jwt -> !jwt.hasClaim("arte_actor_kind") && jwt.getClaims().get("arte_grant_id") instanceof String id && id.matches("[a-f0-9-]{36}"));
+                settings.enabled() ? grants.getObject()::authenticate : null, ArticleMcpOAuthSecurity::interactiveClaims);
     }
 
     @Bean
@@ -85,6 +88,20 @@ public class ArticleMcpOAuthSecurity {
             ObjectProvider<ArticleCatalogAuthority> catalog) {
         return chain(http, settings, CATALOG_PATH, CATALOG_METADATA_PATH, CATALOG_SCOPE, settings.catalogEnabled(),
                 settings.catalogEnabled() ? catalog.getObject()::authenticate : null, ArticleCatalogAuthority::validClaims);
+    }
+
+    @Bean
+    @Order(0)
+    SecurityWebFilterChain toolMcpOAuthChain(ServerHttpSecurity http, ArticleMcpOAuthProperties settings,
+            ObjectProvider<ArticleMcpGrants> grants) {
+        return chain(http, settings, TOOL_PATH, TOOL_METADATA_PATH, TOOL_SCOPE, settings.toolsEnabled(),
+                settings.toolsEnabled() ? grants.getObject()::authenticate : null,
+                jwt -> interactiveClaims(jwt) && TOOL_CLIENT.equals(jwt.getClaimAsString("client_id"))
+                        && jwt.getExpiresAt().isAfter(Instant.now()));
+    }
+
+    private static boolean interactiveClaims(Jwt jwt) {
+        return !jwt.hasClaim("arte_actor_kind") && jwt.getClaims().get("arte_grant_id") instanceof String id && id.matches("[a-f0-9-]{36}");
     }
 
     private static SecurityWebFilterChain chain(ServerHttpSecurity http, ArticleMcpOAuthProperties settings,

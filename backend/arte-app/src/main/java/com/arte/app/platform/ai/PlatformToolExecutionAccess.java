@@ -7,9 +7,11 @@ import com.arte.ai.pojo.tool.LocalToolCall;
 import com.arte.ai.pojo.tool.ToolAdmissionInput;
 import com.arte.ai.pojo.tool.ToolBindingResolution;
 import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.pojo.tool.ToolExecutionPolicy;
 import com.arte.ai.spi.auth.ToolAdmissionAccess;
 import com.arte.ai.spi.auth.ToolExecutionAccess;
 import com.arte.app.platform.ai.tool.ToolUsagePolicy;
+import com.arte.app.platform.ai.tool.LocalTextTools;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 
@@ -125,7 +127,7 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
 
     @Override
     public Mono<Permit> authorizeCharged(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
-        return paid == null ? Mono.error(denied()) : paid.authorize(input, context, binding);
+        return paid == null || McpToolAuthorization.delegated(context) ? Mono.error(denied()) : paid.authorize(input, context, binding);
     }
 
     @Override
@@ -144,6 +146,11 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
     private void verify(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
         if (context.budgetRef() != null || !binding.owner().equals(ExecutionOwners.from(context)))
             throw denied();
+        if (McpToolAuthorization.delegated(context) && (reactive == null || !LocalTextTools.TOOL.equals(binding.tool().tool().definition())
+                || binding.effectivePolicy().approvalMode() != ToolExecutionPolicy.ApprovalMode.NONE
+                || binding.tool().tool().price() != null)) {
+            throw denied();
+        }
         tools.requireFree(input, binding);
     }
 

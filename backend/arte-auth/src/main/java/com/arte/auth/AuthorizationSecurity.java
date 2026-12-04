@@ -101,8 +101,12 @@ class AuthorizationSecurity {
                                             ? List.of("authorization_code", "client_credentials") : List.of("authorization_code"));
                                     claims.put("token_endpoint_auth_methods_supported", catalog.enabled()
                                             ? List.of("none", "client_secret_basic") : List.of("none"));
-                                    claims.put("scopes_supported", catalog.enabled()
-                                            ? List.of(AuthorizationSettings.SCOPE, CatalogAuthorizationSettings.SCOPE) : List.of(AuthorizationSettings.SCOPE));
+                                    List<String> scopes = new java.util.ArrayList<>(settings.resources().stream()
+                                            .map(AuthorizationSettings.InteractiveResource::scope).toList());
+                                    if (catalog.enabled()) {
+                                        scopes.add(CatalogAuthorizationSettings.SCOPE);
+                                    }
+                                    claims.put("scopes_supported", scopes);
                                     claims.put("authorization_response_iss_parameter_supported", true);
                                     claims.keySet().removeAll(Set.of("revocation_endpoint", "revocation_endpoint_auth_methods_supported",
                                             "introspection_endpoint", "introspection_endpoint_auth_methods_supported",
@@ -257,15 +261,14 @@ class AuthorizationSecurity {
             throw AuthorizationTransactions.consentError(OAuth2ErrorCodes.INVALID_REQUEST);
         }
         new OAuth2AuthorizationCodeRequestAuthenticationValidator().accept(context);
-        if (!settings.resource().equals(request.getAdditionalParameters().get("resource"))
+        if (settings.resource(request.getClientId(), request.getAdditionalParameters().get("resource"), request.getScopes()) == null
                 || !"S256".equals(request.getAdditionalParameters().get("code_challenge_method"))
-                || !Set.of(AuthorizationSettings.SCOPE).equals(request.getScopes())
                 || request.getState() == null || request.getState().length() > 256) {
             throw AuthorizationTransactions.consentError(OAuth2ErrorCodes.INVALID_REQUEST);
         }
         try {
             OAuthGrants.Client client = grants.client(request.getClientId(), false);
-            if (!settings.clientId().equals(request.getClientId()) || client == null || !client.enabled()) {
+            if (client == null || !client.enabled()) {
                 throw AuthorizationTransactions.consentError(OAuth2ErrorCodes.UNAUTHORIZED_CLIENT);
             }
         } catch (DataAccessException unavailable) {
