@@ -63,7 +63,7 @@ def rbac_plan(planner, accounts, roles):
 
 def inventory_fingerprint(conn, shape, extra_tables=()):
     tables = [
-        ("arte_rbac_user", "id,user_name,status,mobile,email,create_time,update_time,row_version", "id"),
+        ("arte_rbac_user", "id,user_name,status,mobile,email,create_time,update_time,row_version,security_epoch", "id"),
         ("arte_rbac_role", "id,role_code,role_name,status,row_version", "id"),
         ("arte_rbac_menu", "id,menu_code,status,row_version", "id"),
         ("arte_rbac_menu_operation", "id,menu_code,operation_code,status,row_version", "id"),
@@ -118,13 +118,19 @@ def selected_checks(store, articles, shares_only=False):
     return issues
 
 
-def verify_import(store, accounts, articles, folders):
+def verify_import(store, accounts, articles, folders, *, check_initial_epochs=False):
     counts = collections.Counter()
     for account in accounts.values():
         profile = store.get("arte_rbac_user", {"id": account["target_id"]})
         binding = store.get("arte_platform_principal_identity", {"subject_id": account["subject"]})
         if profile and binding and profile["user_name"] == account["target_name"] and binding["retired_at"] is None:
             counts["accounts"] += 1
+        if check_initial_epochs and account["new"]:
+            if profile and profile.get("security_epoch") == 0:
+                counts["initial_account_epochs"] += 1
+            else:
+                store.planner.issue("arte_rbac_user", account["id"], "New target account security_epoch must be 0",
+                                    target_id=account["target_id"])
         if account["scope"] is not None and store.member(account["scope"], account["subject"]):
             counts["personal_workspaces"] += 1
     for article in articles:
@@ -252,7 +258,8 @@ def run(args):
                                   dict(create_by=row["create_by"], create_time=converted_time), compare=())
                     if not args.shares_only:
                         report["verified_counts"] = {
-                            **verify_import(store, accounts, articles, folders), **personal_data.verify(store)}
+                            **verify_import(store, accounts, articles, folders, check_initial_epochs=True),
+                            **personal_data.verify(store)}
                     if planner.errors:
                         target.rollback()
                     else:

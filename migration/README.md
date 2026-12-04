@@ -2,14 +2,18 @@
 
 工具从旧 `arte_rt_*` 等结构迁入当前 ARTE 数据库。Python 负责读取配置和 MySQL 事务，Java 直接调用目标版应用包里的正文校验器、BCrypt 和资源授权序列化。当前适配器支持用户及身份、可选角色和 RBAC 关系、个人空间及公共空间、目录、当前修订、单篇私有分享、可选资讯、个人标签及便笺。旧文章的历史、批注和文章标签开关保留在配置契约中，本适配器拒绝开启。附着在正文中的外部 URL 默认按原值保留。旧系统若有需要复制字节的托管附件或固定画布引用，需要另行适配。
 
-## 首次试跑
+## 新库发布与历史导入
+
+本次 S1a 随新代码和新数据库发布。库结构由同版本 deploy 清单创建，历史资料由本工具从确定的源库快照导入。如果旧系统在快照后仍有写入，先确定这部分数据的处理范围。导入完成并通过应用验收后，对用户开放新应用。
 
 1. 使用与目标应用包相同版本的 [deploy 初始化清单](../deploy/mysql/sql/arte-current-schema.sql) 初始化隔离的空目标库。优先使用部署文档提供的方式。没有 MySQL CLI 时，可运行 `bootstrap.py --host HOST --port PORT --database DB --user USER`。它按同一清单加载模块 SQL，并检查目标库为空。MySQL DDL 有隐式提交，初始化失败后先检查已创建的表，再决定如何处理该隔离库。
 2. 安装 Python 3.11+ 和与应用包兼容的 JDK。执行 `python3 -m pip install -r migration/requirements.txt`。准备目标发布的 `arte-app-boot.jar`，可用 `--app-jar` 指定。默认读取本仓库后端构建产物。
 3. 复制 [配置示例](配置示例.yaml) 修改环境参数。[本次试跑参数](arte-to-migration-test.example.yaml) 包含已确认的四个账号、工作空间和排除文章 ID。连接 URL 用 `mysql://HOST:PORT/DB`，可附加 `?ssl=verify` 或同时指定 `ssl_ca`。将 `target.accountIdentityTimeZone` 设为与应用 R2DBC 会话相同的时区，保证账号登录后能够通过身份校验。在环境变量中提供连接 URL、用户名和密码。密码也可用 `--prompt-passwords` 从终端隐式输入。执行写入时还需要按配置提供初始登录密码。
-4. 先执行 `python3 migration/migrate.py dry-run --config CONFIG --app-jar JAR --report PLAN.json`。查看阻塞、排除、目标冲突和正文转换明细。报告文件权限为 0600，包含旧新 ID、分享账号及内容摘要，不包含迁移正文和连接密码。
-5. 审阅无阻塞的计划后，在维护窗口执行 `python3 migration/migrate.py apply --config CONFIG --app-jar JAR --expect-plan SHA256 --report APPLY.json`，其中 `SHA256` 来自试跑报告的 `plan`。重新计算的计划必须一致。目标库的迁移写入在同一事务提交，SQL 出错回滚。
-6. 执行 `python3 migration/migrate.py verify --config CONFIG --app-jar JAR --report VERIFY.json`，然后使用实际应用验证登录、导航、目录、正文编辑和文章访问权限。初始化后的新账号按现场决定在页面授予所需菜单，搜索索引由目标应用按空间重建。
+4. 先执行 `python3 migration/migrate.py dry-run --config CONFIG --app-jar JAR --report PLAN.json`。预检要求目标账号表的 `security_epoch` 为非空有符号 `BIGINT`，默认值为 `0`，并启用非负约束。审计表的 `details` 须为可空 `JSON`。再检查报告中的阻塞、排除、目标冲突和正文转换。报告文件权限为 0600，包含旧新 ID、分享账号及内容摘要。
+5. 审阅无阻塞的计划后，执行 `python3 migration/migrate.py apply --config CONFIG --app-jar JAR --expect-plan SHA256 --report APPLY.json`，其中 `SHA256` 来自试跑报告的 `plan`。重新计算的计划必须一致。本次新建账号使用目标库默认代次 `0`，提交前逐一核对。初始代次校验失败、数据对账失败或 SQL 出错时，整次写入回滚。已存在的映射账号和重跑时已导入的账号继续使用当前代次。
+6. 执行 `python3 migration/migrate.py verify --config CONFIG --app-jar JAR --report VERIFY.json`。给新应用配置独立的 Redis 会话命名空间，使用实际应用验证新凭据登录、身份与权限、改密后旧会话失效，以及导航、目录和正文编辑。新账号按已确认的范围授予菜单，搜索索引由目标应用按空间重建。
+
+旧账户会话、Redis 会话键、旧密码哈希和历史安全审计归于源环境。新建账号用目标应用的 BCrypt 生成初始密码，用户在新应用重新登录。
 
 ## 正文异常和分享
 

@@ -34,6 +34,23 @@ class Store:
             missing = set(columns) - self.planner.dst.get(table, {}).keys()
             if missing:
                 raise ValueError(f"Target initialization/version mismatch at {table}: missing {', '.join(sorted(missing))}")
+        epoch = self.planner.dst["arte_rbac_user"]["security_epoch"]
+        if (epoch["column_type"] != "bigint" or epoch["nullable"] != "NO"
+                or str(epoch["column_default"]) != "0" or epoch["extra"]):
+            raise ValueError("Target arte_rbac_user.security_epoch must be signed BIGINT NOT NULL DEFAULT 0.")
+        details = self.planner.dst["arte_platform_audit"]["details"]
+        if (details["column_type"] != "json" or details["nullable"] != "YES"
+                or details["column_default"] is not None or details["extra"]):
+            raise ValueError("Target arte_platform_audit.details must be nullable JSON.")
+        check = query(self.conn, """SELECT EXISTS (
+              SELECT 1 FROM information_schema.TABLE_CONSTRAINTS tc
+              JOIN information_schema.CHECK_CONSTRAINTS cc USING (CONSTRAINT_SCHEMA, CONSTRAINT_NAME)
+              WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'arte_rbac_user'
+                AND tc.CONSTRAINT_NAME = 'chk_rbac_user_security_epoch' AND tc.ENFORCED = 'YES'
+                AND REGEXP_REPLACE(cc.CHECK_CLAUSE, '[[:space:]`()]+', '') = 'security_epoch>=0'
+            ) AS has_epoch_check""")
+        if not check[0]["has_epoch_check"]:
+            raise ValueError("Target arte_rbac_user requires an enforced nonnegative security_epoch constraint.")
         templates = query(self.conn, """SELECT p.version,p.rules,p.members_may_create_workspace,
              p.policy_schema_version,p.role_preset_version
              FROM arte_platform_personal_policy_template_head h

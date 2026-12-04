@@ -69,7 +69,8 @@ SITE_FIELDS = """id name module type website_order website_status logo_url modul
                  information_url formatter data_path field_mapping condition_path condition_value request_headers
                  logo_request_headers request_body proxy""".split()
 TARGET_COLUMNS = {
-    "arte_rbac_user": USERS + ["password"], "arte_rbac_role": ROLES,
+    "arte_rbac_user": USERS + ["password", "security_epoch"], "arte_rbac_role": ROLES,
+    "arte_platform_audit": ["details"],
     "arte_platform_principal_identity": "subject_id provider external_user_id external_created_at created_at retired_at version".split(),
     "arte_platform_tenant": "id name type personal_subject_id state created_by version auth_epoch created_at updated_at".split(),
     "arte_platform_workspace": "id tenant_id name description state created_by version auth_epoch created_at updated_at".split(),

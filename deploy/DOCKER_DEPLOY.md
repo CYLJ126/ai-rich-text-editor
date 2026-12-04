@@ -251,10 +251,16 @@ After editing `.env`, rerun the startup script for your deployment mode to apply
 
 ## Upgrade and operate
 
+### Fresh database with historical data
+
+For the S1a release, initialize the new database from the deploy manifest that matches the application build.
+Import historical data from a fixed source snapshot using the [migration tool](../migration/README.md#新库发布与历史导入).
+Configure a separate Redis session namespace for the new application. Complete import verification and validate
+login, authorization, and session revocation before opening the new application to users.
+
 ### Account session cutover
 
-For a fresh database, the account and audit changes are part of normal initialization. For an existing database,
-use a maintenance window and plan for all users to sign in again.
+For an in-place upgrade of an existing database, use a maintenance window and plan for all users to sign in again.
 
 1. Stop routing protected requests and pause account writers. Drain in-flight requests and verify that every old
    application process is out of rotation. Capture a database backup and record the application build and session namespace.
