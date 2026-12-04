@@ -304,3 +304,23 @@ Servlet 模型按应用边界分别验收。
   与 [响应式 JWT Resource Server](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html)。
 - [Boot 配套依赖](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
   与 [Spring AI MCP 注解/异步过滤](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html)。
+
+### 6.8 阶段 0 已定接口和数据契约
+
+试点使用 Inspector CLI、`2025-11-25`、预注册公开客户端和 PKCE S256。登记精确的回环回调 URI。授权方和资源方使用同一 HTTPS 域名、独立进程和精确路由。`issuer` 固定为对外 origin，`resource` 固定为该 origin 下的 `/arte/mcp/article`。发现文档、授权和换码的 `resource`、JWT 受众均使用该 URI，由部署配置给定。临时探针地址只用于本轮复验。首期采用 ARTE 自建授权端，继续使用现有账号来源。[MCP 授权规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) · [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707.html)
+
+| 权威数据 | 写入或读取契约 |
+| --- | --- |
+| 账号及稳定主体 | 账号和安全代次仍由 `arte-app` 写入。授权端用独立最小权限账号读取 `arte_rbac_user` 与 `arte_platform_principal_identity` 现有绑定。核对 `provider=arte-rbac`、账号 ID、原始创建时间、有效状态及绑定是否退休。仅授权端的登录校验读取密码哈希。缺少有效绑定的测试账号先通过现有平台流程初始化，再发起授权。 |
+| 成员资格及资源 | 首期每笔授权固定一个租户和一个工作空间，保存租户及空间成员资格代次。授权端展示并校验可选范围，资源端按实际请求复核当前成员、ACL 和外发规则。 |
+| 客户端状态 | 授权端登记 `client_id`、精确回调地址、状态和停用代次。停用时推进代次，重新启用后旧 grant 保持失效。资源端只读客户端当前状态和代次。 |
+| 业务 grant | 按稳定 `grant_id` 主键查找，保存框架授权记录 ID（唯一）、稳定主体、账号代次、客户端及停用代次、`resource`、`scope`、租户与空间及成员代次、有效期与状态。状态为待兑换 `PENDING`、生效 `ACTIVE`、已撤销 `REVOKED`，到期按权威时间判断。资源端只读 grant 和客户端状态，账号相关表权限沿用平台职责。 |
+| 查询和错误 | 框架记录只由授权端读取与写入。资源端以 `grant_id` 读取业务事实，比对已验证的令牌和当前身份。无令牌、无效令牌或失效 grant 返回 `401`，有效令牌 scope 不足返回 `403`，领域拒绝维持不可见语义，权威事实不可读返回 `503` 并停止交付。 |
+
+签发契约使用 RS256、`typ=at+jwt` 和唯一 `kid`。Claims 包含 `iss`、稳定 `sub`、仅对应该文章入口的 `aud`、`iat`、`exp`、`jti`、`client_id`、`scope` 及业务引用 `arte_grant_id`。仅信任配置的发行者和签名算法。试点值为授权码 60 秒、访问令牌 5 分钟、grant 最长 8 小时、JWT 时钟偏差容忍 30 秒。令牌期限不得超出 grant。公开客户端使用重新授权续期。浏览器会话采用独立、仅当前主机的 Cookie，路径 `/oauth2`，启用 `Secure`、`HttpOnly`、`SameSite=Lax`、CSRF 防护和登录后会话 ID 更新。空闲上限 15 分钟、绝对上限 8 小时。最终配置随试点制品验收。[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html)
+
+停用、改密、成员撤销及重入沿用第 3.4 节。站点退出只结束站点会话，OAuth 授权撤销由独立入口管理。`2025-11-25` 探针确认 SDK 会话保存在建立它的实例。1B 须验证同一会话正确路由，失去实例后客户端重新初始化，复用会话前仍逐请求核验主体、客户端和 grant，持续交付时检查当前权限。
+
+Spring Security 7.1.2 的授权码 provider 先查授权码，生成令牌并将授权码标为已用，再保存授权记录。Token Endpoint 在认证返回后才写成功响应。1A 在同一 MySQL 事务中锁定待兑换 grant 后复核账号、客户端、范围和期限，串行化同码兑换，将框架授权记录和 grant 生效一起提交。签发成功响应须等事务成功返回。框架在某些重复兑换路径会先作废先前令牌再返回错误，1A 必须验证这类有意作废与业务 grant 撤销能一起提交，且其他失败会整体回滚。验收覆盖并发同码、持久化失败、撤销交错和提交后响应丢失。阶段 0 的进程内模拟签发只验证外部协议行为。[换码 provider 源码](https://raw.githubusercontent.com/spring-projects/spring-security/7.1.2/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/authentication/OAuth2AuthorizationCodeAuthenticationProvider.java) · [令牌端点源码](https://raw.githubusercontent.com/spring-projects/spring-security/7.1.2/oauth2/oauth2-authorization-server/src/main/java/org/springframework/security/oauth2/server/authorization/web/OAuth2TokenEndpointFilter.java)
+
+试点规划按一个预注册客户端和合成工作空间起步。本轮只观测单次调用与两次并发同码兑换。127.0.0.1 探针只登记临时回调，正式入口的域名、客户端登记、签名密钥与值班归属随目标环境登记。授权端负责浏览器会话、客户端、grant、签名密钥及备份，平台与文章领域各自负责身份事件、资源权限和数据外发。容量预算、故障容量与公网验收按原计划暂缓。

@@ -33,3 +33,9 @@ INSPECTOR_DIR=/path/to/MCP_Inspector JAVA_HOME=/path/to/jdk-21 \
 | 停用探针 | 重载代理后，携带本轮有效令牌访问新路由仍返回 `404`，对应的资源发现路径也返回 `404`。 |
 
 复验时在 0.2 命令末尾增加 `docker-https`。使用本机已缓存的 `node:22-alpine`、`eclipse-temurin:21-jre-noble` 和 `nginx:1.27-alpine`。仓库的生产 Nginx、旧 MCP 路由及网络配置维持现状。
+
+## 0.4 签发、身份和数据契约
+
+隔离 HTTPS 通过了模拟签发的拒绝检查。错误 PKCE、回调、资源均返回 `400`，拒绝同意返回 `access_denied`，同码并发兑换只获得一个 `200`，另一个及后续重放均返回 `400`。成功响应包含 5 分钟访问令牌，无刷新令牌。
+
+已记录账号与稳定主体复用、客户端停用及成员代次、业务 grant、JWT 和浏览器会话参数、失败语义与两应用责任。核对 Spring Security 7.1.2 的正式换码和响应实现后，已将同码串行化、框架授权和业务 grant 的原子提交、重放触发撤销及响应丢失写入 1A 的真实 MySQL 验收。[已定接口和数据契约](../design/security/ARTE%20授权认证.md#68-阶段-0-已定接口和数据契约)

@@ -123,6 +123,7 @@ else
     node "$fixture/https-checks.cjs"
 fi
 
+node "$fixture/contract-checks.cjs"
 node "$fixture/inspector.cjs"
 if [[ "$mode" == docker-https ]]; then
     docker logs "$prefix-resource-a" > "$run/resource.log" 2>&1
