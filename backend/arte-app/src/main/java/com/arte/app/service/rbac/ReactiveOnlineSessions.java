@@ -2,6 +2,7 @@ package com.arte.app.service.rbac;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.crypto.digest.DigestUtil;
+import cn.hutool.jwt.JWT;
 import cn.hutool.jwt.JWTUtil;
 import com.arte.app.config.bean.LoginProperties;
 import com.arte.app.config.bean.WebSecurityProperties;
@@ -19,9 +20,15 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 
-/** Online session evidence. MySQL remains authoritative for the current account and epoch. */
+/**
+ * 响应式读写 Redis 在线会话，账号状态和安全代次以 MySQL 为准。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/19 13:28 ✾
+ */
 @Component
 public final class ReactiveOnlineSessions {
+
     private static final JsonMapper JSON = SerializerFactory.buildJsonMapperWithoutTypeProperty();
 
     // Fixed-width decimal epochs are compared as strings to retain the full BIGINT precision.
@@ -58,7 +65,7 @@ public final class ReactiveOnlineSessions {
 
     public Mono<Void> save(String token, UserOnlineInfo session) {
         return Mono.defer(() -> {
-            var reference = reference(token);
+            Reference reference = reference(token);
             if (reference == null || session.getId() == null || session.getAccountCreatedAt() == null
                     || session.getUserName() == null || session.getUserName().isBlank()
                     || session.getSecurityEpoch() == null || session.getSecurityEpoch() < 0
@@ -81,8 +88,10 @@ public final class ReactiveOnlineSessions {
 
     public Mono<UserOnlineInfo> find(String token) {
         return Mono.defer(() -> {
-            var reference = reference(token);
-            if (reference == null) return Mono.empty();
+            Reference reference = reference(token);
+            if (reference == null) {
+                return Mono.empty();
+            }
             return redis.<String>getBucket(reference.key(), StringCodec.INSTANCE).get()
                     .flatMap(value -> decode(reference, value));
         });
@@ -103,7 +112,7 @@ public final class ReactiveOnlineSessions {
 
     private Mono<Boolean> modify(String token, boolean renew) {
         return Mono.defer(() -> {
-            var reference = reference(token);
+            Reference reference = reference(token);
             return reference == null ? Mono.just(false)
                     : execute(MODIFY, reference, reference.digest(), renew ? ttl() : "");
         });
@@ -136,15 +145,19 @@ public final class ReactiveOnlineSessions {
     }
 
     private Reference reference(String token) {
-        if (token == null || token.isBlank() || token.chars().anyMatch(Character::isWhitespace)) return null;
+        if (token == null || token.isBlank() || token.chars().anyMatch(Character::isWhitespace)) {
+            return null;
+        }
         String digest = DigestUtil.sha256Hex(token);
         String prefix = properties.getOnlineKey() + "v2:";
-        if (!login.isSingleLogin()) return new Reference(prefix + "token:" + digest, digest, null, null);
+        if (!login.isSingleLogin()) {
+            return new Reference(prefix + "token:" + digest, digest, null, null);
+        }
         try {
             // HTTP callers verify the JWT before looking up the account slot; its digest still has to match the record.
-            var jwt = JWTUtil.parseToken(token);
+            JWT jwt = JWTUtil.parseToken(token);
             long id = Long.parseLong((String) jwt.getPayload("accountId"));
-            var createdAt = LocalDateTime.parse((String) jwt.getPayload("accountCreatedAt"));
+            LocalDateTime createdAt = LocalDateTime.parse((String) jwt.getPayload("accountCreatedAt"));
             return id > 0 ? new Reference(prefix + "account:" + id + ":" + createdAt, digest, id, createdAt) : null;
         } catch (RuntimeException invalid) {
             return null;

@@ -27,9 +27,16 @@ import reactor.core.publisher.Mono;
 
 import java.util.Locale;
 
+/**
+ * 验证当前会话和旧密码后提交账号改密。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/12/04 12:26 ✾
+ */
 @RestController
 @RequestMapping("/auth")
 public class PasswordChangeController {
+
     private final ReactiveAuthenticationManager authenticationManager;
     private final TokenService tokenService;
     private final UserService userService;

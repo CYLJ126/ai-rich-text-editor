@@ -12,10 +12,16 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Account security state and audit writes within the caller's MySQL transaction. */
+/**
+ * 在调用方的 MySQL 事务中锁定账号安全状态并写入审计记录。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/12/04 04:24 ✾
+ */
 @Slf4j
 @Component
 public final class AccountSecurityEvents {
+
     private static final String LOCK_ACCOUNT = """
             SELECT id, status, security_epoch, UNIX_TIMESTAMP(create_time) AS created_sec
             FROM arte_rbac_user WHERE
@@ -46,7 +52,7 @@ public final class AccountSecurityEvents {
     }
 
     public Mono<Void> record(String actor, String action, String operationId, Account target, long after) {
-        var occurred = Instant.now();
+        Instant occurred = Instant.now();
         return database.sql("""
                         INSERT INTO arte_platform_audit
                           (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason,

@@ -11,11 +11,18 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.net.InetSocketAddress;
 import java.time.Duration;
 
-/** Container-local readiness for the account authority and session store. */
+/**
+ * 通过容器回环入口检查账号数据库和会话存储是否就绪。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/12/04 12:26 ✾
+ */
 @RestController
 public class AccountSessionReadinessController {
+
     public static final String PATH = "/internal/ready/account-sessions";
 
     private final DatabaseClient database;
@@ -29,7 +36,7 @@ public class AccountSessionReadinessController {
     @GetMapping(PATH)
     @AnonymousAccess
     public Mono<ResponseEntity<Void>> ready(ServerWebExchange exchange) {
-        var remote = exchange.getRequest().getRemoteAddress();
+        InetSocketAddress remote = exchange.getRequest().getRemoteAddress();
         if (remote == null || remote.getAddress() == null || !remote.getAddress().isLoopbackAddress()) {
             return Mono.just(ResponseEntity.notFound().cacheControl(CacheControl.noStore()).build());
         }
