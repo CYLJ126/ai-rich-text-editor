@@ -858,7 +858,6 @@ class PlatformWorkspaceAssemblyIntegrationTest {
             fixture.fixtureSql.update("INSERT INTO arte_rbac_user VALUES(?,?,1,?)", id, id == 2 ? "bob" : "carol",
                     java.time.LocalDateTime.parse("2026-10-10T10:00:00"));
         }
-        fixture.installSql(AppSchemaSql.MEMBERSHIP_INVITATION.read());
         PolicyRules rules = new PolicyRules(Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), Map.of(),
                 false, false, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of());
         return context().withPropertyValues("arte.platform.tenant-governance.organization-creation-enabled=true",

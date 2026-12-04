@@ -444,9 +444,10 @@ public final class R2dbcWorkspaceWriteService {
                 if (related.filter(principal -> principal.status() == PrincipalStatusEnum.ACTIVE).isEmpty()) return Mono.error(missingInvitation());
                 if (identity.actorSubjectId().equals(draft.target())) return Mono.error(membershipDenied());
                 return alreadyMember.flatMap(member -> member ? Mono.error(new PlatformException(PlatformErrorCodeEnum.ALREADY_MEMBER, "membership"))
-                        : invitationStore.pending(draft.scope(), draft.target(), clock.instant()).flatMap(pending -> pending
-                        ? Mono.error(new PlatformException(PlatformErrorCodeEnum.INVITATION_PENDING, "membership"))
-                        : insertInvitation(identity, draft, digest, schema, view)));
+                        : invitationStore.pending(draft.scope(), draft.target(), PlatformTimes.businessNow(clock))
+                                .flatMap(pending -> pending
+                                        ? Mono.error(new PlatformException(PlatformErrorCodeEnum.INVITATION_PENDING, "membership"))
+                                        : insertInvitation(identity, draft, digest, schema, view)));
             });
         });
     }

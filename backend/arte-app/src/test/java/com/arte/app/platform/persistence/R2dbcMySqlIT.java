@@ -19010,7 +19010,7 @@ class R2dbcMySqlIT {
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
         var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults();
-        Instant now = Instant.parse("2027-01-01T00:00:00Z");
+        Instant now = Instant.parse("2027-01-01T00:00:00.000000789Z");
         var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json,
                 () -> UUID.randomUUID().toString(), Clock.fixed(now, java.time.ZoneOffset.UTC), defaults, List.of());
         var management = new R2dbcMembershipManagementService(db, transactions, identity, receipts, writes, outbox, json,
@@ -19056,7 +19056,7 @@ class R2dbcMySqlIT {
             assertEquals(suppliedExpiry.truncatedTo(ChronoUnit.MICROS), issued.getT1().value().expiresAt());
             assertEquals(CommandDeliveryEnum.REPLAYED, writes.inviteMember(auth, workspace).block(DEADLINE).delivery());
             var defaultExpiry = writes.inviteTenantMember(auth, tenant).block(DEADLINE);
-            assertEquals(now.plus(7, ChronoUnit.DAYS), defaultExpiry.value().expiresAt());
+            assertEquals(now.truncatedTo(ChronoUnit.MICROS).plus(7, ChronoUnit.DAYS), defaultExpiry.value().expiresAt());
             assertEquals(defaultExpiry.value(), writes.receipt(auth, defaultExpiry.operationId()).block(DEADLINE).value());
             assertEquals(issued.getT1().value(), writes.receipt(auth, issued.getT1().operationId()).block(DEADLINE).value());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
