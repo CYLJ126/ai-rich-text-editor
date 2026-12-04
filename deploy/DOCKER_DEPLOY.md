@@ -262,7 +262,10 @@ use a maintenance window and plan for all users to sign in again.
    Use a MySQL client option file for credentials. The script validates schema drift and can be run again after partial DDL completion.
    `./mysql/upgrade-rbac-sessions.sh --check DB [mysql client options]` checks the resulting schema without writing it.
 3. Start every node from the session-aware build and check that all use the same `ARTE_RBAC_SESSION_NAMESPACE`
-   and single-login configuration. On a closed test ingress, verify that pre-cutover sessions fail, fresh login works,
+   and single-login configuration. Compose checks each node over loopback for access to the account and audit columns
+   on writable MySQL and for Redis session script access. The Redis ACL must permit the probe key in the `v2:`
+   session namespace. Use `--check` for full schema validation and retain the ingress drain until the acceptance
+   checks pass. On a closed test ingress, verify that pre-cutover sessions fail, fresh login works,
    and a committed password change revokes both nodes. Restore traffic after those checks pass.
 4. Keep protected traffic closed if the procedure fails. Resume only with a build that enforces account security epochs.
    After restoring an older database backup, reconcile account security facts and use a fresh session namespace on all nodes

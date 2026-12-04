@@ -113,6 +113,10 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    location = /arte/internal/ready/account-sessions {
+        return 404;
+    }
+
     location ^~ /arte {
         proxy_pass ${NGINX_BACKEND_SCHEME}://arte_backend;
         proxy_request_buffering off;

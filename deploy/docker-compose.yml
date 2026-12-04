@@ -137,7 +137,7 @@ services:
       - backend-secrets:/app/secrets
       - ai-images-data:/var/lib/arte/ai-images
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "--max-time", "3", "-X", "POST", "-H", "Connection: close", "-o", "/dev/null", "http://127.0.0.1:12636/arte/auth/getPubKey"]
+      test: ["CMD", "curl", "-fsS", "--max-time", "3", "-H", "Connection: close", "-o", "/dev/null", "http://127.0.0.1:12636/arte/internal/ready/account-sessions"]
       interval: 15s
       timeout: 5s
       retries: 40

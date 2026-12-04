@@ -1,6 +1,7 @@
 package com.arte.app.config;
 
 import com.arte.app.api.rbac.TokenService;
+import com.arte.app.web.controller.rbac.AccountSessionReadinessController;
 import com.arte.core.annotations.AnonymousAccess;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.serialize.SerializerFactory;
@@ -106,8 +107,9 @@ public class ReactiveWebSecurityConfig {
     private static Mono<Void> authenticate(ServerWebExchange exchange, WebFilterChain chain, TokenService tokens) {
         var request = exchange.getRequest();
         String path = request.getPath().pathWithinApplication().value();
-        if (request.getMethod() == HttpMethod.POST && ("/auth/getPubKey".equals(path) || "/auth/login".equals(path))) {
-            // 公钥和凭据登录无需读取浏览器可能附带的旧会话。
+        if ((request.getMethod() == HttpMethod.POST && ("/auth/getPubKey".equals(path) || "/auth/login".equals(path)))
+                || (request.getMethod() == HttpMethod.GET && AccountSessionReadinessController.PATH.equals(path))) {
+            // 公钥、凭据登录和本地就绪探针不读取请求可能附带的旧会话。
             return chain.filter(exchange);
         }
         String token = tokens.getToken(request.getHeaders());

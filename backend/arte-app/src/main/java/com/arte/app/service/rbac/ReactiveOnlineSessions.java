@@ -40,6 +40,11 @@ public final class ReactiveOnlineSessions {
             if ARGV[2] == '' then return redis.call('DEL', KEYS[1]) end
             return redis.call('PEXPIRE', KEYS[1], ARGV[2])
             """;
+    private static final String PROBE = """
+            redis.call('GET', KEYS[1])
+            redis.call('SET', KEYS[1], 'ready', 'PX', 5000)
+            return redis.call('DEL', KEYS[1])
+            """;
 
     private final RedissonReactiveClient redis;
     private final WebSecurityProperties properties;
@@ -64,8 +69,14 @@ public final class ReactiveOnlineSessions {
             String epoch = String.format(Locale.ROOT, "%019d", stored.getSecurityEpoch());
             String value = epoch + reference.digest() + JSON.writeValueAsString(stored);
             return execute(INSTALL, reference, value, ttl())
-                    .flatMap(installed -> installed ? Mono.empty() : Mono.error(new IllegalStateException("Session was superseded")));
+                    .flatMap(installed -> installed ? Mono.empty() : Mono.error(new SessionSuperseded()));
         });
+    }
+
+    public static final class SessionSuperseded extends IllegalStateException {
+        private SessionSuperseded() {
+            super("Session was superseded");
+        }
     }
 
     public Mono<UserOnlineInfo> find(String token) {
@@ -83,6 +94,11 @@ public final class ReactiveOnlineSessions {
 
     public Mono<Boolean> revoke(String token) {
         return modify(token, false);
+    }
+
+    public Mono<Boolean> ready() {
+        return redis.getScript(StringCodec.INSTANCE).eval(RScript.Mode.READ_WRITE, PROBE,
+                RScript.ReturnType.BOOLEAN, List.of(properties.getOnlineKey() + "v2:readiness"));
     }
 
     private Mono<Boolean> modify(String token, boolean renew) {
