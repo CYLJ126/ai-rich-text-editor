@@ -9,6 +9,7 @@ ARTE 后端使用 Java 21、Spring Boot WebFlux 和 R2DBC。`arte-app` 负责启
 |----------------------------------------------|------------------------------------------------|
 | [arte-ai](arte-ai/README.md)                 | 会话、模型与工具执行、预算、搜索接口和专项验收 |
 | [arte-app](arte-app/docs/README.md)          | 宿主装配、身份和授权、环境配置与运维           |
+| [arte-auth](arte-auth/README.md)              | 独立 OAuth 授权端、数据契约和 1A 隔离验收       |
 | [arte-article](arte-article/README.md)       | 文章 AC0–AC11、公共契约和验收证据              |
 | [arte-core](arte-core/PLATFORM_CONTRACTS.md) | 主体、作用域、授权和公共事务契约               |
 

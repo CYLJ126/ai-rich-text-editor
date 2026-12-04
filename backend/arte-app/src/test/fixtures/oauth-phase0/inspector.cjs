@@ -13,6 +13,8 @@ assert.ok([resource, issuer, callback].every(url => url.hostname === '127.0.0.1'
 const {chromium} = require(join(checkout, 'clients/web/node_modules/playwright'));
 const launcher = join(checkout, 'clients/launcher/build/index.js');
 const scope = 'mcp:article:read';
+const clientId = process.env.ARTE_PROBE_CLIENT_ID ?? 'arte-inspector-phase0';
+const loginFixture = process.env.ARTE_PROBE_ARTE_LOGIN;
 const authCache = join(runtime, 'oauth.json');
 const clientConfig = join(runtime, 'client.json');
 mkdirSync(runtime, {mode: 0o700, recursive: true});
@@ -26,7 +28,7 @@ delete environment.NODE_TLS_REJECT_UNAUTHORIZED;
 function credentials(url) {
   assert.equal(url.origin, issuer.origin);
   assert.equal(url.pathname, '/oauth2/authorize');
-  assert.equal(url.searchParams.get('client_id'), 'arte-inspector-phase0');
+  assert.equal(url.searchParams.get('client_id'), clientId);
   assert.equal(url.searchParams.get('redirect_uri'), callback.href);
   assert.equal(url.searchParams.get('resource'), resource.href);
   assert.equal(url.searchParams.get('scope'), scope);
@@ -50,8 +52,23 @@ async function approve(url) {
     });
     const page = await context.newPage();
     await page.goto(url.href, {timeout: 10000});
-    const outcome = page.waitForResponse(response => new URL(response.url()).pathname === '/oauth2/consent', {timeout: 10000});
-    await page.getByRole('button', {name: 'Approve probe'}).click();
+    let consentPost = '/oauth2/consent';
+    let button = 'Approve probe';
+    if (loginFixture) {
+      const {readFileSync} = require('node:fs');
+      const {username, password, workspace} = JSON.parse(readFileSync(loginFixture, 'utf8'));
+      assert.equal(new URL(page.url()).pathname, '/oauth2/login');
+      await page.getByLabel('账号').fill(username);
+      await page.getByLabel('密码').fill(password);
+      await page.getByRole('button', {name: '登录'}).click();
+      await page.waitForURL(value => value.pathname === '/oauth2/consent', {timeout: 10000});
+      await page.getByLabel('工作空间').selectOption(workspace);
+      consentPost = '/oauth2/authorize';
+      button = '同意授权';
+    }
+    const outcome = page.waitForResponse(response => new URL(response.url()).pathname === consentPost
+      && response.request().method() === 'POST', {timeout: 10000});
+    await page.getByRole('button', {name: button}).click();
     assert.equal((await outcome).status(), 303, 'consent must redirect');
     await page.waitForURL(value => value.origin === callback.origin && value.pathname === callback.pathname, {timeout: 10000});
     const returned = new URL(page.url());
@@ -66,7 +83,7 @@ async function approve(url) {
 function runInspector(method, interactive) {
   return new Promise((resolve, reject) => {
     const options = [launcher, '--cli', '--server-url', resource.href, '--transport', 'http', '--protocol-era', 'modern',
-      '--client-id', 'arte-inspector-phase0', '--callback-url', callback.href, '--method', method, '--format', 'json'];
+      '--client-id', clientId, '--callback-url', callback.href, '--method', method, '--format', 'json'];
     if (!interactive) options.push('--stored-auth-only', '--tool-name', 'probe.status');
     const command = interactive ? 'python3' : process.execPath;
     const args = interactive ? [join(__dirname, 'inspector-tty.py'), process.execPath, ...options] : options;

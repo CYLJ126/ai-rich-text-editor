@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# Fresh MySQL and loopback-only HTTPS acceptance for OAuth 1A.
+set -euo pipefail
+umask 077
+fixture_dir=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$fixture_dir/../../../../../.." && pwd)
+arte_jar="$(cd "$(dirname "${1:?Pass the site boot JAR}")" && pwd)/$(basename "$1")"
+auth_jar="$(cd "$(dirname "${2:?Pass the authorization boot JAR}")" && pwd)/$(basename "$2")"
+site_image="${3:?Pass a local ARTE backend image with its entrypoint}"
+export INSPECTOR_DIR="$(cd "${INSPECTOR_DIR:?Set INSPECTOR_DIR to the built Inspector checkout}" && pwd)"
+test -x "${JAVA_HOME:?Set JAVA_HOME to JDK 21}/bin/javac"
+if [[ ! -f "$arte_jar" || ! -f "$auth_jar" ]]; then
+    echo 'Both boot JARs are required' >&2
+    exit 1
+fi
+fixture="$root/backend/arte-app/src/test/fixtures/oauth-phase0"
+r=$(mktemp -d "${TMPDIR:-/tmp}/arte-oauth-1a.XXXXXXXX")
+prefix=arte-oauth-1a-$(basename "$r" | awk -F. '{print tolower($NF)}')
+label="arte.oauth1a=$prefix"
+cleanup() {
+    local id
+    while IFS= read -r id; do
+        if [[ -n "$id" ]]; then docker rm -f -v "$id" >/dev/null 2>&1 || true; fi
+    done < <(docker ps -aq --filter "label=$label")
+    for network in "$prefix" "$prefix-edge"; do
+        docker network rm "$network" >/dev/null 2>&1 || true
+    done
+    docker volume rm "$prefix-secrets" >/dev/null 2>&1 || true
+    rm -rf "$r"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+export MYSQL_PASSWORD="$(openssl rand -hex 24)"
+export MYSQL_DATABASE=arte_acceptance MYSQL_USER=arte_test
+openssl rand -hex 16 > "$r/initial.password"
+openssl rand -hex 24 > "$r/auth.password"
+docker network create --internal --label "$label" "$prefix" >/dev/null
+docker network create --label "$label" "$prefix-edge" >/dev/null
+docker run -d --pull=never --label "$label" --name "$prefix-db" --network "$prefix" --network-alias mysql \
+  -e MYSQL_ROOT_PASSWORD -e MYSQL_DATABASE -e MYSQL_USER -e MYSQL_PASSWORD \
+  --mount "type=bind,src=$root/deploy/mysql/sql/arte-current-schema.sql,dst=/docker-entrypoint-initdb.d/01-arte.sql,readonly" \
+  --mount "type=bind,src=$root/backend/arte-auth/scripts/arte-oauth-ddl-mysql.sql,dst=/docker-entrypoint-initdb.d/02-oauth.sql,readonly" \
+  --mount "type=bind,src=$root/backend/arte-app/scripts,dst=/arte-schema/app,readonly" \
+  --mount "type=bind,src=$root/backend/arte-ai/scripts,dst=/arte-schema/ai,readonly" \
+  --mount "type=bind,src=$root/backend/arte-article/scripts,dst=/arte-schema/article,readonly" \
+  mysql:8.4 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci >/dev/null
+docker run -d --pull=never --label "$label" --name "$prefix-redis" --network "$prefix" --network-alias redis redis:7.4-alpine redis-server --save '' --appendonly no >/dev/null
+for attempt in {1..70}; do
+  if docker exec "$prefix-db" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -u"$MYSQL_USER" "$MYSQL_DATABASE" -Nse "SELECT COUNT(*) FROM arte_oauth_grant"' >/dev/null 2>&1; then break; fi
+  if [[ "$attempt" == 70 ]]; then echo "MySQL initialization failed"; exit 1; fi
+  sleep 1
+done
+docker exec -i "$prefix-db" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"' <<SQL
+CREATE USER 'arte_auth'@'%' IDENTIFIED BY '$(cat "$r/auth.password")';
+GRANT SELECT (id, user_name, create_time, status, security_epoch, password) ON arte_acceptance.arte_rbac_user TO 'arte_auth'@'%';
+GRANT SELECT (subject_id, provider, external_user_id, external_created_at, retired_at) ON arte_acceptance.arte_platform_principal_identity TO 'arte_auth'@'%';
+GRANT SELECT (id, state) ON arte_acceptance.arte_platform_tenant TO 'arte_auth'@'%';
+GRANT SELECT (tenant_id, id, name, state) ON arte_acceptance.arte_platform_workspace TO 'arte_auth'@'%';
+GRANT SELECT (tenant_id, subject_id, state, generation) ON arte_acceptance.arte_platform_tenant_member TO 'arte_auth'@'%';
+GRANT SELECT (tenant_id, workspace_id, subject_id, state, generation) ON arte_acceptance.arte_platform_workspace_member TO 'arte_auth'@'%';
+GRANT SELECT, INSERT, UPDATE ON arte_acceptance.oauth2_registered_client TO 'arte_auth'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON arte_acceptance.oauth2_authorization TO 'arte_auth'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON arte_acceptance.oauth2_authorization_consent TO 'arte_auth'@'%';
+GRANT SELECT, INSERT ON arte_acceptance.arte_oauth_client_state TO 'arte_auth'@'%';
+GRANT SELECT, INSERT, UPDATE ON arte_acceptance.arte_oauth_grant TO 'arte_auth'@'%';
+SQL
+printf '%s\n' 'MySQL ready with table and column permissions'
+
+read -r port callback_port app_port < <(python3 - <<'PY'
+import socket
+listeners = [socket.socket() for _ in range(3)]
+for listener in listeners:
+    listener.bind(('127.0.0.1', 0))
+print(*(listener.getsockname()[1] for listener in listeners))
+PY
+)
+origin="https://127.0.0.1:$port"
+callback="http://127.0.0.1:$callback_port/oauth/callback"
+mkdir -p "$r/tls" "$r/probe/classes" "$r/nginx"
+openssl req -x509 -days 1 -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' -addext subjectAltName=IP:127.0.0.1 -keyout "$r/tls/tls.key" -out "$r/tls/tls.crt" 2>/dev/null
+openssl x509 -in "$r/tls/tls.crt" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A > "$r/tls/spki"
+node - "$r" <<'NODE'
+const {generateKeyPairSync, randomUUID}=require('node:crypto');
+const {writeFileSync}=require('node:fs');
+const path=process.argv[2];
+const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+const jwk={...privateKey.export({format:'jwk'}),kid:randomUUID(),alg:'RS256',use:'sig'};
+writeFileSync(path+'/signing.jwk',JSON.stringify({keys:[jwk]}),{mode:0o600});
+writeFileSync(path+'/probe/public.der',publicKey.export({format:'der',type:'spki'}),{mode:0o600});
+NODE
+unzip -oq "$arte_jar" 'BOOT-INF/lib/*.jar' -d "$r/probe"
+"$JAVA_HOME/bin/javac" -proc:none -cp "$r/probe/BOOT-INF/lib/*" -d "$r/probe/classes" "$fixture/Phase0Transport.java"
+cat > "$r/auth.env" <<ENV
+ARTE_AUTH_BIND=0.0.0.0
+ARTE_AUTH_ISSUER=$origin
+ARTE_AUTH_CALLBACK=$callback
+ARTE_AUTH_SIGNING_JWK=/run/oauth/signing.jwk
+ARTE_AUTH_DB_URL=jdbc:mysql://mysql:3306/arte_acceptance?sslMode=REQUIRED&preserveInstants=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+ARTE_AUTH_DB_USER=arte_auth
+ARTE_AUTH_DB_PASSWORD=$(cat "$r/auth.password")
+ENV
+cat > "$r/app.env" <<ENV
+TZ=Asia/Shanghai
+JAVA_OPTS=-Xms256m -Xmx768m
+SERVER_PORT=12636
+SPRING_WEBFLUX_BASE_PATH=/arte
+SPRING_APPLICATION_NAME=ArteOAuthAccountFixture
+LOGGING_CONFIG=classpath:log4j2.xml
+ARTE_LOG_PATH=/tmp/arte-logs
+ARTE_DB_R2DBC_URL=r2dbc:mysql://mysql:3306/arte_acceptance?sslMode=DISABLED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true
+ARTE_DB_USERNAME=arte_test
+ARTE_DB_PASSWORD=$MYSQL_PASSWORD
+ARTE_DB_R2DBC_MAX_SIZE=8
+REDIS_ADDRESS=redis://redis:6379
+JWT_ONLINE_KEY=$prefix:
+JWT_DEFAULT_PASSWORD=$(cat "$r/initial.password")
+ARTE_PLATFORM_OUTBOX_ENABLED=true
+ARTE_ARTICLE_WRITING_ENABLED=true
+ARTE_ARTICLE_MCP_ENABLED=true
+ARTE_ARTICLE_SEARCH_ELASTICSEARCH_ENABLED=false
+ARTE_ARTICLE_SEARCH_SEMANTIC_ENABLED=false
+ARTE_AI_ENABLED=false
+ARTE_HOMEPAGE_WEBSITE_LOADWHENSTART=false
+ELASTICSEARCH_URIS=http://127.0.0.1:9
+HTTP_PROXY_HOST=
+HTTP_PROXY_PORT=0
+ENV
+docker run -d --pull=never --label "$label" --name "$prefix-auth" --network "$prefix" --network-alias auth --env-file "$r/auth.env" \
+  --mount "type=bind,src=$r/signing.jwk,dst=/run/oauth/signing.jwk,readonly" --mount "type=bind,src=$auth_jar,dst=/run/oauth/app.jar,readonly" \
+  eclipse-temurin:21-jre-noble java -jar /run/oauth/app.jar >/dev/null
+docker run -d --pull=never --label "$label" --name "$prefix-resource" --network "$prefix" --network-alias resource \
+  --mount "type=bind,src=$r/probe,dst=/probe,readonly" eclipse-temurin:21-jre-noble \
+  java -cp '/probe/classes:/probe/BOOT-INF/lib/*' Phase0Transport 0.0.0.0 8080 "$origin" "$origin" /probe/public.der >/dev/null
+docker volume create --label "$label" "$prefix-secrets" >/dev/null
+docker run -d --pull=never --label "$label" --name "$prefix-app" --network "$prefix" --network-alias arte-app --env-file "$r/app.env" \
+  --mount "type=bind,src=$arte_jar,dst=/app/arte-app-boot.jar,readonly" --mount "type=volume,src=$prefix-secrets,dst=/app/secrets" \
+  "$site_image" >/dev/null
+cat > "$r/nginx/probe.conf" <<NGINX
+events {}
+http {
+    access_log off;
+    error_log /dev/stderr crit;
+    resolver 127.0.0.11 ipv6=off;
+    server {
+        listen 8443 ssl;
+        ssl_certificate /tls/tls.crt;
+        ssl_certificate_key /tls/tls.key;
+        set \$auth auth:12637;
+        set \$resource resource:8080;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header Host 127.0.0.1:$port;
+        proxy_set_header X-Forwarded-Host 127.0.0.1:$port;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Port $port;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        location ~ ^/(oauth2/(authorize|token|jwks|login|consent|logout|grants|grants/revoke)|\.well-known/oauth-authorization-server)\$ {
+            proxy_pass http://\$auth;
+        }
+        location = /arte/mcp/article { proxy_pass http://\$resource; proxy_buffering off; }
+        location = /.well-known/oauth-protected-resource/arte/mcp/article { proxy_pass http://\$resource; }
+        location = /health { proxy_pass http://\$resource; }
+        location / { return 404; }
+    }
+    server {
+        listen 8080;
+        location ~ ^/node-a(/arte/.*)\$ {
+            set \$app arte-app:12636;
+            proxy_pass http://\$app\$1\$is_args\$args;
+        }
+        location / { return 404; }
+    }
+}
+NGINX
+docker run -d --pull=never --label "$label" --name "$prefix-proxy" --network "$prefix-edge" \
+  --publish "127.0.0.1:$port:8443" --publish "127.0.0.1:$app_port:8080" \
+  --mount "type=bind,src=$r/tls,dst=/tls,readonly" --mount "type=bind,src=$r/nginx,dst=/probe-nginx,readonly" \
+  nginx:1.27-alpine nginx -c /probe-nginx/probe.conf -g 'daemon off;' >/dev/null
+docker network connect "$prefix" "$prefix-proxy"
+
+export ARTE_PROBE_ORIGIN="$origin" ARTE_PROBE_CALLBACK="$callback" ARTE_PROBE_RESOURCE="$origin/arte/mcp/article"
+export ARTE_PROBE_CERT_SPKI="$(cat "$r/tls/spki")" NODE_EXTRA_CA_CERTS="$r/tls/tls.crt"
+export ARTE_PROBE_CLIENT_DIR="$r/inspector" ARTE_PROBE_CLIENT_ID=arte-inspector ARTE_PROBE_ARTE_LOGIN="$r/login.json"
+export ARTE_TEST_DB="$prefix-db" ARTE_TEST_STATION_URL="http://127.0.0.1:$app_port/node-a/arte"
+export ARTE_TEST_ACCOUNT_PASSWORD_FILE="$r/initial.password"
+for attempt in {1..60}; do
+    if curl -fsS --max-time 2 --cacert "$NODE_EXTRA_CA_CERTS" "$origin/.well-known/oauth-authorization-server" >/dev/null 2>&1 \
+        && curl -fsS --max-time 2 --cacert "$NODE_EXTRA_CA_CERTS" "$origin/health" >/dev/null 2>&1 \
+        && curl -fsS --max-time 2 -X POST "$ARTE_TEST_STATION_URL/auth/getPubKey" >/dev/null 2>&1; then
+        break
+    fi
+    if [[ "$attempt" == 60 ]]; then echo 'Isolated authorization, resource or site app did not become ready' >&2; exit 1; fi
+    sleep 1
+done
+node "$fixture_dir/site-account.cjs"
+node "$fixture/inspector.cjs"
+node "$fixture_dir/transactions.cjs"

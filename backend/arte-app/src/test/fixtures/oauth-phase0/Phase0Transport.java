@@ -159,8 +159,11 @@ final class Phase0Transport {
             }
             JsonNode header = JSON.readTree(decoder.decode(parts[0]));
             JsonNode claims = JSON.readTree(decoder.decode(parts[1]));
+            JsonNode audience = claims.path("aud");
+            boolean matchingAudience = resource.equals(audience.asString())
+                    || audience.isArray() && audience.size() == 1 && resource.equals(audience.get(0).asString());
             if (!"RS256".equals(header.path("alg").asString()) || !"at+jwt".equals(header.path("typ").asString())
-                    || !issuer.equals(claims.path("iss").asString()) || !resource.equals(claims.path("aud").asString())
+                    || !issuer.equals(claims.path("iss").asString()) || !matchingAudience
                     || !claims.path("exp").isIntegralNumber() || claims.path("exp").asLong() <= Instant.now().getEpochSecond()) {
                 return HttpStatus.UNAUTHORIZED;
             }
