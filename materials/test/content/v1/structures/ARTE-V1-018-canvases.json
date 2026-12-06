@@ -1,0 +1,101 @@
+{
+  "target_article_ref": "ARTE-V1-018",
+  "schema": "article-tiptap-v2",
+  "apply": "append_child_blocks",
+  "document": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 2,
+          "nodeId": "ARTE-V1-018-fixture-04"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "交接配图与固定版本"
+          }
+        ]
+      },
+      {
+        "type": "mermaid",
+        "attrs": {
+          "nodeId": "ARTE-V1-018-fixture-05"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "flowchart LR\n  A[待复核] --> B[已交接]"
+          }
+        ]
+      },
+      {
+        "type": "canvasBlock",
+        "attrs": {
+          "canvasType": "drawio",
+          "title": "夜间交接流程",
+          "canvasId": "bind-drawio",
+          "canvasVersionId": "bind-drawio-v1",
+          "nodeId": "ARTE-V1-018-fixture-01"
+        }
+      },
+      {
+        "type": "canvasBlock",
+        "attrs": {
+          "canvasType": "mindmap",
+          "title": "夜班工作分支",
+          "canvasId": "bind-mindmap",
+          "canvasVersionId": "bind-mindmap-v1",
+          "nodeId": "ARTE-V1-018-fixture-02"
+        }
+      },
+      {
+        "type": "canvasBlock",
+        "attrs": {
+          "canvasType": "whiteboard",
+          "title": "交接区域白板",
+          "canvasId": "bind-whiteboard",
+          "canvasVersionId": "bind-whiteboard-v1",
+          "nodeId": "ARTE-V1-018-fixture-03"
+        }
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "kind": "drawio",
+      "file": "../assets/handoff-flow.drawio",
+      "placeholder": "bind-drawio",
+      "version_placeholder": "bind-drawio-v1",
+      "replace": [
+        "canvasId",
+        "canvasVersionId"
+      ]
+    },
+    {
+      "kind": "mindmap",
+      "file": "../assets/handoff-map.json",
+      "placeholder": "bind-mindmap",
+      "version_placeholder": "bind-mindmap-v1",
+      "replace": [
+        "canvasId",
+        "canvasVersionId"
+      ]
+    },
+    {
+      "kind": "whiteboard",
+      "file": "../assets/handoff-whiteboard.json",
+      "placeholder": "bind-whiteboard",
+      "version_placeholder": "bind-whiteboard-v1",
+      "replace": [
+        "canvasId",
+        "canvasVersionId"
+      ]
+    }
+  ],
+  "expected": [
+    "Mermaid 源码可读回。",
+    "绑定后核对三类画布的固定版本引用，并验证修改新版本后原修订引用不漂移。"
+  ]
+}

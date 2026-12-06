@@ -1,0 +1,42 @@
+{
+  "dataset": "v1.0.0",
+  "run_id": null,
+  "run_at": null,
+  "runner": null,
+  "execution_kind": null,
+  "source_manifest_sha256": null,
+  "dataset_sha256": null,
+  "fixture_file_sha256": null,
+  "application_commit": null,
+  "test_database": null,
+  "elasticsearch_namespace": null,
+  "index_generation": null,
+  "scope_evidence_ref": null,
+  "retrieval": {
+    "mode": null,
+    "observation": null,
+    "top_k": 5,
+    "embedding_model": null,
+    "embedding_model_version": null,
+    "chunker_version": null,
+    "config": null
+  },
+  "generation": {
+    "provider": null,
+    "model": null,
+    "model_version": null,
+    "prompt_or_action_version": null,
+    "temperature": null
+  },
+  "execution": {
+    "concurrency": 1,
+    "cache_policy": null,
+    "timeout_ms": null,
+    "machine": null,
+    "environment_notes": null
+  },
+  "actor_and_scope_instance_map": null,
+  "reviewers": [],
+  "corpus_profile": null,
+  "metric_definition_version": "v1.1.0"
+}

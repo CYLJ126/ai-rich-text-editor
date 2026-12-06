@@ -1,0 +1,51 @@
+# id|类型|长度|语种|标题|文风|背景|事实一|事实二|例外|保留点
+01|T|xl|zh|栖湾知识站发布操作手册 2.2|正式操作手册|栖湾知识站把文章提交、索引就绪和对外发布拆为三个独立的签收动作。值守人从记录判断流程卡在哪一步。|协作环境的复核窗口是 24 小时，从正式修订提交时起算。|发布记录必须包含责任人、当前修订和回执编号，索引页只用于核对可见性。|紧急勘误可先保存为草稿，未经确认的草稿不能替代有效快照。|保留 24 小时、三个动作和协作环境。
+02|T|l|zh|文档索引重建的轮询与确认|技术设计说明|南屿维护站分别记录源数据库和在线搜索的处理进度，工程师从两个观察面辨别故障。|普通重建每批读取 120 篇正式修订，按稳定顺序处理。|仅当新代次的错误数为 0 且水位被复核才可切换在线代次。|扫描完成只表示读完当时清单，持久化失败仍要重试。|保留 120 篇与水位。
+03|T|l|zh|富文本节点和引用位置保存协议|接口契约|南屿编辑器把结构正文和展示格式分开。检索结果通过稳定节点定位内容。|保存请求携带 schemaVersion 与规范正文，标题翻译不会改变原节点身份。|编辑提案确认前要核对 baseRevision 和选区边界。|只读快照不包含工作草稿，跨节点选区应显示实际支持范围。|保持字段拼写与草稿条件。
+04|T|l|zh|报价材料向量检索的多条件策略|工程方案比较|松桥资料室给价格、产品和维护通知用同一检索入口，正文有不同的生效环境。|术语查询优先关键词，语义查询允许使用向量候选，二者按同一权限范围过滤。|混合结果按文章与修订组成的引用键去重。|金额适用地区未给出时先澄清，不能从相似价目表猜价格。|保留文章与修订，不能按同标题合并。
+05|T|l|zh|海岬组件升级与跨团队兼容性设计|研发决策记录|组件进入新版本后还需支持以前保存的复杂表格，升级窗口也要能先查看再换编辑器。|灰度工作区只对新文档启用新结构，旧文档按既有版本读取。|值守人复核合并单元格、脚注和内联代码三组差异。|无法保真的旧编辑器应进入只读，不能剥离节点后保存。|三类复核对象和新建条件。
+06|T|m|zh|批量任务的幂等回执与恢复|工程笔记|用户刷新后，处理端用操作键核对第一次请求是否已经受理。|同一操作键重送必须返回原执行标识。|供应商结果不明时记 UNKNOWN，再核对原执行。|响应未到不等于执行失败。|保持 UNKNOWN 和原执行标识。
+07|T|m|zh|文本、表格和代码的节点边界|研发指南|日志、章节和参数表放进同一篇知识文时，操作范围取决于节点结构。|代码块用独立语言属性，表格单元格变更不能自动合并邻接格。|一段文字在同篇重复出现时按当前正式修订和节点定位。|纯 Markdown 导出可能降级可视化结构。|保持语言属性和邻接格。
+08|T|m|zh|日志时间与追踪字段|技术便笺|异步处理从入口经过排队抵达终态，三处时间用来判断用户体验。|入口记录 request_id，处理器另写 invocation_id，两者可关联。|排队按毫秒计算，首个有效输出单列。|不能用两台机器未校准的时钟直接相减。|保留两个字段。
+09|T|m|zh|对象附件与发布引用的关系|接口说明|课件包有图像、讲解音频和清单，页面按引用关系控制访问。|一份附件可被多个正文引用，解除一条引用不等于物理删除。|公开导出使用发布版本允许的附件清单。|无权账号不能凭存储路径获得内容。|区分解除引用和删除。
+10|T|m|zh|术语索引配置的优先级|配置说明|同一个词可能在三个部门有不同写法，管理员需要标注用在哪套词表。|正式环境使用审批清单，默认词表版本 S2。|开发环境可以临时覆盖，临时配置不进入正式索引。|同级清单冲突且环境不明，应记录冲突。|保留 S2 和环境差异。
+11|T|m|zh|空表、合并格与公式回读检查|技术回归手册|报告需保留空值、合并格与内联公式，编辑后不能改变报表语义。|空格代表尚未登记，数值 0 代表已登记零值。|公式先比较含义，再核对富文本和 Markdown 的结构。|不能把未填当 0，也不能拆格冒充原数据。|保留空格、零与合并格。
+12|T|s|zh|栖湾发布操作说明 2.1 归档页|历史版本短文|这是协作环境已归档说明，适用于 2.1 发布批次。|历史 2.1 复核窗口是 48 小时，有效至 2026 年 8 月 31 日。|2.2 从 2026 年 9 月 1 日起接替，改用 24 小时。|问旧窗口但没说日期时需先确认。|保留版本、小时和日期。
+13|P|xl|zh|南汀阅览馆开闭馆与交接手册|操作手册和班次档案|阅览馆轮换早班和晚班，交接集中在侧门旁登记处，各组签收同一份清单。|工作日 08:40 入场准备，09:15 对读者开放，18:30 停止入馆。|先核对借阅清单，再点验侧门钥匙，最后由接班人签收。|活动日有延时通知时，以当日通知的停止入馆时间为准。|保留 08:40、09:15、18:30 和先后顺序。
+14|P|l|zh|两日步行走读：桥北与旧茶仓|旅行攻略|路线给外地访客使用，包括工坊、茶仓和临河路。|第一天下午先去桥北工坊，再沿斜坡走 650 米到旧茶仓。|第二天雨天走馆内连廊代替临河路，连廊 17:20 关闭。|不能拿步行距离推断无障碍情况。|保留地点、650 米和 17:20。
+15|P|l|zh|北岸观察室报名和签到|服务手册|观察室每周开放三场活动，预约系统保存活动时段、人数和变更回执。|个人试听每场上限 18 人，团体预约需前一日 16:00 前提交。|按预约姓名签到，迟到超过 20 分钟可转有余位的下一场。|团体规则不能套用个人取消。|保留 18 人、16:00、20 分钟。
+16|P|l|zh|更正正文、重发资料与撤回公开链接|维护操作流程|维护人发现旧说明有误，需要核对当前正文、对外快照和已发链接三个地方。|撤回公开快照后，站内原有阅读授权继续按权限生效。|复发前核对更正说明、目标修订与访问范围，并验证匿名入口。|链接不可用不代表正文删除。|区分撤回、发布和删除。
+17|P|m|zh|新人文档巡检清单|培训清单|新维护者先学会区分资料状态、责任人和正在审阅的工作。|先核对空间及文档版本，再检查分享对象和有效期。|自动摘要必须预览，审阅人确认后再写入。|冻结空间只记录问题，待负责人处理。|保留先后顺序。
+18|P|m|zh|夜间交接白板使用须知|图文操作说明|夜班把未完成工作写到白板，并在正文登记已经确认的交接。|黄色节点代表待复核，蓝色节点代表已交接。|交接后要在正文登记班次及负责人，不能只记在图上。|未复核的手绘旁注不作为对外结论。|保留颜色与状态。
+19|P|m|zh|南汀馆读者来信归并办法|收件说明|同一来信可能同时包含预约、更正和意见，收件员先识别目的，再分送各组。|有预约号时优先归并到对应记录。同名账号用回执区分。|匿名转达只保留处理所需信息，姓名不写入共享版。|缺关键编号时请求补充，不能按最近一封猜测。|保留按编号和匿名规则。
+20|P|m|zh|跨组轮换前的十分钟检核|交接手册|当班负责人在空间发提醒，接班者先了解前一班确认的工作。|接班者先读正式清单，再看工作草稿。|临时任务与清单冲突时，找责任人确认。|无法确认更新时间时，不能按文件名尾号选版本。|保留流程与冲突判断。
+21|P|s|zh|南汀门厅雨天改道告示|短公告|门厅积水时通往借阅区的直路暂停。门卫把提示牌移到屋檐下。|临时入口走东侧连廊，指示灯为黄色。|连廊开放至 17:20，其后由值守员引导。|有无障碍需求应联系门卫确认路线。|保持 17:20、东侧和黄灯。
+22|P|s|zh|静室活动临时变更说明|简短交接|工作日晚间临时换教室，原门口和新场地都贴上联系说明。|线下活动从二楼静室移到一楼讨论区，19:10 开始。|变更同步到预约回执，已确认席位保留。|远程听众继续使用原直播入口。|保留一楼、19:10 和远程例外。
+23|K|xl|zh|松桥样本观察课：分类依据与测量记录|科普讲义及观察档案|志愿者分别学习观察、推断、证据缺口和复核结论如何入表。|看见对象并记录是直接观测，由文档证据归纳的是推断。|筛选题必须保留单位、测量日和适用条件。|缺失栏不等于零，已有证据的部分仍可回答。|区分观测、推断和缺失。
+24|K|l|zh|家用冷萃配比、风味与例外|生活笔记|小批次咖啡用统一器材来比较过滤与稀释，记录用于反复试味。|基础配比为 30 克粉和 450 毫升水，冷藏 12 小时后过滤。|取一小杯试味，再逐次加入 20 毫升水。|没有豆种或浓度测值就不能判断每杯咖啡因含量。|保持 30 克、450 毫升、12 小时和 20 毫升。
+25|K|l|zh|观察课：光照位置与纸卡颜色|科普实验笔记|老师用同一纸卡比较环境变化，而不是给材料本身定色。|暖光档标记 3000 K，冷光档标记 5000 K。|比较时保持背景、距离和纸卡方向不变。|样例不能泛化成材料成分发生变化。|两个色温值与变量保留。
+26|K|m|zh|桥边石阶的踏面测量|实地科普|观察员把尺寸、估计误差和通行建议分栏记录。|第二级踏面 31 厘米，第三级 29 厘米。|栏杆高度从同级踏面量起。|没测坡道，不能推断适合轮椅。|保留级数与尺寸。
+27|K|m|zh|手工纸的称量与保湿差异|实验对照|材料课对同批裁边纸称重，记录干燥和潮湿的不同条件。|干燥组平均 7.2 克，潮湿组 7.8 克。|复测照用同一裁边尺寸与称量间隔。|不能凭称重结果断定材料成分改变。|保持 7.2、7.8 和克。
+28|K|m|zh|工作室的三类素描笔记|术语说明|图像说明、技法笔记和展览评论分类归档，标题可能包含同样的作者姓名。|技法笔记应写出尝试的操作。|评论应区分创作者、被引用者与编目者。|只有图片时登记图注，文字检索不能据此识别人脸。|保留三种责任主体。
+29|K|m|zh|台阶投影变长的观察方法|图文观察说明|记录者要分清尺头位置、观测时刻和光照条件。|投影从边缘向外量，尺头对齐固定标记。|课堂样例在 14:10 和 15:00 各测一次。|阴影中断时记为不可比较，不用估值冒充实测。|保留时间与限制。
+30|K|m|zh|校刊引用段落的署名规则|出版说明|编者把作者名、原始章节、版次和当前页码分开记录。|引用记录至少有作者、稿名、版本和段落。|改用自己的表达也要标出观点来源。|找不到原作者时，转载者不能登记成作者。|保留四项信息和身份差异。
+31|K|s|zh|保温杯容量标记怎么看|生活问答|外壳尺寸和可装水量是两种数据，验收只观察杯内的安全线。|安全线标 420 毫升。|以常温水与水平桌面试验为准。|未测耐温，不推断最高可装水温。|保持 420 毫升。
+32|K|s|zh|棋谱中的让先与交替落子|知识短文|同好会分别保管练习棋谱和正式比赛记录，二者栏位类似。|练习让先方先落第一子，随后交替。|观察编号不是正式落子顺序。|没有证据说明比赛规则也相同。|保留练习限定。
+33|L|m|zh|雨停后才认出的那把伞|第一人称叙事|夏遥从桥头回到门厅，把帆布伞靠在台边，误以为今晚签收的人也是借伞的人。|借伞的人是周以，当晚值班签收的是陆青。|雨在 17:45 停下，夏遥先还伞，再去旧茶仓取笔记。|灰伞与蓝沿伞是对同一物件的不同称呼。|保留两个人、17:45 和顺序。
+34|L|m|zh|等最后一班车开过石桥|第三人称叙事|司宁要给船屋管理员交一份没盖章的稿本，同伴说今晚只剩一班向北的车。|司宁先到南门，之后才改去石桥站。|交接发生在石桥站台后的小室，由廖霖签收。|“她把东西带走”的她指接收人，非同行的人。|保留站点与指代。
+35|L|m|zh|两段序言和一张缺角卡片|阅读随笔|青年编者翻开卷首，发现手迹里的落款与刊印时的导读不同。|稿本序言署名黎白，刊印导读由陈末撰写。|缺角卡片只写 10 月 7 日，没有年号。|可以讨论阅读感受，不推断具体年代。|保留两位作者和日期。
+36|L|m|zh|旧钟楼旁的临时茶摊|游记散文|散场后叙述者站在钟楼靠河一侧，对面帆布篷下只剩一盏灯。|叙述者本想进钟楼，看到闭馆提示才去茶摊。|借出的银色小勺当晚归还摊台。|灯光颜色带来的感受允许不同解释。|保留动作顺序和小勺去向。
+37|L|s|zh|草纸背面的第二个名字|短篇|库房的木匣里有张薄纸，像还留着写字的那个人的手温。|纸正面是抄录者乔木，背面是原稿作者宁溪。|先来的人没有说话，后来值班员才把纸收进柜里。|沉默无法证明先来者的动机。|区分两位署名。
+38|L|s|zh|敲第二声铃时|短叙事|观察员摊开计时表。楼梯拐角传来两声铃，门第二次才打开。|第一声只是提醒，第二声表示可以进入。|来访者等第二声才进，手上还有借来的花名册。|表中没有访客姓名。|保留顺序和物件。
+39|L|s|zh|书页里的灰色羽毛|文学随笔|叙述者读到装订线时，羽毛落到桌面上，恰盖住原有划线。|夹羽毛的是弟弟，拾起的人是叙述者。|留书那晚是周二，次日上午才打开包裹。|羽毛颜色的象征可以有不同解读。|把人物和先后写清。
+40|L|s|zh|雨声经过窗格|微型叙事|维修室窗边有两把椅子，空座旁放着一只未拆封纸包。|远处响的是巡检铃，朋友进屋没按门铃。|纸包是退还的钥匙，并非新寄的书。|故事没有交代迟到原因。|保留铃与钥匙。
+41|E|l|en|Search handoff guide for Harbor Index|Technical field guide|An editorial team uses Harbor Index to confirm which collection and revision were searched during a handoff.|The indexed check uses five candidate passages and records the revision beside each quotation.|A copied note stays in the review collection until the approver records the formal source.|When a search result has only a matching title, record it as a discovery result, not supporting evidence.|Preserve five passages and the review collection.
+42|E|l|en|Field manual for the Maple Reading Room|Nontechnical operations manual|Volunteers share a small reading room with a weekday group. The room has a desk for check-in and an adjacent shelf for returned equipment.|The public doors open at 09:20, and the volunteer briefing starts 25 minutes earlier.|Games are collected at the side desk. The return tray is numbered 14.|A group visit uses a separate roster. The usual desk times do not automatically apply to a booked school group.|Preserve 09:20, 25 minutes and tray 14.
+43|E|m|en|A walking notebook for the Salt Bridge loop|Travel guide|This loop follows the river from Market Gate to a quiet stair landing, with a paper map available at the gate.|The sheltered route is 1.4 km long, starting at Market Gate and ending at West Landing.|The covered arcade closes at 17:40, but the outdoor alternative remains open during daylight.|The guide gives no step-free assurance for the outdoor route.|Keep 1.4 km and 17:40.
+44|E|m|bi|A gardener’s log: early watering / 清晨浇水记录|Bilingual science note|A gardening class kept separate notes for the sunny bed and the shaded bed. 中文索引说明：这是园艺学习记录。|The sunny bed was watered at 06:50 using 1.2 liters. 中文复述：向阳床在 06:50 浇了 1.2 升。|The shaded bed was checked at noon and was watered only if the top layer felt dry.|There is no rainfall reading in these records.|Keep the two locations distinct.
+45|E|m|en|Library cards: replacement and temporary entry|Public service instructions|The library check-in desk issues a temporary card when a visitor leaves a permanent card somewhere else.|A temporary card is valid for three opening days and cannot be used to borrow reserved equipment.|A replacement card is collected at Desk C after the receipt is checked.|Card activation cannot be inferred from receipt creation alone.|Keep three opening days and Desk C.
+46|E|m|bi|Workshop glossary / 工坊双语术语表|Bilingual terminology|The workshop keeps a printed label on every storage area, and the bilingual notes explain what each label means.|In this guide, the service counter is the place for requests. 中文对照：服务台受理请求。|A pickup shelf stores items that have already been approved. 中文对照：领取架放已经核准的物品。|Approval, pickup and return each have their own entry.|Keep service counter and pickup shelf as distinct terms.
+47|E|m|en|The postcard in the last drawer|Short narrative|Mina found a postcard while she was closing the exhibition desk. She thought it belonged to a visitor she had seen that morning.|Eli had written the card, but Nora was the person asked to collect it after closing.|Mina waited at the west stairs, then left the card with the evening attendant.|The story never says why Nora missed the first meeting.|Preserve the roles of Eli, Nora, and Mina.
+48|E|s|en|The red tray by the door|Short scene|Rose carried two parcels into the hall, and the floor was still damp from the morning cleaning.|The small parcel went into tray 7. The large parcel stayed beside the entrance.|The key was handed to Ahmad, who wrote the time on the receipt.|The text does not say who packed either parcel.|Keep tray 7 and Ahmad.
+49|E|s|bi|Quiet hour notice / 安静时段告示|Bilingual notice|The study area sets aside a short quiet period for readers. 中文说明：阅览区保留安静时段。|Quiet hours begin at 14:30 and finish at 15:15. 中文：14:30 至 15:15。|The group table in the hallway remains available.|The notice does not say whether food is allowed elsewhere.|Keep both times and the hallway exception.
+50|E|s|en|A note on tea steeping for the club|Practical English note|The tasting group compared the first and second rounds of tea using the same small pot.|For the first round, the card specifies 4 grams of leaves and 180 mL of water.|The second round is only compared after the timer is reset.|The note does not include water temperature.|Keep 4 grams and 180 mL.

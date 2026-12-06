@@ -1,0 +1,17 @@
+{
+  "nodeData": {
+    "id": "root",
+    "topic": "夜班工作分支",
+    "root": true,
+    "children": [
+      {
+        "id": "night-check",
+        "topic": "核对纸面回执"
+      },
+      {
+        "id": "night-sign",
+        "topic": "登记完成时刻"
+      }
+    ]
+  }
+}

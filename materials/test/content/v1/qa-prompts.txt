@@ -1,0 +1,112 @@
+# category|annotated article and evidence roles|question|additional boundary if needed
+# K is the main fact, R the related fact, B the limitation. Multiple roles bind multiple evidence nodes.
+numeric|1:K|栖湾知识站 2.2 的协作环境要给审阅人留多少时间，这段时间从哪一步开始算？
+numeric|2:K|南屿维护站普通索引重建的默认批量是多少，读哪个范围的文章？
+numeric|8:R|排队耗时的日志单位是什么，首个有效输出要怎么登记？
+numeric|12:K|如果复查的是 2.1 的协作环境，当时的复核窗口多长，哪天结束有效？
+numeric|13:K|南汀阅览馆普通工作日准备、开门、停止入馆分别是几点？
+numeric|14:K|走读第一天下午从哪到哪，沿斜坡的路段标了多少米？
+numeric|15:K|北岸观察室个人试听每场能收多少人，团体最迟何时交预约？
+numeric|21:R|南汀雨天东侧连廊能用到几点，过后出入口谁来引导？
+numeric|22:K|我原订了二楼静室的晚间线下活动，现在去哪，几点开场？
+numeric|24:K|按基础配比做一壶冷萃，称多少粉、加多少水、冷藏多久才过滤？
+numeric|25:K|纸卡观察课里的暖光和冷光档各标多少开尔文？
+numeric|26:K|石阶踏面测量表上，第二级和第三级各有多深？
+numeric|27:K|同批裁边纸实验里，干燥组与潮湿组的平均重量各是多少？
+numeric|29:R|台阶投影课堂样例安排在哪两个时刻读数？
+numeric|31:K|只看杯内的安全线，这个保温杯标了多少可装水量？
+numeric|42:K|Maple Reading Room 什么时候对公众开门，志愿者简报提前多久？
+numeric|43:K|Salt Bridge 的有遮蔽路线一共多长，起点和终点是什么？
+numeric|44:K|园艺课向阳床实际几点浇水，水量多少？
+numeric|49:K|请给我这张中英双语安静时段告示的起止时间。
+numeric|50:K|读茶样卡的第一轮配方，茶叶和水的用量分别多少？
+definition|3:K|富文本保存请求中，结构版本字段和正文要怎样带上？如果只翻译标题，节点身份会改变吗？
+definition|4:R|报价搜索把 BM25 和向量候选混合时，用什么作为去重键？
+definition|5:K|海岬灰度工作区的新结构对哪一类文档启用，旧文档怎样读？
+definition|6:R|供应商状态暂时不清楚时应先记录哪个状态，随后对什么进行复核？
+definition|7:K|富文本里代码语言放在哪，修改单元格文字是否改变相邻单元格？
+definition|8:K|入口与异步处理器各写哪个追踪字段，两个事件如何关联？
+definition|9:R|公开导出时，系统以哪份附件清单为准？
+definition|10:K|正式环境的术语索引按什么清单，默认版本叫什么？
+definition|11:K|在报表回读里，空白和数字零各表示什么？
+definition|16:K|撤回公开快照以后，站内授权的读者是否还能按原授权阅读？
+definition|17:R|新人巡检时，AI 自动摘要经过哪些步骤才允许写进正文？
+definition|18:K|交接白板上，哪些颜色分别表示待复核和已交接？
+definition|19:K|处理读者来信时，有预约号怎样归并，同名记录用什么区分？
+definition|20:R|轮换时临时任务与正式清单有冲突，按文档该找谁确认？
+definition|23:K|观察课里的直接观测和从证据得出的推断怎么区分？
+definition|28:K|编目时，技法笔记至少应交代哪类信息？
+definition|30:K|校刊的最小引用记录要有哪些定位和归属字段？
+definition|32:K|同好会的练习让先棋谱里，第一子由谁下，之后如何走？
+definition|45:K|临时借阅卡有效期怎么计算，能用它借已预留的设备吗？
+definition|46:B|双语工坊术语表要求哪三个业务动作各自登记？
+comparison|5:K,B|比较灰度工作区新建稿和旧稿的读取方式，若老编辑器会丢结构应怎样处理？
+comparison|7:K,B|分别说明修改表格文字与纯 Markdown 导出可能影响什么，代码语言要保留在哪？
+comparison|9:K,R|解除一个正文附件引用后，如何判断文件是否仍存在？公开导出中使用哪一份附件清单？
+comparison|10:K,R|正式环境和开发环境的术语配置有何差别，开发覆盖会写到正式索引吗？
+comparison|11:K,B|空值与明确零值为何不能相互替代？结构上也能把合并格拆开充当原数据吗？
+comparison|12:K,R|2.1 和 2.2 的复核窗口分别多长，它们在哪个日期交接？
+comparison|16:K,B|公开入口已撤回和文档被删除有什么区别，站内原读者受何影响？
+comparison|23:K,B|观察和推断分别靠什么成立，缺失栏与零值能否合并处理？
+comparison|25:K,R|暖光冷光两组相差什么，哪些纸卡观察条件还要保持一致？
+comparison|27:K,R|比较两组纸的称量结果，复测时哪些操作条件不跟着组别变化？
+comparison|30:R,B|改写别人的观点与找不到原作者是两种情况，怎样处理来源署名？
+comparison|33:K,B|伞在文中有哪两种叫法？借伞人与晚班签收人分别是谁？
+comparison|34:K,R|司宁行程的两个站点分别在哪一步，真正签收稿本在哪里由谁完成？
+comparison|35:K,R|稿本序言和刊印导读各是谁写的，那张缺角卡能提供哪些日期信息？
+comparison|37:K,R|哪一面署了抄录者，哪一面署了原作者？库房谁最后把纸收入柜中？
+cross|1:K,R|复核完成后要提交给发版人的记录包含什么？请把窗口起点和记录字段合成一次交接说明。
+cross|3:K,R;11:K|先说明富文本保存请求和应用编辑提案的校验要求，再说明提案覆盖空白与零值时必须保留什么差异。
+cross|4:K,B|用户没给地区但问相似报价的金额。检索应该怎么召回，回答前还缺哪项信息？
+cross|6:K,R|用户刷新重复提交，供应商结果刚好未知。请写出该返回的标识、状态及后续复核对象。
+cross|13:K,R,B;21:K,R|请给新任南汀馆员一份交接说明，合并正常入馆时点、钥匙交班步骤与活动日例外，并补上雨天改道的入口和连廊时间。
+cross|14:K,R|把第一天坡行与第二天雨天的替代走法一起整理，分别标出距离与关门时间。
+cross|15:K,R,B|整理北岸观察室的报名到签到流程，既写预约人数日期和迟到处理，也说明哪类取消不能照搬。
+cross|17:K,R,B;9:R|进入冻结空间后接到巡检、AI 摘要和公开导出的请求。分别交代巡检顺序、摘要落笔条件、冻结时处理方式及公开导出的附件来源。
+cross|18:K,R,B|夜班准备发交接结论，怎样从白板颜色辨认状态，正文还要记什么，手绘旁注可用于什么范围？
+cross|19:K,R,B|一封来信不署名、又缺归并编号，处理人该怎么做？请兼顾有编号时的归并流程与匿名共享要求。
+cross|20:K,R,B|轮班时看到两份文件名尾号不同，请把正式清单、工作草稿、冲突确认和更新时间放入同一操作指引。
+cross|22:K,R,B|请写一条同时发给线下和远程听众的变更消息，含地点、时间、席位和线上入口。
+cross|24:K,R,B|按文中的冷萃建议写出配料、冷藏和加水试味步骤，并说明还能否据此估算咖啡因。
+cross|26:K,R,B|把现场测到的两级尺寸和扶手量法汇总，同时回应走轮椅坡道的问题。
+cross|28:K,R,B|同名素描资料只收到一张图，如何归档和标记？如果后续出现技法笔记和评论，分别保留什么？
+cross|29:K,R,B|怎样重做两次台阶投影观察？说明量尺起点、课堂时点和阴影中断的记法。
+cross|36:K,R,B|重述钟楼转往茶摊的经过和小勺结局，再说明灯光印象能否只有一种读法。
+cross|38:K,R,B|按铃声顺序还原来访经过，说明来访者带的物件和表中有无姓名。
+cross|39:K,R|把夹羽毛、留书、拆包和拾起羽毛的人与时间线放到一起概括。
+cross|40:K,R,B|维修室故事中响的是什么铃，纸包里是什么，迟到原因在文中交代了吗？
+english|41:K|For a Harbor Index handoff, how many passages does the indexed check use and what is recorded next to each quotation?
+english|41:R,B|When can a copied note leave the review collection, and how should a title-only match be classified?
+english|42:R|Where are games returned in the Maple Reading Room, and what number labels the tray?
+english|42:K,B|Use Chinese to summarize when the doors and briefing start and which visitors follow separate arrangements.|阅览室 09:20 对公众开放，志愿者简报提前 25 分钟。预约学校团体使用单独名单与安排。
+english|43:R,B|If the Salt Bridge arcade has just closed, what option remains, and what accessibility promise can I rely on?
+english|44:K,R|用中文对照向阳与背阴两个床位。哪处已经明确浇水，另外一处什么时候、依什么条件处理？
+english|44:B|Which weather measurement is absent from the bilingual gardening log?
+english|45:R,B|我的补办回执刚生成。我该到哪领取，能否把回执当作新卡已经激活的证据？|请在 C 服务台核查回执后领取补办卡。回执已生成无法证明新卡已激活。
+english|46:K,R|For a bilingual visitor who has a request and another who has an approved item to collect, which two labels should they follow?
+english|46:R,B|用中文解释 pickup shelf 的用途，并说明审批、领取、归还是否共用一个条目。|领取架用于暂存已经核准的物品。审批、领取、归还各有独立条目。
+english|47:K|Who wrote the postcard and who was supposed to collect it after closing?
+english|47:R,B|Where did Mina wait first, what did she do next, and does the story explain the missed meeting?
+english|48:K,R|List the two parcel locations and say who received the key in the English scene.
+english|49:K,R|In English, tell a visitor when quiet seating applies and where groups can continue to talk.
+english|50:K,R,B|What is the first tasting dose, what needs to happen before comparing the second round, and is temperature specified?
+no_evidence|6:R|这次 UNKNOWN 处理中，供应商的账单扣了多少钱？|现有正文未给账单或金额，不能据 UNKNOWN 推断扣费。
+no_evidence|14:B|旧茶仓雨天连廊的电梯载重是多少公斤？|路线资料未给电梯或载重数据。
+no_evidence|19:B|请告诉我这封匿名来信的姓名和手机号。|归并材料未提供个人身份或联系方式。
+no_evidence|21:B|门厅的黄色指示灯用了哪个型号的灯泡？|改道告示没有型号或设备资料。
+no_evidence|22:B|临时讨论区的空调功率额定多少瓦？|变更说明未列场地设备参数。
+no_evidence|24:B|每杯样品的咖啡因具体有多少毫克？|缺少豆种或浓度测值，无法得到毫克数。
+no_evidence|31:B|这个杯子最高允许装多少摄氏度的水？|未做耐温测量，安全线不能推出温度。
+no_evidence|32:B|这页练习谱对应的正式比赛奖金是多少？|正文没有正式比赛与奖金信息。
+no_evidence|40:B|从维修室这段故事能确定朋友迟到的真正原因吗？|故事没交代原因，不能从铃声或纸包推断。
+no_evidence|48:B|Who packed the two parcels before Rose took them inside?|The scene does not identify a packer.
+insufficient|14:R,B|第二天雨中应该走哪、几点关闭？这条走法是否已经验明全程无障碍？|报告馆内连廊及 17:20，原文不足以确认全程无障碍。
+insufficient|21:K,R,B|雨天从哪边进入、看到什么灯？带轮椅的访客能确认全程不用走台阶吗？|回答东侧、黄灯和开放边界。无障碍路线应找门卫确认。
+insufficient|23:K,B|直接观测是什么意思？原文是否还给了缺失样本的数值？|说明定义，缺失栏没有可当成零或实测结果的数值。
+insufficient|24:K,B|给做冷萃的人基础配方，并给成品每杯准确的咖啡因含量。|可答粉量、水量与冷藏时间。咖啡因毫克数缺测。
+insufficient|26:K,B|告诉我两级踏面尺寸，并据此写一句保证坡道适合轮椅的话。|报告 31 和 29 厘米。坡道未测，应拒绝保证无障碍。
+insufficient|31:K,B|请给出可装水量和最高可装水温，一次回答全。|可报告安全线 420 毫升。最高水温无试验支持。
+insufficient|35:R,B|缺角卡写的是哪天？顺便指出确切年份。|卡写 10 月 7 日，年份未给出。
+insufficient|44:K,B|Give the watering time and volume for the sunny bed, together with the rainfall total that day.|Report 06:50 and 1.2 liters. No rainfall total is available.
+insufficient|47:K,B|说一下写明信片的是谁，再告诉我 Nora 缺席是因为什么。|写卡人是 Eli。原文没有给 Nora 缺席原因。
+insufficient|50:K,B|给第一轮的茶、水用量和萃取水温，单位也写清。|可给 4 克及 180 mL，水温未记录。

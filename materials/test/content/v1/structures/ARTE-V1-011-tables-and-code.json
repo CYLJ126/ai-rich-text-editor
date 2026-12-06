@@ -1,0 +1,202 @@
+{
+  "target_article_ref": "ARTE-V1-011",
+  "schema": "article-tiptap-v1",
+  "apply": "append_child_blocks",
+  "document": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 2,
+          "nodeId": "ARTE-V1-011-fixture-01"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "空白、零值和合并格"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "attrs": {
+          "striped": true,
+          "nodeId": "ARTE-V1-011-fixture-15"
+        },
+        "content": [
+          {
+            "type": "tableRow",
+            "attrs": {
+              "nodeId": "ARTE-V1-011-fixture-04"
+            },
+            "content": [
+              {
+                "type": "tableHeader",
+                "attrs": {
+                  "colspan": 2,
+                  "colwidth": [
+                    140,
+                    180
+                  ],
+                  "nodeId": "ARTE-V1-011-fixture-03"
+                },
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "attrs": {
+                      "nodeId": "ARTE-V1-011-fixture-02"
+                    },
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "复核字段"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "tableRow",
+            "attrs": {
+              "nodeId": "ARTE-V1-011-fixture-09"
+            },
+            "content": [
+              {
+                "type": "tableCell",
+                "attrs": {
+                  "nodeId": "ARTE-V1-011-fixture-06"
+                },
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "attrs": {
+                      "nodeId": "ARTE-V1-011-fixture-05"
+                    },
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "未登记"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "tableCell",
+                "attrs": {
+                  "nodeId": "ARTE-V1-011-fixture-08"
+                },
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "attrs": {
+                      "nodeId": "ARTE-V1-011-fixture-07"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "tableRow",
+            "attrs": {
+              "nodeId": "ARTE-V1-011-fixture-14"
+            },
+            "content": [
+              {
+                "type": "tableCell",
+                "attrs": {
+                  "nodeId": "ARTE-V1-011-fixture-11"
+                },
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "attrs": {
+                      "nodeId": "ARTE-V1-011-fixture-10"
+                    },
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "已登记"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "tableCell",
+                "attrs": {
+                  "nodeId": "ARTE-V1-011-fixture-13"
+                },
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "attrs": {
+                      "nodeId": "ARTE-V1-011-fixture-12"
+                    },
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "0"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "attrs": {
+          "nodeId": "ARTE-V1-011-fixture-16"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "面积公式中的 "
+          },
+          {
+            "type": "inlineMath",
+            "attrs": {
+              "latex": "x^2"
+            }
+          },
+          {
+            "type": "text",
+            "text": " 保留指数。"
+          }
+        ]
+      },
+      {
+        "type": "blockMath",
+        "attrs": {
+          "latex": "A=\\frac{1}{2}bh",
+          "nodeId": "ARTE-V1-011-fixture-17"
+        }
+      },
+      {
+        "type": "codeBlock",
+        "attrs": {
+          "language": "javascript",
+          "nodeId": "ARTE-V1-011-fixture-18"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "const registeredCount = 0;\nconst waitingCount = null;"
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [],
+  "expected": [
+    "合并表头的 colspan 为 2，空格和零值分别保留。",
+    "代码语言、代码换行以及行内与块级公式分别读回。"
+  ]
+}

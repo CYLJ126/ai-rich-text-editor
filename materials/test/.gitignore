@@ -1,0 +1,6 @@
+/runs/*
+!/runs/.gitkeep
+/snapshots/
+/instance-map*.json
+/__pycache__/
+/.local/

@@ -1,0 +1,41 @@
+# category|ref|role|prompt|reference phrasing|optional variant|optional source span
+polish|1|K|润色这句操作说明，保留环境、时长和起算事件。|协作环境的复核期为 24 小时，自正式修订提交起计算。
+polish|2|R|调整表述，使切换条件一眼可见。|新代次的错误数为 0，且水位通过复核后，方可切换在线代次。
+polish|9|K|让条目更紧凑，保留解除引用与物理删除的区分。|同一附件可被多篇正文引用，解除其中一条引用不等于删除文件。
+polish|12|K|改为简明的归档标注，保留日期和时长。|历史 2.1：复核窗口为 48 小时，有效至 2026 年 8 月 31 日。
+polish|15|R|润色签到说明，不改变迟到门槛与转场条件。|请按预约姓名签到；迟到超过 20 分钟的，可转到仍有余位的下一场。
+polish|19|R|润色匿名转达规则，保留信息范围。|匿名转达仅保留办理所需信息，共享版本不记录来信人的姓名。
+polish|24|R|将试味步骤写成自然的一句。|先取一小杯试味，再每次加入 20 毫升水。
+polish|27|R|调整复测说明的语序，保留两个实验条件。|复测时沿用此前的裁边尺寸和称量间隔。
+polish|33|K|润色叙事中的角色说明，保持人名及职责。|周以借了伞，陆青当晚值班，负责签收。
+polish|48|R|Polish the sentence in English and preserve both the recipient and the recorded action.|Ahmad received the key and noted the time on the receipt.
+translate|3|K|译为英文，保留 schemaVersion 的大小写。|The save request carries schemaVersion and the canonical document. Translating the title does not change the original node identity.
+translate|14|K|译为英文，保留路线顺序和 650 米。|On the first afternoon, visit the North Bridge Workshop first, then follow the slope for 650 metres to the Old Tea Warehouse.
+translate|21|K|译为英文，保留方向和指示灯颜色。|Use the east-side covered corridor as the temporary entrance. Look for the yellow indicator light.
+translate|25|K|译为英文，保留两个色温数字和 K。|The warm-light setting is labelled 3000 K and the cool-light setting 5000 K.
+translate|35|R|译为英文，保留日期缺少年份这一点。|The card with the missing corner says only October 7 and gives no year.
+translate|41|K|译成中文，保留候选段落数量和修订登记的对应关系。|索引核查使用五个候选段落，并在每条引文旁记录其修订版本。
+translate|42|R|译成中文，准确保留还物地点和托盘编号。|桌游在侧台收回，归还托盘的编号为 14。
+translate|43|R|译成中文，保留关闭时间和户外路径的适用条件。|有顶拱廊在 17:40 关闭，户外替代路线在白天仍可通行。
+translate|45|K|译成中文，区分开放日和自然日，保留设备借用限制。|临时卡在三个开放日内有效，不能用于借用已预留的设备。
+translate|49|R|译成中文，只选中英语句子，不改变相邻段落。|走廊上的小组桌仍可使用。
+correct|6|R|修正选区中重复的字，保留状态标识及其大小写。|供应商结果不明时记 UNKNOWN，再核对原执行。|供应商结果不不明时记 UNKNOWN，再核对原执行。
+correct|7|K|只删掉选区中误插的一个重复字。|代码块用独立语言属性，表格单元格变更不能自动合并邻接格。|代代码块用独立语言属性，表格单元格变更不能自动合并邻接格。
+correct|8|K|修正 misspelling in the request field。处理器字段必须保留。|入口记录 request_id，处理器另写 invocation_id，两者可关联。|入口记录 reqeust_id，处理器另写 invocation_id，两者可关联。
+correct|13|R|修正值班清单里的一个错别字，保持交接顺序。|先核对借阅清单，再点验侧门钥匙，最后由接班人签收。|先核对借阅清单，再点验侧门要匙，最后由接班人签收。
+correct|18|K|只修正表示颜色的错别字，两种状态保持原含义。|黄色节点代表待复核，蓝色节点代表已交接。|黄色节点代表待复核，篮色节点代表已交接。
+correct|26|K|把第一个尺寸中的单位写法改正，保留原数字。|31 厘米|31 厘咪|31 厘米
+correct|30|K|修正稿件名称字段的错别字。|引用记录至少有作者、稿名、版本和段落。|引用记录至少有作者、搞名、版本和段落。
+correct|38|R|修正物件名称里的错别字，保持访客进入时机。|来访者等第二声才进，手上还有借来的花名册。|来访者等第二声才进，手上还有借来的花明册。
+correct|44|K|Fix the misspelling in the unit only. Preserve the Chinese prose and numeric value.|liters|ltires|liters
+correct|47|K|Fix the duplicated article and keep the two names and roles.|Eli had written the card, but Nora was the person asked to collect it after closing.|Eli had written the the card, but Nora was the person asked to collect it after closing.
+rewrite|4|B|改成客服面向用户的提示语，先收集缺失条件。|请先告诉我金额适用的地区。我会按该地区查对应价目，避免把相似材料的金额代入。
+rewrite|5|B|改成上线核对清单中的单句要求。|旧编辑器无法完整保留结构时，按只读方式打开旧稿，禁止剥离节点后保存。
+rewrite|10|R|改成发给开发者的第二人称操作提示。|你可以在开发环境临时覆盖词表。这个覆盖范围限于开发，正式索引不会收录。
+rewrite|16|K|改写为面向站内读者的 FAQ 式一句话。|公开快照虽已撤回，站内阅读仍继续按原有授权判断。
+rewrite|22|K|改为可贴在原教室门口的通知，保持旧址、新址与开始时间。|通知：原定二楼静室的线下活动改到一楼讨论区，19:10 开始。
+rewrite|28|R|改写成一条给编目员的提醒，保留三类身份。|给评论编目时，请把创作者、被引用者和编目员分别标明。
+rewrite|33|R|用第一人称复述事件，保留时间和动作先后。|雨在 17:45 停下，我先把伞还了，才去旧茶仓取笔记。
+rewrite|36|R|改为叙述者的第一人称回忆，保持物件去向和时间。|那天晚上，我把借来的银色小勺还到了摊台。
+rewrite|40|K|用更短的两句对话式叙述，保持铃声来源。|响的是远处的巡检铃。朋友进屋时没按门铃。
+rewrite|46|R|Rewrite in plain English for a first-time visitor. Keep the approval requirement.|Collect your item from the pickup shelf once it has been approved.

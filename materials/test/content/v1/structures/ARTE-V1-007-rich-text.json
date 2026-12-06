@@ -1,0 +1,436 @@
+{
+  "target_article_ref": "ARTE-V1-007",
+  "schema": "article-tiptap-v1",
+  "apply": "append_child_blocks",
+  "document": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 2,
+          "nodeId": "ARTE-V1-007-fixture-02"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "节点回读用例"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "attrs": {
+          "nodeId": "ARTE-V1-007-fixture-01"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "已签收",
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "｜"
+          },
+          {
+            "type": "text",
+            "text": "值班手记",
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "｜"
+          },
+          {
+            "type": "text",
+            "text": "昨日作废",
+            "marks": [
+              {
+                "type": "strike"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "｜"
+          },
+          {
+            "type": "text",
+            "text": "人工复核",
+            "marks": [
+              {
+                "type": "underline"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "｜"
+          },
+          {
+            "type": "text",
+            "text": "重点位置",
+            "marks": [
+              {
+                "type": "highlight",
+                "attrs": {
+                  "color": "#FFF1A6"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "｜"
+          },
+          {
+            "type": "text",
+            "text": "revision_id",
+            "marks": [
+              {
+                "type": "code"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "｜H"
+          },
+          {
+            "type": "text",
+            "text": "2",
+            "marks": [
+              {
+                "type": "subscript"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "O｜m"
+          },
+          {
+            "type": "text",
+            "text": "2",
+            "marks": [
+              {
+                "type": "superscript"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "｜"
+          },
+          {
+            "type": "text",
+            "text": "归档标记",
+            "marks": [
+              {
+                "type": "textStyle",
+                "attrs": {
+                  "color": "#215D67"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "attrs": {
+          "nodeId": "ARTE-V1-007-fixture-03"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "第一行：夜间签入。"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "type": "text",
+            "text": "第二行：白班复核。"
+          }
+        ]
+      },
+      {
+        "type": "blockquote",
+        "attrs": {
+          "nodeId": "ARTE-V1-007-fixture-05"
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "attrs": {
+              "nodeId": "ARTE-V1-007-fixture-04"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "登记完成后才能交给下一岗。"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bulletList",
+        "attrs": {
+          "nodeId": "ARTE-V1-007-fixture-11"
+        },
+        "content": [
+          {
+            "type": "listItem",
+            "attrs": {
+              "nodeId": "ARTE-V1-007-fixture-10"
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "ARTE-V1-007-fixture-06"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "复核当前节点。"
+                  }
+                ]
+              },
+              {
+                "type": "bulletList",
+                "attrs": {
+                  "nodeId": "ARTE-V1-007-fixture-09"
+                },
+                "content": [
+                  {
+                    "type": "listItem",
+                    "attrs": {
+                      "nodeId": "ARTE-V1-007-fixture-08"
+                    },
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "attrs": {
+                          "nodeId": "ARTE-V1-007-fixture-07"
+                        },
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "保留缩进。"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "orderedList",
+        "attrs": {
+          "start": 3,
+          "nodeId": "ARTE-V1-007-fixture-16"
+        },
+        "content": [
+          {
+            "type": "listItem",
+            "attrs": {
+              "nodeId": "ARTE-V1-007-fixture-13"
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "ARTE-V1-007-fixture-12"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "核对当前修订。"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "listItem",
+            "attrs": {
+              "nodeId": "ARTE-V1-007-fixture-15"
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "ARTE-V1-007-fixture-14"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "打开预览。"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "taskList",
+        "attrs": {
+          "nodeId": "ARTE-V1-007-fixture-21"
+        },
+        "content": [
+          {
+            "type": "taskItem",
+            "attrs": {
+              "checked": true,
+              "nodeId": "ARTE-V1-007-fixture-18"
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "ARTE-V1-007-fixture-17"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正文已保存。"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "taskItem",
+            "attrs": {
+              "checked": false,
+              "nodeId": "ARTE-V1-007-fixture-20"
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "ARTE-V1-007-fixture-19"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "提案等待确认。"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "horizontalRule",
+        "attrs": {
+          "nodeId": "ARTE-V1-007-fixture-22"
+        }
+      },
+      {
+        "type": "details",
+        "attrs": {
+          "nodeId": "ARTE-V1-007-fixture-26"
+        },
+        "content": [
+          {
+            "type": "detailsSummary",
+            "attrs": {
+              "nodeId": "ARTE-V1-007-fixture-23"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "展开回看原值"
+              }
+            ]
+          },
+          {
+            "type": "detailsContent",
+            "attrs": {
+              "nodeId": "ARTE-V1-007-fixture-25"
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "ARTE-V1-007-fixture-24"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "展开后可读到登记状态为待复核。"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "nestedReactContentNode",
+        "attrs": {
+          "title": "班次注记",
+          "nodeId": "ARTE-V1-007-fixture-30"
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "attrs": {
+              "nodeId": "ARTE-V1-007-fixture-27"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "外层注记：相邻内容需保留。"
+              }
+            ]
+          },
+          {
+            "type": "blockquote",
+            "attrs": {
+              "nodeId": "ARTE-V1-007-fixture-29"
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "ARTE-V1-007-fixture-28"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "内层原句：早班回执原样归档。"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [],
+  "expected": [
+    "格式、列表层级、折叠内容和换行保存后可读回。",
+    "只改选区文字时，邻段、内层引用和未选中的格式保持。"
+  ]
+}

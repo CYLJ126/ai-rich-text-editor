@@ -1,0 +1,54 @@
+{
+  "format": "arte-whiteboard-v1",
+  "scene": {
+    "type": "excalidraw",
+    "elements": [
+      {
+        "id": "handoff-a",
+        "type": "rectangle",
+        "x": 32,
+        "y": 45,
+        "width": 145,
+        "height": 82,
+        "angle": 0,
+        "strokeColor": "#1e3a5f",
+        "backgroundColor": "#dceefe",
+        "fillStyle": "solid",
+        "strokeWidth": 2,
+        "roughness": 1,
+        "opacity": 100,
+        "seed": 3728,
+        "version": 1,
+        "versionNonce": 31,
+        "updated": 1,
+        "isDeleted": false,
+        "groupIds": []
+      },
+      {
+        "id": "handoff-b",
+        "type": "ellipse",
+        "x": 233,
+        "y": 45,
+        "width": 145,
+        "height": 82,
+        "angle": 0,
+        "strokeColor": "#285743",
+        "backgroundColor": "#dcefdf",
+        "fillStyle": "solid",
+        "strokeWidth": 2,
+        "roughness": 1,
+        "opacity": 100,
+        "seed": 4413,
+        "version": 1,
+        "versionNonce": 32,
+        "updated": 1,
+        "isDeleted": false,
+        "groupIds": []
+      }
+    ],
+    "appState": {
+      "viewBackgroundColor": "#ffffff"
+    }
+  },
+  "assets": []
+}

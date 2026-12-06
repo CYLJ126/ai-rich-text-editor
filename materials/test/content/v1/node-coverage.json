@@ -1,0 +1,126 @@
+{
+  "contract": "backend/arte-article/src/main/resources/com/arte/article/contract/article-schema-v1.json",
+  "fixtures": [
+    {
+      "file": "structures/ARTE-V1-007-rich-text.json",
+      "nodes": {
+        "blockquote": 2,
+        "bulletList": 2,
+        "details": 1,
+        "detailsContent": 1,
+        "detailsSummary": 1,
+        "doc": 1,
+        "hardBreak": 1,
+        "heading": 1,
+        "horizontalRule": 1,
+        "listItem": 4,
+        "nestedReactContentNode": 1,
+        "orderedList": 1,
+        "paragraph": 12,
+        "taskItem": 2,
+        "taskList": 1,
+        "text": 31
+      },
+      "marks": {
+        "bold": 1,
+        "code": 1,
+        "highlight": 1,
+        "italic": 1,
+        "strike": 1,
+        "subscript": 1,
+        "superscript": 1,
+        "textStyle": 1,
+        "underline": 1
+      }
+    },
+    {
+      "file": "structures/ARTE-V1-011-tables-and-code.json",
+      "nodes": {
+        "blockMath": 1,
+        "codeBlock": 1,
+        "doc": 1,
+        "heading": 1,
+        "inlineMath": 1,
+        "paragraph": 6,
+        "table": 1,
+        "tableCell": 4,
+        "tableHeader": 1,
+        "tableRow": 3,
+        "text": 8
+      },
+      "marks": {}
+    },
+    {
+      "file": "structures/ARTE-V1-009-media.json",
+      "nodes": {
+        "audio": 1,
+        "doc": 1,
+        "fileAttachment": 1,
+        "heading": 1,
+        "image": 1,
+        "paragraph": 2,
+        "text": 3,
+        "video": 1,
+        "youtube": 1
+      },
+      "marks": {
+        "link": 1
+      }
+    },
+    {
+      "file": "structures/ARTE-V1-018-canvases.json",
+      "nodes": {
+        "canvasBlock": 3,
+        "doc": 1,
+        "heading": 1,
+        "mermaid": 1,
+        "text": 2
+      },
+      "marks": {}
+    }
+  ],
+  "nodes": [
+    "audio",
+    "blockMath",
+    "blockquote",
+    "bulletList",
+    "canvasBlock",
+    "codeBlock",
+    "details",
+    "detailsContent",
+    "detailsSummary",
+    "doc",
+    "fileAttachment",
+    "hardBreak",
+    "heading",
+    "horizontalRule",
+    "image",
+    "inlineMath",
+    "listItem",
+    "mermaid",
+    "nestedReactContentNode",
+    "orderedList",
+    "paragraph",
+    "table",
+    "tableCell",
+    "tableHeader",
+    "tableRow",
+    "taskItem",
+    "taskList",
+    "text",
+    "video",
+    "youtube"
+  ],
+  "marks": [
+    "bold",
+    "code",
+    "highlight",
+    "italic",
+    "link",
+    "strike",
+    "subscript",
+    "superscript",
+    "textStyle",
+    "underline"
+  ]
+}

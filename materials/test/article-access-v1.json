@@ -1,0 +1,4562 @@
+{
+  "version": "v1.0.0",
+  "source_db": "arte_test_set",
+  "verified_on": "2026-12-06",
+  "article_count": 50,
+  "identity_count": 8,
+  "pair_count": 400,
+  "status": "import_verified",
+  "methods": [
+    "article/articles/list",
+    "article/articles/get",
+    "resource/access/batchCheckResourceAccess",
+    "MySQL READ ONLY"
+  ],
+  "accounts": {
+    "U1": {
+      "login": "eval_author01",
+      "listed_article_refs": [
+        "ARTE-V1-001",
+        "ARTE-V1-009",
+        "ARTE-V1-017",
+        "ARTE-V1-025",
+        "ARTE-V1-033",
+        "ARTE-V1-041",
+        "ARTE-V1-049"
+      ],
+      "can_read": 7,
+      "can_edit": 7,
+      "read_denied": 43,
+      "edit_denied": 43
+    },
+    "U2": {
+      "login": "eval_author02",
+      "listed_article_refs": [
+        "ARTE-V1-002",
+        "ARTE-V1-010",
+        "ARTE-V1-018",
+        "ARTE-V1-026",
+        "ARTE-V1-034",
+        "ARTE-V1-042",
+        "ARTE-V1-050"
+      ],
+      "can_read": 7,
+      "can_edit": 7,
+      "read_denied": 43,
+      "edit_denied": 43
+    },
+    "U3": {
+      "login": "eval_author03",
+      "listed_article_refs": [
+        "ARTE-V1-003",
+        "ARTE-V1-011",
+        "ARTE-V1-019",
+        "ARTE-V1-027",
+        "ARTE-V1-035",
+        "ARTE-V1-043"
+      ],
+      "can_read": 6,
+      "can_edit": 6,
+      "read_denied": 44,
+      "edit_denied": 44
+    },
+    "U4": {
+      "login": "eval_author04",
+      "listed_article_refs": [
+        "ARTE-V1-004",
+        "ARTE-V1-012",
+        "ARTE-V1-020",
+        "ARTE-V1-028",
+        "ARTE-V1-036",
+        "ARTE-V1-044"
+      ],
+      "can_read": 6,
+      "can_edit": 6,
+      "read_denied": 44,
+      "edit_denied": 44
+    },
+    "U5": {
+      "login": "eval_author05",
+      "listed_article_refs": [
+        "ARTE-V1-005",
+        "ARTE-V1-013",
+        "ARTE-V1-021",
+        "ARTE-V1-029",
+        "ARTE-V1-037",
+        "ARTE-V1-045"
+      ],
+      "can_read": 6,
+      "can_edit": 6,
+      "read_denied": 44,
+      "edit_denied": 44
+    },
+    "U6": {
+      "login": "eval_author06",
+      "listed_article_refs": [
+        "ARTE-V1-006",
+        "ARTE-V1-014",
+        "ARTE-V1-022",
+        "ARTE-V1-030",
+        "ARTE-V1-038",
+        "ARTE-V1-046"
+      ],
+      "can_read": 6,
+      "can_edit": 6,
+      "read_denied": 44,
+      "edit_denied": 44
+    },
+    "U7": {
+      "login": "eval_author07",
+      "listed_article_refs": [
+        "ARTE-V1-007",
+        "ARTE-V1-015",
+        "ARTE-V1-023",
+        "ARTE-V1-031",
+        "ARTE-V1-039",
+        "ARTE-V1-047"
+      ],
+      "can_read": 6,
+      "can_edit": 6,
+      "read_denied": 44,
+      "edit_denied": 44
+    },
+    "U8": {
+      "login": "eval_author08",
+      "listed_article_refs": [
+        "ARTE-V1-008",
+        "ARTE-V1-016",
+        "ARTE-V1-024",
+        "ARTE-V1-032",
+        "ARTE-V1-040",
+        "ARTE-V1-048"
+      ],
+      "can_read": 6,
+      "can_edit": 6,
+      "read_denied": 44,
+      "edit_denied": 44
+    }
+  },
+  "read_reasons": {
+    "ALLOWED": 50,
+    "ACTION_NOT_GRANTED": 45,
+    "NOT_FOUND": 305
+  },
+  "articles": [
+    {
+      "ref": "ARTE-V1-001",
+      "article_id": "d4370e64-3a11-4be7-8b0c-840b3eec791f",
+      "author_ref": "U1",
+      "workspace_ref": "A1",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "bd31254b-4bd8-455b-956d-63f2e579457c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-002",
+      "article_id": "e736d618-1ed6-4827-ae82-067149c5ea59",
+      "author_ref": "U2",
+      "workspace_ref": "A1",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "bd31254b-4bd8-455b-956d-63f2e579457c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-003",
+      "article_id": "21a03b6d-901c-440a-95d2-1561beec2df1",
+      "author_ref": "U3",
+      "workspace_ref": "A1",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "bd31254b-4bd8-455b-956d-63f2e579457c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-004",
+      "article_id": "d5745dee-6ea0-4d6f-a2dc-a6ca9d0c113f",
+      "author_ref": "U4",
+      "workspace_ref": "P4",
+      "tenant_id": "2a865c29-f131-4ecc-b795-3e505b893d04",
+      "workspace_id": "53fa6aad-7de3-4be9-91d8-786c98625ece",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-005",
+      "article_id": "2cbd1d2f-043b-4cf4-bb15-3b01a23c3fcb",
+      "author_ref": "U5",
+      "workspace_ref": "P5",
+      "tenant_id": "a9ee0ce3-3c8c-412a-8ad3-eb1ae5e2ea5e",
+      "workspace_id": "d23bfec5-a1eb-4de3-9abd-b226f5c1892b",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-006",
+      "article_id": "245e6091-04e9-40af-9d69-483623c0fcf9",
+      "author_ref": "U6",
+      "workspace_ref": "B1",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "8430dfb6-274e-49a2-8cf6-5158945d2c2a",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-007",
+      "article_id": "248fd292-3bea-4b82-9ba9-124279d8f249",
+      "author_ref": "U7",
+      "workspace_ref": "B2",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "502b556c-eba3-47fe-a088-659916434b11",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-008",
+      "article_id": "d822f08c-729d-4672-af04-2c915eabbbc2",
+      "author_ref": "U8",
+      "workspace_ref": "P8",
+      "tenant_id": "2a8448d2-7a4e-4b6e-bd9f-5096d8507dc1",
+      "workspace_id": "e4ef359f-1761-40a9-94ae-93feaee0c981",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-009",
+      "article_id": "8398d3f2-101d-4a47-801d-3a0604c9122c",
+      "author_ref": "U1",
+      "workspace_ref": "A3",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "ed21fd43-31dd-43cb-8d04-b80a955ce054",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-010",
+      "article_id": "54174a60-0ac2-4354-bec2-e6cecc2820f9",
+      "author_ref": "U2",
+      "workspace_ref": "A2",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "dbedcc65-da01-4a19-84d4-867bb87bffd5",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-011",
+      "article_id": "852e34b9-0ccf-4825-b85e-db23a496e19b",
+      "author_ref": "U3",
+      "workspace_ref": "B1",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "8430dfb6-274e-49a2-8cf6-5158945d2c2a",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-012",
+      "article_id": "37665c8d-4f58-4851-ba3c-91b2fb67ed3f",
+      "author_ref": "U4",
+      "workspace_ref": "P4",
+      "tenant_id": "2a865c29-f131-4ecc-b795-3e505b893d04",
+      "workspace_id": "53fa6aad-7de3-4be9-91d8-786c98625ece",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-013",
+      "article_id": "6282310f-2cba-446e-8701-e628fc8c7b50",
+      "author_ref": "U5",
+      "workspace_ref": "P5",
+      "tenant_id": "a9ee0ce3-3c8c-412a-8ad3-eb1ae5e2ea5e",
+      "workspace_id": "d23bfec5-a1eb-4de3-9abd-b226f5c1892b",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-014",
+      "article_id": "82b57fd7-ffa1-48ed-86a2-f701bbfa06cb",
+      "author_ref": "U6",
+      "workspace_ref": "B2",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "502b556c-eba3-47fe-a088-659916434b11",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-015",
+      "article_id": "40c5879d-df96-4c25-b25c-464b4cf4b595",
+      "author_ref": "U7",
+      "workspace_ref": "B1",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "8430dfb6-274e-49a2-8cf6-5158945d2c2a",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-016",
+      "article_id": "a16c50e4-697f-4f6b-9e82-84b118facc25",
+      "author_ref": "U8",
+      "workspace_ref": "P8",
+      "tenant_id": "2a8448d2-7a4e-4b6e-bd9f-5096d8507dc1",
+      "workspace_id": "e4ef359f-1761-40a9-94ae-93feaee0c981",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-017",
+      "article_id": "8f374a53-f1d2-4409-b54b-da244e6c0f80",
+      "author_ref": "U1",
+      "workspace_ref": "A2",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "dbedcc65-da01-4a19-84d4-867bb87bffd5",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-018",
+      "article_id": "4d518095-a2da-47fe-a7fa-32e2c53c7ae6",
+      "author_ref": "U2",
+      "workspace_ref": "A3",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "ed21fd43-31dd-43cb-8d04-b80a955ce054",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-019",
+      "article_id": "667eb0d9-0d9d-4165-af29-a561c2e64417",
+      "author_ref": "U3",
+      "workspace_ref": "P3",
+      "tenant_id": "44654443-8d6b-4a24-890c-144b5784dddd",
+      "workspace_id": "323a8a3d-8636-4712-aec4-02afdda3726c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-020",
+      "article_id": "fac78f9d-596b-4ae8-b66b-36a246463af3",
+      "author_ref": "U4",
+      "workspace_ref": "P4",
+      "tenant_id": "2a865c29-f131-4ecc-b795-3e505b893d04",
+      "workspace_id": "53fa6aad-7de3-4be9-91d8-786c98625ece",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-021",
+      "article_id": "69d9967f-f4c0-4c3c-a060-3b9590b78ecb",
+      "author_ref": "U5",
+      "workspace_ref": "P5",
+      "tenant_id": "a9ee0ce3-3c8c-412a-8ad3-eb1ae5e2ea5e",
+      "workspace_id": "d23bfec5-a1eb-4de3-9abd-b226f5c1892b",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-022",
+      "article_id": "081db4a6-7183-45f3-aef7-e179ef00dc95",
+      "author_ref": "U6",
+      "workspace_ref": "P6",
+      "tenant_id": "01f55b67-abe9-45fd-b3cb-8c63b4b49749",
+      "workspace_id": "19ffba68-3a98-4809-b65c-e223775edd61",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-023",
+      "article_id": "2417194a-7336-46c9-a7e5-907bce11e133",
+      "author_ref": "U7",
+      "workspace_ref": "P7",
+      "tenant_id": "f5180342-b463-42ba-81f2-b779bcf12c8c",
+      "workspace_id": "9d922a7d-b64a-40e6-b5fa-15eb5130c618",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-024",
+      "article_id": "acfae7b4-eff0-435a-aa19-2359012be5d2",
+      "author_ref": "U8",
+      "workspace_ref": "P8",
+      "tenant_id": "2a8448d2-7a4e-4b6e-bd9f-5096d8507dc1",
+      "workspace_id": "e4ef359f-1761-40a9-94ae-93feaee0c981",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-025",
+      "article_id": "d4a2380b-de00-4249-83ee-51cdc6bca879",
+      "author_ref": "U1",
+      "workspace_ref": "A1",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "bd31254b-4bd8-455b-956d-63f2e579457c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-026",
+      "article_id": "d3e086fd-b694-4e20-8874-2f929e2ff8da",
+      "author_ref": "U2",
+      "workspace_ref": "A1",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "bd31254b-4bd8-455b-956d-63f2e579457c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-027",
+      "article_id": "d68463ca-cc44-49a1-a394-207593a56586",
+      "author_ref": "U3",
+      "workspace_ref": "P3",
+      "tenant_id": "44654443-8d6b-4a24-890c-144b5784dddd",
+      "workspace_id": "323a8a3d-8636-4712-aec4-02afdda3726c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-028",
+      "article_id": "db2face8-68e4-4d67-a677-a274d0174b33",
+      "author_ref": "U4",
+      "workspace_ref": "P4",
+      "tenant_id": "2a865c29-f131-4ecc-b795-3e505b893d04",
+      "workspace_id": "53fa6aad-7de3-4be9-91d8-786c98625ece",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-029",
+      "article_id": "53710bfd-49cb-4ddc-8358-d43dc4e21134",
+      "author_ref": "U5",
+      "workspace_ref": "P5",
+      "tenant_id": "a9ee0ce3-3c8c-412a-8ad3-eb1ae5e2ea5e",
+      "workspace_id": "d23bfec5-a1eb-4de3-9abd-b226f5c1892b",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-030",
+      "article_id": "c2d76641-da4c-4f7b-87c6-178ceecf73c6",
+      "author_ref": "U6",
+      "workspace_ref": "B1",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "8430dfb6-274e-49a2-8cf6-5158945d2c2a",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-031",
+      "article_id": "d3f77812-65f1-4037-9034-ce3c5dec99f4",
+      "author_ref": "U7",
+      "workspace_ref": "B2",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "502b556c-eba3-47fe-a088-659916434b11",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-032",
+      "article_id": "e2ebaa8c-2583-41cf-8794-357bcb1a9169",
+      "author_ref": "U8",
+      "workspace_ref": "P8",
+      "tenant_id": "2a8448d2-7a4e-4b6e-bd9f-5096d8507dc1",
+      "workspace_id": "e4ef359f-1761-40a9-94ae-93feaee0c981",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-033",
+      "article_id": "7d4af568-f900-4272-909a-4a250b15f098",
+      "author_ref": "U1",
+      "workspace_ref": "A3",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "ed21fd43-31dd-43cb-8d04-b80a955ce054",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-034",
+      "article_id": "634669a2-038c-4a6e-8c82-070d9236c451",
+      "author_ref": "U2",
+      "workspace_ref": "A1",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "bd31254b-4bd8-455b-956d-63f2e579457c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-035",
+      "article_id": "213b7db2-e421-4261-a1b0-9645f5b9a668",
+      "author_ref": "U3",
+      "workspace_ref": "P3",
+      "tenant_id": "44654443-8d6b-4a24-890c-144b5784dddd",
+      "workspace_id": "323a8a3d-8636-4712-aec4-02afdda3726c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-036",
+      "article_id": "1e0130ad-f953-4b1e-936c-350fe2d30f5f",
+      "author_ref": "U4",
+      "workspace_ref": "P4",
+      "tenant_id": "2a865c29-f131-4ecc-b795-3e505b893d04",
+      "workspace_id": "53fa6aad-7de3-4be9-91d8-786c98625ece",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-037",
+      "article_id": "24469275-ad26-440b-8479-365787e66b97",
+      "author_ref": "U5",
+      "workspace_ref": "P5",
+      "tenant_id": "a9ee0ce3-3c8c-412a-8ad3-eb1ae5e2ea5e",
+      "workspace_id": "d23bfec5-a1eb-4de3-9abd-b226f5c1892b",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-038",
+      "article_id": "4471ae5a-258c-4592-ab24-50563075b5a0",
+      "author_ref": "U6",
+      "workspace_ref": "B2",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "502b556c-eba3-47fe-a088-659916434b11",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-039",
+      "article_id": "1cfeab2f-3da5-4888-81b0-c3e799154d0a",
+      "author_ref": "U7",
+      "workspace_ref": "P7",
+      "tenant_id": "f5180342-b463-42ba-81f2-b779bcf12c8c",
+      "workspace_id": "9d922a7d-b64a-40e6-b5fa-15eb5130c618",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-040",
+      "article_id": "91c523ec-71c7-4a05-980f-41e25a366819",
+      "author_ref": "U8",
+      "workspace_ref": "P8",
+      "tenant_id": "2a8448d2-7a4e-4b6e-bd9f-5096d8507dc1",
+      "workspace_id": "e4ef359f-1761-40a9-94ae-93feaee0c981",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-041",
+      "article_id": "cd482a1e-eaeb-48dc-b275-c2caed22990d",
+      "author_ref": "U1",
+      "workspace_ref": "A1",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "bd31254b-4bd8-455b-956d-63f2e579457c",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-042",
+      "article_id": "d67a03b8-765b-44d0-81dd-571135a851fd",
+      "author_ref": "U2",
+      "workspace_ref": "A2",
+      "tenant_id": "126243e9-11aa-46a5-82d7-be49cd20bc9b",
+      "workspace_id": "dbedcc65-da01-4a19-84d4-867bb87bffd5",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-043",
+      "article_id": "99b55660-fbb5-4f96-8b86-8ce97cf9dd4f",
+      "author_ref": "U3",
+      "workspace_ref": "B1",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "8430dfb6-274e-49a2-8cf6-5158945d2c2a",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-044",
+      "article_id": "f255e9e6-2937-447f-bd1d-27fd0759645d",
+      "author_ref": "U4",
+      "workspace_ref": "P4",
+      "tenant_id": "2a865c29-f131-4ecc-b795-3e505b893d04",
+      "workspace_id": "53fa6aad-7de3-4be9-91d8-786c98625ece",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-045",
+      "article_id": "8d3393fd-b3c5-408d-a98a-cab1cd72341a",
+      "author_ref": "U5",
+      "workspace_ref": "P5",
+      "tenant_id": "a9ee0ce3-3c8c-412a-8ad3-eb1ae5e2ea5e",
+      "workspace_id": "d23bfec5-a1eb-4de3-9abd-b226f5c1892b",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-046",
+      "article_id": "42aaf17d-ae18-47f8-ac04-3908e08417e6",
+      "author_ref": "U6",
+      "workspace_ref": "B2",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "502b556c-eba3-47fe-a088-659916434b11",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-047",
+      "article_id": "e2716d47-1c56-498b-85c7-702b450a9d2e",
+      "author_ref": "U7",
+      "workspace_ref": "B1",
+      "tenant_id": "f0b4e6c7-3b53-4217-b7bc-c19601612013",
+      "workspace_id": "8430dfb6-274e-49a2-8cf6-5158945d2c2a",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "ACTION_NOT_GRANTED",
+          "edit_reason": "ACTION_NOT_GRANTED",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": false,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-048",
+      "article_id": "f53c30e5-035c-4ade-8d8a-5c70128f40b9",
+      "author_ref": "U8",
+      "workspace_ref": "P8",
+      "tenant_id": "2a8448d2-7a4e-4b6e-bd9f-5096d8507dc1",
+      "workspace_id": "e4ef359f-1761-40a9-94ae-93feaee0c981",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-049",
+      "article_id": "a5f28c7f-26a0-4d37-8d18-904d3eea483e",
+      "author_ref": "U1",
+      "workspace_ref": "P1",
+      "tenant_id": "fcef2113-3f5e-472d-a724-8a17bb8aa708",
+      "workspace_id": "f57dc44b-8014-4758-8828-b5fe9497974b",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U2": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    },
+    {
+      "ref": "ARTE-V1-050",
+      "article_id": "0f7b90fb-e750-4330-901c-78a68d0f8ade",
+      "author_ref": "U2",
+      "workspace_ref": "P2",
+      "tenant_id": "7003efe4-533f-4a80-8a7b-4ec8a8eb8278",
+      "workspace_id": "d3ac4546-705a-44b0-ac91-6c1af49a48c8",
+      "visibility": "EXPLICIT",
+      "acl_version": 0,
+      "active_subject_grants": 13,
+      "access": {
+        "U1": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U2": {
+          "listed": true,
+          "read": true,
+          "edit": true,
+          "comment": true,
+          "share": true,
+          "export": true,
+          "read_reason": "ALLOWED",
+          "edit_reason": "ALLOWED",
+          "http_status": 200
+        },
+        "U3": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U4": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U5": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U6": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U7": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        },
+        "U8": {
+          "listed": false,
+          "read": false,
+          "edit": false,
+          "read_reason": "NOT_FOUND",
+          "edit_reason": "NOT_FOUND",
+          "http_status": 404,
+          "code": "NOT_FOUND"
+        }
+      }
+    }
+  ],
+  "fixture_results": {
+    "ARTE-V1-007": {
+      "result": "saved",
+      "covered": "rich_text"
+    },
+    "ARTE-V1-009": {
+      "result": "saved",
+      "covered": "link_youtube_image_audio_video_file",
+      "attachments": [
+        {
+          "id": "d11113ef-9d7f-4b79-847b-be706b5e09f1",
+          "kind": "image",
+          "sha256": "469e065d9a0fb886f4609b6bdee0c5f638210023f9cfa1a41800e204ff5c88d5",
+          "file": "handoff-sign.png"
+        },
+        {
+          "id": "555dad0c-acb6-4b88-bc21-8205fec6e6f8",
+          "kind": "audio",
+          "sha256": "3d48f4485da145255ea3fc16122a29fcf09af9660de09264c251a5d214c5f589",
+          "file": "handoff-tone.wav"
+        },
+        {
+          "id": "aa80334e-5d83-40e8-9ede-3c358e4b090b",
+          "kind": "video",
+          "sha256": "5147576c020c0e745ea7fd80a5d073d2d1c251f148ccb8ca248fe7b048e6c9f2",
+          "file": "handoff-colors.mp4"
+        },
+        {
+          "id": "5f6ababe-610c-467a-a0a3-0c93679981a6",
+          "kind": "file",
+          "sha256": "5c84886b95f318b0108e2e3233cceec7a41532fe1bc20aa4c415bc9e80c296d4",
+          "file": "handoff-receipt.txt"
+        }
+      ],
+      "external_youtube_playback": "not_applicable_placeholder"
+    },
+    "ARTE-V1-011": {
+      "result": "saved",
+      "covered": "tables_math_and_code"
+    },
+    "ARTE-V1-018": {
+      "result": "saved",
+      "covered": "mermaid_and_fixed_canvases",
+      "canvases": [
+        {
+          "kind": "drawio",
+          "node_id": "d4ee9325-deff-4acb-b648-45bfda1dff30",
+          "canvas_id": "fa0aaa3a-c1ba-466b-a063-26c74448d00a",
+          "canvas_version_id": "f47550f4-ba79-412e-af6e-cb01ad9b430e"
+        },
+        {
+          "kind": "mindmap",
+          "node_id": "e8c233fc-aa77-4794-bee9-3152bc62a908",
+          "canvas_id": "e3c7451b-2279-4953-9ae5-7bfcebaa8d4e",
+          "canvas_version_id": "8537fa22-e598-4937-9862-d199e5c91d0e"
+        },
+        {
+          "kind": "whiteboard",
+          "node_id": "c6682956-b2c4-4559-b1fb-73e0dd35bf92",
+          "canvas_id": "7222105f-0868-41f2-8a69-6a4cc7f57a72",
+          "canvas_version_id": "426fa6d1-2338-4aa3-8a39-d9a449d9f4c6"
+        }
+      ]
+    }
+  },
+  "verification_phase": "frozen_v1_0_0"
+}

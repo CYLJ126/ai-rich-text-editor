@@ -1,0 +1,141 @@
+{
+  "target_article_ref": "ARTE-V1-009",
+  "schema": "article-tiptap-v1",
+  "apply": "append_child_blocks",
+  "document": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 2,
+          "nodeId": "ARTE-V1-009-fixture-01"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "资源回读样例"
+          }
+        ]
+      },
+      {
+        "type": "image",
+        "attrs": {
+          "attachmentId": "bind-image",
+          "src": "https://arte-eval.invalid/handoff-sign.png",
+          "alt": "蓝绿两段的模拟指示牌",
+          "width": 320,
+          "height": 180,
+          "nodeId": "ARTE-V1-009-fixture-02"
+        }
+      },
+      {
+        "type": "audio",
+        "attrs": {
+          "attachmentId": "bind-audio",
+          "src": "https://arte-eval.invalid/handoff-tone.wav",
+          "nodeId": "ARTE-V1-009-fixture-03"
+        }
+      },
+      {
+        "type": "video",
+        "attrs": {
+          "attachmentId": "bind-video",
+          "src": "https://arte-eval.invalid/handoff-colors.mp4",
+          "title": "模拟交接片段",
+          "nodeId": "ARTE-V1-009-fixture-04"
+        }
+      },
+      {
+        "type": "fileAttachment",
+        "attrs": {
+          "attachmentId": "bind-file",
+          "name": "handoff-receipt.txt",
+          "nodeId": "ARTE-V1-009-fixture-05"
+        }
+      },
+      {
+        "type": "paragraph",
+        "attrs": {
+          "nodeId": "ARTE-V1-009-fixture-06"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "示例交接页",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "href": "https://arte-eval.invalid/handoff"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "attrs": {
+          "nodeId": "ARTE-V1-009-fixture-07"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "外部视频节点用于占位与保存检查，交接内容以独立附件为准。"
+          }
+        ]
+      },
+      {
+        "type": "youtube",
+        "attrs": {
+          "src": "https://www.youtube.com/embed/AbCdEfGh123",
+          "width": 480,
+          "height": 270,
+          "nodeId": "ARTE-V1-009-fixture-08"
+        }
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "kind": "image",
+      "placeholder": "bind-image",
+      "file": "../assets/handoff-sign.png",
+      "replace": [
+        "attachmentId",
+        "src"
+      ]
+    },
+    {
+      "kind": "audio",
+      "placeholder": "bind-audio",
+      "file": "../assets/handoff-tone.wav",
+      "replace": [
+        "attachmentId",
+        "src"
+      ]
+    },
+    {
+      "kind": "video",
+      "placeholder": "bind-video",
+      "file": "../assets/handoff-colors.mp4",
+      "replace": [
+        "attachmentId",
+        "src"
+      ]
+    },
+    {
+      "kind": "file",
+      "placeholder": "bind-file",
+      "file": "../assets/handoff-receipt.txt",
+      "replace": [
+        "attachmentId"
+      ]
+    }
+  ],
+  "expected": [
+    "绑定后核对四类资源的加载或下载。",
+    "普通链接与 YouTube 只检查字段及节点回读，外部资源可达性另测。"
+  ]
+}
