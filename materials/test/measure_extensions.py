@@ -90,7 +90,7 @@ class ExtensionSummary:
                 if cost.get('status') == 'measured':
                     self.cost_cohort[cost['currency']] += outcome['passed']
         stage = row.get('retrieval')
-        if case['category'] == 'cross' and stage and row['status'] != 'blocked':
+        if case['category'] == 'cross' and stage:
             self.required['eligible'] += 1
             if stage['status'] in ('completed', 'failed'):
                 self.required['measured'] += 1

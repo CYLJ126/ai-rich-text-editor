@@ -80,8 +80,12 @@ def load_run(directory):
     string(execution, 'cache_policy')
     if run['corpus_profile'] != 'permission-v1':
         generation = obj(run, 'generation')
-        for key in ('provider', 'model', 'model_version', 'prompt_or_action_version'):
-            string(generation, key)
+        if generation.get('status') == 'blocked':
+            string(generation, 'reason')
+            evidence(directory, generation, 'evidence_ref')
+        else:
+            for key in ('provider', 'model', 'model_version', 'prompt_or_action_version'):
+                string(generation, key)
     if run['corpus_profile'] in RETRIEVAL_PROFILES:
         for key in ('elasticsearch_namespace', 'index_generation'):
             string(run, key)
@@ -188,11 +192,19 @@ def check_result(row, case, directory, run, plan, inventory):
     require(status in ('completed', 'failed', 'blocked'), 'Invalid primary status')
     if status != 'completed':
         string(row, 'reason')
-    if status == 'blocked':
-        require(not {'invocation', 'retrieval', 'answer', 'access', 'outside', 'input_context'} & row.keys(),
-                'Blocked results cannot carry primary measurements')
-        return
     task = case['task']
+    generation = run.get('generation') or {}
+    if task in ('qa', 'edit') and generation.get('status') == 'blocked':
+        require(status == 'blocked', 'A run with blocked generation cannot report a model execution result')
+    if status == 'blocked':
+        require(not {'invocation', 'answer', 'access', 'outside', 'input_context'} & row.keys(),
+                'Blocked results cannot carry primary measurements')
+        if 'retrieval' in row:
+            require(task == 'qa' and run['corpus_profile'] in RETRIEVAL_PROFILES
+                    and run['retrieval']['observation'] == 'article_search',
+                    'Only independent article search can be recorded when the primary case is blocked')
+            check_top5(row, case, directory, run, plan, inventory)
+        return
     if task in ('qa', 'edit'):
         check_invocation(row, status)
     if task == 'qa':
