@@ -95,8 +95,58 @@ class ArticleSemanticSearchTest {
         var later = new Hit(article, 4, 2, 2, "body", 10, 20, .9);
         var evidenceVector = new Hit(article, 4, 2, 2, "body", 0, 10, .8);
 
-        assertEquals(List.of(evidence, later, intro), ArticleSemanticSearchService.rankPassages(
+        assertEquals(List.of(intro, evidence, later), ArticleSemanticSearchService.rankPassages(
                 List.of(intro, evidence, evidence), List.of(later, evidenceVector)));
+    }
+
+    @Test
+    void weakAgreementCannotDisplaceStrongSingleBranchEvidence() {
+        var article = new Target(SCOPE, "article");
+        var lexicalFirst = new Hit(article, 4, 2, 2, "lexical-first", 0, 10, 12);
+        var lexicalSecond = new Hit(article, 4, 2, 2, "lexical-second", 0, 10, 10);
+        var lexicalThird = new Hit(article, 4, 2, 2, "lexical-third", 0, 10, 9);
+        var shared = new Hit(article, 4, 2, 2, "shared", 0, 10, 8);
+        var semanticFirst = new Hit(article, 4, 2, 2, "semantic-first", 0, 10, .9);
+        var semanticSecond = new Hit(article, 4, 2, 2, "semantic-second", 0, 10, .8);
+        var semanticThird = new Hit(article, 4, 2, 2, "semantic-third", 0, 10, .7);
+        var sharedVector = new Hit(article, 4, 2, 2, "shared", 0, 10, .6);
+
+        var ranked = ArticleSemanticSearchService.rankPassages(List.of(lexicalFirst, lexicalSecond, lexicalThird, shared),
+                List.of(semanticFirst, semanticSecond, semanticThird, sharedVector));
+        assertTrue(ranked.indexOf(semanticFirst) < ranked.indexOf(shared));
+    }
+
+    @Test
+    void passageFusionPromotesFullerEvidenceFromTheLexicallyRelevantArticleVersion() {
+        var article = new Target(SCOPE, "article");
+        var other = new Target(SCOPE, "other");
+        var title = new Hit(article, 4, 2, 2, "title", 0, 10, 12);
+        var evidence = new Hit(article, 4, 2, 2, "evidence", 0, 160, .8);
+        var semanticDecoy = new Hit(other, 4, 2, 2, "decoy", 0, 160, .9);
+        var oldVersion = new Hit(article, 3, 2, 1, "old", 0, 160, .85);
+
+        assertEquals(List.of(evidence, title, semanticDecoy, oldVersion),
+                ArticleSemanticSearchService.rankPassages(List.of(title), List.of(semanticDecoy, oldVersion, evidence)));
+    }
+
+    @Test
+    void articleBonusCannotCrowdOutAnIndependentlyCompetitiveVectorPassage() {
+        var dominant = new Target(SCOPE, "article");
+        var independent = new Target(SCOPE, "independent");
+        var lexical = List.of(new Hit(dominant, 4, 2, 2, "one", 0, 160, 12),
+                new Hit(dominant, 4, 2, 2, "two", 0, 160, 11),
+                new Hit(dominant, 4, 2, 2, "three", 0, 160, 10),
+                new Hit(dominant, 4, 2, 2, "four", 0, 160, 9),
+                new Hit(dominant, 4, 2, 2, "five", 0, 160, 8));
+        var evidence = new Hit(independent, 4, 2, 2, "evidence", 0, 160, .8);
+        var weaker = new Hit(independent, 4, 2, 2, "weaker", 0, 160, .7);
+
+        var ranked = ArticleSemanticSearchService.rankPassages(lexical, List.of(lexical.getFirst(), evidence, weaker));
+
+        assertEquals(lexical.subList(0, 4), ranked.subList(0, 4));
+        assertEquals(evidence, ranked.get(4));
+        assertEquals(lexical.getLast(), ranked.get(5));
+        assertEquals(weaker, ranked.getLast());
     }
 
     @Test

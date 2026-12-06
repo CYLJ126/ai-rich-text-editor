@@ -34,6 +34,17 @@ public final class ArticleElasticsearchSemanticIndex implements ArticleSemanticI
     private static final JsonMapper JSON = JsonMapper.builder().propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE).build();
     private static final ClassPathResource MAPPING =
             new ClassPathResource("es/mappings/article-chunks-" + SCHEMA_VERSION + ".json");
+    private static final List<QuestionAlias> QUESTION_ALIASES = List.of(
+            new QuestionAlias("安静时段", List.of("quiet hours", "quiet period")),
+            new QuestionAlias("告示", List.of("notice")),
+            new QuestionAlias("补办", List.of("replacement")),
+            new QuestionAlias("回执", List.of("receipt")),
+            new QuestionAlias("领取", List.of("collect", "collected", "pickup")),
+            new QuestionAlias("激活", List.of("activation", "activate")),
+            new QuestionAlias("卡", List.of("card")));
+
+    private record QuestionAlias(String term, List<String> phrases) {
+    }
 
     private final ReactiveElasticsearchClient client;
     private final JsonNode mapping = readMapping();
@@ -201,6 +212,36 @@ public final class ArticleElasticsearchSemanticIndex implements ArticleSemanticI
                 Map.of("match", Map.of("content", Map.of("query", query, "operator", "and", "analyzer", "ik_max_word"))));
         return search(model, limit, "query", Map.of("bool", Map.of("filter", filters(scopes, excludedVersions, articleIds),
                 "should", textMatches, "minimum_should_match", 1)), true);
+    }
+
+    @Override
+    public Mono<List<Hit>> questionTextReactive(Model model, List<Scope> scopes, String question, int limit, List<String> articleIds) {
+        if (articleIds.isEmpty()) return Mono.just(List.of());
+        return search(model, limit, "query", Map.of("bool", Map.of("filter", filters(scopes, Set.of(), articleIds),
+                "should", List.of(questionTextQuery(question)), "minimum_should_match", 1)), true);
+    }
+
+    static Map<String, Object> questionTextQuery(String question) {
+        Map<String, Object> lexical = Map.of("match", Map.of("content", Map.of("query", question, "analyzer", "ik_smart",
+                "operator", "or", "minimum_should_match", "2<-85%")));
+        var concepts = QUESTION_ALIASES.stream().filter(alias -> question.contains(alias.term()))
+                .map(alias -> bestMatch(alias.phrases().stream().map(ArticleElasticsearchSemanticIndex::englishPhrase).toList()))
+                .toList();
+        if (concepts.size() < 2) return lexical;
+        Map<String, Object> expanded = Map.of("bool", Map.of("should", concepts, "minimum_should_match", 2));
+        if (question.contains("激活") && question.contains("卡")) {
+            expanded = Map.of("bool", Map.of("should", List.of(expanded, englishPhrase("card activation")),
+                    "minimum_should_match", 1));
+        }
+        return bestMatch(List.of(lexical, expanded));
+    }
+
+    private static Map<String, Object> englishPhrase(String phrase) {
+        return Map.of("match_phrase", Map.of("content", Map.of("query", phrase, "analyzer", "standard")));
+    }
+
+    private static Map<String, Object> bestMatch(List<Map<String, Object>> queries) {
+        return Map.of("dis_max", Map.of("queries", queries, "tie_breaker", 0));
     }
 
     private List<Object> filters(List<Scope> scopes, Collection<String> excludedVersions, List<String> articleIds) {

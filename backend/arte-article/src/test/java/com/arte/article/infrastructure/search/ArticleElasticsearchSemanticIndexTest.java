@@ -1,10 +1,9 @@
 package com.arte.article.infrastructure.search;
 
-import co.elastic.clients.transport.rest5_client.low_level.Request;
 import co.elastic.clients.json.jackson.Jackson3JsonpMapper;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
+import co.elastic.clients.transport.rest5_client.low_level.Request;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
-import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -20,6 +19,7 @@ import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.config.Configurator;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -35,6 +35,21 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ArticleElasticsearchSemanticIndexTest {
+    @Test
+    void expandsQuestionsOnlyWhenMultipleBilingualConceptsArePresent() {
+        var json = JsonMapper.builder().build();
+        var single = json.valueToTree(ArticleElasticsearchSemanticIndex.questionTextQuery("这张卡有什么要求"));
+        assertEquals("2<-85%", single.at("/match/content/minimum_should_match").asString());
+        assertEquals("or", single.at("/match/content/operator").asString());
+        assertTrue(single.path("dis_max").isMissingNode());
+
+        var multiple = json.valueToTree(ArticleElasticsearchSemanticIndex.questionTextQuery("补办回执能证明新卡激活吗"));
+        var expansions = multiple.at("/dis_max/queries/1/bool/should");
+        assertEquals(2, expansions.path(0).at("/bool/minimum_should_match").asInt());
+        assertEquals("card activation", expansions.path(1).at("/match_phrase/content/query").asString());
+        assertEquals("standard", expansions.path(1).at("/match_phrase/content/analyzer").asString());
+    }
+
     @Test
     void writesVectorsAndFiltersByScopeAndVersion() throws Exception {
         String port = System.getProperty("article.search.test.es.port");

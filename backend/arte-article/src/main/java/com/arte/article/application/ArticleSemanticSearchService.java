@@ -56,12 +56,24 @@ public final class ArticleSemanticSearchService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArticleSemanticSearchService.class);
     private static final int CHUNK_WINDOW = 128;
+    private static final int QUESTION_LEXICAL_RANKS = 10;
+    private static final int QUESTION_RRF_OFFSET = 8;
+    private static final double QUESTION_LEXICAL_WEIGHT = 1.2;
+    private static final double QUESTION_AGREEMENT_WEIGHT = 0.05;
+    private static final double QUESTION_ARTICLE_LEXICAL_WEIGHT = 1.25;
+    private static final int QUESTION_SHORT_PASSAGE_LENGTH = 80;
+    private static final double QUESTION_SHORT_PASSAGE_DISCOUNT = 0.6;
+    private static final int QUESTION_EVIDENCE_LIMIT = 5;
+    private static final int QUESTION_VECTOR_LEADERS = 2;
     private static final int MAX_WINDOWS = 4;
     private static final int AUTHORIZATION_BATCH = 100;
     private static final int SCOPE_BATCH = 512;
     private static final int RRF_OFFSET = 60;
     private static final Comparator<Hit> RANK = Comparator.comparingDouble(Hit::score).reversed()
             .thenComparing(hit -> hit.target().articleId()).thenComparing(Hit::chunkId).thenComparingInt(Hit::from);
+    private static final Comparator<Ranked> PASSAGE_TIE_BREAKER = Comparator
+            .comparing((Ranked item) -> item.target().articleId()).thenComparing(item -> item.passage().chunkId())
+            .thenComparingInt(item -> item.passage().from()).thenComparingInt(item -> item.passage().to());
     private final ArticleSemanticProjection projection;
     private final ArticleSemanticIndex index;
     private final ArticleSemanticStore store;
@@ -274,7 +286,7 @@ public final class ArticleSemanticSearchService {
         return facts.validateFilters().thenMany(facts.visibleScopeBatches(SCOPE_BATCH))
                 .filter(ids -> !ids.isEmpty())
                 .concatMap(ids -> Mono.zip(
-                                index.fullTextReactive(model, query.workspaceFilters(), query.keyword(), Set.of(), CHUNK_WINDOW, ids),
+                                index.questionTextReactive(model, query.workspaceFilters(), query.keyword(), CHUNK_WINDOW, ids),
                                 vector.flatMap(values -> index.nearestReactive(model, query.workspaceFilters(), values,
                                         Set.of(), CHUNK_WINDOW, true, ids)))
                         .onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY))
@@ -290,7 +302,8 @@ public final class ArticleSemanticSearchService {
     }
 
     private Mono<Results> renderPassageWindow(Query query, PassageWindow window, VerifiedIndex verified) {
-        var ranked = rankPassages(current(window.text(), verified.articles(), verified.applied()),
+        var lexical = current(window.text(), verified.articles(), verified.applied()).stream().limit(QUESTION_LEXICAL_RANKS).toList();
+        var ranked = rankPassages(lexical,
                 current(window.vectors(), verified.articles(), verified.applied()));
         Map<Target, Mono<PassageDocument>> revisions = new HashMap<>();
         return Flux.fromIterable(ranked).concatMap(hit -> revisions.computeIfAbsent(hit.target(), target -> {
@@ -308,20 +321,62 @@ public final class ArticleSemanticSearchService {
 
     static List<Hit> rankPassages(List<Hit> text, List<Hit> vectors) {
         Map<PassageKey, Ranked> scores = new HashMap<>();
-        for (List<Hit> branch : List.of(text, vectors)) {
-            Set<PassageKey> seen = new HashSet<>();
-            int rank = 0;
-            for (Hit hit : branch) {
-                var key = new PassageKey(hit);
-                if (!seen.add(key)) continue;
-                scores.merge(key, new Ranked(hit.target(), hit, 1.0 / (RRF_OFFSET + ++rank)),
-                        (left, right) -> new Ranked(left.target(), left.passage(), left.score() + right.score()));
-            }
-        }
-        return scores.values().stream().sorted(Comparator.comparingDouble(Ranked::score).reversed()
-                        .thenComparing(item -> item.target().articleId()).thenComparing(item -> item.passage().chunkId())
-                        .thenComparingInt(item -> item.passage().from()).thenComparingInt(item -> item.passage().to()))
+        scorePassageBranch(scores, text, QUESTION_LEXICAL_WEIGHT);
+        Map<Version, Double> articleLexicalScores = new HashMap<>();
+        scores.forEach((key, ranked) -> articleLexicalScores.merge(key.version(), ranked.score(), Math::max));
+        scorePassageBranch(scores, vectors, 1.0);
+        var passageScores = scores.values().stream().map(ranked -> {
+            var passage = ranked.passage();
+            int passageLength = Math.clamp(passage.to() - passage.from(), 0, QUESTION_SHORT_PASSAGE_LENGTH);
+            double shortfall = 1.0 - (double) passageLength / QUESTION_SHORT_PASSAGE_LENGTH;
+            double passageWeight = 1.0 - QUESTION_SHORT_PASSAGE_DISCOUNT * shortfall;
+            return new Ranked(ranked.target(), passage, passageWeight * ranked.score());
+        }).toList();
+        var fused = passageScores.stream().map(ranked -> {
+                    // Use the strongest lexical passage once per article version, even when many passages match.
+                    double articleScore = articleLexicalScores.getOrDefault(new Version(ranked.passage()), 0.0);
+                    return new Ranked(ranked.target(), ranked.passage(), ranked.score()
+                            + QUESTION_ARTICLE_LEXICAL_WEIGHT * articleScore);
+                }).sorted(Comparator.comparingDouble(Ranked::score).reversed().thenComparing(PASSAGE_TIE_BREAKER))
                 .map(Ranked::passage).toList();
+        return retainIndependentVectorPassage(fused, passageScores, vectors);
+    }
+
+    private static List<Hit> retainIndependentVectorPassage(List<Hit> fused, List<Ranked> passageScores,
+                                                            List<Hit> vectors) {
+        if (fused.size() <= QUESTION_EVIDENCE_LIMIT || vectors.isEmpty()) return fused;
+        var dominant = fused.getFirst().target();
+        if (fused.subList(0, QUESTION_EVIDENCE_LIMIT).stream().anyMatch(hit -> !hit.target().equals(dominant))) {
+            return fused;
+        }
+        var vectorLeaders = vectors.stream().map(PassageKey::new).distinct().limit(QUESTION_VECTOR_LEADERS).toList();
+        var displaced = passageScores.stream()
+                .sorted(Comparator.comparingDouble(Ranked::score).reversed().thenComparing(PASSAGE_TIE_BREAKER))
+                .limit(QUESTION_EVIDENCE_LIMIT).map(Ranked::passage)
+                .filter(hit -> !hit.target().equals(dominant) && vectorLeaders.contains(new PassageKey(hit)))
+                .findFirst();
+        if (displaced.isEmpty()) return fused;
+        // Preserve one independently competitive passage without reordering the leading four.
+        var guarded = new ArrayList<>(fused);
+        guarded.remove(displaced.get());
+        guarded.add(QUESTION_EVIDENCE_LIMIT - 1, displaced.get());
+        return List.copyOf(guarded);
+    }
+
+    private static void scorePassageBranch(Map<PassageKey, Ranked> scores, List<Hit> branch, double weight) {
+        Set<PassageKey> seen = new HashSet<>();
+        int rank = 0;
+        for (Hit hit : branch) {
+            var key = new PassageKey(hit);
+            if (!seen.add(key)) continue;
+            double score = weight / (QUESTION_RRF_OFFSET + ++rank);
+            // A strong rank in either branch carries more weight than weak agreement between branches.
+            scores.merge(key, new Ranked(hit.target(), hit, score), (left, right) -> {
+                double strongest = Math.max(left.score(), right.score());
+                double agreement = Math.min(left.score(), right.score());
+                return new Ranked(left.target(), left.passage(), strongest + QUESTION_AGREEMENT_WEIGHT * agreement);
+            });
+        }
     }
 
     private Mono<Boolean> recallIndexed(Query query, IndexedFacts facts, Map<Version, Hit> text, Map<Version, Hit> vectors) {

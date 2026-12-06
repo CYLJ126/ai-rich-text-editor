@@ -100,6 +100,11 @@ public interface ArticleSemanticIndex {
                 : fullText(model, scopes, query, excludedVersions, limit, articleIds)).subscribeOn(Schedulers.boundedElastic());
     }
 
+    /**
+     * Lexical candidates for a natural-language question, limited to the already readable articles.
+     */
+    Mono<List<Hit>> questionTextReactive(Model model, List<Scope> scopes, String question, int limit, List<String> articleIds);
+
     static String articleKey(String articleId, long version, long fence) {
         return ContentDigests.key(articleId, Long.toString(version), Long.toString(fence));
     }
