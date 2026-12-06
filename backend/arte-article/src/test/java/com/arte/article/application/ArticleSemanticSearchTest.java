@@ -3,6 +3,7 @@ package com.arte.article.application;
 import com.arte.article.application.ArticleReadData.RevisionData;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Mode;
 import com.arte.article.contract.ArticleSearch.Query;
@@ -23,8 +24,11 @@ import com.arte.core.pojo.platform.AuthorizationVersions;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.SynchronousTransactionRunner;
+import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 
 import java.io.IOException;
@@ -57,6 +61,68 @@ class ArticleSemanticSearchTest {
             {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"paragraph"},
             "content":[{"type":"text","text":"撤销文章共享"}]}]}
             """;
+
+    @Test
+    void modelSourceUsesTheRankedChunkInItsOriginalWorkspaceAndRevision() {
+        var summary = head("ranked-article").view();
+        var target = new Target(SCOPE, summary.articleId());
+        String digest = ContentDigests.sha256(DOCUMENT);
+        var document = new ArticleDocumentCodec.Document(DOCUMENT, digest, "撤销文章共享");
+        var chunk = new TiptapJsonParser().parse(target, document).getFirst();
+        var match = new ArticleSearch.Match(summary, "search preview", "paragraph",
+                new ArticleSearch.RankedPassage(chunk.id(), 2, chunk.text().length()));
+
+        var source = ArticleAiContextAdapter.searchPassage(match, DOCUMENT, digest);
+        assertEquals(SCOPE, ArticleAiContextAdapter.searchScope(source));
+        assertEquals("2", source.version());
+        assertEquals("文章共享", ArticleAiContextAdapter.fixedText(source, DOCUMENT));
+        var expanded = ArticleAiContextAdapter.pinSearchPassage(match, DOCUMENT, digest, true);
+        assertEquals("文章共享", expanded.evidence());
+        assertEquals("撤销文章共享", expanded.input());
+        assertEquals(expanded.input(), ArticleAiContextAdapter.fixedText(expanded.reference(), DOCUMENT));
+        assertThrows(AccessDeniedException.class, () -> ArticleAiContextAdapter.fixedText(expanded.reference(), DOCUMENT + " "));
+        assertThrows(AccessDeniedException.class, () -> ArticleAiContextAdapter.fixedText(source, DOCUMENT + " "));
+        var otherScope = new ResourceVersionRef(source.resourceType(), source.resourceId(), source.version(), null,
+                source.rangeRef().replace(":space:", ":other-space:"), digest);
+        assertThrows(AccessDeniedException.class, () -> ArticleAiContextAdapter.fixedText(otherScope, DOCUMENT));
+    }
+
+    @Test
+    void passageFusionKeepsSeparateChunksAndOffsetsFromTheSameRevision() {
+        var article = new Target(SCOPE, "article");
+        var intro = new Hit(article, 4, 2, 2, "intro", 0, 10, 12);
+        var evidence = new Hit(article, 4, 2, 2, "body", 0, 10, 9);
+        var later = new Hit(article, 4, 2, 2, "body", 10, 20, .9);
+        var evidenceVector = new Hit(article, 4, 2, 2, "body", 0, 10, .8);
+
+        assertEquals(List.of(evidence, later, intro), ArticleSemanticSearchService.rankPassages(
+                List.of(intro, evidence, evidence), List.of(later, evidenceVector)));
+    }
+
+    @Test
+    void shortPassageCanUseAdjacentTextWithinItsOwnSection() {
+        String canonical = """
+                {"type":"doc","content":[
+                {"type":"heading","attrs":{"nodeId":"first","level":1},"content":[{"type":"text","text":"复核规则"}]},
+                {"type":"paragraph","attrs":{"nodeId":"applicability"},"content":[{"type":"text","text":"只适用协作环境。"}]},
+                {"type":"horizontalRule","attrs":{"nodeId":"divider"}},
+                {"type":"paragraph","attrs":{"nodeId":"window"},"content":[{"type":"text","text":"窗口为24小时。"}]},
+                {"type":"heading","attrs":{"nodeId":"second","level":1},"content":[{"type":"text","text":"其他环境"}]},
+                {"type":"paragraph","attrs":{"nodeId":"other"},"content":[{"type":"text","text":"窗口为48小时。"}]}]}
+                """;
+        var summary = head("ranked-article").view();
+        String digest = ContentDigests.sha256(canonical);
+        var chunks = new TiptapJsonParser().parse(new Target(SCOPE, summary.articleId()),
+                new ArticleDocumentCodec.Document(canonical, digest, ""));
+        var anchor = chunks.get(1);
+        var match = new ArticleSearch.Match(summary, "", "window",
+                new ArticleSearch.RankedPassage(anchor.id(), 0, anchor.text().length()));
+
+        var expanded = ArticleAiContextAdapter.pinSearchPassage(match, canonical, digest, true);
+        assertEquals("窗口为24小时。", expanded.evidence());
+        assertEquals("复核规则\n只适用协作环境。\n窗口为24小时。", expanded.input());
+        assertEquals(expanded.input(), ArticleAiContextAdapter.fixedText(expanded.reference(), canonical));
+    }
 
     @Test
     void semanticRequestsNeverFallBackToDatabaseKeywordSearch() {

@@ -49,12 +49,10 @@ import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
-import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -486,6 +484,14 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                     .onErrorResume(ArticleFailure.class, failure -> failure.code() == INDEX_NOT_READY
                             ? searchFallback(principal, query) : Mono.error(failure));
         });
+    }
+
+    @Override
+    public Mono<Results> searchPassages(Authentication authentication, Query query) {
+        var semantic = semanticSearch == null ? null : semanticSearch.getIfAvailable();
+        if (semantic == null) return Mono.error(new ArticleFailure(INDEX_NOT_READY));
+        return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current ->
+                semantic.queryPassages(query, new CurrentIndexFacts(current.actor().principal(), query)));
     }
 
     private Mono<Results> searchFallback(Principal principal, Query query) {

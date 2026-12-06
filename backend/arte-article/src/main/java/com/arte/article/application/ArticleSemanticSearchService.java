@@ -40,6 +40,7 @@ import reactor.core.scheduler.Schedulers;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
@@ -78,6 +79,27 @@ public final class ArticleSemanticSearchService {
     }
 
     private record Ranked(Target target, Hit passage, double score) {
+    }
+
+    private record PassageKey(Version version, String chunk, int from, int to) {
+        private PassageKey(Hit hit) {
+            this(new Version(hit), hit.chunkId(), hit.from(), hit.to());
+        }
+    }
+
+    private record PassageWindow(List<Hit> text, List<Hit> vectors, boolean limited) {
+        private PassageWindow merge(PassageWindow other) {
+            return new PassageWindow(best(text, other.text), best(vectors, other.vectors),
+                    limited || other.limited || text.size() + other.text.size() > CHUNK_WINDOW
+                            || vectors.size() + other.vectors.size() > CHUNK_WINDOW);
+        }
+
+        private static List<Hit> best(List<Hit> left, List<Hit> right) {
+            return Stream.concat(left.stream(), right.stream()).sorted(RANK).limit(CHUNK_WINDOW).toList();
+        }
+    }
+
+    private record PassageDocument(Summary article, Map<String, Chunk> chunks) {
     }
 
     public ArticleSemanticSearchService(ArticleSemanticProjection projection, ArticleSemanticIndex index,
@@ -233,6 +255,73 @@ public final class ArticleSemanticSearchService {
                         });
                     });
         });
+    }
+
+    /**
+     * A bounded, readable passage window for generation. Article list scoring and pagination use queryIndexed.
+     */
+    public Mono<Results> queryPassages(Query query, IndexedFacts facts) {
+        if (!semanticAvailable() || query.mode() != Mode.HYBRID) {
+            return Mono.error(new ArticleFailure(INDEX_NOT_READY));
+        }
+        if (query.cursor() != null || query.titleOnly()) {
+            return Mono.error(new IllegalArgumentException("Passage retrieval uses a single bounded result window"));
+        }
+        var model = projection.model();
+        var vector = Mono.fromCallable(() -> projection.queryVector(query.keyword()))
+                .subscribeOn(Schedulers.boundedElastic())
+                .onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY)).cache();
+        return facts.validateFilters().thenMany(facts.visibleScopeBatches(SCOPE_BATCH))
+                .filter(ids -> !ids.isEmpty())
+                .concatMap(ids -> Mono.zip(
+                                index.fullTextReactive(model, query.workspaceFilters(), query.keyword(), Set.of(), CHUNK_WINDOW, ids),
+                                vector.flatMap(values -> index.nearestReactive(model, query.workspaceFilters(), values,
+                                        Set.of(), CHUNK_WINDOW, true, ids)))
+                        .onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY))
+                        .map(pair -> new PassageWindow(pair.getT1(), pair.getT2(),
+                                pair.getT1().size() >= CHUNK_WINDOW || pair.getT2().size() >= CHUNK_WINDOW)), 1)
+                .reduce(new PassageWindow(List.of(), List.of(), false), PassageWindow::merge)
+                .flatMap(window -> {
+                    Set<Target> targets = new HashSet<>();
+                    Stream.concat(window.text().stream(), window.vectors().stream()).forEach(hit -> targets.add(hit.target()));
+                    if (targets.isEmpty()) return Mono.just(new Results(List.of(), null, false, Mode.HYBRID));
+                    return facts.verify(targets, model.key(), verified -> renderPassageWindow(query, window, verified));
+                });
+    }
+
+    private Mono<Results> renderPassageWindow(Query query, PassageWindow window, VerifiedIndex verified) {
+        var ranked = rankPassages(current(window.text(), verified.articles(), verified.applied()),
+                current(window.vectors(), verified.articles(), verified.applied()));
+        Map<Target, Mono<PassageDocument>> revisions = new HashMap<>();
+        return Flux.fromIterable(ranked).concatMap(hit -> revisions.computeIfAbsent(hit.target(), target -> {
+                    var summary = verified.articles().get(target);
+                    return verified.revision().apply(summary).publishOn(Schedulers.boundedElastic()).map(revision -> {
+                        Map<String, Chunk> chunks = new HashMap<>();
+                        projection.chunks(target, revision.document()).forEach(chunk -> chunks.put(chunk.id(), chunk));
+                        return new PassageDocument(summary.withMetadata(revision.metadata()), chunks);
+                    }).cache();
+                }).mapNotNull(document -> renderPassage(document.article(), hit, document.chunks().get(hit.chunkId()))), 1)
+                .take(query.limit() + 1L).collectList().map(matches -> new Results(
+                        matches.subList(0, Math.min(query.limit(), matches.size())), null,
+                        window.limited() || matches.size() > query.limit(), Mode.HYBRID));
+    }
+
+    static List<Hit> rankPassages(List<Hit> text, List<Hit> vectors) {
+        Map<PassageKey, Ranked> scores = new HashMap<>();
+        for (List<Hit> branch : List.of(text, vectors)) {
+            Set<PassageKey> seen = new HashSet<>();
+            int rank = 0;
+            for (Hit hit : branch) {
+                var key = new PassageKey(hit);
+                if (!seen.add(key)) continue;
+                scores.merge(key, new Ranked(hit.target(), hit, 1.0 / (RRF_OFFSET + ++rank)),
+                        (left, right) -> new Ranked(left.target(), left.passage(), left.score() + right.score()));
+            }
+        }
+        return scores.values().stream().sorted(Comparator.comparingDouble(Ranked::score).reversed()
+                        .thenComparing(item -> item.target().articleId()).thenComparing(item -> item.passage().chunkId())
+                        .thenComparingInt(item -> item.passage().from()).thenComparingInt(item -> item.passage().to()))
+                .map(Ranked::passage).toList();
     }
 
     private Mono<Boolean> recallIndexed(Query query, IndexedFacts facts, Map<Version, Hit> text, Map<Version, Hit> vectors) {
@@ -468,15 +557,21 @@ public final class ArticleSemanticSearchService {
     private Match renderCurrent(Summary article, Hit hit, Query query, Metadata metadata, Document document) {
         Summary preview = article.withMetadata(metadata);
         if (hit == null) return new Match(preview, preview.summary(), null);
+        var passage = new ArticleSearch.RankedPassage(hit.chunkId(), hit.from(), hit.to());
         if (query.mode() != Mode.SEMANTIC) {
             var exact = ArticleSearchText.find(document.json(), query.keyword());
-            if (exact != null) return new Match(preview, exact.excerpt(), exact.nodeId());
+            if (exact != null) return new Match(preview, exact.excerpt(), exact.nodeId(), passage);
         }
         Chunk chunk = projection.chunks(hit.target(), document).stream().filter(c -> c.id().equals(hit.chunkId())).findFirst().orElse(null);
+        return renderPassage(preview, hit, chunk);
+    }
+
+    private static Match renderPassage(Summary preview, Hit hit, Chunk chunk) {
         if (chunk == null || hit.from() < 0 || hit.to() <= hit.from() || hit.to() > chunk.text().length()) return null;
         String nodeId = chunk.sources().stream().filter(source -> source.textEnd() > hit.from() && source.textStart() < hit.to())
                 .map(TiptapJsonParser.SourceRange::nodeId).findFirst().orElse(null);
-        return new Match(preview, ArticleSearchText.excerpt(chunk.text().substring(hit.from(), hit.to()), 0), nodeId);
+        return new Match(preview, ArticleSearchText.excerpt(chunk.text().substring(hit.from(), hit.to()), 0), nodeId,
+                new ArticleSearch.RankedPassage(hit.chunkId(), hit.from(), hit.to()));
     }
 
     private Map<Target, Summary> summaries(TrustedActor actor, Query query, String tag, Set<Target> targets) {

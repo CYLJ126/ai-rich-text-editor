@@ -163,6 +163,10 @@ def check_top5(row, case, directory, run, plan, inventory):
         else:
             excerpt = string(hit, 'excerpt')
             location = string(hit, 'chunk_id') if hit.get('chunk_id') else string(hit, 'node_id')
+            if 'range_start' in hit or 'range_end' in hit:
+                start, end = integer(hit, 'range_start', minimum=0), integer(hit, 'range_end')
+                require(0 <= start < end and hit.get('chunk_id'), 'Invalid ranked chunk range')
+                location = (location, start, end)
         identity = (article_id, revision, location)
         require(identity not in seen, 'A Top 5 result appears twice')
         seen.add(identity)

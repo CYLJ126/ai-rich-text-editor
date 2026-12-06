@@ -415,6 +415,23 @@ public final class ArticleAiService {
     }
 
     public Mono<Operation> submit(TrustedActor actor, Authentication auth, Submit request, String key) {
+        return submit(actor, auth, request, key, null);
+    }
+
+    /**
+     * Uses passages pinned by the server-side search path. A changed ranking cannot replay an old operation.
+     */
+    public Mono<Operation> submitRetrieved(TrustedActor actor, Authentication auth, Submit request, String key,
+                                           List<ResourceVersionRef> sources) {
+        if (request.task() != null || request.selection().material() != Material.NONE || !request.references().isEmpty()
+                || request.collection() != null || sources.size() > 5) {
+            return Mono.error(new IllegalArgumentException("Invalid retrieval question"));
+        }
+        return submit(actor, auth, request, key, List.copyOf(sources));
+    }
+
+    private Mono<Operation> submit(TrustedActor actor, Authentication auth, Submit request, String key,
+                                   List<ResourceVersionRef> retrieved) {
         ContractChecks.id(key, "operationKey");
         if (request.task() != null && request.task().insertsAtCursor() && request.prepareId() == null) {
             throw new ArticleFailure(CAPABILITY_NOT_READY);
@@ -422,7 +439,7 @@ public final class ArticleAiService {
         if (Duration.ofSeconds(request.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0) {
             throw new IllegalArgumentException("Invalid timeout");
         }
-        String digest = CanonicalJson.digest(request);
+        String digest = CanonicalJson.digest(retrieved == null ? request : List.of(request, retrieved));
         return findOperation(actor, request.target(), key).singleOptional().flatMap(existing -> {
             if (existing.isPresent()) {
                 Row row = existing.get();
@@ -431,7 +448,7 @@ public final class ArticleAiService {
                 }
                 return recover(actor, auth, request.target(), row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row)));
             }
-            return request.prepareId() == null ? prepare(actor, auth, request, key, digest)
+            return request.prepareId() == null ? prepare(actor, auth, request, key, digest, retrieved)
                     : registerPrepared(actor, request, key, digest)
                     .flatMap(row -> recover(actor, auth, request.target(), row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row))));
         });
@@ -442,12 +459,13 @@ public final class ArticleAiService {
         return reactiveOperations.registerPrepared(actor, request, key, digest);
     }
 
-    private Mono<Operation> prepare(TrustedActor actor, Authentication auth, Submit request, String key, String digest) {
+    private Mono<Operation> prepare(TrustedActor actor, Authentication auth, Submit request, String key, String digest,
+                                    List<ResourceVersionRef> retrieved) {
         return selections(actor, request, false).flatMap(fixed ->
                 executionContext(auth, request, key, null, current -> {
                     sameActor(actor, current);
                     DefinitionRef action = request.task() == Task.EXPLAIN ? EXPLAIN_SELECTED_TEXT : null;
-                    Plan plan = new Plan(request, fixed.target(), fixed.references(), null,
+                    Plan plan = new Plan(request, fixed.target(), retrieved == null ? fixed.references() : retrieved, null,
                             current.executionId(), current.deadline(), fixed.guidance(), null, action);
                     Mono<Void> enabled = request.task() != null && preparedActions != null
                             ? preparedActions.requireEnabled(request.task().action().id(), current) : Mono.empty();

@@ -6,6 +6,7 @@ import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.tag.ResourceTags;
 import com.arte.core.serialize.CanonicalJson;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.Instant;
 import java.util.List;
@@ -164,7 +165,13 @@ public final class ArticleSearch {
      * @param excerpt 命中位置附近的正文片段
      * @param nodeId 正文中稳定的节点标识
      */
-    public record Match(Summary article, String excerpt, String nodeId) {
+    public record Match(Summary article, String excerpt, String nodeId, @JsonIgnore RankedPassage rankedPassage) {
+        public Match(Summary article, String excerpt, String nodeId) {
+            this(article, excerpt, nodeId, null);
+        }
+    }
+
+    public record RankedPassage(String chunkId, int from, int to) {
     }
 
     /**

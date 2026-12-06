@@ -10,6 +10,8 @@ import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.ai.spi.adapter.ResourceContextAdapter;
 import com.arte.article.contract.ArticleAi;
 import com.arte.article.contract.ArticleCanvasAi;
+import com.arte.article.contract.ArticleSearch;
+import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.access.AccessRequest;
@@ -37,6 +39,11 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     private static final String COLLECTION_PREFIX = "@collection:";
+    private static final String SEARCH_PREFIX = "@search:";
+    private static final String SEARCH_CONTEXT_PREFIX = "@search-context:";
+    private static final int MAX_SEARCH_PASSAGE = 600;
+    private static final int SHORT_SEARCH_PASSAGE = 180;
+    private static final int CONTEXT_PER_SIDE = 112;
 
     private final ReactiveSources reactiveSources;
 
@@ -93,6 +100,50 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     public static String collectionRange(ArticleAi.CollectionInput collection) {
         return COLLECTION_PREFIX + collection.collectionId() + ":" + collection.membershipVersion();
+    }
+
+    /**
+     * A search reference pins a bounded passage in its original workspace and revision.
+     */
+    public static ResourceVersionRef searchPassage(ArticleSearch.Match hit, String canonical, String digest) {
+        var pinned = pinSearchPassage(hit, canonical, digest, false);
+        return pinned == null ? null : pinned.reference();
+    }
+
+    public record PinnedPassage(ResourceVersionRef reference, String evidence, String input) {
+    }
+
+    /**
+     * Retain the ranked evidence separately from bounded context read from the same revision.
+     */
+    public static PinnedPassage pinSearchPassage(ArticleSearch.Match hit, String canonical, String digest, boolean withContext) {
+        var passage = hit.rankedPassage();
+        if (passage == null) return null;
+        Scope scope = hit.article().scope();
+        if (scope.tenantId().contains(":") || scope.workspaceId().contains(":")) throw unavailable();
+        var target = new Target(scope, hit.article().articleId());
+        var chunks = searchChunks(canonical, digest, target);
+        var chunk = searchChunk(chunks, passage.chunkId());
+        String text = chunk.text();
+        int from = passage.from();
+        int to = Math.min(passage.to(), from + MAX_SEARCH_PASSAGE);
+        if (to < text.length() && Character.isLowSurrogate(text.charAt(to))) to--;
+        String evidence = searchSlice(text, from, to);
+        String input = withContext ? expandSearchPassage(chunks, chunk, from, to, evidence) : evidence;
+        String prefix = input.equals(evidence) ? SEARCH_PREFIX : SEARCH_CONTEXT_PREFIX;
+        String qualified = prefix + scope.tenantId() + ":" + scope.workspaceId() + ":" + range(passage.chunkId(), from, to);
+        var reference = new ResourceVersionRef(ARTICLE.value(), hit.article().articleId(), Long.toString(hit.article().revisionNo()),
+                null, qualified, digest);
+        return new PinnedPassage(reference, evidence, input);
+    }
+
+    public static Scope searchScope(ResourceVersionRef ref) {
+        if (ref.rangeRef() == null
+                || !(ref.rangeRef().startsWith(SEARCH_PREFIX) || ref.rangeRef().startsWith(SEARCH_CONTEXT_PREFIX)))
+            return null;
+        String[] fields = ref.rangeRef().split(":", -1);
+        if (fields.length != 6 || ref.draftId() != null) throw unavailable();
+        return new Scope(fields[1], fields[2]);
     }
 
     /**
@@ -160,8 +211,9 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         if (ref.contentDigest() == null || !ref.contentDigest().equals(ContentDigests.sha256(canonical))) {
             throw unavailable();
         }
-        String text = ref.rangeRef() == null || collectionQualifier(ref.rangeRef()) != null
-                ? canonical : rangeText(canonical, ref.rangeRef());
+        Scope source = searchScope(ref);
+        String text = source != null ? searchText(ref, canonical, source)
+                : ref.rangeRef() == null || collectionQualifier(ref.rangeRef()) != null ? canonical : rangeText(canonical, ref.rangeRef());
         if (text == null || text.isBlank()) throw unavailable();
         return text;
     }
@@ -172,6 +224,56 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
             throw unavailable();
         }
         return version;
+    }
+
+    private static String searchText(ResourceVersionRef ref, String canonical, Scope source) {
+        String[] parts = ref.rangeRef().split(":", -1);
+        int from = Integer.parseInt(parts[4]);
+        int to = Integer.parseInt(parts[5]);
+        var target = new Target(source, ref.resourceId());
+        var chunks = searchChunks(canonical, ref.contentDigest(), target);
+        var chunk = searchChunk(chunks, parts[3]);
+        String evidence = searchSlice(chunk.text(), from, to);
+        return ref.rangeRef().startsWith(SEARCH_CONTEXT_PREFIX)
+                ? expandSearchPassage(chunks, chunk, from, to, evidence) : evidence;
+    }
+
+    private static String searchSlice(String text, int from, int to) {
+        if (from < 0 || to <= from || to > text.length() || (long) to - from > MAX_SEARCH_PASSAGE
+                || Character.isLowSurrogate(text.charAt(from))
+                || to < text.length() && Character.isLowSurrogate(text.charAt(to))) throw unavailable();
+        return text.substring(from, to);
+    }
+
+    private static List<TiptapJsonParser.Chunk> searchChunks(String canonical, String digest, Target target) {
+        return new TiptapJsonParser().parse(target, new ArticleDocumentCodec.Document(canonical, digest, ""));
+    }
+
+    private static TiptapJsonParser.Chunk searchChunk(List<TiptapJsonParser.Chunk> chunks, String chunkId) {
+        return chunks.stream().filter(chunk -> chunk.id().equals(chunkId)).findFirst()
+                .orElseThrow(ArticleAiContextAdapter::unavailable);
+    }
+
+    private static String expandSearchPassage(List<TiptapJsonParser.Chunk> chunks, TiptapJsonParser.Chunk chunk,
+                                              int from, int to, String evidence) {
+        if (evidence.length() >= SHORT_SEARCH_PASSAGE) return evidence;
+        String before = from > 0 ? chunk.text().substring(0, from) : neighbor(chunks, chunk, -1);
+        String after = to < chunk.text().length() ? chunk.text().substring(to) : neighbor(chunks, chunk, 1);
+        int left = Math.max(0, before.length() - CONTEXT_PER_SIDE);
+        if (left < before.length() && Character.isLowSurrogate(before.charAt(left))) left++;
+        int right = Math.min(CONTEXT_PER_SIDE, after.length());
+        if (right < after.length() && Character.isLowSurrogate(after.charAt(right))) right--;
+        String prefix = before.substring(left);
+        String suffix = after.substring(0, right);
+        return (prefix.isBlank() ? "" : prefix + (from > 0 ? "" : "\n"))
+                + evidence + (suffix.isBlank() ? "" : (to < chunk.text().length() ? "" : "\n") + suffix);
+    }
+
+    private static String neighbor(List<TiptapJsonParser.Chunk> chunks, TiptapJsonParser.Chunk chunk, int direction) {
+        int index = chunk.ordinal() + direction;
+        if (index < 0 || index >= chunks.size()) return "";
+        var neighbor = chunks.get(index);
+        return neighbor.kind() == chunk.kind() && neighbor.headings().equals(chunk.headings()) ? neighbor.text() : "";
     }
 
     private static String rangeText(String canonical, String range) {

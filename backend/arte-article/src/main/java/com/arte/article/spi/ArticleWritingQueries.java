@@ -45,6 +45,8 @@ public interface ArticleWritingQueries {
 
     Mono<Results> searchIndexed(Authentication authentication, Query query);
 
+    Mono<Results> searchPassages(Authentication authentication, Query query);
+
     Mono<SearchResults> knowledgeSearch(Authentication authentication, Scope scope, String keyword, String cursor, int limit);
 
     Mono<Void> requireKnowledgeDelivery(Authentication authentication, Scope scope, List<String> articleIds);
