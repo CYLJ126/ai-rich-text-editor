@@ -253,8 +253,9 @@ After editing `.env`, rerun the startup script for your deployment mode to apply
 
 ### Fresh database with historical data
 
-For the S1a release, initialize the new database from the deploy manifest that matches the application build.
-Import historical data from a fixed source snapshot using the [migration tool](../migration/README.md#新库发布与历史导入).
+For the S1a release, initialize the new database from the deploy manifest that matches the application build. Import
+historical data from a fixed source snapshot using
+the [migration tool](../materials/migration/README.md#新库发布与历史导入).
 Configure a separate Redis session namespace for the new application. Complete import verification and validate
 login, authorization, and session revocation before opening the new application to users.
 
