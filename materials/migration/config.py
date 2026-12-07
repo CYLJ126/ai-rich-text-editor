@@ -121,6 +121,15 @@ def load(path):
     for section, key, accepted in choices:
         if config[section][key] not in accepted:
             raise ValueError(f"Unsupported {section}.{key}")
+    selection_file = config["articles"]["selectionIdsFile"]
+    if selection_file:
+        lines = (path.parent / selection_file).read_text(encoding="utf-8-sig").splitlines()
+        ids = [source_id(line.partition("#")[0].strip()) for line in lines if line.partition("#")[0].strip()]
+        if not ids or len(ids) != len(set(ids)):
+            raise ValueError("Article selection file must contain unique IDs and cannot be empty.")
+        config["articles"]["selectionIds"] = sorted(ids)
+    else:
+        config["articles"]["selectionIds"] = []
     if config["spaces"]["public"]["visibility"] != "assigned_members_only":
         raise ValueError("Only named member access is supported for public-space imports.")
     override_file = config["articles"]["overridesFile"]

@@ -109,8 +109,10 @@ On Windows, WSL can provide the shell and client.
 
 Replace `arte` with the target database and use an account with permission to initialize its schema. Provide a reachable
 Elasticsearch instance before starting the stack. Article indexing and search are enabled by default and require
-`analysis-ik` matching the external Elasticsearch version. The backend imports `spring.r2dbc.*` and `elasticsearch.*` from
-`backend/profile/app.properties` in a source checkout by default. Compose manages container secrets and storage paths.
+`analysis-ik` matching the external Elasticsearch version. The backend imports `spring.r2dbc.*`, `elasticsearch.*`, the
+article Elasticsearch namespace and the AI conversation search aliases, generation prefix and synchronization generation
+from `backend/profile/app.properties` in a source checkout by default. Compose manages container secrets and storage
+paths.
 
     .\compose-up.ps1 -External
     ./compose-up.sh --external
@@ -177,16 +179,16 @@ After editing `.env`, rerun the startup script for your deployment mode to apply
 
 ### Database and platform
 
-| Variable | Default | Purpose and when it applies |
-| --- | --- | --- |
-| `ARTE_BACKEND_CONFIG_FILE` | Commented out | Host configuration file for external dependency mode. Defaults to `../backend/profile/app.properties` in a source checkout. Release bundles require your own file. The entrypoint imports `spring.r2dbc.*` and `elasticsearch.*` from it. |
-| `MYSQL_DATABASE` | `arte` | Database created when bundled MySQL starts with an empty volume. The default backend R2DBC URL uses the same name. |
-| `MYSQL_ROOT_PASSWORD` | `arte_root_2026` | Root password for bundled MySQL. Set on the first start with an empty volume and used by health checks. |
-| `MYSQL_USER` | `arte` | Application user created on the first start of bundled MySQL with an empty volume. The standard backend connects as this user. |
-| `MYSQL_PASSWORD` | `arte_mysql_2026` | Password for the bundled MySQL application user. Set on the first start with an empty volume and used by the standard backend. Keep it in sync with the actual account password for an existing database. |
-| `ARTE_DB_R2DBC_MAX_SIZE` | `12` | Maximum R2DBC connections per backend instance, shared by the API and background workers. Both modes pass this setting. The external file can override it directly with `spring.r2dbc.pool.max-size`. |
-| `ARTE_DB_R2DBC_URL` | Commented out | R2DBC URL for the standard backend. When omitted, it connects to `MYSQL_DATABASE` at `mysql:3306`, requires TLS and uses the `Asia/Shanghai` session time zone. External dependency mode uses `spring.r2dbc.url` from the external file. |
-| `ARTE_PLATFORM_OUTBOX_ENABLED` | `true` | Enables delivery from the platform Outbox in both modes. Set it according to the platform event consumers you use. |
+| Variable                       | Default           | Purpose and when it applies                                                                                                                                                                                                                                          |
+|--------------------------------|-------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ARTE_BACKEND_CONFIG_FILE`     | Commented out     | Host configuration file for external dependency mode. Defaults to `../backend/profile/app.properties` in a source checkout. The entrypoint imports database and Elasticsearch connections and the specified article and AI conversation search isolation properties. |
+| `MYSQL_DATABASE`               | `arte`            | Database created when bundled MySQL starts with an empty volume. The default backend R2DBC URL uses the same name.                                                                                                                                                   |
+| `MYSQL_ROOT_PASSWORD`          | `arte_root_2026`  | Root password for bundled MySQL. Set on the first start with an empty volume and used by health checks.                                                                                                                                                              |
+| `MYSQL_USER`                   | `arte`            | Application user created on the first start of bundled MySQL with an empty volume. The standard backend connects as this user.                                                                                                                                       |
+| `MYSQL_PASSWORD`               | `arte_mysql_2026` | Password for the bundled MySQL application user. Set on the first start with an empty volume and used by the standard backend. Keep it in sync with the actual account password for an existing database.                                                            |
+| `ARTE_DB_R2DBC_MAX_SIZE`       | `12`              | Maximum R2DBC connections per backend instance, shared by the API and background workers. Both modes pass this setting. The external file can override it directly with `spring.r2dbc.pool.max-size`.                                                                |
+| `ARTE_DB_R2DBC_URL`            | Commented out     | R2DBC URL for the standard backend. When omitted, it connects to `MYSQL_DATABASE` at `mysql:3306`, requires TLS and uses the `Asia/Shanghai` session time zone. External dependency mode uses `spring.r2dbc.url` from the external file.                             |
+| `ARTE_PLATFORM_OUTBOX_ENABLED` | `true`            | Enables delivery from the platform Outbox in both modes. Set it according to the platform event consumers you use.                                                                                                                                                   |
 
 ### Elasticsearch and Kibana
 

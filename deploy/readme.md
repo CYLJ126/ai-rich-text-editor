@@ -105,7 +105,7 @@ HTTPS 使用 TLS 1.2/1.3，网页、接口和 WebSocket 共用同一个 Nginx �
 执行命令的环境需有 `sh` 和 `mysql`，Windows 可使用 WSL。用于导入的账号需有目标库的建表等权限。准备可访问的
 Elasticsearch 后再启动应用。默认开启的文章投影和检索需要外部 Elasticsearch 安装与自身版本匹配的 `analysis-ik`。
 后端默认从源码仓库的 `backend/profile/app.properties` 读取 `spring.r2dbc.*`
-和 `elasticsearch.*`，其余容器配置由 Compose 管理。
+和 `elasticsearch.*`，以及文章 Elasticsearch 命名空间、AI 会话索引读写别名、代次前缀和同步代次；其余容器配置由 Compose 管理。
 
     .\compose-up.ps1 -External
     ./compose-up.sh --external
@@ -116,6 +116,19 @@ Elasticsearch 后再启动应用。默认开启的文章投影和检索需要外
     ./compose-up.sh --external --build-local
 
 配置文件在其他位置时，在 `.env` 设置 `ARTE_BACKEND_CONFIG_FILE`；Release 部署包不包含你的私有后端配置，因此必须提供该文件。容器需能访问配置中的 MySQL/Elasticsearch 地址；如果服务在 Docker 宿主机上，请在配置中使用 `host.docker.internal` 或宿主机局域网 IP，不要使用 `localhost`。
+
+多套应用共享 Elasticsearch 时，可在上述文件中为每套环境设置独立的索引名称，例如：
+
+```properties
+arte.article.search.elasticsearch.namespace=stable
+arte.ai-search.index.read-alias=conversation-stable-read
+arte.ai-search.index.write-alias=conversation-stable-write
+arte.ai-search.index.generation-prefix=conversation-stable-v2
+arte.ai-search.sync.generation=conversation-stable-v2-g01
+```
+
+会话搜索代次必须以配置的 `generation-prefix` 加 `-` 开头。使用含本功能的后端镜像，修改文件后重建后端容器；直接运行 JAR 时，
+`dev` 构建会把这些值过滤进制品，或可通过 Spring 运行时属性覆盖。
 
 ## 已有数据库升级文章标签与目录位置
 
@@ -190,16 +203,16 @@ Linux 或 macOS 用 `./compose-up.sh --embedding-models`，Windows 用 `.\compos
 
 ### 数据库与平台
 
-| 配置 | 默认值 | 用途与生效条件 |
-| --- | --- | --- |
-| `ARTE_BACKEND_CONFIG_FILE` | 注释 | 外部依赖模式使用的宿主机配置文件。省略时使用源码中的 `../backend/profile/app.properties`。Release 部署包需提供自己的文件，入口从中读取 `spring.r2dbc.*` 和 `elasticsearch.*`。 |
-| `MYSQL_DATABASE` | `arte` | 内置 MySQL 在空数据卷首启时创建的数据库，也是后端默认 R2DBC URL 的库名。 |
-| `MYSQL_ROOT_PASSWORD` | `arte_root_2026` | 内置 MySQL 的 root 密码。在空数据卷首启时设置，后续健康检查使用此值。 |
-| `MYSQL_USER` | `arte` | 内置 MySQL 在空数据卷首启时创建的应用账号，标准版后端也以此账号连接。 |
-| `MYSQL_PASSWORD` | `arte_mysql_2026` | 内置 MySQL 的应用账号密码。在空数据卷首启时设置，标准版后端也用它认证。已有库修改密码时，两边需同步。 |
-| `ARTE_DB_R2DBC_MAX_SIZE` | `12` | 每个后端实例的 R2DBC 连接池上限，API 与后台 Worker 共用。两种模式均传入，外部文件可用 `spring.r2dbc.pool.max-size` 直接覆盖。 |
-| `ARTE_DB_R2DBC_URL` | 注释 | 标准版后端的 R2DBC URL。省略时连接 `mysql:3306` 的 `MYSQL_DATABASE`，启用 TLS 并使用 `Asia/Shanghai` 会话时区。外部依赖版使用外置文件的 `spring.r2dbc.url`。 |
-| `ARTE_PLATFORM_OUTBOX_ENABLED` | `true` | 平台 Outbox 投递开关。两种模式均生效，按平台事件消费者的需要设置。 |
+| 配置                           | 默认值            | 用途与生效条件                                                                                                                                                                                                     |
+|--------------------------------|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ARTE_BACKEND_CONFIG_FILE`     | 注释              | 外部依赖模式使用的宿主机配置文件。省略时使用源码中的 `../backend/profile/app.properties`。入口读取 `spring.r2dbc.*`、`elasticsearch.*` 和指定的文章及 AI 会话索引隔离配置；其他设置仍由 Compose 或运行时参数提供。 |
+| `MYSQL_DATABASE`               | `arte`            | 内置 MySQL 在空数据卷首启时创建的数据库，也是后端默认 R2DBC URL 的库名。                                                                                                                                           |
+| `MYSQL_ROOT_PASSWORD`          | `arte_root_2026`  | 内置 MySQL 的 root 密码。在空数据卷首启时设置，后续健康检查使用此值。                                                                                                                                              |
+| `MYSQL_USER`                   | `arte`            | 内置 MySQL 在空数据卷首启时创建的应用账号，标准版后端也以此账号连接。                                                                                                                                              |
+| `MYSQL_PASSWORD`               | `arte_mysql_2026` | 内置 MySQL 的应用账号密码。在空数据卷首启时设置，标准版后端也用它认证。已有库修改密码时，两边需同步。                                                                                                              |
+| `ARTE_DB_R2DBC_MAX_SIZE`       | `12`              | 每个后端实例的 R2DBC 连接池上限，API 与后台 Worker 共用。两种模式均传入，外部文件可用 `spring.r2dbc.pool.max-size` 直接覆盖。                                                                                      |
+| `ARTE_DB_R2DBC_URL`            | 注释              | 标准版后端的 R2DBC URL。省略时连接 `mysql:3306` 的 `MYSQL_DATABASE`，启用 TLS 并使用 `Asia/Shanghai` 会话时区。外部依赖版使用外置文件的 `spring.r2dbc.url`。                                                       |
+| `ARTE_PLATFORM_OUTBOX_ENABLED` | `true`            | 平台 Outbox 投递开关。两种模式均生效，按平台事件消费者的需要设置。                                                                                                                                                 |
 
 ### Elasticsearch 与 Kibana
 

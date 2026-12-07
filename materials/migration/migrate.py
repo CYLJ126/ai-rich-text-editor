@@ -92,6 +92,22 @@ def inventory_fingerprint(conn, shape, extra_tables=()):
                            for table, columns, order in tables]])
 
 
+def check_websites(planner, store, websites, *, require_present=False):
+    verified = 0
+    for row in websites:
+        existing = store.get("arte_home_website_info", {"id": row["id"]})
+        if existing is None:
+            if require_present:
+                planner.issue("arte_home_website_info", row["id"], "Target website row is missing")
+            continue
+        try:
+            store._compare("arte_home_website_info", existing, {k: v for k, v in row.items() if k != "id"})
+            verified += 1
+        except ValueError:
+            planner.issue("arte_home_website_info", row["id"], "Existing target website row differs from source")
+    return verified
+
+
 def selected_checks(store, articles, shares_only=False):
     issues = []
     for article in articles:
@@ -191,6 +207,7 @@ def run(args):
         shares, deferred = planner.share_rows(accounts, articles)
         rbac = rbac_plan(planner, accounts, roles)
         websites = planner.source_rows("arte_home_website_info", SITE_FIELDS) if cfg["modules"]["websiteInfo"] else []
+        check_websites(planner, store, websites)
         if args.shares_only:
             personal_modules = {**planner.modules, "personalTags": False, "stickyNotes": False}
         else:
@@ -259,7 +276,8 @@ def run(args):
                     if not args.shares_only:
                         report["verified_counts"] = {
                             **verify_import(store, accounts, articles, folders, check_initial_epochs=True),
-                            **personal_data.verify(store)}
+                            **personal_data.verify(store),
+                            "websites": check_websites(planner, store, websites, require_present=True)}
                     if planner.errors:
                         target.rollback()
                     else:
@@ -275,7 +293,8 @@ def run(args):
         elif args.phase == "verify":
             if not args.shares_only:
                 report["verified_counts"] = {
-                    **verify_import(store, accounts, articles, folders), **personal_data.verify(store)}
+                    **verify_import(store, accounts, articles, folders), **personal_data.verify(store),
+                    "websites": check_websites(planner, store, websites, require_present=True)}
             if waiting["eligible"]:
                 planner.errors.append({"reason": "Eligible private grants are missing", "count": waiting["eligible"]})
             if waiting["auto_accept_eligible"]:

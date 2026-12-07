@@ -58,6 +58,8 @@ spaces:
     visibility: "assigned_members_only"
 
 articles:
+  # 非空时只迁移文件中列出的源文章 ID，并要求全部成功入选。
+  selectionIdsFile: ""
   excludeDeleted: true
   missingBody: "fail"
   missingDirectory: "fail"

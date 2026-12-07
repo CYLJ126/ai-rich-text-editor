@@ -7,16 +7,31 @@
 本次 S1a 随新代码和新数据库发布。库结构由同版本 deploy 清单创建，历史资料由本工具从确定的源库快照导入。如果旧系统在快照后仍有写入，先确定这部分数据的处理范围。导入完成并通过应用验收后，对用户开放新应用。
 
 1. 使用与目标应用包相同版本的 [deploy 初始化清单](../../deploy/mysql/sql/arte-current-schema.sql)
-   初始化隔离的空目标库。优先使用部署文档提供的方式。没有 MySQL CLI 时，可运行
-   `bootstrap.py --host HOST --port PORT --database DB --user USER`。它按同一清单加载模块 SQL，并检查目标库为空。MySQL DDL
+   初始化隔离的空目标库。先独立确认库名及目标库为空，再使用 [外部库初始化入口](../../deploy/mysql/init-external.sh)
+   ；该入口不检查目标是否为空。`bootstrap.py` 尚未适配工具目录搬迁，不作为当前初始化入口。MySQL DDL
    有隐式提交，初始化失败后先检查已创建的表，再决定如何处理该隔离库。
-2. 安装 Python 3.11+ 和与应用包兼容的 JDK。执行 `python3 -m pip install -r migration/requirements.txt`。准备目标发布的 `arte-app-boot.jar`，可用 `--app-jar` 指定。默认读取本仓库后端构建产物。
-3. 复制 [配置示例](配置示例.yaml) 修改环境参数。[本次试跑参数](arte-to-migration-test.example.yaml) 包含已确认的四个账号、工作空间和排除文章 ID。连接 URL 用 `mysql://HOST:PORT/DB`，可附加 `?ssl=verify` 或同时指定 `ssl_ca`。将 `target.accountIdentityTimeZone` 设为与应用 R2DBC 会话相同的时区，保证账号登录后能够通过身份校验。在环境变量中提供连接 URL、用户名和密码。密码也可用 `--prompt-passwords` 从终端隐式输入。执行写入时还需要按配置提供初始登录密码。
-4. 先执行 `python3 migration/migrate.py dry-run --config CONFIG --app-jar JAR --report PLAN.json`。预检要求目标账号表的 `security_epoch` 为非空有符号 `BIGINT`，默认值为 `0`，并启用非负约束。审计表的 `details` 须为可空 `JSON`。再检查报告中的阻塞、排除、目标冲突和正文转换。报告文件权限为 0600，包含旧新 ID、分享账号及内容摘要。
-5. 审阅无阻塞的计划后，执行 `python3 migration/migrate.py apply --config CONFIG --app-jar JAR --expect-plan SHA256 --report APPLY.json`，其中 `SHA256` 来自试跑报告的 `plan`。重新计算的计划必须一致。本次新建账号使用目标库默认代次 `0`，提交前逐一核对。初始代次校验失败、数据对账失败或 SQL 出错时，整次写入回滚。已存在的映射账号和重跑时已导入的账号继续使用当前代次。
-6. 执行 `python3 migration/migrate.py verify --config CONFIG --app-jar JAR --report VERIFY.json`。给新应用配置独立的 Redis 会话命名空间，使用实际应用验证新凭据登录、身份与权限、改密后旧会话失效，以及导航、目录和正文编辑。新账号按已确认的范围授予菜单，搜索索引由目标应用按空间重建。
+2. 以下命令从仓库根目录执行。安装 Python 3.11+ 和与应用包兼容的 JDK。执行
+   `python3 -m pip install -r materials/migration/requirements.txt`。准备目标发布的 `arte-app-boot.jar`，并显式使用
+   `--app-jar` 指定；当前默认路径尚未适配工具目录搬迁。
+3. 复制 [配置示例](配置示例.yaml) 修改环境参数。本次云库使用[隔离演练模板](arte-cloud-rehearsal.example.yaml)
+   及[168 篇文章清单](arte-selected-articles-168.txt)，不直接使用旧本机试跑模板。连接 URL 用 `mysql://HOST:PORT/DB`，可附加
+   `?ssl=verify` 或同时指定 `ssl_ca`。将 `target.accountIdentityTimeZone` 设为与应用 R2DBC 会话相同的时区。在环境变量中提供连接
+   URL、用户名和密码；执行写入时还需提供新账号初始登录密码。
+4. 先执行 `python3 materials/migration/migrate.py dry-run --config CONFIG --app-jar JAR --report PLAN.json`。预检要求目标账号表的
+   `security_epoch` 为非空有符号 `BIGINT`，默认值为 `0`，并启用非负约束。审计表的 `details` 须为可空 `JSON`
+   。再检查报告中的阻塞、排除、目标冲突和正文转换。报告文件权限为 0600，包含旧新 ID、分享账号及内容摘要。
+5. 审阅无阻塞的计划后，执行
+   `python3 materials/migration/migrate.py apply --config CONFIG --app-jar JAR --expect-plan SHA256 --report APPLY.json`
+   ，其中 `SHA256` 来自试跑报告的 `plan`。重新计算的计划必须一致。本次新建账号使用目标库默认代次 `0`
+   ，提交前逐一核对。初始代次校验失败、数据对账失败或 SQL 出错时，整次写入回滚。已存在的映射账号和重跑时已导入的账号继续使用当前代次。
+6. 执行 `python3 materials/migration/migrate.py verify --config CONFIG --app-jar JAR --report VERIFY.json`。给新应用配置独立的
+   Redis 会话命名空间，使用实际应用验证新凭据登录、身份与权限、改密后旧会话失效，以及导航、目录和正文编辑。新账号按已确认的范围授予菜单，搜索索引由目标应用按空间重建。
 
-旧账户会话、Redis 会话键、旧密码哈希和历史安全审计归于源环境。新建账号用目标应用的 BCrypt 生成初始密码，用户在新应用重新登录。
+旧账户会话、Redis 会话键、旧密码哈希和历史安全审计归于源环境。新账号使用目标应用 BCrypt 生成初始密码，本次设为 `arte@2026`
+；空库初始化的 `admin` 默认密码为 `Aa111111`。已有目标账号不会由迁移工具重置密码，实际登录仍须演练验证。
+
+本次只纳入清单中的 168 篇文章，包括新增的 199；任何清单内文章不能成功入选都会阻断，其他新增文章不会自动纳入。旧个人标签关系
+39 显式排除。`websiteInfo: true` 导入资讯网站配置，已有目标行不同则预检阻断，导入后按字段对账。源表字段可能包含请求头等敏感配置，报告不输出其值。
 
 ## 正文异常和分享
 
@@ -32,9 +47,12 @@ articles:
 
 经数据所有者确认后，可设 `articles.legacyUrlFallback: preserve_text`。只有目标校验器拒绝的旧封面、正文图片或超链接才使用回退。封面和图片改为保留原地址的说明，能通过链接校验的地址提供可点击链接，其余作为文字。无效超链接保留显示文字、原地址和其他样式。不请求外部地址，校验仍失败的正文继续阻塞写入。
 
-默认 `sharing.missingMembership: auto_accept`。迁移工具按作者的个人空间和接收账号去重，在同一事务里写入已接受的访客邀请、两级成员资格和已批准的单篇文章权限。已有有效成员资格的接收者直接恢复单篇分享。旧 `FULL_CONTROL` 最高转换为阅读、批注、编辑。角色继承会展开到旧的具体账号。已撤销的成员资格和授权保持撤销，其他来源的待接受邀请交由操作者复核。配置 `wait_for_acceptance` 可保留人工接受流程，`report_only` 只报告缺少成员资格的分享。
+本次云库迁移明确设置 `modules.articleShares: false`，不迁移旧显式分享或目录权限。通用配置默认启用分享且
+`sharing.missingMembership: auto_accept`；仅在其他迁移明确选择分享时，工具才按作者的个人空间和接收账号去重，建立需要的访客资格和单篇授权。已有有效成员资格的接收者直接恢复单篇分享。旧
+`FULL_CONTROL` 最高转换为阅读、批注、编辑。配置 `wait_for_acceptance` 可保留人工接受流程，`report_only` 只报告缺少成员资格的分享。
 
-首次完整迁移会直接执行上述步骤。已经导入正文的环境，可用原配置执行一次 `dry-run --shares-only`、`apply --shares-only` 和 `verify --shares-only`，补齐旧版本留下的分享。只有本工具导入的旧分享采用自动接受策略，日常空间邀请仍通过应用原有流程处理。
+仅在明确启用分享的迁移中，首次完整迁移才执行上述分享步骤。已经导入正文的环境，可用原配置执行 `dry-run --shares-only`、
+`apply --shares-only` 和 `verify --shares-only` 补齐分享；本次云库范围不执行此阶段。日常空间邀请仍通过应用原有流程处理。
 
 当前工具用于离线迁移。未从部署接口运行应用命令回执和业务事件，数据库对账完成后仍需进行真实应用验收。源库在工具中始终以只读事务连接。具体范围见[数据迁移方案](数据迁移方案.md)。
 

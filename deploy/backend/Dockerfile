@@ -42,6 +42,7 @@ RUN sed -i 's@http://@https://@g' /etc/apt/sources.list.d/ubuntu.sources \
 COPY --from=build --chown=arte:arte /workspace/backend/arte-app/target/arte-app-boot.jar /app/arte-app-boot.jar
 COPY --from=build /workspace/bootstrap/ /app/bootstrap/
 COPY --chown=arte:arte deploy/backend/docker-entrypoint.sh /app/docker-entrypoint.sh
+COPY --chown=arte:arte deploy/backend/filter-external-config.awk /app/filter-external-config.awk
 RUN chmod +x /app/docker-entrypoint.sh
 
 USER arte

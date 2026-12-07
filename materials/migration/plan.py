@@ -247,8 +247,12 @@ class Planner:
         articles, folders = [], {}
         seen_overrides = set()
         rules = self.options["articles"]
+        selected = set(rules["selectionIds"])
         for row in self.source_rows("arte_rt_article", ARTICLES):
             old = row["id"]
+            if selected and old not in selected:
+                self.skipped["article:outside_selection"] += 1
+                continue
             if row["is_delete"]:
                 self.skipped["article:deleted"] += 1
                 continue
@@ -319,6 +323,8 @@ class Planner:
                              "validated": validated, "edits": edits})
         for ident in set(rules["overrides"]) - seen_overrides:
             self.issue("arte_rt_article", ident, "configured override does not refer to an eligible article")
+        for ident in sorted(selected - {a["source"]["id"] for a in articles}):
+            self.issue("arte_rt_article", ident, "selected article was not successfully planned")
         return articles, list(folders.values())
 
     def share_rows(self, accounts, articles):

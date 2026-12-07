@@ -1,0 +1,36 @@
+# 隔离演练模板：目标应指向专用本机临时库，绝不可指向 arte_stable。
+# 数据库连接及口令通过环境变量或受控输入提供；复制后按实际目标修改库名。
+configVersion: 1
+source:
+  sourceId: "arte-cloud-legacy"
+  database: "arte"
+target:
+  database: "arte_rehearsal_20261207"
+  accountIdentityTimeZone: "Asia/Shanghai"
+modules:
+  roles: false
+  rbacBindings: false
+  menuGrants: false
+  articleShares: false
+  websiteInfo: true
+  personalTags: true
+  stickyNotes: true
+users:
+  selection:
+    usernames: [ "zhangsc", "luohb", "chengwy", "chengwy_userTest" ]
+spaces:
+  public:
+    enabled: true
+    organizationName: "ARTE"
+    workspaceName: "ARTE 公共空间"
+    ownerUsername: "zhangsc"
+    adminUsernames: [ "chengwy" ]
+    memberUsernames: [ "luohb" ]
+articles:
+  selectionIdsFile: "arte-selected-articles-168.txt"
+  legacyUrlFallback: "preserve_text"
+exclude:
+  arte_rt_article:
+    ids: [ "12", "27", "28", "30", "40", "41", "46", "59", "108", "117", "190" ]
+  arte_base_tag_relation:
+    ids: [ "39" ]

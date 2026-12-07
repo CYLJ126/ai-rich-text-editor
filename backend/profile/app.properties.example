@@ -93,8 +93,9 @@ arte.article.mcp.enabled=false
 
 # ============= 文章检索配置 start =============
 arte.article.search.elasticsearch.enabled=false
-# 按需在运行时覆盖索引命名空间及共享游标密钥。
-# ARTE_ARTICLE_SEARCH_ELASTICSEARCH_NAMESPACE=local
+# 按环境隔离索引命名空间；使用外部依赖版时也可在此文件中设置。
+arte.article.search.elasticsearch.namespace=local
+# 按需在运行时覆盖共享游标密钥。
 # ARTE_ARTICLE_SEARCH_CURSOR_KEY=
 arte.article.search.semantic.enabled=false
 # ============= 文章检索配置 end =============
@@ -149,6 +150,9 @@ arte.ai-events.transport=${ARTE_AI_EVENTS_TRANSPORT:local}
 # ============= AI 实时事件配置 end =============
 
 # ============= AI 会话检索配置 start =============
+arte.ai-search.index.read-alias=conversation-search-read
+arte.ai-search.index.write-alias=conversation-search-write
+arte.ai-search.index.generation-prefix=conversation-search-v2
 arte.ai-search.sync.generation=${ARTE_AI_SEARCH_GENERATION:conversation-search-v2-g01}
 # ============= AI 会话检索配置 end =============
 
