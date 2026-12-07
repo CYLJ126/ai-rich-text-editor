@@ -1,6 +1,15 @@
 -- App-owned model and assistant schema for a fresh database.
 SET NAMES utf8mb4;
 
+-- section: default-tool-publication
+CREATE TABLE arte_ai_tool_publication_seed
+(
+    tool_id      VARCHAR(256) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    tool_version VARCHAR(256) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    review       JSON                                               NOT NULL,
+    PRIMARY KEY (tool_id, tool_version)
+) ENGINE=InnoDB COMMENT='全新部署的默认工具发布清单，由后端启动时校验并记录正式发布';
+
 -- section: model-resource
 -- Batch 3.2: public workspace and ACL DDL first; no automatic migration or ownership inference.
 -- Sources and exact references remain immutable. No execution/account/credential data is moved.

@@ -51,6 +51,16 @@ Compose 默认使用镜像自带的 BGE Small，开启 AI 时装配本地 Embedd
 空库初始化会直接向默认 `admin` 账号授予 `aiConfiguration:manage` 和 `aiSecurity:manageEgress`，由该账号完成 AI 首次配置。
 将相关工作交给其他账号时，通过系统管理按职责分配模型目录或出口策略操作。
 
+全新数据库初始化会预置四个默认工具。启用 AI 的后端启动时自动预检并发布 Unicode 码点统计、文章编辑预览、工作空间信息修改和
+ModelScope Bing 搜索。文章编辑预览在启用 `arte.article.writing.enabled` 后发布。工作空间信息修改仍需请求人本人确认，重启会保留已发布、已弃用和已停用的版本。
+
+已有数据库可使用下列命令补发布。部署须启用 `arte.ai.enabled` 和 `arte.article.writing.enabled`。 传入管理员可管理的租户和工作空间
+ID，并在提示时输入管理员访问令牌。自动化部署可通过环境变量 `ARTE_TOOL_INIT_TOKEN` 注入令牌。
+
+```sh
+python3 deploy/backend/init-tools.py http://localhost:8000 TENANT_ID WORKSPACE_ID
+```
+
 ## SM2 / JWT 密钥自动生成
 
 在 `.env` 中留空 `SECURITY_SM2_PRIVATE_KEY`、`SECURITY_SM2_PUBLIC_KEY`、`JWT_BASE64_SECRET_KEY` 即可。后端首次启动生成 SM2 密钥对和 64 字节随机 JWT 签名密钥，保存在 `backend-secrets` 数据卷中；镜像构建、重启和容器重建都复用原值，不会每次更换。不同新安装生成不同密钥，私密文件仅文件所有者可读写，不进入镜像或日志。

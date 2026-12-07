@@ -3,6 +3,54 @@ SET NAMES utf8mb4;
 
 START TRANSACTION;
 
+-- section: default-tool-publication
+-- 仅预置发布清单；发布与审计由后端发现固定版本后提交。
+SET
+@tool_seed_digest = REPEAT('0', 64);
+SET
+@tool_seed_article_plan = JSON_OBJECT(
+    'target', JSON_OBJECT(
+        'scope', JSON_OBJECT('tenantId', 'example-tenant', 'workspaceId', 'example-space'),
+        'articleId', 'example-article'),
+    'base', JSON_OBJECT('articleVersion', 1, 'revisionNo', 1),
+    'baseDigest', @tool_seed_digest,
+    'schemaVersion', 'article-tiptap-v1',
+    'operations', JSON_ARRAY(JSON_OBJECT(
+        'id', 'example-edit', 'operation', 'REPLACE_NODE', 'nodeId', 'example-node',
+        'expectedDigest', @tool_seed_digest, 'format', 'TEXT', 'fragment', '预览替换段落')));
+
+INSERT INTO arte_ai_tool_publication_seed (tool_id, tool_version, review)
+VALUES ('text.countCodePoints', 'v1', JSON_OBJECT(
+        'examples',
+        JSON_ARRAY(JSON_OBJECT('input', JSON_OBJECT('text', 'A😀中'), 'output', JSON_OBJECT('codePoints', 3))),
+        'riskEvidence', '本地按 Unicode 码点计数，仅处理请求文本，无外部调用或资源写入。',
+        'minimumApproval', 'NONE')),
+       ('article.v1.prepare_edit', 'v1', JSON_OBJECT(
+               'examples', JSON_ARRAY(JSON_OBJECT(
+                       'input', JSON_OBJECT('planJson', CAST(@tool_seed_article_plan AS CHAR CHARACTER SET utf8mb4)),
+                       'output',
+                       JSON_OBJECT('confirmationDigest', @tool_seed_digest, 'candidateDigest', @tool_seed_digest,
+                                   'affectedNodes', JSON_ARRAY('example-node')))),
+               'riskEvidence',
+               '在当前执行空间内核对文章读取权限和固定版本，生成只读预览。保存正文使用独立的编辑确认入口。',
+               'minimumApproval', 'NONE')),
+       ('workspace.updateDetails', 'v1', JSON_OBJECT(
+               'examples', JSON_ARRAY(JSON_OBJECT(
+                       'input', JSON_OBJECT('expectedVersion', '1', 'name', '示例空间', 'description', '示例说明'),
+                       'output', JSON_OBJECT('workspaceId', 'example-space', 'name', '示例空间', 'version', '2',
+                                             'operationId', 'example-operation'))),
+               'riskEvidence', '会修改当前工作空间的名称和说明。执行时重新核对空间管理权限、资源版本及请求人本人确认。',
+               'idempotencyEvidence', '从原调用 ID 派生固定领域操作键。同一操作键与请求摘要复用工作空间更新命令回执。',
+               'minimumApproval', 'REQUESTER_CONFIRMATION')),
+       ('modelscope.bing_search', '1.0.1', JSON_OBJECT(
+               'examples', JSON_ARRAY(JSON_OBJECT(
+                       'input', JSON_OBJECT('query', 'ARTE 文档', 'count', 1),
+                       'output', JSON_OBJECT('query', 'ARTE 文档', 'results', JSON_ARRAY(), 'totalResults', 0))),
+               'riskEvidence',
+               '关键词会发送到部署代码登记的 ModelScope MCP 服务，返回公开网页信息。该工具不写入业务资源。',
+               'minimumApproval', 'NONE')) ON DUPLICATE KEY
+UPDATE review = arte_ai_tool_publication_seed.review;
+
 -- section: model-egress-policy
 -- Fresh installations allow these exact HTTPS API origins. Preserve any existing policy.
 INSERT INTO arte_ai_model_egress_policy (id, version, payload)
