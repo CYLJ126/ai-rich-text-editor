@@ -1116,6 +1116,24 @@ public class GenerationGatewayTest {
     }
 
     @Test
+    void openAiGpt62SolUsesReasoningWithoutSamplingParameters() throws Exception {
+        try (var rig = new Rig(65536, 65536, false, false, 65536, false, false, true)) {
+            var provider = OpenAiResponsesProviderAdapter.compatible(GenerationJson.mapper(65536));
+            var base = rig.call();
+            var binding = new ResolvedBinding(base.binding().definition(), base.binding().capability(),
+                    base.binding().connection(), "gpt-6.2-sol", 1_050_000L, base.binding().rate());
+            var options = new GenerationOptions(128, new java.math.BigDecimal("0.5"), new java.math.BigDecimal("0.9"), List.of());
+
+            var request = provider.mapRequest(withGenerationOptions(base, binding, options));
+
+            assertEquals("gpt-6.2-sol", request.model());
+            assertEquals("low", request.reasoning().effort());
+            assertNull(request.temperature());
+            assertNull(request.topP());
+        }
+    }
+
+    @Test
     void openAiResponsesRequiresTerminalEvidenceAndKeepsMissingUsageUnknown() throws Exception {
         try (var rig = new Rig(65536, 65536, false, false, 65536, false, true, true)) {
             var base = rig.call();

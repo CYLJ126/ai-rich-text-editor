@@ -46,6 +46,7 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
     public static final String PROVIDER = "openai";
     public static final String COMPATIBLE_PROVIDER = "openai-compatible";
     public static final String MODEL = "gpt-5.4-mini-2026-03-17";
+    private static final String GPT_6_2_SOL = "gpt-6.2-sol";
     public static final URI ENDPOINT = URI.create("https://api.openai.com/v1");
     private static final int CONTEXT_WINDOW = 400_000;
     private static final int MAX_OUTPUT = 128_000;
@@ -167,12 +168,18 @@ public final class OpenAiResponsesProviderAdapter implements GenerationProviderA
             throw GenerationException.beforeSend("UNSUPPORTED_THINKING_CONFIGURATION");
         }
         List<OpenAiResponsesWire.Message> messages = input.messages().stream().map(message -> message(message, images)).toList();
+        String model = call.binding().remoteOperation();
+        if (GPT_6_2_SOL.equals(model)) {
+            // GPT-6.2 Sol requires reasoning and does not accept sampling parameters.
+            return new OpenAiResponsesWire.Request(model, messages, options.maxOutputTokens(), null, null,
+                    new OpenAiResponsesWire.Reasoning("low", null), null, true, false);
+        }
         OpenAiResponsesWire.Reasoning reasoning = null;
         if (PROVIDER.equals(provider)) {
             reasoning = effort == null ? new OpenAiResponsesWire.Reasoning("none", null)
                     : new OpenAiResponsesWire.Reasoning(effort, "auto");
         }
-        return new OpenAiResponsesWire.Request(call.binding().remoteOperation(), messages, options.maxOutputTokens(), options.temperature(),
+        return new OpenAiResponsesWire.Request(model, messages, options.maxOutputTokens(), options.temperature(),
                 options.topP(), reasoning, PROVIDER.equals(provider) ? "disabled" : null, true, false);
     }
 
