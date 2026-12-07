@@ -185,6 +185,8 @@ class Store:
                          allowedDestinations=[], exportTypes=[], egressTypes=[], shareTargetKinds=[0])
         if "article-folder" not in rules["allowedCreationTypes"] and self.config["modules"]["directories"]:
             rules["allowedCreationTypes"].append("article-folder")
+        if "article-attachment" not in rules["allowedCreationTypes"]:
+            rules["allowedCreationTypes"].append("article-attachment")
         tenant_policy = self.put("arte_platform_tenant_policy", {"tenant_id": tenant},
             dict(rules=as_json(rules), personal_template_version=None if public else self.template["version"],
                  members_may_create_workspace=False, **common), compare=())
