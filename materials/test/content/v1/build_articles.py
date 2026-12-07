@@ -325,9 +325,9 @@ def anchors(b,text,appendix_meta):
     return found
 
 
-def build():
-    output=ROOT/"articles"
-    output.mkdir(exist_ok=True)
+def build(source_output=ROOT):
+    output=source_output/"articles"
+    output.mkdir(parents=True,exist_ok=True)
     manifest=[]
     evidence=[]
     briefs=list(read_briefs())
@@ -362,10 +362,10 @@ def build():
     assert Counter(x["length_band"] for x in manifest)==Counter(dict(s=12,m=24,l=11,xl=3))
     assert {x["suggested_workspace"] for x in manifest} == set.union(*WRITABLE_SPACES.values())
 
-    (ROOT/"source-manifest.json").write_text(json.dumps(
+    (source_output/"source-manifest.json").write_text(json.dumps(
         {"version":"v1.0.0","articles":manifest,"source_kind":"entirely_original_synthetic",
          "database_binding":"pending_import"},ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
-    with (ROOT/"source-evidence.jsonl").open("w",encoding="utf-8") as out:
+    with (source_output/"source-evidence.jsonl").open("w",encoding="utf-8") as out:
         for row in evidence:
             out.write(json.dumps(row,ensure_ascii=False,separators=(",",":"))+"\n")
     lines=["# 50 篇原创文章清单", "",
@@ -375,12 +375,12 @@ def build():
         lines.append("| {} | [{}]({}) | {} | {} | {} | {} | {:,} |".format(
             a["ref"],a["title"],a["file"],a["category"],a["language"],a["author_ref"],
             a["suggested_workspace"],a["non_whitespace_markdown_chars"]))
-    (ROOT/"文章清单.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
+    (source_output/"文章清单.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
     print(f"{len(manifest)} articles, {sum(x['non_whitespace_markdown_chars'] for x in manifest):,} non-whitespace source characters, {sum(len(x['anchors']) for x in evidence)} anchors")
     return manifest
 
 
-def build_archives(manifest, directory):
+def build_archives(manifest, directory, source_output=ROOT):
     directory.mkdir(parents=True, exist_ok=True)
     groups = defaultdict(list)
     for article in manifest:
@@ -393,7 +393,7 @@ def build_archives(manifest, directory):
         with ZipFile(directory / name, 'w', compression=ZIP_DEFLATED) as archive:
             for article in articles:
                 filename = f"{article['title'].replace('/', '／').replace(':', '：')}.md"
-                source = (ROOT / article['file']).read_text(encoding='utf-8')
+                source = (source_output / article['file']).read_text(encoding='utf-8')
                 _, separator, body = source.partition('\n\n')
                 assert separator and source.startswith(f"# {article['title']}\n")
                 entry = ZipInfo(filename)
@@ -408,7 +408,8 @@ def build_archives(manifest, directory):
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--archives', type=Path, help='also build per-author and per-workspace Markdown zip files')
+    parser.add_argument('--source-output', type=Path, default=ROOT, help='directory for regenerated source, defaults to the source tree')
     options = parser.parse_args()
-    titles = build()
+    titles = build(options.source_output)
     if options.archives:
-        build_archives(titles, options.archives)
+        build_archives(titles, options.archives, options.source_output)

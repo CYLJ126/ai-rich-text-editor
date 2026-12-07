@@ -182,9 +182,9 @@ def fixture_cases(fixtures):
                             {'kind': 'authorization_state', 'fixture': ref, 'state': state}]}
 
 
-def main(capture, supplemented, checks, output):
+def main(capture, supplemented, checks, output, manifest_path):
     output.mkdir(parents=True, exist_ok=True)
-    manifest = read(TEST / 'corpus-manifest.json')
+    manifest = read(manifest_path)
     fact_rows = (ROOT / 'source-evidence.jsonl').read_text(encoding='utf-8').splitlines()
     facts = {row['article_ref']: {entry['role']: entry['quote'] for entry in row['anchors']}
              for row in map(json.loads, fact_rows)}
@@ -244,5 +244,6 @@ if __name__ == '__main__':
     cli = ArgumentParser(description=__doc__)
     for option in ('capture', 'supplemented', 'checks', 'output'):
         cli.add_argument(option, type=Path)
+    cli.add_argument('--manifest', type=Path, default=TEST / 'corpus-manifest.json')
     opts = cli.parse_args()
-    main(opts.capture, opts.supplemented, opts.checks, opts.output)
+    main(opts.capture, opts.supplemented, opts.checks, opts.output, opts.manifest)

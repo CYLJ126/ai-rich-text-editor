@@ -4,3 +4,4 @@
 /instance-map*.json
 /__pycache__/
 /.local/
+/tools/**/__pycache__/
