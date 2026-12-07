@@ -11,8 +11,30 @@
 全新部署用 [当前初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)创建策略表，并直接授予默认 `admin` 账号
 `aiSecurity:manageEgress`。向其他账号委派策略维护时，分配该操作及「环境配置」「模型配置」菜单。到「环境配置 → 模型配置 → 平台出口策略」维护模型供应商的 origin。
 
+全新数据库预置以下精确 API origin。已有策略保留原值。预置名单只提供平台出口许可，调用仍需配置并发布供应商连接和模型。
+
+| 平台             | 默认 origin                                                             | 官方文档                                                                                                                                                 |
+|------------------|-------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| OpenAI           | `https://api.openai.com`                                                | [API Reference](https://developers.openai.com/api/reference/overview)                                                                                    |
+| Claude           | `https://api.anthropic.com`                                             | [Claude API](https://platform.claude.com/docs/en/api/overview)                                                                                           |
+| Mistral          | `https://api.mistral.ai`                                                | [Chat completions](https://docs.mistral.ai/api/endpoint/chat)                                                                                            |
+| Google Gemini    | `https://generativelanguage.googleapis.com`                             | [Gemini OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)                                                                              |
+| DeepSeek         | `https://api.deepseek.com`                                              | [DeepSeek API](https://api-docs.deepseek.com/)                                                                                                           |
+| 千问／阿里云百炼 | `https://dashscope.aliyuncs.com`、`https://dashscope-intl.aliyuncs.com` | [百炼 OpenAI 兼容接口](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)                                                   |
+| 豆包／火山方舟   | `https://ark.cn-beijing.volces.com`                                     | [数据面 API](https://docs.volcengine.com/docs/ark/base-url-and-authentication?lang=zh)                                                                   |
+| OpenRouter       | `https://openrouter.ai`                                                 | [OpenRouter API](https://openrouter.ai/developers)                                                                                                       |
+| 七牛云 AI 推理   | `https://api.qnaigc.com`                                                | [实时推理 API](https://developer.qiniu.com/aitokenapi/13379/real-time-ai-interface-api)                                                                  |
+| Kimi／月之暗面   | `https://api.moonshot.cn`                                               | [Kimi API](https://platform.kimi.com/docs/api/chat)                                                                                                      |
+| 智谱 GLM         | `https://open.bigmodel.cn`                                              | [智谱 OpenAI 兼容接口](https://docs.bigmodel.cn/cn/guide/develop/openai/introduction)                                                                    |
+| 硅基流动         | `https://api.siliconflow.cn`                                            | [硅基流动 API](https://docs.siliconflow.cn/docs/api/chat-completions-post)                                                                               |
+| MiniMax          | `https://api.minimax.cn`、`https://api.minimax.io`                      | [国内站](https://platform.minimax.cn/docs/api-reference/text-openai-api.md)、[国际站](https://platform.minimax.io/docs/api-reference/text-openai-api.md) |
+| xAI／Grok        | `https://api.x.ai`                                                      | [Grok API](https://docs.grok.com/developers/rest-api-reference/inference/responses)                                                                      |
+| Groq             | `https://api.groq.com`                                                  | [Groq OpenAI 兼容接口](https://console.groq.com/docs/openai)                                                                                             |
+
+阿里云百炼专属域名包含业务空间 ID，使用时按控制台显示的实际 origin 单独添加。七牛云默认项对应 AI 推理接口，对象存储使用独立配置。
+
 名单按协议、主机及端口匹配，最多 64 项。填写 origin，例如 `https://api.deepseek.com`。HTTPS origin 省略业务路径，HTTP
-只允许显式登记的受支持回环地址。初始空名单阻止新的模型发送及受该策略约束的连接操作。策略变更后尚未外发的请求照常复核。HTTP
+只允许显式登记的受支持回环地址。空名单阻止新的模型发送及受该策略约束的连接操作。策略变更后尚未外发的请求照常复核。HTTP
 与 MCP 工具各自使用所属的出口规则。
 
 `getConfigurationCapabilities` 返回页签资格。`getEgressPolicy` 和 `updateEgressPolicy` 分别读取和全量保存名单。保存提交
