@@ -426,7 +426,7 @@ it.each(['保存并继续', '放弃修改并继续'])('allows %s for an ordinary
   expect(screen.getByRole('button', {name: '放弃修改并继续'})).toBeEnabled();
   fireEvent.click(screen.getByRole('button', {name: action}));
   await waitFor(() => expect(onLeave).toHaveBeenCalledOnce());
-  expect(screen.getByRole('spinbutton', {name: /最大输出 Token/})).toHaveValue(action === '保存并继续' ? '1024' : '512');
+  expect(screen.getByRole('spinbutton', {name: /最大输出 Token/})).toHaveValue(action === '保存并继续' ? '1024' : '4096');
 });
 
 it('allows discarding an invalid draft but prevents saving it while leaving', async () => {

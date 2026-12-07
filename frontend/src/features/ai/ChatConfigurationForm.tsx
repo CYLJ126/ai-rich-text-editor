@@ -31,6 +31,18 @@ import '../aiManagement.css';
 
 export type ConfigurationDraft = ChatConfigValues & { modelKey?: string };
 type Values = ChatConfigValues & { modelKey?: string };
+const DEFAULT_TOKEN_CEILING = 100_000;
+
+function recommendedLimits(option: ChatModelOption, current?: Values) {
+  const inputLimit = Math.min(DEFAULT_TOKEN_CEILING, option.limits.maxInputTokens);
+  // Leave room for a prompt when both model limits can nearly fill the window on their own.
+  const inputReservation = current?.maxInputTokens ?? Math.min(inputLimit, Math.ceil(option.contextWindowTokens / 2));
+  const maxOutputTokens = current?.maxOutputTokens ?? Math.min(DEFAULT_TOKEN_CEILING, option.limits.maxOutputTokens,
+    Math.max(1, option.contextWindowTokens - inputReservation));
+  const maxInputTokens = current?.maxInputTokens ?? Math.min(inputLimit,
+    Math.max(1, option.contextWindowTokens - maxOutputTokens));
+  return {maxInputTokens, maxOutputTokens, timeoutSeconds: current?.timeoutSeconds ?? option.defaults.timeoutSeconds};
+}
 
 export default function ChatConfigurationForm({
                                                 restored,
@@ -133,12 +145,12 @@ export default function ChatConfigurationForm({
 
   function selectModel(option: ChatModelOption | undefined, previous?: Values) {
     const sameModel = option && previous && matchesModel(previous, option);
-    let limits = option?.defaults;
-    if (option && previous?.bindingId && !sameModel) {
+    let limits = option ? recommendedLimits(option, sameModel ? previous : undefined) : undefined;
+    if (option && limits && previous?.bindingId && !sameModel) {
       const input = typeof previous.maxInputTokens === 'number'
-        ? Math.min(previous.maxInputTokens, option.limits.maxInputTokens) : option.defaults.maxInputTokens;
+        ? Math.min(previous.maxInputTokens, option.limits.maxInputTokens) : limits.maxInputTokens;
       let output = typeof previous.maxOutputTokens === 'number'
-        ? Math.min(previous.maxOutputTokens, option.limits.maxOutputTokens) : option.defaults.maxOutputTokens;
+        ? Math.min(previous.maxOutputTokens, option.limits.maxOutputTokens) : limits.maxOutputTokens;
       const timeout = typeof previous.timeoutSeconds === 'number'
         ? Math.min(previous.timeoutSeconds, option.limits.maxTimeoutSeconds) : option.defaults.timeoutSeconds;
       // Keep an invalid combination visible for correction if no positive output fits.
@@ -161,7 +173,7 @@ export default function ChatConfigurationForm({
         : option?.budgetRefs.length === 1
           ? option.budgetRefs[0]
           : undefined,
-      ...(option && !sameModel ? limits : {}),
+      ...limits,
     });
     form.setFields(
       [
@@ -528,7 +540,7 @@ export default function ChatConfigurationForm({
                   disabled={!selected || discovery.loading || requestedPending}
                   onClick={() => {
                     if (!selected) return;
-                    form.setFieldsValue(selected.defaults);
+                    form.setFieldsValue(recommendedLimits(selected));
                     setLimitsAdjusted(false);
                     form.setFields(
                       [

@@ -292,7 +292,9 @@ it('同名审核方案显示方案与连接版本，选择后按精确方案版�
   vi.mocked(api.listPublicationOptions).mockResolvedValue(response(options));
   manager();
   await open();
-  expect(screen.getByRole('combobox', {name: '审核发布方案'}).closest('.ant-select')).toHaveTextContent('方案 v1');
+  expect(screen.getByRole('combobox', {name: '审核模型方案'}).closest('.ant-select')).toHaveTextContent('方案 v1');
+  expect(screen.getByLabelText('上下文窗口')).toHaveValue('8192');
+  expect(screen.getByLabelText('输出上限')).toHaveValue('512');
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
   await screen.findByText('Reviewed · 方案 v1（reviewed-model） · 连接 reviewed@v1', {selector: '.ant-select-item-option-content'});
   const choice = await screen.findByText('Reviewed · 方案 v2（reviewed-model） · 连接 reviewed@v2', {selector: '.ant-select-item-option-content'});
@@ -686,6 +688,8 @@ it('creates tenant resources in the same detail flow without a second tab or ref
   await waitFor(() => expect(screen.getByRole('button', {name: '保存模型草稿'})).toBeEnabled());
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
   fireEvent.click(await screen.findByText(/Reviewed · 方案 v1/, {selector: '.ant-select-item-option-content'}));
+  fireEvent.change(screen.getByLabelText('上下文窗口'), {target: {value: '8192'}});
+  fireEvent.change(screen.getByLabelText('输出上限'), {target: {value: '512'}});
   fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
   await waitFor(() => expect(api.executeModelCommand).toHaveBeenCalledWith(expect.objectContaining({
     kind: 'createDraft', request: {scope, name: '租户模型', modelKind: 'TENANT', settings: draft.draft!.settings}
@@ -768,6 +772,17 @@ it('creates and saves the first draft with one command without replacing the for
   await waitFor(() => expect(screen.getByRole('button', {name: '保存模型草稿'})).toBeEnabled());
   fireEvent.mouseDown(plan);
   fireEvent.click(await screen.findByText(/Reviewed · 方案 v1/, {selector: '.ant-select-item-option-content'}));
+  const windowField = await screen.findByPlaceholderText('2–8192 Token');
+  const outputField = screen.getByPlaceholderText('1–8191 Token，须小于上下文窗口');
+  expect(windowField).toHaveValue('');
+  expect(outputField).toHaveValue('');
+  fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
+  await waitFor(() => expect(windowField).toHaveAttribute('aria-invalid', 'true'));
+  expect(api.executeModelCommand).not.toHaveBeenCalled();
+  fireEvent.change(windowField, {target: {value: '4096'}});
+  expect(outputField).toHaveValue('');
+  await waitFor(() => expect(outputField).toHaveAttribute('placeholder', '1–4095 Token'));
+  fireEvent.change(outputField, {target: {value: '512'}});
   const details = screen.getByRole('region', {name: '模型管理详情'});
   details.scrollTop = 180;
   fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
@@ -778,7 +793,11 @@ it('creates and saves the first draft with one command without replacing the for
   expect(screen.getByLabelText('个人 API 密钥')).toBeEnabled();
   expect(api.executeModelCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     kind: 'createDraft',
-    request: {scope, modelKind: 'PERSONAL', name: '新增模型', settings: draft.draft!.settings}
+    request: {
+      scope, modelKind: 'PERSONAL', name: '新增模型', settings: {
+        planRef: ref('model-plan', 'reviewed-model'), contextWindowTokens: 4096, maxOutputTokens: 512
+      }
+    }
   }), undefined);
   expect(api.getManagedModel).not.toHaveBeenCalled();
   expect(api.listManagedModels).toHaveBeenCalledTimes(1);

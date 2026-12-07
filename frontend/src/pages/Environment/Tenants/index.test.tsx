@@ -110,6 +110,20 @@ afterEach(cleanup);
 const choose = async (name: string) => fireEvent.click(await screen.findByRole('button', {name: `选择租户 ${name}`}));
 const tab = async (name: string) => fireEvent.click(await screen.findByRole('tab', {name}));
 
+it('places workspace navigation beside the tenant policy save button without submitting the form', async () => {
+  render(<Page/>);
+  await choose(admin.name);
+  await tab('租户政策');
+  const save = await screen.findByRole('button', {name: '保存租户政策'});
+  const workspaces = screen.getByRole('button', {name: '前往工作空间配置'});
+  expect(save.nextElementSibling).toBe(workspaces);
+  expect(save.parentElement).toHaveStyle({marginTop: '16px'});
+  expect(workspaces).toHaveAttribute('type', 'button');
+  fireEvent.click(workspaces);
+  expect(history.push).toHaveBeenCalledWith('/Environment/Workspaces');
+  expect(policy.executePolicyCommand).not.toHaveBeenCalled();
+});
+
 it('loads an independent tenant directory and shows a member overview for a tenant with no spaces', async () => {
   render(<Page/>);
   await screen.findByRole('button', {name: '选择租户 团队租户'});

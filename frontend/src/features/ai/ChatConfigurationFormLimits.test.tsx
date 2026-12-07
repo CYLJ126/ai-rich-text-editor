@@ -25,6 +25,17 @@ const small: ChatModelOption = {
   limits: {...model.limits, maxInputTokens: 1024, maxOutputTokens: 256, maxTimeoutSeconds: 30},
   defaults: {maxInputTokens: 768, maxOutputTokens: 256, timeoutSeconds: 30},
 };
+const wide: ChatModelOption = {
+  ...model, displayName: 'Wide', binding: {type: 'binding', id: 'wide', version: 'v1'}, contextWindowTokens: 1048576,
+  limits: {...model.limits, maxInputTokens: 1048575, maxOutputTokens: 393216},
+};
+const sharedWindow: ChatModelOption = {
+  ...wide,
+  displayName: 'Shared Window',
+  binding: {type: 'binding', id: 'shared', version: 'v1'},
+  contextWindowTokens: 131072,
+  limits: {...wide.limits, maxInputTokens: 131071, maxOutputTokens: 131071},
+};
 const original: ChatTestConfig = {
   ...DEFAULT_CHAT_CONFIG, ...scope, bindingId: 'large', bindingVersion: 'v1',
   capabilityId: 'large', capabilityVersion: 'v1', budgetRef: 'budget', temperature: null, topP: null,
@@ -32,15 +43,15 @@ const original: ChatTestConfig = {
 };
 vi.mock('./useConfigurationSelection', () => ({
   useConfigurationDiscovery: () => ({
-    scope, options: [model, small], loading: false, error: null,
-    load: vi.fn(async () => [model, small]), clear: vi.fn()
+    scope, options: [model, small, wide, sharedWindow], loading: false, error: null,
+    load: vi.fn(async () => [model, small, wide, sharedWindow]), clear: vi.fn()
   }),
   useSelectedBudget: () => ({loading: false, error: null, account: null, refresh: vi.fn()}),
 }));
 afterEach(cleanup);
 const translate = (key: string) => messages[key as keyof typeof messages] ?? key;
 
-function renderForm(config: ChatTestConfig = original) {
+function renderForm(config: ChatTestConfig | null = original) {
   const onApply = vi.fn();
   render(<ChatConfigurationForm fixedScope={scope} restored={config} onApply={onApply} onRestore={vi.fn()}
                                 onDirty={vi.fn()} onReset={vi.fn()} t={key => translate(`app.aiChat.${key}`)}
@@ -54,6 +65,37 @@ async function selectModel(name: string) {
   if (!popup) throw new Error('Model selector did not open');
   fireEvent.click(within(popup).getByText(name, {selector: '.ant-select-item-option-content'}));
 }
+
+it.each([
+  ['Wide · wide@v1', '100000', '100000'],
+  ['Large · large@v1', '60000', '4096'],
+  ['Small · small@v1', '768', '256'],
+  ['Shared Window · shared@v1', '65536', '65536'],
+])('根据模型 %s 的上限和上下文预算填写默认参数', async (label, input, output) => {
+  renderForm(null);
+  await waitFor(() => expect(screen.getByRole('combobox', {name: '模型'})).toBeEnabled());
+  await selectModel(label);
+  fireEvent.click(screen.getByText('高级参数'));
+  expect(screen.getByLabelText('最大输入 Token')).toHaveValue(input);
+  expect(screen.getByLabelText('最大输出 Token')).toHaveValue(output);
+});
+
+it('重新读取同一模型时只补齐空额度，推荐额度按钮可重设两项', async () => {
+  renderForm();
+  await waitFor(() => expect(screen.getByRole('combobox', {name: '模型'})).toBeEnabled());
+  fireEvent.click(screen.getByText('高级参数'));
+  const input = screen.getByLabelText('最大输入 Token');
+  const output = screen.getByLabelText('最大输出 Token');
+  expect(input).toHaveValue('900');
+  expect(output).toHaveValue('200');
+  fireEvent.change(output, {target: {value: ''}});
+  fireEvent.click(screen.getByRole('button', {name: '加载可用配置'}));
+  await waitFor(() => expect(output).toHaveValue('4096'));
+  expect(input).toHaveValue('900');
+  fireEvent.click(screen.getByRole('button', {name: '使用模型推荐额度'}));
+  expect(input).toHaveValue('60000');
+  expect(output).toHaveValue('4096');
+});
 
 it('切换模型时保留参数并限制输出和超时，切回后保留调整值', async () => {
   renderForm();

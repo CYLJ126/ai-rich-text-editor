@@ -105,7 +105,7 @@ export default function WorkspaceAiBudgetRules({
                                      })
                                  },
                                  {
-                                   title: '规则草稿', key: 'draft', render: (_, option) => {
+                                   title: '规则草稿', key: 'draft', minWidth: 220, render: (_, option) => {
                                      const key = refKey(option.rate);
                                      const rule = draftByRate.get(key);
                                      if (!rule) return <Button disabled={!editable} onClick={() => {
@@ -114,16 +114,17 @@ export default function WorkspaceAiBudgetRules({
                                          limit: {amount: '0', currency: option.currency}
                                        }]);
                                      }}>{savedByRate.has(key) ? '撤销移除' : '添加规则'}</Button>;
-                                     return <Flex gap={8} wrap>
+                                     return <Flex gap={8} align="center" wrap="nowrap">
                                        <InputNumber aria-label={`预算额度 ${rateName(option.rate)}`} stringMode min="0"
                                                     max="1000000000"
+                                                    style={{flex: 1, minWidth: 0}}
                                                     disabled={!editable} value={String(rule.limit.amount)}
                                                     onChange={amount => onChange(rules.map(item => refKey(item.rate) === key
                                                       ? {
                                                         ...item,
                                                         limit: {...item.limit, amount: amount ?? '0'}
                                                       } : item))}/>
-                                       <Button danger disabled={!editable}
+                                       <Button danger disabled={!editable} style={{flexShrink: 0}}
                                                aria-label={`移除预算规则 ${rateName(option.rate)}`}
                                                onClick={() => onChange(rules.filter(item => refKey(item.rate) !== key))}>移除规则</Button>
                                      </Flex>;

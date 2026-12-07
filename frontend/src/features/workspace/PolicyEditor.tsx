@@ -38,6 +38,7 @@ type Props = {
   versionChange?: WorkspaceVersionChange;
   ceiling?: TenantPolicyView | null;
   focus?: { field: PolicyField };
+  afterSave?: React.ReactNode;
   onUnsafeChange?: (unsafe: boolean) => void; onSaved?: (change?: WorkspaceVersionChange) => void;
   onSnapshot?: (snapshot: PolicySnapshot | null) => void;
 };
@@ -55,6 +56,7 @@ function Editor({
                   workspaceName,
                   refreshRevision = 0,
                   versionChange, ceiling, focus,
+                  afterSave,
                   onUnsafeChange,
                   onSaved,
                   onSnapshot
@@ -390,7 +392,7 @@ function Editor({
         </> : <Button aria-label="重新读取政策" loading={loading} disabled={saving || !!pending || blocked}
                       onClick={() => void load()}>重新读取政策</Button>}
       </Flex>
-      {snapshot && <>
+      {snapshot ? <>
         <Descriptions size="small" column={2} items={[
           {key: 'version', label: '政策版本', children: snapshot.value.policy.version},
           {
@@ -436,17 +438,18 @@ function Editor({
                                                    description={preview.proposed.limitedFields.length
                                                      ? preview.proposed.limitedFields.map(field => policyFieldNames[field]).join('、')
                                                      : `依据租户政策 v${preview.tenantPolicyVersion}、空间政策 v${preview.workspacePolicyVersion}、空间记录 v${preview.workspaceVersion}`}/>}
-            <Flex gap={8} wrap>
+            <Flex gap={8} wrap align="center" style={kind === 'tenant' ? {marginTop: 12} : undefined}>
               {kind === 'workspace' && <Button disabled={locked || requiresRefresh || !dirty} loading={previewing}
                                                onClick={() => void previewForm()}>预览草稿效果</Button>}
               <Button type="primary" htmlType="submit" loading={saving}
                       disabled={locked || requiresRefresh || !dirty || !!preview?.proposed.limitedFields.length}>
                 {kind === 'tenant' ? '保存租户政策' : '保存空间政策'}
               </Button>
+              {afterSave}
             </Flex>
           </Form>
         </Card>
-      </>}
+      </> : afterSave}
     </Flex>
   </section>;
 }

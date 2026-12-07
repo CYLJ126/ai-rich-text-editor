@@ -179,6 +179,11 @@ function TenantConfiguration({userId, initialTenantId, initialTab}: {
     });
   }
 
+  const workspacesAction = <Button htmlType="button" disabled={false}
+                                   onClick={() => navigation.request(() => history.push('/Environment/Workspaces'))}>
+    前往工作空间配置
+  </Button>;
+
   return <ViewportPage className="tenant-configuration-page" label="租户配置">
     <div className="tenant-configuration-content">
       <MasterDetailLayout label="租户管理" selectedKey={creating ? undefined : target?.id} onSelect={choose}
@@ -258,17 +263,18 @@ function TenantConfiguration({userId, initialTenantId, initialTab}: {
                             onSubmit={name => governance.run({kind: 'create', request: {name}})}
                             onCancel={() => setCreating(false)}/>
         </Card> : target ? <TenantDetails key={target.id} userId={userId} tenantId={target.id} initialTab={target.tab}
-                                          governance={governance} blocked={blocked}/>
+                                          governance={governance} blocked={blocked}
+                                          workspacesAction={workspacesAction}/>
           : <Typography.Paragraph>从左侧选择租户，查看概览、你可访问的工作空间及租户政策。</Typography.Paragraph>}
-        <Button
-          onClick={() => navigation.request(() => history.push('/Environment/Workspaces'))}>前往工作空间配置</Button>
+        {(creating || !target) && workspacesAction}
       </MasterDetailLayout>
     </div>
   </ViewportPage>;
 }
 
-function TenantDetails({userId, tenantId, initialTab, governance, blocked}: {
+function TenantDetails({userId, tenantId, initialTab, governance, blocked, workspacesAction}: {
   userId: string; tenantId: string; initialTab: TenantTab; governance: TenantGovernance; blocked: boolean;
+  workspacesAction: React.ReactNode;
 }) {
   const [detail, setDetail] = useState<TenantDetail | null>(null);
   const [error, setError] = useState('');
@@ -329,9 +335,12 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked}: {
     }
   }
 
-  if (error && !detail) return <Alert type="warning" title={error}
-                           action={<Button onClick={() => setRevision(value => value + 1)}>重新读取租户</Button>}/>;
-  if (!detail) return <Typography.Paragraph role="status">正在读取租户详情…</Typography.Paragraph>;
+  if (!detail) return <>
+    {error ? <Alert type="warning" title={error}
+                    action={<Button onClick={() => setRevision(value => value + 1)}>重新读取租户</Button>}/>
+      : <Typography.Paragraph role="status">正在读取租户详情…</Typography.Paragraph>}
+    {workspacesAction}
+  </>;
   const policyAllowed = detail.actions.includes('tenant:policy:write');
   return <>
     {error && <Alert type="warning" title={error}/>}
@@ -386,9 +395,11 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked}: {
       {
         key: 'policy', label: '租户政策', children: policyAllowed
           ? <PolicyEditor userId={userId} scope={{tenantId}} kind="tenant" refreshRevision={policyRevision}
+                          afterSave={tab === 'policy' ? workspacesAction : undefined}
                           onSaved={() => notifyAiConfiguration(userId, {tenantId}, true)}/>
           : <Alert type="info" title="租户政策由负责人和管理员维护。"/>
       },
     ]}/>
+    {(tab !== 'policy' || !policyAllowed) && workspacesAction}
   </>;
 }

@@ -7,6 +7,8 @@ const id = z.string().min(1).max(256);
 const version = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const positive = version.min(1);
 const modelKindSchema = z.enum(['PERSONAL', 'TENANT']);
+export const MAX_MODEL_DRAFT_CONTEXT_TOKENS = 10_000_000;
+export const MAX_MODEL_DRAFT_OUTPUT_TOKENS = 1_000_000;
 const ref = (type: string) => z.object({
   type: z.literal(type),
   id,
@@ -21,20 +23,21 @@ export const modelResourceSchema = z.object({
 });
 const writableSettingsSchema = z.object({
   planRef: ref('model-plan'),
-  contextWindowTokens: version.max(10_000_000),
-  maxOutputTokens: version.max(1_000_000)
+  contextWindowTokens: version.max(MAX_MODEL_DRAFT_CONTEXT_TOKENS),
+  maxOutputTokens: version.max(MAX_MODEL_DRAFT_OUTPUT_TOKENS)
 }).strict().refine(value => value.contextWindowTokens === 0 ? value.maxOutputTokens === 0
   : value.contextWindowTokens >= 2 && value.maxOutputTokens > 0 && value.maxOutputTokens < value.contextWindowTokens);
 export const modelFieldsSchema = z.object({
   name: z.string().trim().min(1).max(100), planRef: ref('model-plan'),
-  contextWindowTokens: version.max(10_000_000), maxOutputTokens: version.max(1_000_000),
+  contextWindowTokens: version.max(MAX_MODEL_DRAFT_CONTEXT_TOKENS),
+  maxOutputTokens: version.max(MAX_MODEL_DRAFT_OUTPUT_TOKENS),
 }).refine(value => value.contextWindowTokens === 0 ? value.maxOutputTokens === 0
   : value.contextWindowTokens >= 2 && value.maxOutputTokens > 0 && value.maxOutputTokens < value.contextWindowTokens, '输出上限须小于上下文窗口');
 const draftSchema = z.object({
   resource: z.object({tenantId: id, type: z.literal('model'), resourceId: id}), scope: workspaceScopeSchema,
   name: z.string(), settings: z.object({
     planRef: ref('model-plan'),
-    contextWindowTokens: version.max(10_000_000), maxOutputTokens: version
+    contextWindowTokens: version.max(MAX_MODEL_DRAFT_CONTEXT_TOKENS), maxOutputTokens: version
   }), plan: z.object({
     planRef: ref('model-plan'),
     displayName: id,

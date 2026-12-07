@@ -20,6 +20,8 @@ import {
 import {
   listModelCreationPlans,
   type ManagedModel,
+  MAX_MODEL_DRAFT_CONTEXT_TOKENS,
+  MAX_MODEL_DRAFT_OUTPUT_TOKENS,
   type ModelCommand,
   type ModelFields,
   modelFieldsSchema,
@@ -60,7 +62,11 @@ interface Props {
   onOpenPlans?: () => void;
 }
 
-type Fields = Omit<ModelFields, 'planRef'> & { template: string };
+type Fields = Omit<ModelFields, 'planRef' | 'contextWindowTokens' | 'maxOutputTokens'> & {
+  template: string;
+  contextWindowTokens: number | null;
+  maxOutputTokens: number | null;
+};
 const planOptionLabel = (option: Pick<PublicationOption, 'displayName' | 'planRef' | 'connection'>) =>
   `${option.displayName} · 方案 ${option.planRef.version}（${option.planRef.id}） · 连接 ${option.connection.id}@${option.connection.version}`;
 export const modelAddAction = {key: 'add', label: '添加模型', icon: 'PlusOutlined'};
@@ -148,6 +154,7 @@ function ModelManager({
   const [usageRevision, setUsageRevision] = useState(0);
   const [form] = Form.useForm<Fields>();
   const draftTemplateKey = Form.useWatch('template', form);
+  const draftContextWindow = Form.useWatch('contextWindowTokens', form);
   const [dirty, setDirty] = useState(false);
   const formRevision = useRef(0);
   const submittedDraftRevision = useRef<number | undefined>(undefined);
@@ -215,8 +222,8 @@ function ModelManager({
       form.setFieldsValue({
         name: initialCreation?.name ?? '',
         template: initialCreation ? refKey(initialCreation.settings.planRef) : undefined,
-        contextWindowTokens: initialCreation?.settings.contextWindowTokens ?? 8192,
-        maxOutputTokens: initialCreation?.settings.maxOutputTokens ?? 512
+        contextWindowTokens: initialCreation?.settings.contextWindowTokens ?? null,
+        maxOutputTokens: initialCreation?.settings.maxOutputTokens ?? null
       });
       if (!initialCreation) form.getFieldInstance('name')?.focus?.({preventScroll: true});
       setFormError('');
@@ -226,8 +233,8 @@ function ModelManager({
     const draft = detail.draft.draft;
     form.setFieldsValue({
       name: draft?.name ?? detail.model.name, template: draft ? refKey(draft.settings.planRef) : undefined,
-      contextWindowTokens: draft?.settings.contextWindowTokens ?? 8192,
-      maxOutputTokens: draft?.settings.maxOutputTokens ?? 512
+      contextWindowTokens: draft?.settings.contextWindowTokens ?? null,
+      maxOutputTokens: draft?.settings.maxOutputTokens ?? null
     });
     setDirty(false);
     setFormError('');
@@ -262,8 +269,17 @@ function ModelManager({
   const planDisabled = !creating && detail?.draft.planDisabled === true;
   const savedPlanLabel = draft && planOptionLabel(draft.plan);
   const planOptions = creating ? creationPlans : detail?.options.filter(item => !planDisabled || refKey(item.planRef) !== plan) ?? [];
-  const draftIsMedia = planOptions.find(item => refKey(item.planRef) === draftTemplateKey)?.contextWindowTokens === 0
-    || (!!draft && draftTemplateKey === plan && draft.plan.contextWindowTokens === 0);
+  const draftPlan = planOptions.find(item => refKey(item.planRef) === draftTemplateKey)
+    ?? (draftTemplateKey === plan ? draft?.plan : undefined);
+  const planContextLimit = draftPlan?.contextWindowTokens;
+  const draftIsMedia = planContextLimit === 0;
+  const draftContextLimit = planContextLimit ?? MAX_MODEL_DRAFT_CONTEXT_TOKENS;
+  const hasDraftContext = draftContextWindow != null && draftContextWindow >= 2;
+  const contextForOutput = hasDraftContext ? Math.min(draftContextWindow, draftContextLimit) : draftContextLimit;
+  const draftOutputLimit = Math.min(MAX_MODEL_DRAFT_OUTPUT_TOKENS, contextForOutput - 1);
+  const contextPlaceholder = planContextLimit ? `2–${draftContextLimit} Token` : '请先选择审核模型方案';
+  const outputPlaceholder = planContextLimit
+    ? `1–${draftOutputLimit} Token${hasDraftContext ? '' : '，须小于上下文窗口'}` : '请先选择审核模型方案';
   const planOptionsLoading = creating ? creationPlansLoading : vm.optionsLoading;
   const canEditDraft = creating ? vm.creationKinds.includes(modelKind) : !!detail?.actions.has('model:edit');
   const savingDraft = vm.saving && vm.pending?.kind === 'save';
@@ -631,9 +647,10 @@ function ModelManager({
               </details>}
               {draftIsMedia ? <Typography.Text type="secondary">单张生图 · 1024 × 1024 · PNG</Typography.Text> : <>
               <Form.Item name="contextWindowTokens" label="上下文窗口（Token）" rules={[{required: true}]}><InputNumber
-                aria-label="上下文窗口" min={2} max={10_000_000} precision={0}/></Form.Item>
+                aria-label="上下文窗口" min={2} max={draftContextLimit} precision={0} placeholder={contextPlaceholder}/></Form.Item>
               <Form.Item name="maxOutputTokens" label="输出上限（Token）" rules={[{required: true}]}><InputNumber
-                aria-label="输出上限" min={1} max={1_000_000} precision={0}/></Form.Item></>}
+                aria-label="输出上限" min={1} max={draftOutputLimit} precision={0}
+                placeholder={outputPlaceholder}/></Form.Item></>}
 
               <Flex gap={8} wrap>
                 <Button htmlType="submit" aria-label="保存模型草稿"

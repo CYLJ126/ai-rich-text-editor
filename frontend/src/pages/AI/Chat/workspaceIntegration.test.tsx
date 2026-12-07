@@ -308,7 +308,7 @@ async function selectFromHeader(name: string) {
 it('protects unapplied chat configuration when selecting a space from the global header', async () => {
   app();
   await chooseConversation();
-  await waitFor(() => expect(screen.getByLabelText('最大输出 Token')).toHaveValue('512'));
+  await waitFor(() => expect(screen.getByLabelText('最大输出 Token')).toHaveValue('4096'));
   fireEvent.change(screen.getByLabelText('最大输出 Token'), {target: {value: '2048'}});
   await selectFromHeader('空间B');
   await screen.findByText('有未应用配置');
