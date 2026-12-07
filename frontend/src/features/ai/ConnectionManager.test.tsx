@@ -45,6 +45,26 @@ async function create() {
   fireEvent.click(screen.getByRole('button', {name: '发布连接版本'}));
 }
 
+it('shows the egress origins by default and lets users collapse and reopen them', async () => {
+  const allowedOrigins = ['https://api.deepseek.com', 'https://api.openai.com'];
+  vi.mocked(api.getConnections).mockResolvedValue({...saved, allowedOrigins});
+  render(<ConnectionManager userId="alice"/>);
+
+  const toggle = await screen.findByRole('button', {name: '收起平台出口策略'});
+  const addresses = screen.getByText(allowedOrigins.join('、'));
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(addresses).toBeVisible();
+
+  fireEvent.click(toggle);
+  expect(screen.getByRole('button', {name: '展开平台出口策略'})).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByText('目录版本 1 · 平台出口策略（2 个地址）')).toBeVisible();
+  expect(addresses).not.toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', {name: '展开平台出口策略'}));
+  expect(screen.getByRole('button', {name: '收起平台出口策略'})).toHaveAttribute('aria-expanded', 'true');
+  expect(addresses).toBeVisible();
+});
+
 it('publishes the first connection enabled with explicit CAS fields and no credentials', async () => {
   const onCatalogChanged = vi.fn();
   render(<ConnectionManager userId="alice" onCatalogChanged={onCatalogChanged}/>);

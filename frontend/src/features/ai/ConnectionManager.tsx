@@ -1,5 +1,5 @@
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {DownOutlined, RightOutlined} from '@ant-design/icons';
 import {
   Alert,
@@ -64,6 +64,8 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
   const [editing, setEditing] = useState(!!restored.value);
   const [selected, setSelected] = useState<string>();
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+  const [egressExpanded, setEgressExpanded] = useState(true);
+  const egressDetailsId = useId();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [form] = Form.useForm<ConnectionForm>();
@@ -323,8 +325,25 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
     if (connection) edit(connection);
   }}
     emptyText="尚无审核连接。"
-    listHeader={view && <Typography.Paragraph type="secondary">目录版本 {view.version} · 平台出口策略允许的
-      origin：{view.allowedOrigins.join('、') || '未配置，当前不能发布连接'}</Typography.Paragraph>}
+    listHeader={view && <Flex vertical gap={4} style={{marginBlockEnd: 12}}>
+      <Flex align="center" justify="space-between" gap={8}>
+        <Typography.Text type="secondary" ellipsis style={{minWidth: 0}}>
+          目录版本 {view.version} · 平台出口策略（{view.allowedOrigins.length} 个地址）
+        </Typography.Text>
+        <Button type="text" size="small" style={{flexShrink: 0}}
+                icon={egressExpanded ? <DownOutlined/> : <RightOutlined/>}
+                aria-expanded={egressExpanded} aria-controls={egressDetailsId}
+                aria-label={egressExpanded ? '收起平台出口策略' : '展开平台出口策略'}
+                onClick={() => setEgressExpanded(expanded => !expanded)}>
+          {egressExpanded ? '收起' : '展开'}
+        </Button>
+      </Flex>
+      <div id={egressDetailsId} hidden={!egressExpanded}>
+        <Typography.Text type="secondary" style={{overflowWrap: 'anywhere'}}>
+          {view.allowedOrigins.join('、') || '未配置，当前不能发布连接'}
+        </Typography.Text>
+      </div>
+    </Flex>}
     items={[]} listContent={groupedConnections}>
     <Typography.Paragraph>审核连接由平台配置管理员发布。可选供应商和协议由服务端提供，模型草稿单独配置并验证凭据。</Typography.Paragraph>
     {view && !view.routes.length && <Alert type="info" title="当前没有已登记的模型协议。"/>}
