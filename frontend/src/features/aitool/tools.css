@@ -1,6 +1,6 @@
 .tool-page {
   --tool-page-padding: 16px;
-  padding: var(--tool-page-padding);
+  padding: 0 var(--tool-page-padding) var(--tool-page-padding);
 }
 
 .tool-action-configuration,
