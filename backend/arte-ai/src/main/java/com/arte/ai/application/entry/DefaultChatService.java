@@ -6,6 +6,7 @@ import com.arte.ai.api.conversation.ConversationService;
 import com.arte.ai.api.entry.ChatService;
 import com.arte.ai.api.execution.InvocationCoordinator;
 import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.ModelControlService;
 import com.arte.ai.application.context.ChatHistoryLoader;
 import com.arte.ai.application.conversation.ConversationExecutionPolicy;
 import com.arte.ai.application.support.AdmissionDigests;
@@ -165,9 +166,9 @@ public final class DefaultChatService implements ChatService {
                                     input.target(), input.budget(), input.historyMode(), input.rewriteSource());
                             var profile = fixedTurnId == null ? conversation.chatProfile() : assistant;
                             // 解析绑定
-                            return bindingManager.resolve(request.binding(), request.capability(), currentContext)
+                            return ModelControlService.withBinding(bindingManager, request.binding(), request.capability(), currentContext,
                                     // 组装上下文
-                                    .flatMap(binding -> (profile == null
+                                    binding -> (profile == null
                                             ? contextService.assemble(selection, binding, currentContext)
                                             : contextService.assembleForAssistant(selection, binding, currentContext, profile))
                                     // 提交执行

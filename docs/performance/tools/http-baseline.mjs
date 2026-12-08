@@ -79,17 +79,42 @@ if (process.env.ARTE_PERF_TOKEN_FILE) {
   if (!key.sample.ok || typeof key.data !== 'string') throw new Error('Could not read local login public key');
   const password = sm2.doEncrypt((await readFile(passwordFile, 'utf8')).replace(/\r?\n$/, ''), key.data, 1);
   const login = await request({path: 'auth/login'}, {userName, password});
-  if (!login.sample.ok || typeof login.data !== 'string') throw new Error('Local login rejected');
+  if (!login.sample.ok || typeof login.data !== 'string') throw new Error('Local login rejected: ' + login.sample.status + ':' + login.sample.code);
   token = login.data;
 }
 if (!(await request({path: 'auth/onlineInfo'}, {})).sample.ok) throw new Error('Local session is invalid');
+
+async function sampleStep(step, body) {
+  if (!step.until) return request(step, body);
+  const started = performance.now();
+  const deadline = started + (step.until.timeoutMs ?? 20000);
+  let polls = 0;
+  while (true) {
+    const result = await request(step, body);
+    polls++;
+    const value = field(result.data, step.until.field);
+    const reached = value === step.until.equals;
+    const terminal = step.until.stop?.includes(value);
+    if (!result.sample.ok || reached || terminal || performance.now() >= deadline) {
+      return {...result, sample: {...result.sample, traceId: null, polls, ms: performance.now() - started,
+        ok: result.sample.ok && reached, ...(reached ? {} : {observed: value ?? null})}};
+    }
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+}
 
 async function execute(steps, vars, warmup) {
   const samples = [];
   for (const step of steps) {
     try {
-      const {data, sample} = await request(step, expand(step.body ?? {}, vars));
+      const {data, sample} = await sampleStep(step, expand(step.body ?? {}, vars));
       if (sample.ok && step.expect !== undefined && field(data, step.expect) === undefined) sample.ok = false;
+      if (sample.ok && step.check) {
+        const value = field(data, step.check.field);
+        sample.ok = step.check.contains !== undefined
+          ? typeof value === 'string' && value.includes(step.check.contains)
+          : Object.is(value, step.check.equals);
+      }
       if (step.saveAs && sample.ok) {
         const value = step.select ? field(data, step.select.path).find(item =>
           step.select.withField !== undefined ? field(item, step.select.withField) !== undefined

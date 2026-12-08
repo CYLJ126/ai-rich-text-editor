@@ -20,7 +20,7 @@ case "${1:-}" in
 esac
 
 umask 077
-mkdir -p "$private/logs"
+mkdir -p "$private/logs" "$private/fixed-model"
 test -f "$jar"
 test "$(docker port "$mysql_container" 3306/tcp)" = '127.0.0.1:3306'
 db_user=${ARTE_PERF_DB_USER:-arte_test_u}
@@ -35,13 +35,21 @@ docker network create --internal "$network" >/dev/null
 docker network connect --alias perf-mysql "$network" "$mysql_container"
 docker run -d --pull never --name "$redis_container" --network "$network" \
   redis:7.4-alpine redis-server --save "" --appendonly no >/dev/null
+set -- -jar /perf/arte.jar
+if test "${ARTE_PERF_FIXED_MODEL:-false}" = true; then
+  test -f "$private/fixed-model/com/arte/performance/FixedModel.class"
+  set -- -Dloader.path=/perf/fixture -Dloader.main=com.arte.performance.FixedModel \
+    -cp /perf/arte.jar org.springframework.boot.loader.launch.PropertiesLauncher
+fi
 docker run -d --pull never --name "$backend_container" --network "container:$redis_container" \
   --env-file "$private/mysql-runtime.env" \
   -e 'ARTE_DB_R2DBC_URL=r2dbc:mysql://perf-mysql:3306/arte_test_performance?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true' \
   -e ARTE_LOG_PATH=/perf/logs -e TZ=Asia/Shanghai \
   --mount "type=bind,src=$jar,dst=/perf/arte.jar,readonly" \
   --mount "type=bind,src=$private/logs,dst=/perf/logs" \
-  eclipse-temurin:21-jre-noble java -jar /perf/arte.jar \
+  -e "ARTE_PERF_FIXED_MODEL=${ARTE_PERF_FIXED_MODEL:-false}" \
+  --mount "type=bind,src=$private/fixed-model,dst=/perf/fixture,readonly" \
+  eclipse-temurin:21-jre-noble java "$@" \
   --server.port=12637 --spring.webflux.base-path=/arte \
   --arte.homepage.website.loadWhenStart=false \
   --arte.ai.enabled=true --arte.article.writing.enabled=true \

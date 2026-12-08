@@ -4,6 +4,7 @@ import com.arte.ai.api.control.BindingManager;
 import com.arte.ai.api.conversation.ConversationService;
 import com.arte.ai.api.entry.ChatService;
 import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.ModelControlService;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.application.support.InvocationTiming;
 import com.arte.ai.common.execution.AcceptedExecution;
@@ -95,8 +96,8 @@ public class AiChatController {
         // 创建执行上下文 → 解析绑定 → 提交请求
         return httpContext.prepare(authentication, request.scope(), Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
                         timeout, request.budgetRef(), idempotencyKey,
-                        executionContext -> bindingManager.resolve(request.binding(), request.capability(), executionContext)
-                        .flatMap(binding -> chatService.submit(chatRequest(request, binding, executionContext, timeout), executionContext)
+                        executionContext -> ModelControlService.withBinding(bindingManager, request.binding(), request.capability(),
+                                executionContext, binding -> chatService.submit(chatRequest(request, binding, executionContext, timeout), executionContext)
                                 .doOnNext(accepted -> new InvocationTiming(accepted.executionId(), executionContext.traceId(), null, started)
                                         .mark("CHAT_ACCEPTED"))
                                 .flatMap(accepted -> titleReceipt(request.conversationId(), accepted, executionContext))))

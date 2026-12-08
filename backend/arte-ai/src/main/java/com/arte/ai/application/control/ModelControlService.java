@@ -6,6 +6,7 @@ import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.application.support.ExecutionPolicyChecks;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.context.ControlPreparation;
 import com.arte.ai.pojo.control.AiEntitlement;
 import com.arte.ai.pojo.control.AiExecutionPolicy;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
@@ -13,6 +14,7 @@ import com.arte.ai.pojo.control.ResolvedBinding;
 import com.arte.ai.pojo.execution.InvocationRequest;
 import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.auth.AiControlConfigurationSource.PreparedConfiguration;
 import com.arte.ai.spi.control.AiExecutionPolicyProvider;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.control.BudgetDefinitionProvider;
@@ -24,6 +26,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * 模型能力／绑定业务入口
@@ -34,6 +37,11 @@ import java.util.Objects;
  * @since 2026/10/30 16:50 ✾
  */
 public final class ModelControlService implements CapabilityCatalog, BindingManager {
+
+    private final Object bindingSelectionKey = new Object();
+
+    private record BindingSelection(ExecutionContext context, PreparedConfiguration preparation, ResolvedBinding binding) {
+    }
 
     private final PublishedAiCatalog published;
     private final AiResourceEntitlementService entitlements;
@@ -55,7 +63,33 @@ public final class ModelControlService implements CapabilityCatalog, BindingMana
 
     @Override
     public Mono<ResolvedBinding> resolve(DefinitionRef binding, DefinitionRef capability, ExecutionContext context) {
-        return entitlements.resolve(binding, capability, context).map(AiEntitlement::binding);
+        return Mono.deferContextual(values -> {
+            BindingSelection selection = values.getOrDefault(bindingSelectionKey, null);
+            if (selection != null && selection.context().equals(context)
+                    && selection.binding().definition().equals(binding)
+                    && selection.binding().capability().definition().equals(capability)
+                    && clock.instant().isBefore(context.deadline())
+                    && ControlPreparation.findPrepared(values, context).orElse(null) == selection.preparation()) {
+                return Mono.just(selection.binding());
+            }
+            return entitlements.resolve(binding, capability, context).map(AiEntitlement::binding);
+        });
+    }
+
+    /** Reuse the exact binding while building one request under the same trusted preparation. */
+    public static <T> Mono<T> withBinding(BindingManager manager, DefinitionRef binding, DefinitionRef capability,
+                                           ExecutionContext context, Function<ResolvedBinding, Mono<T>> work) {
+        if (!(manager instanceof ModelControlService control)) {
+            return manager.resolve(binding, capability, context).flatMap(work);
+        }
+        return Mono.deferContextual(values -> {
+            var preparation = ControlPreparation.findPrepared(values, context).orElse(null);
+            return control.resolve(binding, capability, context).flatMap(resolved -> {
+                var result = Mono.defer(() -> work.apply(resolved));
+                return preparation == null ? result : result.contextWrite(inside -> inside.put(control.bindingSelectionKey,
+                        new BindingSelection(context, preparation, resolved)));
+            });
+        });
     }
 
     @Override
@@ -87,8 +121,8 @@ public final class ModelControlService implements CapabilityCatalog, BindingMana
 
     private Mono<ResolvedBinding> validatedBinding(InvocationRequest<?> request) {
         return Mono.deferContextual(values -> published.inSnapshot(request.context(), configuration ->
-                resolve(request.binding(), request.capability(), request.context())
-                .flatMap(binding -> {
+                entitlements.resolve(request.binding(), request.capability(), request.context())
+                .map(AiEntitlement::binding).flatMap(binding -> {
                     if (!(request.input() instanceof GenerationRequest generation)
                             || request.kind() != CapabilityDescriptor.Kind.GENERATION
                             || !(generation.outputFormat() instanceof GenerationRequest.TextOutput)

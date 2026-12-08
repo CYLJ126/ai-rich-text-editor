@@ -66,7 +66,7 @@ for name, scene in run["runs"].items():
         step_traces = [s["traceId"] for s in scene["samples"] if s["ok"] and not s["warmup"] and s["step"] == step]
         rows[step] = {key: round(value, 2) if isinstance(value, float) else value for key, value in result.items()}
         failures = collections.Counter(
-            f"{s.get('status', 'client')}:{s.get('code', s.get('error'))}"
+            f"{s.get('status', 'client')}:{s.get('observed') or s.get('code', s.get('error'))}"
             for s in scene["samples"] if not s["warmup"] and not s["ok"] and s["step"] == step
         )
         if failures:

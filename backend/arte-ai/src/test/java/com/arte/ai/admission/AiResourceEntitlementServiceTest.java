@@ -2,9 +2,12 @@ package com.arte.ai.admission;
 
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.ChatConfigurationQueryService;
+import com.arte.ai.application.control.ModelControlService;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.context.ControlPreparation;
 import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
+import com.arte.ai.infrastructure.control.ExecutionPolicies;
 import com.arte.ai.infrastructure.control.SourceAiResourceEntitlementService;
 import com.arte.ai.infrastructure.control.SourceControlReadAdapter;
 import com.arte.ai.pojo.control.*;
@@ -255,6 +258,33 @@ public class AiResourceEntitlementServiceTest {
         var expired = new ExecutionContext(original.executionId(), original.traceId(), original.authorization(), Instant.now().minusSeconds(1),
                 original.parentExecutionId(), original.budgetRef(), original.releaseRef(), original.idempotencyKey());
         unavailable(service.resolve(AdmissionFixture.BINDING, AdmissionFixture.CAP, expired), ResultCodeEnum.AI_DEADLINE_EXCEEDED);
+    }
+
+    @Test
+    public void bindingSelectionIsReusedOnlyUnderTheSameTrustedPreparation() {
+        var source = new Source();
+        var configured = new SourceAiResourceEntitlementService(source, Schedulers.immediate(), authorization);
+        var queries = new SourceControlReadAdapter(source, Schedulers.immediate(), authorization);
+        var service = new ModelControlService(queries, configured, queries, ctx -> Mono.just(ExecutionPolicies.from(properties.limits())),
+                ExecutionPolicies.from(properties.limits()), Clock.systemUTC());
+        var context = context();
+        var result = ControlPreparation.use(context, properties.snapshot(), current ->
+                ModelControlService.withBinding(service, AdmissionFixture.BINDING, AdmissionFixture.CAP, current, first -> {
+                    source.current = noModels();
+                    return service.resolve(AdmissionFixture.BINDING, AdmissionFixture.CAP, current)
+                            .doOnNext(binding -> assertSame(first, binding))
+                            .thenReturn(first);
+                })).block(WAIT);
+        assertEquals(AdmissionFixture.BINDING, result.definition());
+        unavailable(service.resolve(AdmissionFixture.BINDING, AdmissionFixture.CAP, context),
+                ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
+
+        source.current = properties;
+        unavailable(ControlPreparation.use(context, properties.snapshot(), current ->
+                ModelControlService.withBinding(service, AdmissionFixture.BINDING, AdmissionFixture.CAP, current, first ->
+                        ControlPreparation.use(current, noModels().snapshot(), fresh ->
+                                service.resolve(AdmissionFixture.BINDING, AdmissionFixture.CAP, fresh)))),
+                ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
     }
 
     @Test
