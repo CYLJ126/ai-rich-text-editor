@@ -18,7 +18,8 @@
 
     &[data-type='inline-math'] {
       display: inline-block;
-      margin: 0 2px;
+      margin: 2px;
+      line-height: calc(1lh - 2px);
       background-color: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.04));
       border: 1px solid var(--ant-color-border, rgba(0, 0, 0, 0.14));
 
@@ -56,6 +57,10 @@
       .block-math-inner {
         display: block;
         overflow-x: auto;
+
+        .katex {
+          font-size: calc(1em + 2px);
+        }
       }
 
       &:hover {
