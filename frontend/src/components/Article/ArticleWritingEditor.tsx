@@ -1108,6 +1108,8 @@ function EditorSession({
   const articleId = target.articleId;
   const readRevision = model.draft?.draftRevision ?? model.revisionNo;
   const draftId = model.draft?.draftId;
+  const attachmentRevision = useRef(readRevision);
+  attachmentRevision.current = readRevision;
   const canvasWorkspace = useArticleCanvasWorkspace({
     editor,
     enabled: !!canvasWriting,
@@ -1147,6 +1149,7 @@ function EditorSession({
     paste: clip => void canvasWorkspace.paste(clip),
   };
   const attachmentLoader = useCallback(async (id: string, signal: AbortSignal) => {
+    const readRevision = attachmentRevision.current;
     const local = localFiles.current.get(id);
     if (local && local.revision === readRevision && local.draftId === draftId) return local.file;
     const scope = {tenantId, workspaceId};
@@ -1157,7 +1160,7 @@ function EditorSession({
       // 粘贴的附件在下一次保存前尚无正文引用，仍可用独立读取权限预览。
       return readIndependentAttachment(scope, id, signal);
     }
-  }, [tenantId, workspaceId, articleId, readRevision, draftId]);
+  }, [tenantId, workspaceId, articleId, draftId]);
   const attachmentAddress = useCallback((id: string) =>
       new URL(independentAttachmentAddress({tenantId, workspaceId}, id), window.location.origin).href,
     [tenantId, workspaceId]);

@@ -1396,6 +1396,40 @@ describe('原版文章内容页', () => {
     expect(area.querySelectorAll('[data-video-resize-handle]')).toHaveLength(0);
   });
 
+  it('保存正文后保持已加载的图片和音视频节点', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() {
+        return 'blob:private-media';
+      }
+
+      static revokeObjectURL() {
+      }
+    });
+    vi.mocked(readAttachment).mockResolvedValue(new Blob(['media']));
+    vi.mocked(submitArticleWrite).mockResolvedValue({
+      operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
+    });
+    const doc = JSON.parse(detail.document.canonicalJson);
+    doc.content.push(...privateMedia.slice(0, 3));
+    openArticle({document: {...detail.document, canonicalJson: JSON.stringify(doc)}}, true);
+    const image = await screen.findByRole('img', {name: '原始图像'});
+    const area = image.closest('.tiptap')!;
+    await waitFor(() => expect(area.querySelector('audio')).toHaveAttribute('src', 'blob:private-media'));
+    await waitFor(() => expect(area.querySelector('video')).toHaveAttribute('src', 'blob:private-media'));
+    const audio = area.querySelector('audio');
+    const video = area.querySelector('video');
+    const reads = vi.mocked(readAttachment).mock.calls.length;
+    fireEvent.change(screen.getByRole('textbox', {name: '文章标题'}), {target: {value: '保存后的标题'}});
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(screen.getByText(/保存成功/)).toBeInTheDocument());
+    expect(vi.mocked(readAttachment)).toHaveBeenCalledTimes(reads);
+    expect(screen.getByRole('img', {name: '原始图像'})).toBe(image);
+    expect(area.querySelector('audio')).toBe(audio);
+    expect(area.querySelector('video')).toBe(video);
+  });
+
   it.each(['阅读模式', '修订模式'])('%s可以复制表格、下载音视频附件和打开原视频', async mode => {
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL(file: File) {

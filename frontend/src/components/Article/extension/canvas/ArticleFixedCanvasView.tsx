@@ -20,6 +20,8 @@ function usePreview(fixed: FixedCanvas, page: number, size: PreviewSize, show: b
     branch: {kind, revisionNo, draftId}
   } = fixed;
   const [state, setState] = useState<{ url?: string; error?: string }>({});
+  const currentRevision = useRef(revisionNo);
+  currentRevision.current = revisionNo;
   useEffect(() => {
     setState({});
     if (!show) return;
@@ -31,7 +33,7 @@ function usePreview(fixed: FixedCanvas, page: number, size: PreviewSize, show: b
     async function load() {
       try {
         const file = await readCanvasPreview({
-          articleId, scope: {tenantId, workspaceId}, branch: {kind, revisionNo, draftId},
+          articleId, scope: {tenantId, workspaceId}, branch: {kind, revisionNo: currentRevision.current, draftId},
           nodeId, canvasId, canvasVersionId
         }, page, size, controller.signal);
         if (controller.signal.aborted) return;
@@ -60,7 +62,7 @@ function usePreview(fixed: FixedCanvas, page: number, size: PreviewSize, show: b
       window.clearTimeout(timer);
       if (url) URL.revokeObjectURL(url);
     };
-  }, [nodeId, canvasId, canvasVersionId, articleId, tenantId, workspaceId, kind, revisionNo, draftId, page, size, show, retry]);
+  }, [nodeId, canvasId, canvasVersionId, articleId, tenantId, workspaceId, kind, draftId, page, size, show, retry]);
   return state;
 }
 
@@ -112,7 +114,7 @@ export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download
     return () => observer.disconnect();
   }, []);
 
-  const {articleId, nodeId, canvasVersionId, branch: {revisionNo, draftId}} = fixed;
+  const {articleId, nodeId, canvasId, canvasVersionId, scope: {tenantId, workspaceId}, branch: {kind, draftId}} = fixed;
   useEffect(() => {
     if (!visible && !open) return;
     const controller = new AbortController();
@@ -124,7 +126,7 @@ export function FixedCanvasCard({fixed, title, type, edit, retry, copy, download
     }).catch(() => { /* The binary endpoint presents its own availability state. */
     });
     return () => controller.abort();
-  }, [visible, articleId, nodeId, canvasVersionId, revisionNo, draftId]);
+  }, [visible, articleId, tenantId, workspaceId, nodeId, canvasId, canvasVersionId, kind, draftId]);
 
   const thumbnail = usePreview(fixed, cover, 'thumbnail', visible, attempt);
   const large = usePreview(fixed, page, 'large', open, attempt);
