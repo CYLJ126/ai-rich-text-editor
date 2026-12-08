@@ -1,0 +1,76 @@
+{
+  "count": 30,
+  "concurrency": 4,
+  "scenarios": {
+    "question-result": {
+      "ai/conversation/createConversation": {
+        "valid": 30,
+        "p50": 162.31,
+        "p95": 236.21,
+        "max": 300.4,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 25,
+        "sqlSumMsP95": 206.17,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 126.75
+      },
+      "ai/chat/turnsForChat": {
+        "valid": 30,
+        "p50": 554.99,
+        "p95": 746.64,
+        "max": 822.93,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 224,
+        "sqlSumMsP95": 649.86,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 132.65
+      },
+      "ai/invocation/getInvocationSnapshots": {
+        "valid": 30,
+        "p50": 63.59,
+        "p95": 128.39,
+        "max": 168.67,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 12,
+        "sqlSumMsP95": 39.66,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 27.64
+      },
+      "wait-for-success": {
+        "valid": 22,
+        "p50": 857.76,
+        "p95": 10640.78,
+        "max": 10975.37,
+        "errors": 8,
+        "failures": {
+          "200:QUEUED": 8
+        },
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "ai/invocation/getInvocationResult": {
+        "valid": 22,
+        "p50": 57.85,
+        "p95": 112.74,
+        "max": 130.1,
+        "errors": 0,
+        "skipped": 8,
+        "sqlSamples": 22,
+        "sqlCountP95": 13,
+        "sqlSumMsP95": 35.56,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 19.37
+      }
+    }
+  }
+}

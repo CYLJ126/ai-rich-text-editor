@@ -1,0 +1,77 @@
+{
+  "visible": true,
+  "articleVisibleMs": 768,
+  "requests": [
+    {
+      "path": "/arte/workspace/getWorkspacePreference",
+      "status": 200,
+      "ms": 47
+    },
+    {
+      "path": "/arte/article/capabilities",
+      "status": 200,
+      "ms": 36
+    },
+    {
+      "path": "/arte/workspace/browseAccessibleWorkspaces",
+      "status": 200,
+      "ms": 40
+    },
+    {
+      "path": "/arte/article/capabilities",
+      "status": 200,
+      "ms": 20
+    },
+    {
+      "path": "/arte/article/session",
+      "status": 200,
+      "ms": 23
+    },
+    {
+      "path": "/arte/workspace/getWorkspace",
+      "status": 200,
+      "ms": 35
+    },
+    {
+      "path": "/arte/article/articles/locate",
+      "status": 200,
+      "ms": 61
+    },
+    {
+      "path": "/arte/workspace/access/checkWorkspaceAccess",
+      "status": 200,
+      "ms": 54
+    },
+    {
+      "path": "/arte/workspace/access/checkWorkspaceAccess",
+      "status": 200,
+      "ms": 61
+    },
+    {
+      "path": "/arte/article/reading/update",
+      "status": 200,
+      "ms": 55
+    },
+    {
+      "path": "/arte/article/comments/listThreads",
+      "status": 200,
+      "ms": 63
+    },
+    {
+      "path": "/arte/article/events",
+      "status": 200,
+      "ms": 43
+    },
+    {
+      "path": "/arte/article/ai/tasks",
+      "status": 200,
+      "ms": 74
+    },
+    {
+      "path": "/arte/article/articles/get",
+      "status": 200,
+      "ms": 42
+    }
+  ],
+  "failures": []
+}
