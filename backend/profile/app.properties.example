@@ -52,6 +52,12 @@ spring.webflux.multipart.max-disk-usage-per-part=10MB
 # ============= 日志配置 start =============
 # 与 Elasticsearch 交互时的日志级别。
 logging.level.org.apache.hc.core5=INFO
+# R2DBC 逐条 SQL 日志。0ms 记录全部，正值仅记录达到阈值的查询和非成功执行。
+arte.observability.sql-log.enabled=false
+arte.observability.sql-log.slow-threshold=0ms
+# 可选，仅记录指定的 AI HTTP trace。
+# arte.observability.sql-log.trace-id=
+arte.observability.sql-log.log-bind-values=false
 # ============= 日志配置 end =============
 
 # ============= AI HTTP / TOOL 观测配置 start =============

@@ -82,6 +82,23 @@
             <!-- DefaultRolloverStrategy属性如不设置，则默认为最多同一文件夹下7个文件开始覆盖-->
             <DefaultRolloverStrategy max="15"/>
         </RollingFile>
+        <RollingFile name="SqlFile" fileName="${FILE_PATH}/sql.log"
+                     filePattern="${FILE_PATH}/${FILE_NAME}/sql-%d{yyyy-MM-dd}.%i.log.gz" createOnDemand="true">
+            <PatternLayout pattern="%msg%n"/>
+            <Policies>
+                <SizeBasedTriggeringPolicy size="10MB"/>
+            </Policies>
+            <DefaultRolloverStrategy max="5">
+                <Delete basePath="${FILE_PATH}/${FILE_NAME}" maxDepth="1">
+                    <IfFileName glob="sql-*.log.gz"/>
+                    <IfLastModified age="P7D"/>
+                </Delete>
+            </DefaultRolloverStrategy>
+        </RollingFile>
+        <Null name="DiscardSqlOverflow"/>
+        <Async name="SqlAsync" bufferSize="1024" blocking="false" errorRef="DiscardSqlOverflow">
+            <AppenderRef ref="SqlFile"/>
+        </Async>
     </appenders>
 
     <!--Logger节点用来单独指定日志的形式，比如要为指定包下的class指定不同的日志级别等。-->
@@ -105,6 +122,9 @@
         </Logger>
         <!-- 避免 R2DBC 参数日志记录上传票据、文件元数据及二进制参数。 -->
         <Logger name="io.asyncer.r2dbc.mysql.QUERY" level="info"/>
+        <Logger name="com.arte.app.diagnostics.SqlQueryLog" level="info" additivity="false">
+            <AppenderRef ref="SqlAsync"/>
+        </Logger>
         <!-- netty 控制台日志 -->
         <Logger name="io.netty" level="info">
             <AppenderRef ref="Console"/>

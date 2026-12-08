@@ -10,6 +10,7 @@ import reactor.core.publisher.Hooks;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Operators;
 import reactor.util.context.Context;
+import reactor.util.context.ContextView;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -91,6 +92,11 @@ public final class RequestObservation {
     public static String currentTraceId() {
         var value = current();
         return value == null ? null : value.traceId;
+    }
+
+    public static String traceId(ContextView context) {
+        var observation = context.<RequestObservation>getOrDefault(KEY, null);
+        return observation == null ? null : observation.traceId;
     }
 
     public <T> Mono<T> inContext(Mono<T> source) {

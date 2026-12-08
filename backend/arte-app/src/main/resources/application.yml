@@ -72,6 +72,17 @@ arte:
     ai-http:
       # 接入 HTTP、Reactor 与 AI 调度器观测，不控制所有阶段日志的输出。
       enabled: @arte.observability.ai-http.enabled@
+    sql-log:
+      enabled: "${ARTE_SQL_LOG_ENABLED:${arte.observability.sql-log-defaults.enabled}}"
+      slow-threshold: "${ARTE_SQL_LOG_SLOW_THRESHOLD:${arte.observability.sql-log-defaults.slow-threshold}}"
+      trace-id: "${ARTE_SQL_LOG_TRACE_ID:${arte.observability.sql-log-defaults.trace-id}}"
+      log-bind-values: "${ARTE_SQL_LOG_BIND_VALUES:${arte.observability.sql-log-defaults.log-bind-values}}"
+    # 单独过滤构建默认值，避免 Maven 跳过运行时 ${...} 内的 @...@。
+    sql-log-defaults:
+      enabled: "@arte.observability.sql-log.enabled@"
+      slow-threshold: "@arte.observability.sql-log.slow-threshold@"
+      trace-id: "@arte.observability.sql-log.trace-id@"
+      log-bind-values: "@arte.observability.sql-log.log-bind-values@"
   homepage:
     website:
       # 是否在启动时加载网站资讯

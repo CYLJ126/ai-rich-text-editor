@@ -21,4 +21,4 @@ singleServerConfig:
 EOF
 
 # Keep quoted JAVA_OPTS and let the JVM receive the container stop signal directly.
-exec sh -c "exec java ${JAVA_OPTS:-} -Dloader.path=/app/config -cp /app/arte-app-boot.jar org.springframework.boot.loader.launch.PropertiesLauncher"
+exec sh -c "exec java ${JAVA_OPTS:-} -Dloader.path=/app/config -cp /app/arte-app-boot.jar org.springframework.boot.loader.launch.PropertiesLauncher \"\$@\"" docker-java "$@"
