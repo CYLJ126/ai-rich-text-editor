@@ -32,7 +32,7 @@ import type {WorkspaceScope, WorkspaceSummary} from '@/services/platform/workspa
 import {checkWorkspaceAccess} from '@/services/platform/workspace';
 import ArticleHome from './ArticleHome';
 import {getTagNode} from '@/services/platform/resourceTags';
-import {useArticleNavigation, useArticleTagsSlot} from './ArticleSidebarLayout';
+import {useArticleNavigation, useArticleTagsSlot, useSetCatalogTitle} from './ArticleSidebarLayout';
 import {ArticleWorkspaceCollaboration} from './ArticleWorkspaceCollaboration';
 
 vi.mock('@umijs/max', () => ({
@@ -52,6 +52,7 @@ vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
     const articleId = params.get('articleId');
     const tags = useArticleTagsSlot();
     const navigation = useArticleNavigation();
+    const setCatalogTitle = useSetCatalogTitle();
     useImperativeHandle(navigation, () => Object.assign((proceed: () => void) => proceed(), {
       canChangeCatalog: () => true,
       catalogArticleVersion: () => catalogEditor.version ?? article.articleVersion,
@@ -65,6 +66,8 @@ vi.mock('@/pages/Writing/BasicWriting/ArticleWritingEntry', () => ({
       <p>{params.get('articleId')} / {params.get('tenantId')} / {params.get('workspaceId')}</p>
       <button type="button" onClick={() => setParams(new URLSearchParams())}>返回主页</button>
       <button type="button" onClick={() => tags?.onChanged?.()}>通知标签已保存</button>
+      <button type="button" onClick={() => setCatalogTitle?.({target: article, title: '编辑中的新标题'})}>修改标题
+      </button>
     </section>;
   },
 }));
@@ -335,6 +338,22 @@ describe('Article home', () => {
     expect(catalogTab).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(sidebar).getByRole('button', {name: '章节'}));
     expect(within(sidebar).getByText('请先选择一篇文章')).toBeVisible();
+  });
+
+  it('shows the current editor title in the matching catalog row', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    vi.mocked(listFolders).mockImplementation(async (scope, parent) => ({
+      folders: [], articles: !parent && scope.workspaceId === article.scope.workspaceId ? [article] : [],
+    }));
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    fireEvent.click(catalog.getByRole('button', {name: '空间 A'}));
+    fireEvent.click(await catalog.findByRole('button', {name: 'Alpha'}));
+    fireEvent.click(await screen.findByRole('button', {name: '修改标题'}));
+    expect(await catalog.findByRole('button', {name: '编辑中的新标题'})).toBeInTheDocument();
   });
 
   it('adjusts a folder rank and moves an article from the new directory sidebar', async () => {

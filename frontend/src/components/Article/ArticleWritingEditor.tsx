@@ -43,7 +43,7 @@ import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleA
 import {type ChatTestConfig} from '@/features/ai/config';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {readValue, storageKey, writeValue} from '@/features/ai/storage';
-import {transferArticleImage, type ArticleAiAdopted, type ArticleAiBase} from '@/services/arte-article/ai';
+import {type ArticleAiAdopted, type ArticleAiBase, transferArticleImage} from '@/services/arte-article/ai';
 import {
   ArticleDiscussionDrawer,
   ArticleDiscussionPanel,
@@ -119,7 +119,8 @@ import {
   useArticleNavigation,
   useArticlePropertiesSlot,
   useArticleTagsSlot,
-  useArticleVersionsSlot
+  useArticleVersionsSlot,
+  useSetCatalogTitle
 } from './ArticleSidebarLayout';
 import {ArticlePropertiesPanel} from './ArticlePropertiesPanel';
 import {type ArticleVersionSelection, ArticleVersionView} from './ArticleVersionView';
@@ -291,6 +292,18 @@ function EditorSession({
   }, loginName, recoveryConflict, skippedRecovery);
   const {model, status} = writing;
   const target = {scope: detail.article.scope, articleId: detail.article.articleId};
+  const setCatalogTitle = useSetCatalogTitle();
+  useEffect(() => {
+    setCatalogTitle?.({target: {scope: detail.article.scope, articleId: detail.article.articleId}, title: model.title});
+  }, [setCatalogTitle, detail.article.scope, detail.article.articleId, model.title]);
+  useEffect(() => () => setCatalogTitle?.(undefined), [setCatalogTitle]);
+  const catalogRevision = useRef(model.revisionNo);
+  useEffect(() => {
+    if (catalogRevision.current === model.revisionNo) return;
+    catalogRevision.current = model.revisionNo;
+    void queryClient.invalidateQueries({queryKey: ['article-catalog', chatUserId ?? subjectId]});
+    void queryClient.invalidateQueries({queryKey: ['article-home', chatUserId ?? subjectId]});
+  }, [model.revisionNo, queryClient, chatUserId, subjectId]);
   const quickContext = {userId: chatUserId ?? subjectId, scope: target.scope};
   const quickLanguageKey = storageKey(quickContext, 'article-quick-ai-language', target.scope.workspaceId);
   const [quickLanguage, setQuickLanguage] = useState(() => translationLanguage(readValue(quickLanguageKey).value));

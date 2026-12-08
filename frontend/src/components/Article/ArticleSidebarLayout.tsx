@@ -24,6 +24,7 @@ import RightSidebar, {type SidePanel} from '@/components/RightSidebar';
 import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import type {TagSelection} from '@/services/platform/resourceTags';
+import type {ArticleTarget} from '@/services/arte-article/writing';
 import EmptySidebar from './components/sidebar/EmptySidebar';
 
 const sidebarTabs = [
@@ -50,6 +51,9 @@ const ArticleAiSlot = createContext<{
   open: () => void;
 } | null>(null);
 const ArticleNavigation = createContext<ArticleNavigationRef | null>(null);
+type CatalogTitle = { target: ArticleTarget; title: string };
+const CatalogTitleContext = createContext<CatalogTitle | undefined>(undefined);
+const SetCatalogTitleContext = createContext<((value: CatalogTitle | undefined) => void) | undefined>(undefined);
 const ArticleDiscussionSlot = createContext<{
   target: HTMLDivElement | null;
   active: boolean;
@@ -90,6 +94,14 @@ export function useArticleNavigation() {
   return useContext(ArticleNavigation);
 }
 
+export function useCatalogTitle() {
+  return useContext(CatalogTitleContext);
+}
+
+export function useSetCatalogTitle() {
+  return useContext(SetCatalogTitleContext);
+}
+
 export function useArticleDiscussionSlot() {
   return useContext(ArticleDiscussionSlot);
 }
@@ -109,6 +121,7 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   const {token: {colorBorder}} = theme.useToken();
   const height = useComponentHeight(0, viewingArticle ? 300 : 500);
   const [sidebarWidth, setSidebarWidth] = useState(20);
+  const [catalogTitle, setCatalogTitle] = useState<CatalogTitle>();
   const expandedWidth = useRef(20);
   const sidebarCollapsed = sidebarWidth === 0;
   const [activeTab, setActiveTab] = useState('toc');
@@ -199,7 +212,8 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
     ) : tab.id === 'catalog' ? catalog?.(activeTab === 'catalog' && !sidebarCollapsed) : null,
   }));
 
-  return <Splitter style={{height}} onResize={resizeSidebar}>
+  return <SetCatalogTitleContext.Provider value={setCatalogTitle}><CatalogTitleContext.Provider value={catalogTitle}>
+    <Splitter style={{height}} onResize={resizeSidebar}>
     <Splitter.Panel size={`${100 - sidebarWidth}%`} min="30%" style={{minWidth: 0}}>
       <ArticleNavigation.Provider value={navigation ?? null}>
         <ArticleOutlineTarget.Provider value={outlineTarget}>
@@ -242,5 +256,5 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
         </ConfigProvider>
       </aside>
     </Splitter.Panel>
-  </Splitter>;
+    </Splitter></CatalogTitleContext.Provider></SetCatalogTitleContext.Provider>;
 }

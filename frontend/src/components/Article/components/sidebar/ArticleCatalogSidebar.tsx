@@ -32,6 +32,7 @@ import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
 import {i18nText} from '@/utils/i18n';
 import type {ArticleSearchFolder} from '../../ArticleSearchFolderPicker';
 import {getVisibleFolderPath} from '../../getVisibleFolderPath';
+import {useCatalogTitle} from '../../ArticleSidebarLayout';
 import {
   ArticleCatalogActions,
   type CatalogAction,
@@ -561,6 +562,7 @@ function CatalogArticleRow({
 } & Pick<BranchProps, 'active' | 'currentArticle' | 'onOpenArticle' | 'onAction' | 'rootAllows' | 'entryAllows'
   | 'governance' | 'dragRow' | 'parentEditable'>) {
   const selected = currentArticle?.articleId === article.articleId && sameScope(currentArticle.scope, article.scope);
+  const catalogTitle = useCatalogTitle();
   const row = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!active || !selected) return;
@@ -572,7 +574,9 @@ function CatalogArticleRow({
     if (position.top < bounds.top) scroll.scrollTop += position.top - bounds.top;
     else if (position.bottom > bounds.bottom) scroll.scrollTop += position.bottom - bounds.bottom;
   }, [active, selected]);
-  const title = article.title || i18nText('app.article.sidebar.spacetree.f817a1f4');
+  const displayedTitle = catalogTitle?.target.articleId === article.articleId && sameScope(catalogTitle.target.scope, article.scope)
+    ? catalogTitle.title : article.title;
+  const title = displayedTitle || i18nText('app.article.sidebar.spacetree.f817a1f4');
   const target = articleTarget(article);
   const editable = entryAllows?.(target, catalogPermission.editArticle);
   const deletable = entryAllows?.(target, catalogPermission.deleteArticle);

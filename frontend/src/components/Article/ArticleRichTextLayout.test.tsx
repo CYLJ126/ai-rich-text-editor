@@ -54,7 +54,7 @@ import {LayoutMenuContextProvider} from '@/contexts/LayoutMenuContext';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import ClipboardUtil from '@/utils/ClipboardUtil';
-import {type ArticleNavigationRef, ArticleSidebarLayout} from './ArticleSidebarLayout';
+import {type ArticleNavigationRef, ArticleSidebarLayout, useCatalogTitle} from './ArticleSidebarLayout';
 import {ArticleWritingEditor} from './ArticleWritingEditor';
 import {ArticleAttachmentClipboard} from './extension/articleAttachmentClipboard';
 import {articleV1Extensions} from './extension/articleV1Extensions';
@@ -195,9 +195,9 @@ const attachmentTable = {
 
 function articlePage(articleId: string, collaboration: boolean, setParams = vi.fn(), navigation?: ArticleNavigationRef,
                      organization = false, publicTags = false, queryClient = new QueryClient(), aiSharedChat = false,
-                     keywordSearch = false, canvasWriting = false) {
+                     keywordSearch = false, canvasWriting = false, catalog?: () => React.ReactNode) {
   return <QueryClientProvider client={queryClient}><LayoutMenuContextProvider>
-    <ArticleSidebarLayout viewingArticle navigation={navigation}>
+    <ArticleSidebarLayout viewingArticle navigation={navigation} catalog={catalog}>
       <ArticleWritingPage subjectId="owner" loginName="current-login" chatUserId="owner" organization={organization}
                           publicTags={publicTags}
                           collaboration={collaboration}
@@ -236,6 +236,30 @@ function addTag(input: HTMLElement, name: string) {
 }
 
 describe('原版文章内容页', () => {
+  it('标题编辑即时同步到目录，保存后刷新目录和主页缓存', async () => {
+    function CatalogTitle() {
+      const current = useCatalogTitle();
+      return <output aria-label="目录中的当前标题">{current?.title}</output>;
+    }
+
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    vi.mocked(submitArticleWrite).mockResolvedValue({
+      operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
+    });
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    render(articlePage('doc', false, vi.fn(), undefined, false, false, client, false, false, false,
+      () => <CatalogTitle/>));
+    const title = await screen.findByRole('textbox', {name: '文章标题'});
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    fireEvent.change(title, {target: {value: 'RAG 基础'}});
+    expect(await screen.findByLabelText('目录中的当前标题')).toHaveTextContent('RAG 基础');
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({queryKey: ['article-catalog', 'owner']}));
+    expect(invalidate).toHaveBeenCalledWith({queryKey: ['article-home', 'owner']});
+  });
   it.each([false, true])('刷新时直接打开内容一致的已保存文章（本地保留操作记录=%s）', async pending => {
     const json: JSONContent = JSON.parse(detail.document.canonicalJson);
     const local = {
