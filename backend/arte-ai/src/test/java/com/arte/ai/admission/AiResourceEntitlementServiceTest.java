@@ -4,12 +4,16 @@ import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.ChatConfigurationQueryService;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
 import com.arte.ai.infrastructure.control.SourceAiResourceEntitlementService;
 import com.arte.ai.infrastructure.control.SourceControlReadAdapter;
 import com.arte.ai.pojo.control.*;
+import com.arte.ai.pojo.media.ImageRate;
+import com.arte.ai.pojo.model.ModelAccessCandidate;
 import com.arte.ai.spi.auth.AiControlConfigurationSource;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.ModelAclAccess;
 import com.arte.ai.testing.TestAiConfiguration;
 import com.arte.ai.testing.TestAuthorizationResolver;
 import com.arte.ai.testing.TestAuthorizations;
@@ -27,6 +31,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -162,6 +167,55 @@ public class AiResourceEntitlementServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.discover(CapabilityDescriptor.Kind.GENERATION, 257, context()).collectList().block(WAIT));
         unavailable(service.resolve(binding.definition(), binding.capability().definition(), new Action("model:edit"), context()), ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
         unavailable(service.resolve(new DefinitionRef("binding", "text", "v3"), AdmissionFixture.CAP, context()), ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
+    }
+
+    @Test
+    public void mixedDiscoveryChecksBothKindsTogetherButAppliesTheLimitPerKindAndRefreshesAuthorization() {
+        var text = properties.bindings().getFirst();
+        var textRate = properties.rates().getFirst();
+        var mediaCapability = new CapabilityDescriptor(new DefinitionRef("capability", "image", "v1"), CapabilityDescriptor.Kind.MEDIA,
+                ControlDefinitionChecks.MEDIA_INPUT, ControlDefinitionChecks.MEDIA_OUTPUT,
+                Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.IMAGE_OUTPUT),
+                CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
+        var mediaRate = new ControlConfiguration.Rate(new DefinitionRef("rate", "image", "v1"), null, null, null,
+                new ImageRate(textRate.inputPerMillion(), null, null, null, null, "image-price"));
+        var image = new ResolvedBinding(new DefinitionRef("binding", "image", "v1"), mediaCapability, text.target(),
+                text.contextWindowTokens(), mediaRate.definition());
+        var grant = properties.grants().getFirst();
+        var both = new ControlConfiguration.Grant(grant.subjectName(), grant.subjectId(), grant.principalKind(), grant.tenantId(),
+                grant.workspaceId(), grant.grantRef(), grant.enabled(), grant.scopes(),
+                Set.of(text.definition().id(), image.definition().id()), grant.budgetRefs());
+        var source = new Source();
+        var candidates = List.of(text.capability(), image.capability());
+        var bindings = List.of(text, image);
+        var rates = List.of(textRate, mediaRate);
+        source.current = new TestAiConfiguration(true, properties.releaseRef(), properties.limits(), List.of(both),
+                candidates, bindings, properties.connections(), rates, properties.budgets());
+        var checks = new AtomicInteger();
+        var acl = new ModelAclAccess() {
+            @Override
+            public Mono<Decision> check(ExecutionContext context, AiEntitlement.Source origin, List<ModelAccessCandidate> offered) {
+                assertEquals(bindings, offered.stream().map(ModelAccessCandidate::binding).toList());
+                checks.incrementAndGet();
+                return Mono.just(new Decision(false, Map.of()));
+            }
+
+            @Override
+            public Decision checkCurrent(ExecutionContext context, AiEntitlement.Source origin, List<ModelAccessCandidate> offered) {
+                throw new AssertionError("Discovery does not use the write-side authorization API");
+            }
+        };
+        var service = new SourceAiResourceEntitlementService(source, Schedulers.immediate(), authorization, acl);
+        var kinds = List.of(CapabilityDescriptor.Kind.GENERATION, CapabilityDescriptor.Kind.MEDIA);
+        var context = context();
+        assertEquals(bindings, service.discoverKinds(kinds, 1, context).map(AiEntitlement::binding).collectList().block(WAIT));
+        assertEquals(1, checks.get());
+
+        source.current = new TestAiConfiguration(true, properties.releaseRef(), properties.limits(), List.of(grant),
+                candidates, bindings, properties.connections(), rates, properties.budgets());
+        assertEquals(List.of(text), service.discoverKinds(kinds, 1, context).map(AiEntitlement::binding).collectList().block(WAIT));
+        assertEquals(2, checks.get());
+        assertEquals(2, source.reads.get());
     }
 
     @Test

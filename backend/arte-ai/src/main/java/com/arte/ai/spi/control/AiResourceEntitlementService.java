@@ -11,6 +11,8 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
+
 import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 
 /**
@@ -45,6 +47,11 @@ public interface AiResourceEntitlementService {
      * @param context 执行上下文
      */
     Flux<AiEntitlement> discover(CapabilityDescriptor.Kind kind, int limit, ExecutionContext context);
+
+    /** Discover each requested kind in order, retaining the per-kind limit. */
+    default Flux<AiEntitlement> discoverKinds(List<CapabilityDescriptor.Kind> kinds, int limit, ExecutionContext context) {
+        return Flux.fromIterable(List.copyOf(kinds)).distinct().concatMap(kind -> discover(kind, limit, context));
+    }
 
     /**
      * 原同库写事务中重新核验当前资格及精确发布内容；禁止把旧读取结果直接提升为写入许可。

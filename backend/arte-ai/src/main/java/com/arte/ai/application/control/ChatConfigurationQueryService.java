@@ -6,6 +6,8 @@ import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.control.ExecutionPolicies;
 import com.arte.ai.pojo.budget.BudgetDefinition;
+import com.arte.ai.pojo.control.AiEntitlement;
+import com.arte.ai.pojo.control.AiExecutionPolicy;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ChatConfigurationOptions;
 import com.arte.ai.pojo.control.ConnectionDefinition;
@@ -16,6 +18,7 @@ import com.arte.ai.spi.control.AiExecutionPolicyProvider;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.control.BudgetDefinitionProvider;
 import com.arte.ai.spi.control.PublishedAiCatalog;
+import com.arte.ai.spi.gateway.ChatMedia;
 import com.arte.ai.spi.gateway.ModelGateway;
 import reactor.core.publisher.Mono;
 
@@ -35,9 +38,9 @@ public final class ChatConfigurationQueryService {
     private final BudgetDefinitionProvider definitions;
     private final AiExecutionPolicyProvider policies;
     private Supplier<ToolChatService> tools = () -> null;
-    private Supplier<com.arte.ai.spi.gateway.ChatMedia> media = () -> null;
+    private Supplier<ChatMedia> media = () -> null;
 
-    public ChatConfigurationQueryService media(Supplier<com.arte.ai.spi.gateway.ChatMedia> access) {
+    public ChatConfigurationQueryService media(Supplier<ChatMedia> access) {
         this.media = access;
         return this;
     }
@@ -79,64 +82,81 @@ public final class ChatConfigurationQueryService {
             if (modelGateway == null) {
                 return Mono.just(new ChatConfigurationOptions(List.of()));
             }
+            var imageProvider = media.get();
+            var kinds = imageProvider == null ? List.of(CapabilityDescriptor.Kind.GENERATION)
+                    : List.of(CapabilityDescriptor.Kind.GENERATION, CapabilityDescriptor.Kind.MEDIA);
             return published.inSnapshot(current, configuration -> policies.current(current).flatMap(policyValue -> {
                 var policy = policyValue.intersect(ExecutionPolicies.from(properties.limits()));
                 return definitions.available(current, BudgetDefinitionProvider.Operation.EXECUTE)
-                    .flatMap(available -> entitlements.discover(CapabilityDescriptor.Kind.GENERATION, 256, current)
-                            .filter(value -> value.binding().contextWindowTokens() >= 2
-                                    && value.binding().capability().features().contains(CapabilityDescriptor.Feature.TEXT_INPUT)
-                                    && value.binding().capability().features().contains(CapabilityDescriptor.Feature.STREAMING))
-                            .filter(value -> modelGateway.supportsTextChat(value.binding(), value.connection()))
-                            .map(value -> {
-                                var binding = value.binding();
-                        var budgets = available.stream()
-                                .filter(budget -> budget.rate().equals(binding.rate()))
-                                .map(BudgetDefinition::budgetRef).sorted().toList();
-                        long window = binding.contextWindowTokens();
-                                int outputLimit = (int) Math.min(policy.maxOutputTokens(), Math.min(1_000_000L, window - 1));
-                                if (value.modelAccess() != null && value.modelAccess().maxOutputTokens() != null) {
-                                    outputLimit = Math.min(outputLimit, value.modelAccess().maxOutputTokens());
-                                }
-                                var limits = new ChatConfigurationOptions.Limits(window - 1, outputLimit, policy.maxInputBytes(),
-                                        policy.maxOutputBytes(), policy.maximumTimeout().toSeconds());
-                        int outputDefault = Math.min(512, outputLimit);
-                        var defaults = new ChatConfigurationOptions.Defaults(Math.min(32_768L, window - outputDefault),
-                                outputDefault, Math.min(60L, limits.maxTimeoutSeconds()));
-                                String name = value.modelAccess() == null || value.modelAccess().displayName() == null ? binding.remoteOperation() : value.modelAccess().displayName();
-                                return new ChatConfigurationOptions.ModelOption(name, binding.definition(),
-                                binding.capability().definition(), window, limits, defaults, budgets,
-                                binding.capability().features().contains(CapabilityDescriptor.Feature.TOOL_CALLS)
-                                        && modelGateway.supportsToolChat(binding, value.connection()),
-                                        value.modelAccess() == null ? null : value.modelAccess().resource().resourceId(),
-                                        value.modelAccess() == null ? null : value.modelAccess().definitionSource().name(),
-                                        thinking(modelGateway, binding, value.connection()),
-                                        modelGateway.supportsImageChat(binding, value.connection()));
-                    })
-                            .filter(option -> includeUnpreparedModels || !option.budgetRefs().isEmpty())
-                            .collectList().flatMap(text -> mediaOptions(current, available, includeUnpreparedModels)
-                                    .map(images -> new ChatConfigurationOptions(text, images))));
+                        .flatMap(available -> entitlements.discoverKinds(kinds, 256, current).collectList()
+                                .map(values -> {
+                                    var text = values.stream()
+                                            .filter(value -> value.binding().capability().kind() == CapabilityDescriptor.Kind.GENERATION)
+                                            .filter(value -> supportsText(modelGateway, value))
+                                            .map(value -> textOption(modelGateway, policy, available, value))
+                                            .filter(option -> includeUnpreparedModels || !option.budgetRefs().isEmpty())
+                                            .toList();
+                                    var images = mediaOptions(imageProvider, available, values, includeUnpreparedModels);
+                                    return new ChatConfigurationOptions(text, images);
+                                }));
             }));
         });
     }
 
-    private Mono<List<ChatConfigurationOptions.MediaOption>> mediaOptions(ExecutionContext context, List<BudgetDefinition> available,
-                                                                           boolean includeUnpreparedModels) {
-        com.arte.ai.spi.gateway.ChatMedia locally = media.get();
-        if (locally == null) {
-            return Mono.just(List.of());
+    private static boolean supportsText(ModelGateway gateway, AiEntitlement value) {
+        var binding = value.binding();
+        return binding.contextWindowTokens() >= 2
+                && binding.capability().features().contains(CapabilityDescriptor.Feature.TEXT_INPUT)
+                && binding.capability().features().contains(CapabilityDescriptor.Feature.STREAMING)
+                && gateway.supportsTextChat(binding, value.connection());
+    }
+
+    private ChatConfigurationOptions.ModelOption textOption(ModelGateway gateway, AiExecutionPolicy policy,
+                                                              List<BudgetDefinition> available, AiEntitlement value) {
+        var binding = value.binding();
+        var access = value.modelAccess();
+        long window = binding.contextWindowTokens();
+        int outputLimit = (int) Math.min(policy.maxOutputTokens(), Math.min(1_000_000L, window - 1));
+        if (access != null && access.maxOutputTokens() != null) {
+            outputLimit = Math.min(outputLimit, access.maxOutputTokens());
         }
-        return entitlements.discover(CapabilityDescriptor.Kind.MEDIA, 256, context)
-                .filter(value -> locally.supports(value.binding(), value.connection()))
+        var limits = new ChatConfigurationOptions.Limits(window - 1, outputLimit, policy.maxInputBytes(),
+                policy.maxOutputBytes(), policy.maximumTimeout().toSeconds());
+        int outputDefault = Math.min(512, outputLimit);
+        var defaults = new ChatConfigurationOptions.Defaults(Math.min(32_768L, window - outputDefault),
+                outputDefault, Math.min(60L, limits.maxTimeoutSeconds()));
+        return new ChatConfigurationOptions.ModelOption(displayName(value), binding.definition(),
+                binding.capability().definition(), window, limits, defaults, budgetRefs(available, binding),
+                binding.capability().features().contains(CapabilityDescriptor.Feature.TOOL_CALLS)
+                        && gateway.supportsToolChat(binding, value.connection()),
+                access == null ? null : access.resource().resourceId(), access == null ? null : access.definitionSource().name(),
+                thinking(gateway, binding, value.connection()), gateway.supportsImageChat(binding, value.connection()));
+    }
+
+    private static List<ChatConfigurationOptions.MediaOption> mediaOptions(ChatMedia provider, List<BudgetDefinition> available,
+                                                                           List<AiEntitlement> values, boolean includeUnpreparedModels) {
+        if (provider == null) return List.of();
+        return values.stream()
+                .filter(value -> value.binding().capability().kind() == CapabilityDescriptor.Kind.MEDIA)
+                .filter(value -> provider.supports(value.binding(), value.connection()))
                 .map(value -> {
-                    ResolvedBinding binding = value.binding();
-                    String resourceId = value.modelAccess() == null ? null : value.modelAccess().resource().resourceId();
-                    List<String> accounts = available.stream().filter(budget -> budget.rate().equals(binding.rate()))
-                            .map(BudgetDefinition::budgetRef).sorted().toList();
-                    String name = value.modelAccess() == null || value.modelAccess().displayName() == null
-                            ? binding.remoteOperation() : value.modelAccess().displayName();
-                    return new ChatConfigurationOptions.MediaOption(name, binding.definition(), binding.capability().definition(),
-                            accounts, new com.arte.ai.pojo.media.MediaRequest.ImageOptions("1024x1024", "standard", "png"), resourceId);
+                    var binding = value.binding();
+                    var access = value.modelAccess();
+                    return new ChatConfigurationOptions.MediaOption(displayName(value), binding.definition(),
+                            binding.capability().definition(), budgetRefs(available, binding),
+                            new com.arte.ai.pojo.media.MediaRequest.ImageOptions("1024x1024", "standard", "png"),
+                            access == null ? null : access.resource().resourceId());
                 }).filter(option -> !option.budgetRefs().isEmpty() || includeUnpreparedModels && option.resourceId() != null)
-                .collectList();
+                .toList();
+    }
+
+    private static List<String> budgetRefs(List<BudgetDefinition> available, ResolvedBinding binding) {
+        return available.stream().filter(budget -> budget.rate().equals(binding.rate()))
+                .map(BudgetDefinition::budgetRef).sorted().toList();
+    }
+
+    private static String displayName(AiEntitlement entitlement) {
+        var access = entitlement.modelAccess();
+        return access == null || access.displayName() == null ? entitlement.binding().remoteOperation() : access.displayName();
     }
 }

@@ -1,0 +1,9 @@
+{
+  "preparedOptions": 2,
+  "allOptions": 3,
+  "mediaOptions": 0,
+  "wrongWorkspaceDenied": true,
+  "useGrantRevoked": true,
+  "revokedBindingMissingInBothModes": true,
+  "unaffectedBindingsPreserved": true
+}

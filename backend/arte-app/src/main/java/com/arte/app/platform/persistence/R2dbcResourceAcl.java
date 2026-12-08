@@ -55,18 +55,23 @@ public final class R2dbcResourceAcl {
     }
 
     public Mono<Boolean> allows(ResourceDescriptor descriptor, WorkspaceSnapshot snapshot, List<Action> actions) {
+        return allowedAccess(descriptor, snapshot, actions).hasElement();
+    }
+
+    /** Return the locked ACL root used to grant access, or empty for denied access. */
+    public Mono<ResourceAccess> allowedAccess(ResourceDescriptor descriptor, WorkspaceSnapshot snapshot, List<Action> actions) {
         var ref = descriptor.resource();
         var scope = snapshot.workspace().scope();
         if (!scope.tenantId().equals(ref.tenantId())
                 || descriptor.ownership().workspaceId() != null && !descriptor.ownership().workspaceId().equals(scope.workspaceId())
                 || actions.stream().anyMatch(action -> ResourceAclSupport.policy(action, snapshot, false) != AccessReasonEnum.ALLOWED)) {
-            return Mono.just(false);
+            return Mono.empty();
         }
-        return currentAccess(descriptor).flatMap(acl -> currentGrants(ref).map(grants -> {
+        return currentAccess(descriptor).filterWhen(root -> currentGrants(ref).map(grants -> {
             var now = clock.instant();
             return actions.stream().allMatch(action -> grants.stream().anyMatch(grant -> action.equals(grant.action())
-                    && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, acl, snapshot, now)));
-        })).defaultIfEmpty(false);
+                    && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, root, snapshot, now)));
+        }));
     }
 
     public Mono<AccessDecision> checkInSnapshot(ResourceDescriptor descriptor, WorkspaceSnapshot snapshot, Action action,

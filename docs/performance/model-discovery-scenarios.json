@@ -1,0 +1,44 @@
+{
+  "setup": [
+    {
+      "path": "article/articles/list",
+      "body": {
+        "limit": 100
+      },
+      "expect": "items.0.articleId",
+      "saveAs": "article",
+      "select": {
+        "path": "items",
+        "field": "title",
+        "excludePrefix": "P01 performance fixture"
+      }
+    }
+  ],
+  "scenes": [
+    {
+      "name": "discover-prepared",
+      "steps": [
+        {
+          "path": "ai/configuration/discoverChatOptions",
+          "body": {
+            "scope": "$ref:article.scope"
+          },
+          "expect": "modelOptions.0"
+        }
+      ]
+    },
+    {
+      "name": "discover-with-unprepared",
+      "steps": [
+        {
+          "path": "ai/configuration/discoverChatOptions",
+          "body": {
+            "scope": "$ref:article.scope",
+            "includeUnpreparedModels": true
+          },
+          "expect": "modelOptions.0"
+        }
+      ]
+    }
+  ]
+}

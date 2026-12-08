@@ -160,7 +160,7 @@ def main():
 def sql(command, env, query):
     return subprocess.check_output(
         command + ["--connect-timeout=10", "--batch", "--skip-column-names", "-e", query],
-        env=env, text=True,
+        env=env, text=True, stdin=subprocess.DEVNULL,
     ).splitlines()
 
 

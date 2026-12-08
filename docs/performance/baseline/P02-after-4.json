@@ -1,0 +1,36 @@
+{
+  "count": 40,
+  "concurrency": 4,
+  "scenarios": {
+    "discover-prepared": {
+      "ai/configuration/discoverChatOptions": {
+        "valid": 40,
+        "p50": 230.65,
+        "p95": 304.64,
+        "max": 329.29,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 40,
+        "sqlCountP95": 68,
+        "sqlSumMsP95": 258.51,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 75.22
+      }
+    },
+    "discover-with-unprepared": {
+      "ai/configuration/discoverChatOptions": {
+        "valid": 40,
+        "p50": 211.34,
+        "p95": 255.11,
+        "max": 304.0,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 40,
+        "sqlCountP95": 68,
+        "sqlSumMsP95": 216.76,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 75.9
+      }
+    }
+  }
+}

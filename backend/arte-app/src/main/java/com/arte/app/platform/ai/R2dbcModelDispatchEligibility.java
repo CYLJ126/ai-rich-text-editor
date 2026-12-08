@@ -19,6 +19,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.AuthorizationVersions;
 import com.arte.core.pojo.platform.Scope;
@@ -105,9 +106,14 @@ public final class R2dbcModelDispatchEligibility {
             var scope = facts.settings().scope();
             return sharing(scope.tenantId()).flatMap(shares -> selectedPublications(facts, shares).flatMap(selected -> {
                 var selectedVersions = selected.values().stream().map(value -> value.version().publication()).toList();
-                return Flux.fromIterable(candidates).concatMap(candidate ->
+                // control.lock already holds the execution scope. Lock each other candidate management scope once.
+                var otherScopes = candidates.stream().map(candidate -> selected.get(candidate.binding().definition()))
+                        .filter(Objects::nonNull).map(value -> value.release().scope())
+                        .filter(management -> !scope.equals(management)).distinct().toList();
+                var checked = Flux.fromIterable(candidates).concatMap(candidate ->
                         Mono.justOrEmpty(selected.get(candidate.binding().definition())).flatMap(publication ->
-                                candidateProof(facts, candidate, publication, shares, selectedVersions)), 1)
+                                candidateProof(facts, candidate, publication, shares, selectedVersions)), 1);
+                return workspaces.lockGovernanceScopes(facts.principal(), otherScopes).thenMany(checked)
                         .collectMap(Tuple2::getT1, Tuple2::getT2)
                         .map(allowed -> new ModelAclAccess.Decision(true, allowed, protectedBindings));
             }));
@@ -118,24 +124,21 @@ public final class R2dbcModelDispatchEligibility {
             SelectedPublication selected, Map<ResourceRef, ModelSharingPolicy> sharing, List<ModelPublication> versions) {
         var release = selected.release();
         var publication = selected.version().publication();
-        return workspaces.lockGovernanceScope(facts.principal(), release.scope())
-                .then(Mono.defer(() -> selected.resource() == null ? model(release.resource()) : Mono.just(selected.resource())))
-                .flatMap(resource -> {
-                    ModelAclRules.validate(facts.settings().scope(), candidate, selected.version(), resource);
-                    return requireCurrent(facts, resource, release, publication, sharing.get(resource.resource()), versions);
-                }).flatMap(allowed -> acl.currentAccess(allowed.resource().descriptor())
-                        .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable)).map(root -> {
-                            var resource = allowed.resource();
-                            var current = facts.workspace().verified().versions();
-                            var basis = new AuthorizationVersions(current.tenantEpoch(), current.workspaceEpoch(), current.tenantMembershipGeneration(),
-                                    current.tenantMembershipVersion(), current.workspaceMembershipGeneration(), current.workspaceMembershipVersion(),
-                                    root.aclVersion(), resource.version());
-                            Integer outputLimit = allowed.publication().binding().capability().kind() == CapabilityDescriptor.Kind.MEDIA
-                                    ? null : release.maxOutputTokens();
-                            return Tuples.of(release.binding(), new ModelAccessProof(resource.resource(), resource.ownership(), basis,
-                                    Math.max(1, resource.version()), ModelPublication.Source.RESOURCE, outputLimit, resource.name()));
-                        }))
-                .onErrorResume(AdmissionException.class, failure -> failure.getResultCode() == ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE
+        var resource = selected.resource() == null ? model(release.resource()) : Mono.just(selected.resource());
+        return resource.flatMap(current -> {
+                    ModelAclRules.validate(facts.settings().scope(), candidate, selected.version(), current);
+                    return requireCurrent(facts, current, release, publication, sharing.get(current.resource()), versions);
+                }).map(allowed -> {
+                    var model = allowed.resource();
+                    var current = facts.workspace().verified().versions();
+                    var basis = new AuthorizationVersions(current.tenantEpoch(), current.workspaceEpoch(), current.tenantMembershipGeneration(),
+                            current.tenantMembershipVersion(), current.workspaceMembershipGeneration(), current.workspaceMembershipVersion(),
+                            allowed.access().aclVersion(), model.version());
+                    Integer outputLimit = allowed.publication().binding().capability().kind() == CapabilityDescriptor.Kind.MEDIA
+                            ? null : release.maxOutputTokens();
+                    return Tuples.of(release.binding(), new ModelAccessProof(model.resource(), model.ownership(), basis,
+                            Math.max(1, model.version()), ModelPublication.Source.RESOURCE, outputLimit, model.name()));
+                }).onErrorResume(AdmissionException.class, failure -> failure.getResultCode() == ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE
                         ? Mono.empty() : Mono.error(failure));
     }
 
@@ -272,13 +275,13 @@ public final class R2dbcModelDispatchEligibility {
                 || !supportsPublishedModel(publication, gateways, media)) {
             return Mono.error(rejected());
         }
-        return acl.allows(model.descriptor(), snapshot, List.of(MODEL_USE))
-                .flatMap(allowed -> allowed ? Mono.empty() : Mono.error(rejected()))
-                .then(requireCredential(model, release, control, sharing))
-                .flatMap(credential -> currentEgress(database, json).filter(policy -> HttpEgressPolicy.allows(
-                                policy.origins().stream().map(URI::create).toList(), template.endpoint()))
-                        .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
-                        .map(policy -> new LockedModel(model, release, publication, policy, selectedVersions, credential)));
+        return acl.allowedAccess(model.descriptor(), snapshot, List.of(MODEL_USE))
+                .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
+                .flatMap(root -> requireCredential(model, release, control, sharing)
+                        .flatMap(credential -> currentEgress(database, json).filter(policy -> HttpEgressPolicy.allows(
+                                        policy.origins().stream().map(URI::create).toList(), template.endpoint()))
+                                .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
+                                .map(policy -> new LockedModel(model, release, publication, policy, selectedVersions, credential, root))));
     }
 
     private Mono<ModelDrafts.Credential> requireCredential(ModelResource model, ModelPublications.Release release, LockedControl control, ModelSharingPolicy sharing) {
@@ -340,7 +343,7 @@ public final class R2dbcModelDispatchEligibility {
      */
     record LockedModel(ModelResource resource, ModelPublications.Release release, ModelPublication publication,
                        AiControlData.EgressPolicyView egress, List<ModelPublication> selectedPublications,
-                       ModelDrafts.Credential credential) {
+                       ModelDrafts.Credential credential, ResourceAccess access) {
     }
 
     /**

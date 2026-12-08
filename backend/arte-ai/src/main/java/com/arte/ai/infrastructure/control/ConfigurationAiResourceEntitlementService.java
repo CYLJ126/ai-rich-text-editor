@@ -80,16 +80,23 @@ public abstract class ConfigurationAiResourceEntitlementService implements AiRes
 
     @Override
     public Flux<AiEntitlement> discover(CapabilityDescriptor.Kind kind, int limit, ExecutionContext context) {
+        return discoverKinds(List.of(kind), limit, context);
+    }
+
+    @Override
+    public Flux<AiEntitlement> discoverKinds(List<CapabilityDescriptor.Kind> kinds, int limit, ExecutionContext context) {
+        var requested = List.copyOf(kinds).stream().distinct().toList();
+        if (requested.isEmpty()) return Flux.empty();
         return Flux.defer(() -> {
-            Objects.requireNonNull(kind);
             ContractChecks.range(limit, "limit", 1, 256);
             return inSnapshot(context, configuration -> {
-                // 模型候选
-                List<ModelAccessCandidate> values = candidates(configuration, kind);
-                return decision(context, values).map(checked -> values.stream()
-                        .filter(value -> allowed(configuration, value, context, checked))
-                        .limit(limit)
-                        .map(value -> entitlement(configuration, value, context, checked))
+                var byKind = requested.stream().map(kind -> candidates(configuration, kind)).toList();
+                var all = byKind.stream().flatMap(List::stream).toList();
+                return decision(context, all).map(checked -> byKind.stream()
+                        .flatMap(group -> group.stream()
+                                .filter(value -> allowed(configuration, value, context, checked))
+                                .limit(limit)
+                                .map(value -> entitlement(configuration, value, context, checked)))
                         .toList());
             }).flatMapMany(Flux::fromIterable);
         });
