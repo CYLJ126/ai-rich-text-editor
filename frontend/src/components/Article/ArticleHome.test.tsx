@@ -220,6 +220,21 @@ describe('Article home', () => {
     vi.unstubAllGlobals();
   });
 
+  it('does not fetch the hidden article feed on a direct article link, and resumes it on return', async () => {
+    const client = new QueryClient();
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const view = (readingArticle: boolean) => <QueryClientProvider client={client}>
+      <ArticleHome userId="owner" readingArticle={readingArticle}/>
+    </QueryClientProvider>;
+    const mounted = render(view(true));
+    await waitFor(() => expect(client.getQueryCache().findAll({queryKey: ['article-home', 'owner']})
+      .some(query => query.getObserversCount() > 0)).toBe(true));
+    expect(list).not.toHaveBeenCalled();
+
+    mounted.rerender(view(false));
+    await waitFor(() => expect(list).toHaveBeenCalledOnce());
+  });
+
   it('restores an archived filter by stable scoped ID and uses the latest visible path', async () => {
     capability.mockResolvedValue({
       success: true,

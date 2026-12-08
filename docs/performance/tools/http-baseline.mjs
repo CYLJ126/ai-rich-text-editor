@@ -103,6 +103,10 @@ async function sampleStep(step, body) {
   }
 }
 
+function documentText(node) {
+  return node.type === 'text' ? node.text : (node.content ?? []).map(documentText).join('');
+}
+
 async function execute(steps, vars, warmup) {
   const samples = [];
   for (const step of steps) {
@@ -111,8 +115,8 @@ async function execute(steps, vars, warmup) {
       if (sample.ok && step.expect !== undefined && field(data, step.expect) === undefined) sample.ok = false;
       if (sample.ok && step.check) {
         const value = field(data, step.check.field);
-        sample.ok = step.check.contains !== undefined
-          ? typeof value === 'string' && value.includes(step.check.contains)
+        sample.ok = step.check.documentTextEquals !== undefined
+          ? typeof value === 'string' && documentText(JSON.parse(value)) === step.check.documentTextEquals
           : Object.is(value, step.check.equals);
       }
       if (step.saveAs && sample.ok) {

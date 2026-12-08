@@ -1,5 +1,6 @@
 import {request} from '@umijs/max';
 import {beforeEach, expect, it, vi} from 'vitest';
+import {listArticleAiTasks} from '@/services/arte-article/ai';
 import {getBudget, getConversation, getInvocationSnapshot, turnsForChat} from './index';
 import type {SubmitChatRequest} from './types';
 
@@ -124,4 +125,29 @@ it('returns result bytes if any consumer of a shared invocation lacks that resul
   expect(requestMock).toHaveBeenCalledOnce();
   expect(requestMock.mock.calls[0][1].data.invocationIds).toEqual(['same']);
   expect(requestMock.mock.calls[0][1].data.knownResultVersions).toEqual({});
+});
+
+
+it('shares pending article task discovery across views and starts a fresh read after configuration changes', async () => {
+  const target = {scope, articleId: 'article'};
+  const first = deferred();
+  const current = deferred();
+  requestMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(current.promise);
+  const quick = new AbortController();
+  const sidebar = listArticleAiTasks(target);
+  const cancelled = expect(listArticleAiTasks(target, {signal: quick.signal})).rejects.toMatchObject({name: 'AbortError'});
+  await tick();
+  expect(request).toHaveBeenCalledOnce();
+  expect(requestMock.mock.calls[0][0]).toBe('/arte/article/ai/tasks');
+  quick.abort();
+  await cancelled;
+  expect(requestMock.mock.calls[0][1].signal?.aborted).toBe(false);
+
+  const afterChange = listArticleAiTasks(target, undefined, 1);
+  await tick();
+  expect(request).toHaveBeenCalledTimes(2);
+  first.resolve(response([{task: 'TRANSLATE', available: false}]));
+  current.resolve(response([{task: 'TRANSLATE', available: true}]));
+  expect((await sidebar).body.data[0].available).toBe(false);
+  expect((await afterChange).body.data[0].available).toBe(true);
 });

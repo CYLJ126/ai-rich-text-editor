@@ -120,6 +120,10 @@ export default function ArticleHome({
   const scroll = useRef<HTMLDivElement>(null);
   const publicScroll = useRef<number>(undefined);
   const sentinel = useRef<HTMLDivElement>(null);
+  const [feedOpened, setFeedOpened] = useState(!readingArticle);
+  useEffect(() => {
+    if (!readingArticle) setFeedOpened(true);
+  }, [readingArticle]);
 
   const capabilities = useArticleHomeCapabilities(userId);
   const writing = capabilities.data?.writing === true;
@@ -285,7 +289,7 @@ export default function ArticleHome({
 
   const feed = useInfiniteQuery({
     queryKey: ['article-home', userId, workspaceFilterKey, view, keyword, tag, effectiveMode, restrictToTitle, filters, activeTag],
-    enabled: !publicView && writing && !authorNeedsValidation && !folderConflictsWithTag && (!activeTag || savedTag.isSuccess && !savedTag.isError),
+    enabled: !publicView && (!readingArticle || feedOpened) && writing && !authorNeedsValidation && !folderConflictsWithTag && (!activeTag || savedTag.isSuccess && !savedTag.isError),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({pageParam: cursor, signal}): Promise<Pick<ArticleSearchPage, 'items' | 'nextCursor'> &
       Partial<Pick<ArticleSearchPage, 'mode' | 'scanLimited'>>> => {

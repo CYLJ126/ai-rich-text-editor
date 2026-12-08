@@ -630,7 +630,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
     }
     const controller = new AbortController();
     setTaskDiscovery('loading');
-    void listArticleAiTasks(target, {signal: controller.signal})
+    void listArticleAiTasks(target, {signal: controller.signal}, configurationRevision)
       .then(({body}) => {
         if (controller.signal.aborted) return;
         setTaskAvailability(body.data);

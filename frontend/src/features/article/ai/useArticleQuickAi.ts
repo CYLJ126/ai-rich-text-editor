@@ -100,7 +100,7 @@ export function useArticleQuickAi(options: Options) {
   useEffect(() => {
     if (!options.enabled) return;
     const controller = new AbortController();
-    void listArticleAiTasks(options.target, {signal: controller.signal}).then(({body}) => {
+    void listArticleAiTasks(options.target, {signal: controller.signal}, configurationRevision).then(({body}) => {
       if (!controller.signal.aborted) setUnavailableTasks(body.data.filter(task => !task.available).map(task => task.task));
     }).catch(() => undefined);
     return () => controller.abort();
@@ -215,7 +215,7 @@ export function useArticleQuickAi(options: Options) {
       }
       const [{body: {data: discovered}}, tasks] = await Promise.all([
         discoverChatOptions({scope: options.target.scope}, {signal}),
-        listArticleAiTasks(options.target, {signal}),
+        listArticleAiTasks(options.target, {signal}, configurationRevision),
       ]);
       const model = configuredModel(discovered.modelOptions, selected);
       if (!model) throw new Error('所选模型在此工作空间已不可用。');

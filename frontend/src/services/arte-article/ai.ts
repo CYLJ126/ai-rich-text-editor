@@ -1,5 +1,5 @@
 import type {AiRequestOptions} from '@/services/arte-ai/request';
-import {postResult} from '@/services/arte-ai/request';
+import {postResult, shareAiRead} from '@/services/arte-ai/request';
 import {
   conversationPageSchema,
   conversationWindowSchema,
@@ -213,8 +213,9 @@ function writingInput(data: ArticleAiSubmit) {
   };
 }
 
-export const listArticleAiTasks = (target: ArticleTarget, options?: AiRequestOptions) =>
-  call<ArticleAiTaskAvailability[]>('tasks', target, options);
+export const listArticleAiTasks = (target: ArticleTarget, options?: AiRequestOptions, configurationRevision = 0) =>
+  shareAiRead([ARTICLE_API, 'ai/tasks', target, configurationRevision], options?.signal,
+    signal => call<ArticleAiTaskAvailability[]>('tasks', target, {signal}));
 export const prepareArticleAi = (data: ArticleAiSubmit, options?: AiRequestOptions) =>
   call<ArticleAiTaskPreview>('prepare', writingInput(data), options);
 export const submitArticleAi = (data: ArticleAiSubmit, key: string, options?: AiRequestOptions) =>
