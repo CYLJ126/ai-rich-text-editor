@@ -36,11 +36,19 @@ import {
   ArticleCatalogActions,
   type CatalogAction,
   CatalogActionMenu,
-  type CatalogItem,
   type CatalogChange,
+  type CatalogItem,
   type CatalogRequest
 } from './ArticleCatalogActions';
-import {articleTarget, catalogPermission, entryChecks, folderTarget, rootChecks, useCatalogAccess, workspaceTarget} from './catalogAccess';
+import {
+  articleTarget,
+  catalogPermission,
+  entryChecks,
+  folderTarget,
+  rootChecks,
+  useCatalogAccess,
+  workspaceTarget
+} from './catalogAccess';
 import {type CatalogDragItem, useArticleCatalogDrag} from './useArticleCatalogDrag';
 import styles from './ArticleCatalogSidebar.module.css';
 
@@ -449,6 +457,7 @@ function CatalogBranch({
   const item: CatalogItem = folder ? {kind: 'folder', folder} : {kind: 'workspace', scope, name: name ?? ''};
   const actions: CatalogAction[] = [];
   if (!unavailable) {
+    if (rootAllows(workspaceTarget(scope), catalogPermission.createArticle) && (!folder || editFolder)) actions.push('createArticle');
     if (createFolder && (!folder || editFolder)) actions.push('create');
     if (editFolder) actions.push('rename', 'move', 'reorder');
     if (deleteFolder) actions.push('trash');

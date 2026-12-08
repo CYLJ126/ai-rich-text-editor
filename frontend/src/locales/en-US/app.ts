@@ -533,6 +533,7 @@ export default {
   'app.article.sidebar.catalog.role.3': 'Guest',
   'app.article.sidebar.catalog.readOnly': 'Read only',
   'app.article.sidebar.catalog.create': 'New folder',
+  'app.article.sidebar.catalog.createArticle': 'New article',
   'app.article.sidebar.catalog.copy': 'Save a copy in the source space',
   'app.article.sidebar.catalog.copyHint': 'The copy stays in the source workspace and can be edited independently.',
   'app.article.sidebar.catalog.noWorkspaces': 'No accessible workspaces',

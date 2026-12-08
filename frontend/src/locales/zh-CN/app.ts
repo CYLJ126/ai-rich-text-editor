@@ -525,6 +525,7 @@ export default {
   'app.article.sidebar.catalog.role.3': '访客',
   'app.article.sidebar.catalog.readOnly': '只读',
   'app.article.sidebar.catalog.create': '新建目录',
+  'app.article.sidebar.catalog.createArticle': '新建文章',
   'app.article.sidebar.catalog.copy': '在原空间保存副本',
   'app.article.sidebar.catalog.copyHint': '副本保存在原工作空间，后续修改独立于原文。',
   'app.article.sidebar.catalog.noWorkspaces': '暂无可访问的工作空间',

@@ -39,7 +39,7 @@ export function useArticleOrganizationCommand() {
       if (mounted.current && credential.current === currentAiCredential()) command.complete(receipt.value);
     } catch (failure) {
       const definitive = failure instanceof AiApiError && failure.httpStatus >= 400
-        && failure.httpStatus < 500 && failure.httpStatus !== 429;
+        && failure.httpStatus < 500 && failure.httpStatus !== 408 && failure.httpStatus !== 429;
       frozen.current = definitive ? undefined : command;
       setPending(!definitive);
       setError(definitive ? failure.message : '操作结果待确认，请用原请求重试。');

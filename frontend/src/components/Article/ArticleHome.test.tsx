@@ -389,6 +389,34 @@ describe('Article home', () => {
     expect(catalog.getByRole('button', {name: 'Alpha'})).toBeVisible();
   });
 
+  it('creates an article directly in the selected sidebar folder', async () => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const folder = {scope: article.scope, id: 'project', parentId: null, name: '项目文档', rank: 0, version: 1};
+    vi.mocked(listFolders).mockImplementation(async (scope, parent) => ({
+      folders: !parent && scope.workspaceId === article.scope.workspaceId ? [folder] : [], articles: [],
+    }));
+    vi.mocked(getJoinPreview).mockResolvedValue({recipients: [], confirmation: 'confirmation'} as never);
+    const write = vi.mocked(organizationWrite);
+    write.mockResolvedValue(creationReceipt as never);
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    fireEvent.click(catalog.getByRole('button', {name: '空间 A'}));
+    fireEvent.click(await catalog.findByRole('button', {name: '操作 · 项目文档'}));
+    fireEvent.click(await screen.findByRole('menuitem', {name: '新建文章'}));
+    const dialog = within(await screen.findByRole('dialog', {name: '新建文章 · 项目文档'}));
+    fireEvent.click(dialog.getByRole('button', {name: /^确\s*认$/}));
+    await waitFor(() => expect(write).toHaveBeenCalledWith('articles/create', expect.objectContaining({
+      scope: article.scope,
+      folderId: folder.id,
+      title: '',
+      document: expect.objectContaining({json: expect.any(Object)}),
+    }), expect.any(String)));
+    expect(await screen.findByText('article-02 / tenant / space-a')).toBeInTheDocument();
+  });
+
   it('distinguishes personal spaces, action permissions and unavailable versus empty contents', async () => {
     const theirs: WorkspaceSummary = {...workspaces[1], name: '个人空间', currentRole: 3,
       identity: {tenantType: 0, tenantName: '个人', hostedByMe: false, createdByMe: false,
@@ -432,6 +460,7 @@ describe('Article home', () => {
     const folderMenu = within(await screen.findByRole('menu', {name: '操作 · 笔记'}));
     expect(folderMenu.getByRole('menuitem', {name: '重命名'})).toBeInTheDocument();
     expect(folderMenu.queryByRole('menuitem', {name: '新建目录'})).not.toBeInTheDocument();
+    expect(folderMenu.queryByRole('menuitem', {name: '新建文章'})).not.toBeInTheDocument();
     expect(folderMenu.queryByRole('menuitem', {name: '移入回收站'})).not.toBeInTheDocument();
     fireEvent.click(collaborators);
     const others = catalog.getByRole('button', {name: 'Alice 的个人空间'});

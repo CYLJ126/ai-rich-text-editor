@@ -1,7 +1,8 @@
 import {EllipsisOutlined} from '@ant-design/icons';
 import {Alert, Button, Dropdown, Form, Input, InputNumber, Modal, Select, Spin} from 'antd';
 import {useEffect, useRef, useState} from 'react';
-import type {ArticleScope} from '@/services/arte-article/contract';
+import {ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
+import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import {type Folder, getJoinPreview, getPosition, type Position, resource} from '@/services/arte-article/organization';
 import {articlePost, type ArticleSummary, type ArticleTarget, type SaveReceipt} from '@/services/arte-article/writing';
 import {i18nText} from '@/utils/i18n';
@@ -12,14 +13,14 @@ import styles from './ArticleCatalogSidebar.module.css';
 
 export type CatalogItem = { kind: 'workspace'; scope: ArticleScope; name: string }
   | { kind: 'folder'; folder: Folder } | { kind: 'article'; article: ArticleSummary };
-export type CatalogAction = 'create' | 'rename' | 'move' | 'reorder' | 'copy' | 'trash';
+export type CatalogAction = 'create' | 'createArticle' | 'rename' | 'move' | 'reorder' | 'copy' | 'trash';
 export type CatalogRequest = { item: CatalogItem; action: CatalogAction };
 export type CatalogChange = { kind: 'move' | 'trash'; target: ArticleTarget; previous: number };
 
 const labels = {
   rename: '重命名', move: '移动', reorder: '调整排序', trash: '移入回收站',
 };
-const actionLabel = (action: CatalogAction) => action === 'create' || action === 'copy'
+const actionLabel = (action: CatalogAction) => action === 'create' || action === 'createArticle' || action === 'copy'
   ? i18nText(`app.article.sidebar.catalog.${action}`) : labels[action];
 
 export function CatalogActionMenu({item, actions, open}: {
@@ -134,7 +135,40 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
     const refresh = async () => onChanged();
     const folderId = destination || null;
     if (item.kind !== 'article') {
-      if (action === 'create') {
+      if (action === 'createArticle') {
+        preparation.current = true;
+        setPreparing(true);
+        command.setError('');
+        try {
+          let sharingConfirmation: string | undefined;
+          if (folder) {
+            const impact = await getJoinPreview(resource(scope, 'article-folder', folder.id));
+            if (impact.recipients.length) {
+              const approved = await confirm.confirm({
+                title: '确认可能新增的读者',
+                content: impact.recipients.map(describeRecipient).join('、'), okText: '确认新建'
+              });
+              if (!approved) return;
+              sharingConfirmation = impact.confirmation;
+            }
+          }
+          command.run<SaveReceipt>('articles/create', {
+            scope, title: '', folderId: folder?.id, sharingConfirmation,
+            document: {
+              schemaVersion: ARTICLE_SCHEMA.schemaVersion,
+              json: {type: 'doc', content: [{type: 'paragraph', attrs: {nodeId: articleRandomId()}}]}
+            },
+          }, receipt => {
+            done();
+            onCopy({scope, articleId: receipt.articleId});
+          }, refresh);
+        } catch (failure) {
+          command.setError(errorText(failure));
+        } finally {
+          preparation.current = false;
+          setPreparing(false);
+        }
+      } else if (action === 'create') {
         command.run('folders/create', {scope, parentId: folder?.id ?? null, name: name.trim()}, () => done(), refresh);
       } else if (folder) {
         command.run(`folders/${action}`, {
@@ -221,6 +255,7 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
                                  <Button size="small" loading={command.busy}
                                          onClick={command.retry}>重试原操作</Button>}/>}
       {action === 'trash' && <p>{folder ? '空目录可移入回收站。' : '文章的公开发布和免登录链接将撤回。'}</p>}
+      {action === 'createArticle' && <p>将在{folder ? `目录「${folder.name}」` : '当前空间根目录'}中新建空白文章。</p>}
       {action === 'copy' && <p>{i18nText('app.article.sidebar.catalog.copyHint')}</p>}
       <Form layout="vertical">
         {needsName && <Form.Item label={article ? '副本标题' : '目录名称'} htmlFor="article-catalog-name">

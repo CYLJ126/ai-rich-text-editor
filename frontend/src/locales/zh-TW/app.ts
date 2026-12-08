@@ -525,6 +525,7 @@ export default {
   'app.article.sidebar.catalog.role.3': '訪客',
   'app.article.sidebar.catalog.readOnly': '唯讀',
   'app.article.sidebar.catalog.create': '新增目錄',
+  'app.article.sidebar.catalog.createArticle': '新增文章',
   'app.article.sidebar.catalog.copy': '在原空間儲存副本',
   'app.article.sidebar.catalog.copyHint': '副本會儲存在原工作空間，後續可獨立編輯。',
   'app.article.sidebar.catalog.noWorkspaces': '目前無法存取任何工作空間',
