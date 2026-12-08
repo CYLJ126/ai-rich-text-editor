@@ -81,9 +81,9 @@
             "equals": "SUCCEEDED",
             "stop": [
               "FAILED",
-              "CANCELED",
-              "REJECTED",
-              "EXPIRED",
+              "CANCELLED",
+              "TIMED_OUT",
+              "INTERRUPTED",
               "UNKNOWN"
             ]
           }

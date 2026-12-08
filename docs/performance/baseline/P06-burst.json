@@ -1,0 +1,85 @@
+{
+  "count": 30,
+  "concurrency": 4,
+  "scenarios": {
+    "question-result": {
+      "ai/conversation/createConversation": {
+        "valid": 30,
+        "p50": 229.91,
+        "p95": 350.36,
+        "max": 356.45,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 25,
+        "sqlSumMsP95": 301.34,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 158.97
+      },
+      "ai/chat/turnsForChat": {
+        "valid": 30,
+        "p50": 679.6,
+        "p95": 985.44,
+        "max": 1081.81,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 224,
+        "sqlSumMsP95": 873.27,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 227.85
+      },
+      "ai/invocation/getInvocationSnapshots": {
+        "valid": 30,
+        "p50": 80.74,
+        "p95": 121.03,
+        "max": 131.14,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 12,
+        "sqlSumMsP95": 43.21,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 33.24
+      },
+      "wait-for-success": {
+        "valid": 19,
+        "p50": 829.39,
+        "p95": 1282.64,
+        "max": 1282.64,
+        "errors": 11,
+        "failures": {
+          "200:DISPATCH_QUEUE_TIMEOUT": 11
+        },
+        "terminalFailures": {
+          "count": 11,
+          "states": {
+            "TIMED_OUT": 11
+          },
+          "waitMsP95": 623.03,
+          "withoutActiveAttempt": 11,
+          "withoutResult": 11
+        },
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "ai/invocation/getInvocationResult": {
+        "valid": 19,
+        "p50": 56.7,
+        "p95": 98.9,
+        "max": 98.9,
+        "errors": 0,
+        "skipped": 11,
+        "sqlSamples": 19,
+        "sqlCountP95": 13,
+        "sqlSumMsP95": 37.48,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 37.04
+      }
+    }
+  }
+}

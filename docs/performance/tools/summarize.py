@@ -65,12 +65,22 @@ for name, scene in run["runs"].items():
     for step, result in summary.items():
         step_traces = [s["traceId"] for s in scene["samples"] if s["ok"] and not s["warmup"] and s["step"] == step]
         rows[step] = {key: round(value, 2) if isinstance(value, float) else value for key, value in result.items()}
+        failed_samples = [s for s in scene["samples"] if not s["warmup"] and not s["ok"] and s["step"] == step]
         failures = collections.Counter(
-            f"{s.get('status', 'client')}:{s.get('observed') or s.get('code', s.get('error'))}"
-            for s in scene["samples"] if not s["warmup"] and not s["ok"] and s["step"] == step
+            f"{s.get('status', 'client')}:{s.get('terminalCode') or s.get('observed') or s.get('code', s.get('error'))}"
+            for s in failed_samples
         )
         if failures:
             rows[step]["failures"] = failures
+        terminal_samples = [s for s in failed_samples if "terminalCode" in s]
+        if terminal_samples:
+            rows[step]["terminalFailures"] = {
+                "count": len(terminal_samples),
+                "states": collections.Counter(s["observed"] for s in terminal_samples),
+                "waitMsP95": p95([s["ms"] for s in terminal_samples]),
+                "withoutActiveAttempt": sum(s["hasAttempt"] is False for s in terminal_samples),
+                "withoutResult": sum(s["resultAvailable"] is False for s in terminal_samples),
+            }
         rows[step]["skipped"] = run["count"] - result["valid"] - result["errors"]
         keys = [key for key in step_traces if key in query_counts]
         rows[step].update(

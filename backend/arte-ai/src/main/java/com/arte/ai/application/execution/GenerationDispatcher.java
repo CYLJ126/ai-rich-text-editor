@@ -410,9 +410,16 @@ public final class GenerationDispatcher {
         // 同一连接的不同绑定版本共享模型额度；不包含 URL 或凭据。
         String modelKey = CanonicalJson.key(prepared.binding().connection().id(), prepared.binding().remoteOperation());
         return Mono.usingWhen(Mono.just(message), ignored -> limits.acquireDispatchPermit(message, modelKey,
-                        aiExecutionProperties.dispatchLimits()).flatMap(decision -> decision.granted() ? Mono.defer(work)
-                        : attempts.queue(version(invocation)).flatMap(GenerationDispatcher::applied)
-                        .flatMap(queued -> deferred(queued, decision.retryAfter()))),
+                        aiExecutionProperties.dispatchLimits()).flatMap(decision -> {
+                    if (decision.granted()) return Mono.defer(work);
+                    if (decision.rateWindowReaches(invocation.request().options().deadline())) {
+                        return executionOutboxStore.validateClaim(message).flatMap(GenerationDispatcher::applied)
+                                .then(Mono.defer(() -> completeBeforeDispatch(invocation, Invocation.State.TIMED_OUT,
+                                        "DISPATCH_QUEUE_TIMEOUT", ExecutionError.Phase.DISPATCH)));
+                    }
+                    return attempts.queue(version(invocation)).flatMap(GenerationDispatcher::applied)
+                            .flatMap(queued -> deferred(queued, decision.retryAfter()));
+                }),
                 limits::releaseDispatchPermit, (ignored, error) -> limits.releaseDispatchPermit(message), limits::releaseDispatchPermit);
     }
 
@@ -426,8 +433,12 @@ public final class GenerationDispatcher {
         var state = error instanceof AdmissionException rejected && rejected.getResultCode() == ResultCodeEnum.AI_DEADLINE_EXCEEDED
                 ? Invocation.State.TIMED_OUT : Invocation.State.FAILED;
         var code = error instanceof AdmissionException rejected ? rejected.getResultCode().name() : "AUTHORIZATION_DENIED";
-        var fact = new ExecutionError(code, error instanceof AccessDeniedException ? ExecutionError.Phase.AUTHORIZATION
-                : ExecutionError.Phase.VALIDATION, false, ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN,
+        var phase = error instanceof AccessDeniedException ? ExecutionError.Phase.AUTHORIZATION : ExecutionError.Phase.VALIDATION;
+        return completeBeforeDispatch(invocation, state, code, phase);
+    }
+
+    private Mono<Void> completeBeforeDispatch(Invocation invocation, Invocation.State state, String code, ExecutionError.Phase phase) {
+        var fact = new ExecutionError(code, phase, false, ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN,
                 invocation.request().context().traceId());
         var terminal = new ExecutionPayload.Terminal(state, null, fact);
         var completion = invocation.activeAttemptId() == null

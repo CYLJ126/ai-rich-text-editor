@@ -1,0 +1,99 @@
+{
+  "count": 10,
+  "concurrency": 4,
+  "scenarios": {
+    "article-rewrite-formal": {
+      "article/articles/create": {
+        "valid": 10,
+        "p50": 88.58,
+        "p95": 210.85,
+        "max": 210.85,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "article/ai/prepare": {
+        "valid": 10,
+        "p50": 572.5,
+        "p95": 755.35,
+        "max": 755.35,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "article/ai/submit": {
+        "valid": 10,
+        "p50": 914.68,
+        "p95": 1374.17,
+        "max": 1374.17,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "wait-for-article-result": {
+        "valid": 10,
+        "p50": 1129.63,
+        "p95": 1534.57,
+        "max": 1534.57,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "article/ai/proposal": {
+        "valid": 10,
+        "p50": 158.59,
+        "p95": 302.77,
+        "max": 302.77,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "article/ai/adopt": {
+        "valid": 10,
+        "p50": 231.56,
+        "p95": 369.67,
+        "max": 369.67,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "article/articles/get": {
+        "valid": 10,
+        "p50": 74.16,
+        "p95": 127.01,
+        "max": 127.01,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    }
+  }
+}

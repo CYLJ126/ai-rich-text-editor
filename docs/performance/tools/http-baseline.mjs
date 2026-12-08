@@ -97,7 +97,11 @@ async function sampleStep(step, body) {
     const terminal = step.until.stop?.includes(value);
     if (!result.sample.ok || reached || terminal || performance.now() >= deadline) {
       return {...result, sample: {...result.sample, traceId: null, polls, ms: performance.now() - started,
-        ok: result.sample.ok && reached, ...(reached ? {} : {observed: value ?? null})}};
+        ok: result.sample.ok && reached, ...(reached ? {} : {
+          observed: value ?? null,
+          ...(terminal && {terminalCode: result.data?.error?.code ?? null,
+            hasAttempt: Boolean(result.data?.activeAttemptId), resultAvailable: result.data?.resultAvailable ?? null}),
+        })}};
     }
     await new Promise(resolve => setTimeout(resolve, 200));
   }

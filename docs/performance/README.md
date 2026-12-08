@@ -44,3 +44,5 @@ HTTP 计时从客户端发起请求到完整读取响应体。按 HTTP 状态、
 P01 的实际覆盖与证据见 [P01 记录](baseline/P01.md)。
 
 P02 的模型发现前后对照与撤权验证见 [P02 记录](baseline/P02.md)。
+
+后续记录覆盖 [P03 提问受理](baseline/P03.md)、[P04 文章首屏与 AI 写回](baseline/P04.md)、[P05 整体验收](baseline/P05.md) 和 [P06 派发限额与任务终态](baseline/P06.md)。

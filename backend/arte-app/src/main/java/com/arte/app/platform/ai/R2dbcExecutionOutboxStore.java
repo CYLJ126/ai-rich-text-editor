@@ -503,17 +503,23 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
             return database.sql("SELECT starts_at, requests FROM arte_ai_dispatch_rate WHERE bucket_key = :key")
                     .bind("key", key).map((row, metadata) -> {
                         long startsAt = row.get("starts_at", Long.class);
-                        if (startsAt + length <= now) return new Window(key, now, 0, concurrencyDelay);
+                        long endsAt = startsAt + length;
+                        if (endsAt <= now) return new Window(key, now, 0, concurrencyDelay, 0);
                         int requests = row.get("requests", Integer.class);
-                        long delay = requests >= dimension.requests() ? Math.max(concurrencyDelay, startsAt + length - now) : concurrencyDelay;
-                        return new Window(key, startsAt, requests, delay);
-                    }).one().defaultIfEmpty(new Window(key, now, 0, concurrencyDelay));
+                        long rateBlockedUntil = requests >= dimension.requests() ? endsAt : 0;
+                        long delay = Math.max(concurrencyDelay, rateBlockedUntil - now);
+                        return new Window(key, startsAt, requests, delay, rateBlockedUntil);
+                    }).one().defaultIfEmpty(new Window(key, now, 0, concurrencyDelay, 0));
         });
     }
 
     private Mono<Decision> savePermit(OutboxMessage message, Claim claim, String tenant, String user, String model, List<Window> windows) {
         long delay = windows.stream().mapToLong(Window::delay).max().orElseThrow();
-        if (delay > 0) return Mono.just(new Decision(false, Duration.ofMillis(delay)));
+        if (delay > 0) {
+            long rateBlockedUntil = windows.stream().mapToLong(Window::rateBlockedUntil).max().orElseThrow();
+            return Mono.just(new Decision(false, Duration.ofMillis(delay),
+                    rateBlockedUntil == 0 ? null : Instant.ofEpochMilli(rateBlockedUntil)));
+        }
         return Flux.fromIterable(windows).concatMap(window -> database.sql("""
                         INSERT INTO arte_ai_dispatch_rate (bucket_key, starts_at, requests) VALUES (:key, :start, :requests)
                         ON DUPLICATE KEY UPDATE starts_at = :start, requests = :requests
@@ -656,6 +662,6 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 16:25 ✾
      */
-    private record Window(String key, long startsAt, int requests, long delay) {
+    private record Window(String key, long startsAt, int requests, long delay, long rateBlockedUntil) {
     }
 }
