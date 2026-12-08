@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+network=arte-performance-p01
+mysql_container=${ARTE_PERF_MYSQL_CONTAINER:-mysql}
+redis_container=arte-performance-redis
+backend_container=arte-performance-backend
+repo=$(git rev-parse --show-toplevel)
+private="$repo/docs/performance/.local"
+jar="$repo/backend/arte-app/target/arte-app-boot.jar"
+
+case "${1:-}" in
+  stop)
+    docker rm -f "$backend_container" "$redis_container" >/dev/null 2>&1 || true
+    docker network disconnect "$network" "$mysql_container" >/dev/null 2>&1 || true
+    docker network rm "$network" >/dev/null 2>&1 || true
+    exit 0
+    ;;
+  start) ;;
+  *) printf '%s\n' 'Usage: isolated-server.sh start|stop' >&2; exit 2 ;;
+esac
+
+umask 077
+mkdir -p "$private/logs"
+test -f "$jar"
+test "$(docker port "$mysql_container" 3306/tcp)" = '127.0.0.1:3306'
+db_user=${ARTE_PERF_DB_USER:-arte_test_u}
+case "$db_user" in arte_test_u|arte_perf_p01) ;; *) exit 2 ;; esac
+password_file=${ARTE_PERF_DB_PASSWORD_FILE:-"$private/mysql-password"}
+test -s "$password_file"
+{
+  printf 'ARTE_DB_USERNAME=%s\n' "$db_user"
+  printf 'ARTE_DB_PASSWORD=%s\n' "$(cat "$password_file")"
+} > "$private/mysql-runtime.env"
+docker network create --internal "$network" >/dev/null
+docker network connect --alias perf-mysql "$network" "$mysql_container"
+docker run -d --pull never --name "$redis_container" --network "$network" \
+  redis:7.4-alpine redis-server --save "" --appendonly no >/dev/null
+docker run -d --pull never --name "$backend_container" --network "container:$redis_container" \
+  --env-file "$private/mysql-runtime.env" \
+  -e 'ARTE_DB_R2DBC_URL=r2dbc:mysql://perf-mysql:3306/arte_test_performance?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true' \
+  -e ARTE_LOG_PATH=/perf/logs -e TZ=Asia/Shanghai \
+  --mount "type=bind,src=$jar,dst=/perf/arte.jar,readonly" \
+  --mount "type=bind,src=$private/logs,dst=/perf/logs" \
+  eclipse-temurin:21-jre-noble java -jar /perf/arte.jar \
+  --server.port=12637 --spring.webflux.base-path=/arte \
+  --arte.homepage.website.loadWhenStart=false \
+  --arte.ai.enabled=true --arte.article.writing.enabled=true \
+  --arte.ai-local-embedding.provider=disabled \
+  --arte.article.search.elasticsearch.enabled=false --arte.article.search.semantic.enabled=false \
+  --arte.ai.automation.enabled=false \
+  --arte.ai.automation.agent-enabled=false --arte.ai-events.transport=local \
+  --arte.ai.vision.enabled=false --arte.ai.image-generation.enabled=false \
+  --arte.article.attachments.storage=local --arte.ai.images.storage=local \
+  --arte.observability.ai-http.enabled=true --arte.observability.sql-log.enabled=true \
+  --arte.observability.sql-log.slow-threshold=0ms --arte.observability.sql-log.log-bind-values=false >/dev/null

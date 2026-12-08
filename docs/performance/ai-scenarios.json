@@ -1,0 +1,187 @@
+{
+  "setup": [
+    {
+      "path": "article/articles/list",
+      "body": {
+        "limit": 100
+      },
+      "expect": "items.0.articleId",
+      "saveAs": "article",
+      "select": {
+        "path": "items",
+        "field": "title",
+        "excludePrefix": "P01 performance fixture"
+      }
+    },
+    {
+      "path": "ai/configuration/discoverChatOptions",
+      "body": {
+        "scope": "$ref:article.scope"
+      },
+      "saveAs": "model",
+      "select": {
+        "path": "modelOptions",
+        "withField": "budgetRefs.0"
+      }
+    },
+    {
+      "path": "article/articles/create",
+      "body": {
+        "scope": "$ref:article.scope",
+        "title": "P01 performance fixture",
+        "document": {
+          "schemaVersion": "article-tiptap-v1",
+          "json": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "perf-paragraph"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Baseline fixture."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "write": true,
+      "saveAs": "created",
+      "expect": "value.articleId"
+    }
+  ],
+  "scenes": [
+    {
+      "name": "article-ai-prepare-translate",
+      "steps": [
+        {
+          "path": "article/ai/prepare",
+          "body": {
+            "target": {
+              "scope": "$ref:article.scope",
+              "articleId": "$ref:created.value.articleId"
+            },
+            "task": "TRANSLATE",
+            "text": "目标语言：英语",
+            "selection": {
+              "material": "RANGE",
+              "base": {
+                "articleVersion": "$ref:created.value.articleVersion",
+                "revisionNo": "$ref:created.value.revisionNo"
+              },
+              "range": {
+                "nodeId": "perf-paragraph",
+                "from": 0,
+                "to": 8
+              },
+              "before": false,
+              "after": false
+            },
+            "references": [],
+            "generation": {
+              "maxOutputTokens": 128,
+              "stopSequences": []
+            },
+            "capability": "$ref:model.capability",
+            "binding": "$ref:model.binding",
+            "budgetRef": "$ref:model.budgetRefs.0",
+            "maxInputTokens": 2048,
+            "timeoutSeconds": 30
+          },
+          "expect": "preparation.prepareId"
+        }
+      ]
+    },
+    {
+      "name": "article-ai-prepare-rewrite",
+      "steps": [
+        {
+          "path": "article/ai/prepare",
+          "body": {
+            "target": {
+              "scope": "$ref:article.scope",
+              "articleId": "$ref:created.value.articleId"
+            },
+            "task": "REWRITE",
+            "text": "请改写这段话",
+            "selection": {
+              "material": "RANGE",
+              "base": {
+                "articleVersion": "$ref:created.value.articleVersion",
+                "revisionNo": "$ref:created.value.revisionNo"
+              },
+              "range": {
+                "nodeId": "perf-paragraph",
+                "from": 0,
+                "to": 8
+              },
+              "before": false,
+              "after": false
+            },
+            "references": [],
+            "generation": {
+              "maxOutputTokens": 128,
+              "stopSequences": []
+            },
+            "capability": "$ref:model.capability",
+            "binding": "$ref:model.binding",
+            "budgetRef": "$ref:model.budgetRefs.0",
+            "maxInputTokens": 2048,
+            "timeoutSeconds": 30
+          },
+          "expect": "preparation.prepareId"
+        }
+      ]
+    },
+    {
+      "name": "ai-question-admission",
+      "steps": [
+        {
+          "path": "ai/conversation/createConversation",
+          "body": {
+            "scope": "$ref:article.scope",
+            "title": "P01 performance fixture"
+          },
+          "write": true,
+          "saveAs": "conversation"
+        },
+        {
+          "path": "ai/chat/turnsForChat",
+          "body": {
+            "scope": "$ref:article.scope",
+            "conversationId": "$ref:conversation.conversationId",
+            "expectedVersion": "$ref:conversation.version",
+            "text": "Reply with a greeting.",
+            "generationOptions": {
+              "maxOutputTokens": 128,
+              "stopSequences": []
+            },
+            "capability": "$ref:model.capability",
+            "binding": "$ref:model.binding",
+            "budgetRef": "$ref:model.budgetRefs.0",
+            "maxInputTokens": 2048,
+            "timeoutSeconds": 30
+          },
+          "write": true,
+          "saveAs": "admission",
+          "expect": "invocationId"
+        },
+        {
+          "path": "ai/invocation/getInvocationSnapshots",
+          "body": {
+            "scope": "$ref:article.scope",
+            "invocationIds": [
+              "$ref:admission.invocationId"
+            ]
+          },
+          "expect": "0.status"
+        }
+      ]
+    }
+  ]
+}

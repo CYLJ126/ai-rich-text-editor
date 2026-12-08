@@ -1,0 +1,77 @@
+{
+  "count": 30,
+  "concurrency": 1,
+  "scenarios": {
+    "article-ai-prepare-translate": {
+      "article/ai/prepare": {
+        "valid": 30,
+        "p50": 175.35,
+        "p95": 210.15,
+        "max": 214.66,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "article-ai-prepare-rewrite": {
+      "article/ai/prepare": {
+        "valid": 30,
+        "p50": 176.71,
+        "p95": 195.63,
+        "max": 205.46,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "ai-question-admission": {
+      "ai/conversation/createConversation": {
+        "valid": 30,
+        "p50": 76.63,
+        "p95": 92.38,
+        "max": 112.89,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 25,
+        "sqlSumMsP95": 73.72,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 12.93
+      },
+      "ai/chat/turnsForChat": {
+        "valid": 30,
+        "p50": 498.69,
+        "p95": 545.87,
+        "max": 555.79,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 377,
+        "sqlSumMsP95": 442.3,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 84.94
+      },
+      "ai/invocation/getInvocationSnapshots": {
+        "valid": 30,
+        "p50": 38.04,
+        "p95": 44.15,
+        "max": 46.42,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 12,
+        "sqlSumMsP95": 26.77,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 8.22
+      }
+    }
+  }
+}

@@ -1,0 +1,243 @@
+{
+  "setup": [
+    {
+      "path": "article/articles/list",
+      "body": {
+        "limit": 100
+      },
+      "expect": "items.0.articleId",
+      "saveAs": "article",
+      "select": {
+        "path": "items",
+        "field": "title",
+        "excludePrefix": "P01 performance fixture"
+      }
+    }
+  ],
+  "scenes": [
+    {
+      "name": "workspace-directory",
+      "steps": [
+        {
+          "path": "workspace/browseAccessibleWorkspaces",
+          "body": {
+            "size": 20
+          }
+        }
+      ]
+    },
+    {
+      "name": "workspace-detail",
+      "steps": [
+        {
+          "path": "workspace/getWorkspace",
+          "body": {
+            "scope": "$ref:article.scope"
+          }
+        }
+      ]
+    },
+    {
+      "name": "article-list",
+      "steps": [
+        {
+          "path": "article/articles/list",
+          "body": {
+            "limit": 20
+          },
+          "expect": "items.0.articleId"
+        }
+      ]
+    },
+    {
+      "name": "article-locate",
+      "steps": [
+        {
+          "path": "article/articles/locate",
+          "body": {
+            "articleId": "$ref:article.articleId"
+          }
+        }
+      ]
+    },
+    {
+      "name": "article-content",
+      "steps": [
+        {
+          "path": "article/articles/get",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          },
+          "expect": "document"
+        }
+      ]
+    },
+    {
+      "name": "article-comments",
+      "steps": [
+        {
+          "path": "article/comments/listThreads",
+          "body": {
+            "target": {
+              "scope": "$ref:article.scope",
+              "articleId": "$ref:article.articleId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "article-reading-update",
+      "steps": [
+        {
+          "path": "article/reading/update",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          },
+          "write": true
+        }
+      ]
+    },
+    {
+      "name": "article-ai-tasks",
+      "steps": [
+        {
+          "path": "article/ai/tasks",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          },
+          "expect": "0.task"
+        }
+      ]
+    },
+    {
+      "name": "article-ai-operations",
+      "steps": [
+        {
+          "path": "article/ai/operations",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ai-model-discovery",
+      "steps": [
+        {
+          "path": "ai/configuration/discoverChatOptions",
+          "body": {
+            "scope": "$ref:article.scope",
+            "includeUnpreparedModels": true
+          },
+          "expect": "modelOptions"
+        }
+      ]
+    },
+    {
+      "name": "ai-conversation-window",
+      "steps": [
+        {
+          "path": "ai/conversation/queryConversationWindow",
+          "body": {
+            "scope": "$ref:article.scope",
+            "normalSize": 20
+          }
+        }
+      ]
+    },
+    {
+      "name": "ai-tool-directory",
+      "steps": [
+        {
+          "path": "ai/tool/listTools",
+          "body": {
+            "scope": "$ref:article.scope",
+            "size": 20
+          }
+        }
+      ]
+    },
+    {
+      "name": "ai-tool-chat-discovery",
+      "steps": [
+        {
+          "path": "ai/tool-chat/discoverToolChat",
+          "body": {
+            "scope": "$ref:article.scope"
+          },
+          "expect": "enabled"
+        }
+      ]
+    },
+    {
+      "name": "article-edit",
+      "steps": [
+        {
+          "path": "article/articles/create",
+          "body": {
+            "scope": "$ref:article.scope",
+            "title": "P01 performance fixture",
+            "document": {
+              "schemaVersion": "article-tiptap-v1",
+              "json": {
+                "type": "doc",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "attrs": {
+                      "nodeId": "perf-paragraph"
+                    },
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Baseline fixture."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "write": true,
+          "saveAs": "created"
+        },
+        {
+          "path": "article/articles/save",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:created.value.articleId",
+            "expectedVersion": "$ref:created.value.articleVersion",
+            "reason": "MANUAL_SAVE",
+            "title": "P01 performance fixture",
+            "document": {
+              "schemaVersion": "article-tiptap-v1",
+              "json": {
+                "type": "doc",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "attrs": {
+                      "nodeId": "perf-paragraph"
+                    },
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Baseline fixture edited."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "write": true
+        }
+      ]
+    }
+  ]
+}

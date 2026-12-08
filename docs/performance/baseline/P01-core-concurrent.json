@@ -1,0 +1,229 @@
+{
+  "count": 30,
+  "concurrency": 4,
+  "scenarios": {
+    "workspace-directory": {
+      "workspace/browseAccessibleWorkspaces": {
+        "valid": 30,
+        "p50": 65.59,
+        "p95": 78.17,
+        "max": 83.24,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "workspace-detail": {
+      "workspace/getWorkspace": {
+        "valid": 30,
+        "p50": 59.97,
+        "p95": 72.69,
+        "max": 87.68,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "article-list": {
+      "article/articles/list": {
+        "valid": 30,
+        "p50": 276.52,
+        "p95": 310.22,
+        "max": 310.43,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "article-locate": {
+      "article/articles/locate": {
+        "valid": 30,
+        "p50": 69.1,
+        "p95": 110.7,
+        "max": 133.7,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "article-content": {
+      "article/articles/get": {
+        "valid": 30,
+        "p50": 67.12,
+        "p95": 85.26,
+        "max": 93.23,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "article-comments": {
+      "article/comments/listThreads": {
+        "valid": 30,
+        "p50": 59.36,
+        "p95": 73.36,
+        "max": 88.71,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "article-reading-update": {
+      "article/reading/update": {
+        "valid": 30,
+        "p50": 55.25,
+        "p95": 68.86,
+        "max": 83.49,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "article-ai-tasks": {
+      "article/ai/tasks": {
+        "valid": 30,
+        "p50": 109.02,
+        "p95": 144.85,
+        "max": 145.55,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "article-ai-operations": {
+      "article/ai/operations": {
+        "valid": 30,
+        "p50": 61.58,
+        "p95": 76.52,
+        "max": 76.54,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "ai-model-discovery": {
+      "ai/configuration/discoverChatOptions": {
+        "valid": 30,
+        "p50": 329.75,
+        "p95": 363.64,
+        "max": 403.61,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 118,
+        "sqlSumMsP95": 323.28,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 65.15
+      }
+    },
+    "ai-conversation-window": {
+      "ai/conversation/queryConversationWindow": {
+        "valid": 30,
+        "p50": 55.37,
+        "p95": 62.11,
+        "max": 63.05,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 11,
+        "sqlSumMsP95": 43.72,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 11.46
+      }
+    },
+    "ai-tool-directory": {
+      "ai/tool/listTools": {
+        "valid": 30,
+        "p50": 75.53,
+        "p95": 92.72,
+        "max": 101.59,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 18,
+        "sqlSumMsP95": 70.1,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "ai-tool-chat-discovery": {
+      "ai/tool-chat/discoverToolChat": {
+        "valid": 30,
+        "p50": 42.53,
+        "p95": 49.74,
+        "max": 57.79,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 30,
+        "sqlCountP95": 7,
+        "sqlSumMsP95": 38.31,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 14.16
+      }
+    },
+    "article-edit": {
+      "article/articles/create": {
+        "valid": 30,
+        "p50": 78.43,
+        "p95": 101.18,
+        "max": 114.16,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "article/articles/save": {
+        "valid": 30,
+        "p50": 75.51,
+        "p95": 92.92,
+        "max": 95.02,
+        "errors": 0,
+        "skipped": 0,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    }
+  }
+}

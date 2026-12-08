@@ -1,0 +1,10 @@
+{
+  "sourceSchema": "arte_stable",
+  "targetSchema": "arte_test_performance",
+  "startedAt": "2026-12-08T14:39:29.961274+00:00",
+  "snapshotSha256": "024b267a8f2b1a9489b9dc34850ce2e2811ece08df4c2c3ae7c428acf7f63c71",
+  "tables": 179,
+  "rows": 8935,
+  "excludedTables": 12,
+  "verifiedImport": true
+}

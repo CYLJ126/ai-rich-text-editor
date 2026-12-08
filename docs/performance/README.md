@@ -1,0 +1,44 @@
+# ARTE 性能回归
+
+使用云端 `arte_stable` 的只读快照，在本机 `127.0.0.1:3306/arte_test_performance` 建立可重复的性能基线。范围包括平台工作空间、文章读取与编辑、文章 AI、会话提问、工具和任务。快照跳过 dailywork 表，接口场景也排除 dailywork。
+
+## 复跑 P01
+
+在项目根目录执行。需要本机 Docker、3306 对应的 MySQL 容器、Java 21、Maven 及已安装的前端依赖。隔离环境使用本机已有的 `redis:7.4-alpine`、`eclipse-temurin:21-jre-noble` 和 `node:22-alpine` 镜像。
+
+1. 把本地 `arte_test_u` 的密码放在 `.local/mysql-password`。文中的 `.local/` 均位于 `docs/performance/` 下。目标库须为空。快照工具使用项目后端配置连接源库。它打开只读事务读取清单，随后使用 `mysqldump --single-transaction --skip-lock-tables` 导出 InnoDB 表。快照模式跳过触发器、例程和事件。导入后对比表名及每张表的行数。明细、原始快照与哈希保存在指定目录。
+2. 选择本地副本中能访问样本文章及模型授权的账号。快照完成后，可以用 `local-login.py` 仅更新该账号的本地副本密码。它生成一次性登录夹具，保留原账号的工作空间和权限。
+3. 构建待测版本并启动隔离后端。Docker 内部网络连接本机 MySQL 和本轮专用 Redis。后端与测试工具共享该网络命名空间。测量流量到达容器内的 12637，不需要关闭正在运行的 IDEA 或前端。应用的外部网络访问由 Docker 内部网络限制。按本轮配置关闭了搜索、外部媒体和自动化入口。后台执行 worker 仍运行。
+4. 对每个套件单独运行串行和四并发两档，固定同一个快照、测试账号、文章、版本和运行参数。若要更换样本，归档 `.local/article-pin.json` 再选择。文章与会话写入场景会改变本地数据，跨版本复测前应恢复对应的起始快照。每个场景先跑一次预热，再测 30 次。用同一份日志配置比较前后结果。
+
+```sh
+python3 -B docs/performance/tools/snapshot.py --apply --output docs/performance/.local/P01-snapshot
+python3 -B docs/performance/tools/local-login.py YOUR_APP_ACCOUNT
+mvn -f backend/pom.xml -pl arte-app -am -Pdev -Dmaven.test.skip=true package
+sh docs/performance/tools/isolated-server.sh start
+export ARTE_PERF_LOGIN_USER=YOUR_APP_ACCOUNT
+sh docs/performance/tools/run-baseline.sh docs/performance/core-scenarios.json docs/performance/.local/core-serial.json 30 1
+sh docs/performance/tools/run-baseline.sh docs/performance/ai-scenarios.json docs/performance/.local/ai-serial.json 30 1
+# 四并发时以 30 4 复跑并使用新的输出文件。
+sh docs/performance/tools/isolated-server.sh stop
+```
+
+数据库容器名不是 `mysql` 时，快照和登录脚本用 `--container`，隔离后端用 `ARTE_PERF_MYSQL_CONTAINER`。当前版本的包内 Redisson 配置使用 `redis://127.0.0.1:6379`，与专用 Redis 共用网络命名空间。如果开发配置更改了 Redis 地址，先为性能制品恢复该包内地址，再启动。
+
+使用以下方式合并客户端测量与 AI HTTP、SQL 日志。每次采样后，脚本将当时的日志复制到与报告同名的 `.logs/` 目录。将目录内的 `sql-*.log.gz` 和 `sql.log` 一并作为 `--sql` 参数传入。脚本仅输出分布和错误计数。SQL 执行时间合计可能包含重叠查询。没有关联数据的指标记为 `null`。
+
+```sh
+python3 -B docs/performance/tools/summarize.py docs/performance/.local/core-serial.json \
+  --sql docs/performance/.local/core-serial.logs/sql.log \
+  --http docs/performance/.local/core-serial.logs/info.log
+```
+
+HTTP 计时从客户端发起请求到完整读取响应体。按 HTTP 状态、应用成功码和场景约束判断有效样本。P95 采用最近秩法。场景前置步骤失败时标明未执行的下游样本。工具退出非零表示至少一个场景没有得到指定数量的有效样本，已采集的数据仍保留。
+
+## 验收和记录
+
+单用户预热后，工作空间、文章和任务读接口 P95 目标为 500 ms，模型发现为 1 秒，文章 AI 准备为 1.5 秒。四并发报告耗时分布与错误原因。模型和工具验收应另记受理、派发、可用结果与文章应用阶段的耗时，使用有固定响应的本地服务测应用端，再单独记录真实服务表现。
+
+每轮记录代码版本、快照哈希、账号及样本类型、连接池和后台任务配置、预热次数、样本和成功率、P50／P95／最大值及关键 SQL 指标。相同条件下对比每轮的变化及权限、幂等和恢复回归结果。基线和测试脚本随 `feat:arte-024-PXX-XXX` 提交。只提交脱敏汇总。数据库备份、测试凭据、原始 HTTP 采样和日志留在忽略的 `.local/` 下。
+
+P01 的实际覆盖与证据见 [P01 记录](baseline/P01.md)。
