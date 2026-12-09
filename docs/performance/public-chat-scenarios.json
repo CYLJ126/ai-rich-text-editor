@@ -1,0 +1,166 @@
+{
+  "setup": [
+    {
+      "path": "article/articles/list",
+      "body": {
+        "limit": 100
+      },
+      "expect": "items.0.articleId",
+      "saveAs": "article",
+      "select": {
+        "path": "items",
+        "field": "title",
+        "excludePrefix": "P01 performance fixture"
+      }
+    },
+    {
+      "path": "ai/configuration/discoverChatOptions",
+      "body": {
+        "scope": "$ref:article.scope"
+      },
+      "saveAs": "model",
+      "select": {
+        "path": "modelOptions",
+        "withField": "budgetRefs.0"
+      }
+    }
+  ],
+  "scenes": [
+    {
+      "name": "public-chat-result",
+      "steps": [
+        {
+          "path": "ai/conversation/createConversation",
+          "body": {
+            "scope": "$ref:article.scope",
+            "title": "P09 performance fixture"
+          },
+          "write": true,
+          "saveAs": "conversation"
+        },
+        {
+          "path": "ai/chat/commands/defaults/get",
+          "body": {
+            "scope": "$ref:article.scope",
+            "conversationId": "$ref:conversation.conversationId"
+          },
+          "saveAs": "defaults",
+          "expect": "version"
+        },
+        {
+          "path": "ai/chat/commands/preflight",
+          "body": {
+            "scope": "$ref:article.scope",
+            "intent": {
+              "conversationId": "$ref:conversation.conversationId",
+              "conversationVersion": "$ref:conversation.version",
+              "defaultsVersion": "$ref:defaults.version",
+              "text": "Reply with a greeting.",
+              "binding": "$ref:model.binding",
+              "capability": "$ref:model.capability",
+              "modelBudgetRef": "$ref:model.budgetRefs.0",
+              "maxInputTokens": 2048,
+              "generation": {
+                "maxOutputTokens": 128,
+                "stopSequences": []
+              },
+              "timeoutSeconds": 60,
+              "assistant": {
+                "mode": "NONE",
+                "values": []
+              },
+              "tools": {
+                "mode": "NONE",
+                "values": []
+              },
+              "resources": [],
+              "historyMode": "DEFAULT"
+            }
+          },
+          "saveAs": "preview",
+          "expect": "confirmation"
+        },
+        {
+          "path": "ai/chat/commands/send",
+          "body": {
+            "scope": "$ref:article.scope",
+            "intent": {
+              "conversationId": "$ref:conversation.conversationId",
+              "conversationVersion": "$ref:conversation.version",
+              "defaultsVersion": "$ref:defaults.version",
+              "text": "Reply with a greeting.",
+              "binding": "$ref:model.binding",
+              "capability": "$ref:model.capability",
+              "modelBudgetRef": "$ref:model.budgetRefs.0",
+              "maxInputTokens": 2048,
+              "generation": {
+                "maxOutputTokens": 128,
+                "stopSequences": []
+              },
+              "timeoutSeconds": 60,
+              "assistant": {
+                "mode": "NONE",
+                "values": []
+              },
+              "tools": {
+                "mode": "NONE",
+                "values": []
+              },
+              "resources": [],
+              "historyMode": "DEFAULT"
+            },
+            "confirmation": "$ref:preview.confirmation",
+            "mode": "ONCE"
+          },
+          "write": true,
+          "check": {
+            "field": "state",
+            "equals": "ACCEPTED"
+          },
+          "saveAs": "admission",
+          "expect": "executionId"
+        },
+        {
+          "path": "ai/invocation/getInvocationSnapshots",
+          "body": {
+            "scope": "$ref:article.scope",
+            "invocationIds": [
+              "$ref:admission.executionId"
+            ]
+          },
+          "expect": "0.status"
+        },
+        {
+          "path": "ai/invocation/getInvocationStatus",
+          "body": {
+            "scope": "$ref:article.scope",
+            "invocationId": "$ref:admission.executionId"
+          },
+          "name": "wait-for-success",
+          "until": {
+            "field": "state",
+            "equals": "SUCCEEDED",
+            "stop": [
+              "FAILED",
+              "CANCELLED",
+              "TIMED_OUT",
+              "INTERRUPTED",
+              "UNKNOWN"
+            ]
+          }
+        },
+        {
+          "path": "ai/invocation/getInvocationResult",
+          "body": {
+            "scope": "$ref:article.scope",
+            "invocationId": "$ref:admission.executionId"
+          },
+          "check": {
+            "field": "result.value.outputs.0.content.0.text",
+            "equals": "Performance fixture answer."
+          }
+        }
+      ]
+    }
+  ]
+}

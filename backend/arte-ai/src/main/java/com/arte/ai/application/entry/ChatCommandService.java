@@ -307,7 +307,8 @@ public final class ChatCommandService {
     public Mono<Preview> preflight(Intent intent, ToolManagementAccess.Session session, ExecutionContext current) {
         require(newSends, AI_DISPATCH_NOT_ENABLED);
         require(Duration.ofSeconds(intent.timeoutSeconds()).compareTo(limits.maximumTimeout()) <= 0, AI_INPUT_LIMIT_EXCEEDED);
-        return authorization.prepare(current, SEND_SCOPES, true, trusted -> conversations.find(intent.conversationId(), trusted)
+        // HTTP 已为原上下文准备过当前授权；预览使用独立上下文，仍须重新校验。
+        return authorization.prepare(current, SEND_SCOPES, false, trusted -> conversations.find(intent.conversationId(), trusted)
                 .flatMap(c -> defaults(c).flatMap(d -> {
                     require(c.state() == Conversation.State.ACTIVE, AI_CONVERSATION_NOT_ACTIVE);
                     require(c.version() == intent.conversationVersion() && d.version() == intent.defaultsVersion(), AI_VERSION_CONFLICT);
@@ -352,7 +353,8 @@ public final class ChatCommandService {
                 .switchIfEmpty(Mono.defer(() -> {
                     require(newSends, AI_DISPATCH_NOT_ENABLED);
                     require(Duration.ofSeconds(intent.timeoutSeconds()).compareTo(limits.maximumTimeout()) <= 0, AI_INPUT_LIMIT_EXCEEDED);
-                    return authorization.prepare(current, SEND_SCOPES, true, trusted -> ticket(c, confirmation).flatMap(ticket -> {
+                    // 复用本次发送入口的授权；新执行上下文和登记写事务分别复核。
+                    return authorization.prepare(current, SEND_SCOPES, false, trusted -> ticket(c, confirmation).flatMap(ticket -> {
                         require(ticket.plan().intent().equals(intent), AI_VERSION_CONFLICT);
                         if (ticket.plan().reusableScopeDigest() == null) {
                             require(mode == Confirmation.ONCE, AI_CHAT_SELECTION_NOT_SUPPORTED);

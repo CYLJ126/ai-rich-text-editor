@@ -1,0 +1,106 @@
+{
+  "count": 8,
+  "concurrency": 4,
+  "scenarios": {
+    "public-chat-result": {
+      "ai/conversation/createConversation": {
+        "valid": 8,
+        "p50": 150.04,
+        "p95": 309.94,
+        "max": 309.94,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 308.2,
+        "sqlSamples": 8,
+        "sqlCountP95": 25,
+        "sqlSumMsP95": 283.4,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 131.29
+      },
+      "ai/chat/commands/defaults/get": {
+        "valid": 8,
+        "p50": 52.99,
+        "p95": 74.93,
+        "max": 74.93,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 72.22,
+        "sqlSamples": 8,
+        "sqlCountP95": 9,
+        "sqlSumMsP95": 37.17,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 14.12
+      },
+      "ai/chat/commands/preflight": {
+        "valid": 8,
+        "p50": 887.74,
+        "p95": 1222.1,
+        "max": 1222.1,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 1220.23,
+        "sqlSamples": 8,
+        "sqlCountP95": 242,
+        "sqlSumMsP95": 1086.17,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 138.05
+      },
+      "ai/chat/commands/send": {
+        "valid": 8,
+        "p50": 1553.82,
+        "p95": 1884.17,
+        "max": 1884.17,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 1882.58,
+        "sqlSamples": 8,
+        "sqlCountP95": 443,
+        "sqlSumMsP95": 1653.99,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 208.92
+      },
+      "ai/invocation/getInvocationSnapshots": {
+        "valid": 8,
+        "p50": 68.23,
+        "p95": 87.36,
+        "max": 87.36,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 85.28,
+        "sqlSamples": 8,
+        "sqlCountP95": 12,
+        "sqlSumMsP95": 38.42,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 19.25
+      },
+      "wait-for-success": {
+        "valid": 8,
+        "p50": 807.73,
+        "p95": 1317.61,
+        "max": 1317.61,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": null,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "ai/invocation/getInvocationResult": {
+        "valid": 8,
+        "p50": 42.57,
+        "p95": 103.3,
+        "max": 103.3,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 101.59,
+        "sqlSamples": 8,
+        "sqlCountP95": 13,
+        "sqlSumMsP95": 42.6,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 26.14
+      }
+    }
+  }
+}

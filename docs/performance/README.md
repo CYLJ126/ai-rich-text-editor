@@ -48,3 +48,5 @@ P02 的模型发现前后对照与撤权验证见 [P02 记录](baseline/P02.md)�
 后续记录覆盖 [P03 提问受理](baseline/P03.md)、[P04 文章首屏与 AI 写回](baseline/P04.md)、[P05 整体验收](baseline/P05.md)、[P06 派发限额与任务终态](baseline/P06.md) 和 [P07 文章 AI 数据库延迟对照](baseline/P07.md)。
 
 开发环境聊天发送无反馈的复现见 [P08 聊天发送](baseline/P08.md)。
+
+聊天生成达到截止时间的排查、正式聊天接口测试场景与本地后端启动方式见 [P09 聊天生成超时](baseline/P09.md)。
