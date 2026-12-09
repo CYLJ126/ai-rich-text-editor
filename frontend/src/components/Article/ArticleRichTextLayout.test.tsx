@@ -3239,6 +3239,25 @@ describe('原版文章内容页', () => {
     expect(screen.queryAllByRole('tooltip').some(tip => ['左右屏切换', '背景颜色', '导出', '编辑模式'].includes(tip.textContent ?? ''))).toBe(false);
   });
 
+  it('点击 PDF 直接使用文章名和后缀打开打印预览', async () => {
+    const exportable = {...detail, exportable: true};
+    vi.mocked(getWritingArticle).mockResolvedValue(exportable);
+    openArticle(exportable);
+    const printed = vi.fn();
+    vi.stubGlobal('print', () => {
+      printed(document.title);
+      window.dispatchEvent(new Event('afterprint'));
+    });
+    try {
+      fireEvent.mouseEnter(await screen.findByRole('button', {name: '导出'}));
+      fireEvent.click(await screen.findByText('PDF'));
+      await waitFor(() => expect(printed).toHaveBeenCalledWith(`${detail.article.title}.pdf`));
+      expect(screen.queryByRole('textbox', {name: '文件名'})).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('在 2000 和满宽之间切换，并恢复已保存的页宽', async () => {
     const preference = 'richText-editor-width';
     const previous = localStorage.getItem(preference);

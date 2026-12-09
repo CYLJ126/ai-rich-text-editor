@@ -1786,8 +1786,11 @@ function EditorSession({
       return;
     }
     setUiError('');
-    if (value === 'markdown') setPanel('export');
-    else try {
+    if (value === 'markdown') {
+      setPanel('export');
+      return;
+    }
+    try {
       const source = editor.state.doc;
       const title = model.title;
       const latest = await getWritingArticle(target);
@@ -2088,8 +2091,9 @@ function EditorSession({
                                              }}/>
             : <div className="p-3"><Typography.Text type="secondary">当前未启用文章标签。</Typography.Text></div>,
         tagsSlot.target)}
-      {panel === 'export' && <ArticleExportPanel target={target} revisionNo={model.revisionNo} open
-                                                 close={() => setPanel(undefined)} fixedFormat="MARKDOWN"/>}
+      <ArticleExportPanel key={model.revisionNo} target={target} articleTitle={model.title}
+                          revisionNo={model.revisionNo}
+                          open={panel === 'export'} close={() => setPanel(undefined)} fixedFormat="MARKDOWN"/>
       {propertiesSlot?.target && (propertiesSlot.active || propertiesVisited) && createPortal(
         <ArticlePropertiesPanel detail={currentDetail} active={propertiesSlot.active} organization={organization}
                                 aiWriting={aiWriting} characterCount={editor?.storage.characterCount.characters() ?? 0}
@@ -2255,7 +2259,8 @@ function EditorSession({
         })}>移入回收站</Button>
       </Space>
       <ArticleDiscussionDrawer {...discussionProps} active={panel === 'discussion'} close={() => setPanel(undefined)}/>
-      <ArticleExportPanel target={target} revisionNo={model.revisionNo} open={panel === 'export'}
+      <ArticleExportPanel key={model.revisionNo} target={target} articleTitle={model.title}
+                          revisionNo={model.revisionNo} open={panel === 'export'}
                           close={() => setPanel(undefined)}/>
       {(panel === 'publication' || panel === 'sharing/links') &&
         <ArticleDeliveryPanel key={panel} source={resource(target.scope, 'article', target.articleId)} channel={panel}

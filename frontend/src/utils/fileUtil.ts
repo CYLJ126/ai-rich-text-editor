@@ -1,16 +1,11 @@
-/**
- * 文件名合法性校验
- */
-const sanitizeFileName = (name: string): string => {
-  return (
-    name
-      .trim()
-      .replace(/[<>:"/\\|?*\p{Cc}]/gu, '_') // Windows/Unix 非法字符
-      .replace(/\.+$/, '') // 去除末尾点
-      .slice(0, 255) || // 限制最大长度
-    'untitled'
-  );
-};
+/** 为导出文件保留扩展名，并限制完整文件名的 UTF-8 字节数。 */
+export function articleExportFileName(title: string, extension: 'md' | 'pdf'): string {
+  const suffix = `.${extension}`;
+  const clean = title.trim().replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').replace(/\.+$/, '');
+  const stem = (clean.toLowerCase().endsWith(suffix) ? clean.slice(0, -suffix.length) : clean).trim() || 'untitled';
+  const {read} = new TextEncoder().encodeInto(stem, new Uint8Array(255 - suffix.length));
+  return stem.slice(0, read) + suffix;
+}
 
 /**
  * Export the rendered editor content through the browser's PDF print flow.
@@ -102,7 +97,7 @@ export const exportPdf = (
       }
     `;
     document.head.appendChild(printStyle);
-    document.title = sanitizeFileName(fileName).replace(/\.pdf$/i, '');
+    document.title = articleExportFileName(fileName, 'pdf');
 
     let finished = false;
     const cleanup = () => {

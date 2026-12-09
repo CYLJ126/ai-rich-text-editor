@@ -288,10 +288,10 @@ export async function downloadMarkdownBatch(scope: ArticleScope, items: { articl
   downloadBlob(file, 'articles.md');
 }
 
-export async function downloadExport(scope: ArticleScope, job: ExportJob) {
+export async function downloadExport(scope: ArticleScope, job: ExportJob, fileName?: string) {
   const response = await authenticated('exports/download', scope, {id: job.id});
   const extension = {JSON: 'json', MARKDOWN: 'md', TEXT: 'txt', ZIP: 'zip'}[job.format];
-  downloadBlob(await response.blob(), `article-r${job.revisionNo}.${extension}`);
+  downloadBlob(await response.blob(), fileName ?? `article-r${job.revisionNo}.${extension}`);
 }
 
 function downloadBlob(blob: Blob, name: string) {
