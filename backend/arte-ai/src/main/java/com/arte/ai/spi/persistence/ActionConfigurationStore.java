@@ -3,9 +3,11 @@ package com.arte.ai.spi.persistence;
 import com.arte.ai.api.entry.ActionConfigurations.Receipt;
 import com.arte.ai.api.entry.ActionConfigurations.Revision;
 import com.arte.ai.api.entry.ActionConfigurations.RevisionRef;
+import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 个人动作配置、不可变修订和幂等回执。同一配置的写入在调用方持锁事务内执行。
@@ -20,9 +22,15 @@ public interface ActionConfigurationStore {
 
     record History(long position, Revision revision) {}
 
+    record ActiveConfiguration(State state, Revision revision) {
+        public static final ActiveConfiguration EMPTY = new ActiveConfiguration(State.EMPTY, null);
+    }
+
     record Command(String digest, Receipt receipt) {}
 
     Mono<State> state(String id);
+
+    Mono<Map<String, ActiveConfiguration>> activeConfigurations(Map<String, DefinitionRef> definitionsById);
 
     Mono<State> lock(String id);
 

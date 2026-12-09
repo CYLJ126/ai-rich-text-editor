@@ -9,6 +9,7 @@ import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.auth.ActionConfigurationAccess.Session;
 import com.arte.ai.spi.persistence.ActionConfigurationStore;
+import com.arte.ai.spi.persistence.ActionConfigurationStore.ActiveConfiguration;
 import com.arte.ai.spi.persistence.ActionConfigurationStore.Command;
 import com.arte.ai.spi.persistence.ActionConfigurationStore.History;
 import com.arte.ai.spi.persistence.ActionConfigurationStore.State;
@@ -237,18 +238,43 @@ public final class ActionConfigurationService {
         return independentRead(() -> {
             var definition = definition(entryId);
             String id = id(owner, entryId);
-            return store.state(id).flatMap(state -> {
-                var active = active(definition, state);
-                if (!active.available()) throw new AdmissionException(AI_VERSION_CONFLICT);
-                if (active.ref() == null)
-                    return Mono.just(new Effective(active, values(definition, overrides), definition.templateEditor(), null));
-                return store.revision(id, entryId, active.ref())
-                        .filter(revision -> revision.definitionRef().equals(active.definitionRef()))
-                        .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_VERSION_CONFLICT)))
-                        .map(revision -> new Effective(active, values(definition, merged(revision.overrides(), overrides)),
-                                definition.templateEditor(), revision.messageTemplate()));
+            return store.activeConfigurations(Map.of(id, definition.definitionRef()))
+                    .map(rows -> effective(definition, rows.getOrDefault(id, ActiveConfiguration.EMPTY), overrides));
+        });
+    }
+
+    Mono<Map<String, Effective>> effective(ExecutionOwner owner, List<String> entryIds) {
+        return independentRead(() -> {
+            var requested = new LinkedHashMap<String, DefinitionRef>();
+            for (String entryId : entryIds) {
+                requested.put(id(owner, entryId), definition(entryId).definitionRef());
+            }
+            return store.activeConfigurations(requested).map(rows -> {
+                var available = new HashMap<String, Effective>();
+                requested.forEach((id, definition) -> {
+                    try {
+                        available.put(definition.id(), effective(definition(definition.id()),
+                                rows.getOrDefault(id, ActiveConfiguration.EMPTY), Map.of()));
+                    } catch (AdmissionException error) {
+                        if (error.getResultCode() != AI_VERSION_CONFLICT) throw error;
+                    }
+                });
+                return Map.copyOf(available);
             });
         });
+    }
+
+    private static Effective effective(ActionPresetDefinition definition, ActiveConfiguration configuration,
+                                       Map<String, JsonNode> overrides) {
+        var active = active(definition, configuration.state());
+        if (!active.available()) throw new AdmissionException(AI_VERSION_CONFLICT);
+        if (active.ref() == null)
+            return new Effective(active, values(definition, overrides), definition.templateEditor(), null);
+        var revision = configuration.revision();
+        if (revision == null || !revision.definitionRef().equals(active.definitionRef()))
+            throw new AdmissionException(AI_VERSION_CONFLICT);
+        return new Effective(active, values(definition, merged(revision.overrides(), overrides)),
+                definition.templateEditor(), revision.messageTemplate());
     }
 
     Mono<Effective> trial(ExecutionOwner owner, String entryId, ActionTemplateTrial.Variant variant,

@@ -1,0 +1,157 @@
+{
+  "setup": [
+    {
+      "path": "article/articles/list",
+      "body": {
+        "limit": 100
+      },
+      "expect": "items.0.articleId",
+      "saveAs": "article",
+      "select": {
+        "path": "items",
+        "field": "title",
+        "excludePrefix": "P01 performance fixture"
+      }
+    }
+  ],
+  "scenes": [
+    {
+      "name": "article-action-changes",
+      "steps": [
+        {
+          "path": "ai/action/getConfiguration",
+          "body": {
+            "scope": "$ref:article.scope",
+            "entryId": "translate"
+          },
+          "saveAs": "current",
+          "name": "01-getConfiguration"
+        },
+        {
+          "path": "ai/action/saveRevision",
+          "body": {
+            "scope": "$ref:article.scope",
+            "entryId": "translate",
+            "expectedVersion": "$ref:current.configurationVersion",
+            "definitionRef": "$ref:current.definition.definitionRef",
+            "overrides": {
+              "includeBefore": true
+            }
+          },
+          "write": true,
+          "saveAs": "saved",
+          "name": "02-saveRevision"
+        },
+        {
+          "path": "ai/action/setActiveRevision",
+          "body": {
+            "scope": "$ref:article.scope",
+            "entryId": "translate",
+            "expectedVersion": "$ref:saved.configurationVersion",
+            "selection": "PERSONAL",
+            "presetId": "$ref:saved.savedRevision.ref.presetId",
+            "presetRevision": "$ref:saved.savedRevision.ref.presetRevision"
+          },
+          "write": true,
+          "saveAs": "active",
+          "name": "03-setActiveRevision"
+        },
+        {
+          "path": "article/ai/tasks",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          },
+          "check": {
+            "field": "2.action.selection",
+            "equals": "PERSONAL"
+          },
+          "name": "04-tasks"
+        },
+        {
+          "path": "article/ai/tasks",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          },
+          "check": {
+            "field": "2.includeBefore",
+            "equals": true
+          },
+          "name": "05-tasks"
+        },
+        {
+          "path": "ai/action/setEnabled",
+          "body": {
+            "scope": "$ref:article.scope",
+            "entryId": "translate",
+            "expectedVersion": "$ref:active.configurationVersion",
+            "enabled": false
+          },
+          "write": true,
+          "saveAs": "disabled",
+          "name": "06-setEnabled"
+        },
+        {
+          "path": "article/ai/tasks",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          },
+          "check": {
+            "field": "2.available",
+            "equals": false
+          },
+          "name": "07-tasks"
+        },
+        {
+          "path": "ai/action/setEnabled",
+          "body": {
+            "scope": "$ref:article.scope",
+            "entryId": "translate",
+            "expectedVersion": "$ref:disabled.configurationVersion",
+            "enabled": true
+          },
+          "write": true,
+          "saveAs": "enabled",
+          "name": "08-setEnabled"
+        },
+        {
+          "path": "article/ai/tasks",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          },
+          "check": {
+            "field": "2.available",
+            "equals": true
+          },
+          "name": "09-tasks"
+        },
+        {
+          "path": "ai/action/setActiveRevision",
+          "body": {
+            "scope": "$ref:article.scope",
+            "entryId": "translate",
+            "expectedVersion": "$ref:enabled.configurationVersion",
+            "selection": "SYSTEM_DEFAULT"
+          },
+          "write": true,
+          "name": "10-setActiveRevision"
+        },
+        {
+          "path": "article/ai/tasks",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          },
+          "check": {
+            "field": "2.action.selection",
+            "equals": "SYSTEM_DEFAULT"
+          },
+          "name": "11-tasks"
+        }
+      ]
+    }
+  ]
+}

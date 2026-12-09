@@ -1,0 +1,125 @@
+{
+  "setup": [
+    {
+      "path": "article/articles/list",
+      "body": {
+        "limit": 100
+      },
+      "expect": "items.0.articleId",
+      "saveAs": "article",
+      "select": {
+        "path": "items",
+        "field": "title",
+        "excludePrefix": "P01 performance fixture"
+      }
+    },
+    {
+      "path": "ai/configuration/discoverChatOptions",
+      "body": {
+        "scope": "$ref:article.scope"
+      },
+      "saveAs": "model",
+      "select": {
+        "path": "modelOptions",
+        "withField": "budgetRefs.0"
+      }
+    },
+    {
+      "path": "article/articles/create",
+      "body": {
+        "scope": "$ref:article.scope",
+        "title": "P01 performance fixture",
+        "document": {
+          "schemaVersion": "article-tiptap-v1",
+          "json": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "perf-paragraph"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Baseline fixture."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "write": true,
+      "saveAs": "created",
+      "expect": "value.articleId"
+    }
+  ],
+  "scenes": [
+    {
+      "name": "article-ai-tasks",
+      "steps": [
+        {
+          "path": "article/ai/tasks",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:article.articleId"
+          },
+          "expect": "0.task"
+        }
+      ]
+    },
+    {
+      "name": "article-ai-prepare-translate",
+      "steps": [
+        {
+          "path": "article/ai/prepare",
+          "body": {
+            "target": {
+              "scope": "$ref:article.scope",
+              "articleId": "$ref:created.value.articleId"
+            },
+            "task": "TRANSLATE",
+            "text": "\u76ee\u6807\u8bed\u8a00\uff1a\u82f1\u8bed",
+            "selection": {
+              "material": "RANGE",
+              "base": {
+                "articleVersion": "$ref:created.value.articleVersion",
+                "revisionNo": "$ref:created.value.revisionNo"
+              },
+              "range": {
+                "nodeId": "perf-paragraph",
+                "from": 0,
+                "to": 8
+              },
+              "before": false,
+              "after": false
+            },
+            "references": [],
+            "generation": {
+              "maxOutputTokens": 128,
+              "stopSequences": []
+            },
+            "capability": "$ref:model.capability",
+            "binding": "$ref:model.binding",
+            "budgetRef": "$ref:model.budgetRefs.0",
+            "maxInputTokens": 2048,
+            "timeoutSeconds": 60
+          },
+          "expect": "preparation.prepareId"
+        }
+      ]
+    },
+    {
+      "name": "discover-models",
+      "steps": [
+        {
+          "path": "ai/configuration/discoverChatOptions",
+          "body": {
+            "scope": "$ref:article.scope"
+          }
+        }
+      ]
+    }
+  ]
+}

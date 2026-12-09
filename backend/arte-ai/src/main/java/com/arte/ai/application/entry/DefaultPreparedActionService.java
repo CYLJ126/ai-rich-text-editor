@@ -129,6 +129,14 @@ public final class DefaultPreparedActionService implements PreparedActionService
     }
 
     @Override
+    public Mono<Map<String, ActiveTask>> activeTasks(List<String> entryIds, ExecutionContext context) {
+        return authorization.require(context, AdmissionAuthorization.READ).flatMap(current ->
+                configurations.effective(ExecutionOwners.from(current), entryIds).map(values ->
+                        values.entrySet().stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey,
+                                entry -> new ActiveTask(entry.getValue().active(), entry.getValue().values())))));
+    }
+
+    @Override
     public Mono<Void> requireEnabled(String entryId, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.INVOKE).flatMap(current ->
                 configurations.requireEnabled(ExecutionOwners.from(current), entryId));
@@ -136,13 +144,24 @@ public final class DefaultPreparedActionService implements PreparedActionService
 
     @Override
     public Mono<Preview> prepare(Intent intent, ExecutionContext context) {
+        return prepare(intent, context, true);
+    }
+
+    @Override
+    public Mono<Preview> prepareInEntryContext(Intent intent, ExecutionContext context) {
+        return prepare(intent, context, false);
+    }
+
+    private Mono<Preview> prepare(Intent intent, ExecutionContext context, boolean fresh) {
         return Mono.defer(() -> {
             if (context.parentExecutionId() != null || context.budgetRef() == null)
                 throw new AdmissionException(AI_INVALID_ACTION_INPUT);
-            var previewContext = context.idempotencyKey() != null ? context
+            boolean needsPreviewKey = context.idempotencyKey() == null;
+            var previewContext = !needsPreviewKey ? context
                     : new ExecutionContext(context.executionId(), context.traceId(), context.authorization(), context.deadline(),
                     null, context.budgetRef(), context.releaseRef(), UUID.randomUUID().toString());
-            return authorization.prepare(previewContext, Set.of(AdmissionAuthorization.INVOKE), true, current ->
+            // 预览可复用入口为同一执行上下文准备的配置。提交和派发仍独立复核当前授权。
+            return authorization.prepare(previewContext, Set.of(AdmissionAuthorization.INVOKE), fresh || needsPreviewKey, current ->
                     configurations.effective(ExecutionOwners.from(current), intent.entryId(), intent.overrides())
                             .flatMap(effective -> policies.current(current).map(policy -> policy.intersect(ceiling))
                                     .flatMap(policy -> bindings.resolve(intent.binding(), intent.capability(), current)

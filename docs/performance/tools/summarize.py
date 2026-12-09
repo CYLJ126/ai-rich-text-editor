@@ -28,6 +28,7 @@ query_counts = collections.Counter()
 query_times = collections.Counter()
 connections = {}
 auth = {}
+server_first_write = {}
 for path in args.sql:
     with (gzip.open(path, "rt") if path.suffix == ".gz" else path.open()) as lines:
         for line in lines:
@@ -48,6 +49,8 @@ with args.http.open() as lines:
         except json.JSONDecodeError:
             continue
         if row["traceId"] in traces:
+            if row.get("serverFirstWriteMs") is not None:
+                server_first_write[row["traceId"]] = row["serverFirstWriteMs"]
             if row.get("connectionCount", 0) > 0:
                 connections[row["traceId"]] = row["connectionAcquireMs"]
             if row.get("initialAuthorizationCount", 0) > 0:
@@ -84,6 +87,7 @@ for name, scene in run["runs"].items():
         rows[step]["skipped"] = run["count"] - result["valid"] - result["errors"]
         keys = [key for key in step_traces if key in query_counts]
         rows[step].update(
+            serverFirstWriteMsP95=p95([server_first_write[key] for key in step_traces if key in server_first_write]),
             sqlSamples=len(keys),
             sqlCountP95=p95([query_counts[key] for key in keys]),
             sqlSumMsP95=p95([query_times[key] for key in keys]),

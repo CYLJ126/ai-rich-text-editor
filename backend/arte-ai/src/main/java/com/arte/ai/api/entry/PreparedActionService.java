@@ -27,9 +27,17 @@ public interface PreparedActionService {
 
     Mono<ActiveTask> activeTask(String entryId, ExecutionContext context);
 
+    /** Entries with an unavailable active version are omitted. */
+    Mono<Map<String, ActiveTask>> activeTasks(List<String> entryIds, ExecutionContext context);
+
     Mono<Void> requireEnabled(String entryId, ExecutionContext context);
 
     Mono<Preview> prepare(Intent intent, ExecutionContext context);
+
+    /** Preview using the configuration prepared by the trusted entry for this exact context. */
+    default Mono<Preview> prepareInEntryContext(Intent intent, ExecutionContext context) {
+        return prepare(intent, context);
+    }
 
     Mono<ActionTemplateTrial.Comparison> prepareTemplateTrial(Intent intent, ActionTemplateTrial.Variant variant,
                                                              boolean compareWithDefault, Instant sourceExpiry,

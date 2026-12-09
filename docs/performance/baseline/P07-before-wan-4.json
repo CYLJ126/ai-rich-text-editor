@@ -1,0 +1,54 @@
+{
+  "count": 10,
+  "concurrency": 4,
+  "scenarios": {
+    "article-ai-tasks": {
+      "article/ai/tasks": {
+        "valid": 10,
+        "p50": 2563.48,
+        "p95": 2670.09,
+        "max": 2670.09,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 2663.25,
+        "sqlSamples": 10,
+        "sqlCountP95": 35,
+        "sqlSumMsP95": 1348.83,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 433.64
+      }
+    },
+    "article-ai-prepare-translate": {
+      "article/ai/prepare": {
+        "valid": 10,
+        "p50": 20228.85,
+        "p95": 22980.33,
+        "max": 22980.33,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 22974.38,
+        "sqlSamples": 10,
+        "sqlCountP95": 182,
+        "sqlSumMsP95": 17424.72,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 3603.52
+      }
+    },
+    "discover-models": {
+      "ai/configuration/discoverChatOptions": {
+        "valid": 10,
+        "p50": 5542.31,
+        "p95": 7179.9,
+        "max": 7179.9,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 7170.82,
+        "sqlSamples": 10,
+        "sqlCountP95": 68,
+        "sqlSumMsP95": 6092.52,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": 1605.57
+      }
+    }
+  }
+}

@@ -4,13 +4,15 @@ network=arte-performance-p01
 mysql_container=${ARTE_PERF_MYSQL_CONTAINER:-mysql}
 redis_container=arte-performance-redis
 backend_container=arte-performance-backend
+delay_container=arte-performance-mysql-delay
 repo=$(git rev-parse --show-toplevel)
 private="$repo/docs/performance/.local"
-jar="$repo/backend/arte-app/target/arte-app-boot.jar"
+jar="${ARTE_PERF_JAR:-$repo/backend/arte-app/target/arte-app-boot.jar}"
 
 case "${1:-}" in
   stop)
-    docker rm -f "$backend_container" "$redis_container" >/dev/null 2>&1 || true
+    docker stop -t 15 "$backend_container" >/dev/null 2>&1 || true
+    docker rm -f "$backend_container" "$redis_container" "$delay_container" >/dev/null 2>&1 || true
     docker network disconnect "$network" "$mysql_container" >/dev/null 2>&1 || true
     docker network rm "$network" >/dev/null 2>&1 || true
     exit 0
@@ -33,6 +35,13 @@ test -s "$password_file"
 } > "$private/mysql-runtime.env"
 docker network create --internal "$network" >/dev/null
 docker network connect --alias perf-mysql "$network" "$mysql_container"
+database=perf-mysql:3306
+if test -n "${ARTE_PERF_DB_DELAY_MS:-}"; then
+  docker run -d --pull never --name "$delay_container" --network "$network" \
+    --mount "type=bind,src=$repo/docs/performance/tools/mysql-delay.mjs,dst=/perf/mysql-delay.mjs,readonly" \
+    node:22-alpine node /perf/mysql-delay.mjs "$ARTE_PERF_DB_DELAY_MS" >/dev/null
+  database="$delay_container:3306"
+fi
 docker run -d --pull never --name "$redis_container" --network "$network" \
   redis:7.4-alpine redis-server --save "" --appendonly no >/dev/null
 set -- -jar /perf/arte.jar
@@ -43,7 +52,7 @@ if test "${ARTE_PERF_FIXED_MODEL:-false}" = true; then
 fi
 docker run -d --pull never --name "$backend_container" --network "container:$redis_container" \
   --env-file "$private/mysql-runtime.env" \
-  -e 'ARTE_DB_R2DBC_URL=r2dbc:mysql://perf-mysql:3306/arte_test_performance?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true' \
+  -e "ARTE_DB_R2DBC_URL=r2dbc:mysql://$database/arte_test_performance?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true" \
   -e ARTE_LOG_PATH=/perf/logs -e TZ=Asia/Shanghai \
   --mount "type=bind,src=$jar,dst=/perf/arte.jar,readonly" \
   --mount "type=bind,src=$private/logs,dst=/perf/logs" \

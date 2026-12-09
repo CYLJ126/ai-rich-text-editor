@@ -11,6 +11,8 @@ import com.arte.core.diagnostics.RequestObservation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.MDC;
 import org.springframework.core.ResolvableType;
 import org.springframework.http.MediaType;
@@ -76,14 +78,16 @@ public class AiRequestObservationTest {
         database.execute("DROP ALL OBJECTS");
     }
 
-    @Test
-    void capturesAuthorizationAndTraceAcrossTimerAndSchedulerInWebFlux() {
-        var response = client.post().uri("/ai/probe").header("X-Arte-Measurement-Id", "single-1")
+    @ParameterizedTest
+    @ValueSource(strings = {"/ai/probe", "/article/ai/probe"})
+    void capturesAuthorizationAndTraceAcrossTimerAndSchedulerInWebFlux(String path) {
+        var response = client.post().uri(path).header("X-Arte-Measurement-Id", "single-1")
                 .exchange().expectStatus().isOk().expectBody(String.class).returnResult();
         String trace = response.getResponseHeaders().getFirst("X-Arte-Trace-Id");
         assertEquals(trace, response.getResponseBody());
         var metric = controller.metric.get();
         var report = report(metric);
+        assertEquals(path, report.get("path"));
         assertEquals("single-1", report.get("measurementId"));
         assertEquals(trace, report.get("traceId"));
         assertEquals(1L, report.get("initialAuthorizationCount"));
@@ -214,7 +218,7 @@ public class AiRequestObservationTest {
             });
         }
 
-        @PostMapping(value = "/ai/probe", produces = MediaType.TEXT_PLAIN_VALUE)
+        @PostMapping(value = {"/ai/probe", "/article/ai/probe"}, produces = MediaType.TEXT_PLAIN_VALUE)
         Mono<String> probe(ServerWebExchange exchange) {
             return authorize(exchange).flatMap(context -> Mono.delay(Duration.ofMillis(25))
                     .then(read()).thenReturn(context.traceId()));

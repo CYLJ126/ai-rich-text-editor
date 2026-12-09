@@ -157,17 +157,21 @@ public final class ArticleAiService {
             if (preparedActions == null) return Mono.just(List.of());
             return readContext(auth, target, false, current -> {
                 sameActor(actor, current);
-                return Flux.fromArray(Task.values()).concatMap(task -> preparedActions.activeTask(task.action().id(), current)
-                        .map(value -> new TaskAvailability(task, value.action().enabledForUse(),
-                                value.action().enabledForUse() ? null : "任务已停用，请在 AI 任务配置中启用。", value.action(),
-                                task.editsRange() && value.values().getOrDefault("includeBefore", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean(),
-                                task.editsRange() && value.values().getOrDefault("includeAfter", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean(),
-                                task == Task.CONTINUE && templateSources != null))
-                        .onErrorResume(AdmissionException.class, error -> error.getResultCode() == ResultCodeEnum.AI_VERSION_CONFLICT
-                                ? Mono.just(new TaskAvailability(task, false, "生效版本需重新配置", null, false, false))
-                                : Mono.error(error))).collectList();
+                var tasks = List.of(Task.values());
+                var entryIds = tasks.stream().map(task -> task.action().id()).toList();
+                return preparedActions.activeTasks(entryIds, current).map(available -> tasks.stream()
+                        .map(task -> taskAvailability(task, available.get(task.action().id()))).toList());
             });
         }));
+    }
+
+    private TaskAvailability taskAvailability(Task task, PreparedActionService.ActiveTask value) {
+        if (value == null) return new TaskAvailability(task, false, "生效版本需重新配置", null, false, false);
+        return new TaskAvailability(task, value.action().enabledForUse(),
+                value.action().enabledForUse() ? null : "任务已停用，请在 AI 任务配置中启用。", value.action(),
+                task.editsRange() && value.values().getOrDefault("includeBefore", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean(),
+                task.editsRange() && value.values().getOrDefault("includeAfter", tools.jackson.databind.node.BooleanNode.FALSE).asBoolean(),
+                task == Task.CONTINUE && templateSources != null);
     }
 
     public Mono<TaskPreview> prepareTask(TrustedActor actor, Authentication auth, Submit request) {
@@ -192,9 +196,9 @@ public final class ArticleAiService {
                 var intent = new PreparedActionService.Intent(request.task().action().id(), fixed.target(), fixed.before(), fixed.after(), fixed.references(),
                         overrides, instruction, request.capability(), request.binding(), request.maxInputTokens(), request.generation().maxOutputTokens());
                 return contexts.prepare(auth, request.target(), ArticleAiExecutionContext.Operation.ACTION, Duration.ofSeconds(request.timeoutSeconds()),
-                        request.budgetRef(), properties.releaseRef(), null, current -> {
+                        request.budgetRef(), properties.releaseRef(), UUID.randomUUID().toString(), current -> {
                             sameActor(actor, current);
-                            return preparedActions.prepare(intent, current).flatMap(preview -> {
+                            return preparedActions.prepareInEntryContext(intent, current).flatMap(preview -> {
                                 var prepared = new Prepared(preview.prepareId(), preview.expiresAt(), preview.action(), preview.contentDigest());
                                 var plan = new Plan(request.withPrepareId(preview.prepareId()), fixed.target(), fixed.references(),
                                         preview.contentDigest(), current.executionId(), current.deadline(), guidance, prepared);

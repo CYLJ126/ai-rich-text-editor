@@ -49,6 +49,29 @@ public final class R2dbcActionConfigurationStore implements ActionConfigurationS
     }
 
     @Override
+    public Mono<Map<String, ActiveConfiguration>> activeConfigurations(Map<String, DefinitionRef> definitionsById) {
+        if (definitionsById.isEmpty()) return Mono.just(Map.of());
+        return database.sql("""
+                        SELECT c.id, c.configuration_version, c.active_preset_id, c.active_revision,
+                               c.active_definition_version, c.enabled, r.definition_version, r.overrides_json,
+                               r.message_template_json
+                        FROM arte_ai_action_configuration c
+                        LEFT JOIN arte_ai_action_revision r ON r.configuration_id = c.id
+                            AND r.preset_id = c.active_preset_id AND r.preset_revision = c.active_revision
+                            AND r.definition_version = c.active_definition_version
+                        WHERE c.id IN (:ids)
+                        """)
+                .bind("ids", definitionsById.keySet()).map((row, metadata) -> {
+                    String id = row.get("id", String.class);
+                    var definition = definitionsById.get(id);
+                    var state = state(row);
+                    var revision = definition.version().equals(row.get("definition_version", String.class))
+                            ? revision(row, definition.id(), state.active()) : null;
+                    return Map.entry(id, new ActiveConfiguration(state, revision));
+                }).all().collectMap(Map.Entry::getKey, Map.Entry::getValue);
+    }
+
+    @Override
     public Mono<State> lock(String id) {
         return transactions.requireWritable().then(database.sql("""
                         INSERT INTO arte_ai_action_configuration (id, configuration_version) VALUES (:id, 0)
