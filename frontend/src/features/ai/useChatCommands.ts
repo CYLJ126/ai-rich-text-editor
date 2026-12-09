@@ -66,6 +66,7 @@ export function useChatCommands(
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const [refreshProblem, setRefreshProblem] = useState('');
   const [storageError, setStorageError] = useState(initial.damaged);
   const [previews, setPreviews] = useState<Record<string, ChatPreview>>({});
   const previewByOperation = useRef(new Map<string, ChatPreview>());
@@ -73,7 +74,7 @@ export function useChatCommands(
   const observed = useRef(new Set<string>());
   const closed = useRef(new Set<string>());
   const foreignKey = useRef<string | undefined>(undefined);
-  const active = useRef<AbortController | null>(null);
+  const active = useRef<{controller: AbortController; background: boolean} | null>(null);
   const mounted = useRef<AbortController | null>(null);
   const callbacks = useRef({
     onAccepted,
@@ -188,20 +189,28 @@ export function useChatCommands(
     return {receipt: waiting ?? originalReceipt ?? previousForeign, settings};
   }
 
-  // Serialize reads and writes per mounted composer. Admission correctness across tabs is server-owned.
-  async function run(action: (signal: AbortSignal) => Promise<void>, fallback: string) {
-    if (active.current || !mounted.current || mounted.current.signal.aborted) return;
+  // Explicit actions do their own fresh reads and can supersede a passive refresh.
+  async function run(action: (signal: AbortSignal) => Promise<void>, fallback: string, background = false) {
+    const previous = active.current;
+    if (!mounted.current || mounted.current.signal.aborted || (previous && (background || !previous.background))) return;
+    previous?.controller.abort();
     const controller = new AbortController();
     const credential = currentAiCredential();
-    active.current = controller;
-    setBusy(true);
-    setProblem('');
-    setCorrection(null);
+    const operation = {controller, background};
+    active.current = operation;
+    setBusy(!background);
+    if (!background) {
+      setProblem('');
+      setCorrection(null);
+    }
     try {
       await action(controller.signal);
+      if (!controller.signal.aborted && credential === currentAiCredential()) setRefreshProblem('');
     } catch (error) {
       if (!controller.signal.aborted && credential === currentAiCredential()) {
-        if (error instanceof AiApiError && error.code === '205008') {
+        if (background) {
+          setRefreshProblem(error instanceof AiApiError ? error.message : fallback);
+        } else if (error instanceof AiApiError && error.code === '205008') {
           setCorrection('tool-history');
           setProblem('当前工具无法使用这组资料或历史。可以停用本轮工具，或调整历史后再预检。');
         } else if (error instanceof AiApiError && ['205035', '205036', '205052'].includes(error.code ?? '')) {
@@ -215,48 +224,49 @@ export function useChatCommands(
         if (error instanceof AiApiError && error.code === '205001') callbacks.current.onConfigurationUnavailable?.();
       }
     } finally {
-      if (active.current === controller) {
+      if (active.current === operation) {
         active.current = null;
         if (!controller.signal.aborted && credential === currentAiCredential()) setBusy(false);
       }
     }
   }
 
-  const reload = () => run(async signal => {
+  const reload = (background = false) => run(async signal => {
     await refresh(signal, true);
-  }, '无法读取发送和会话配置，请重试。');
+  }, '无法读取发送和会话配置，请重试。', background);
 
   useEffect(() => {
     if (!available) return;
     const controller = new AbortController();
     mounted.current = controller;
+    const refreshInBackground = () => void reload(true);
     const logout = (event: Event) => {
       if ((event as CustomEvent).detail === context.userId) {
         controller.abort();
-        active.current?.abort();
+        active.current?.controller.abort();
       }
     };
     const storage = (event: StorageEvent) => {
-      if (event.key === key) void reload();
+      if (event.key === key) refreshInBackground();
     };
     const visible = () => {
-      if (document.visibilityState !== 'hidden') void reload();
+      if (document.visibilityState !== 'hidden') refreshInBackground();
     };
     const defaultsChanged = (event: Event) => {
-      if ((event as CustomEvent).detail === storageKey(context, 'chat-defaults-apply', conversationId)) void reload();
+      if ((event as CustomEvent).detail === storageKey(context, 'chat-defaults-apply', conversationId)) refreshInBackground();
     };
-    void reload();
+    refreshInBackground();
     window.addEventListener(CHAT_DEFAULTS_CHANGED, defaultsChanged);
-    window.addEventListener('focus', reload);
+    window.addEventListener('focus', refreshInBackground);
     document.addEventListener('visibilitychange', visible);
     window.addEventListener('storage', storage);
     window.addEventListener('arte-account-session-cleared', logout);
     return () => {
       controller.abort();
-      active.current?.abort();
+      active.current?.controller.abort();
       active.current = null;
       window.removeEventListener(CHAT_DEFAULTS_CHANGED, defaultsChanged);
-      window.removeEventListener('focus', reload);
+      window.removeEventListener('focus', refreshInBackground);
       document.removeEventListener('visibilitychange', visible);
       window.removeEventListener('storage', storage);
       window.removeEventListener('arte-account-session-cleared', logout);
@@ -360,7 +370,7 @@ export function useChatCommands(
     ready,
     defaults,
     busy,
-    problem,
+    problem: problem || refreshProblem,
     correction,
     storageError,
     pending,

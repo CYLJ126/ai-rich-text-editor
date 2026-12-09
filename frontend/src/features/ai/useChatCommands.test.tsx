@@ -171,6 +171,45 @@ describe('public chat commands', () => {
     expect(readValue(key).value).toBeNull();
   });
 
+  it('sends on the first click while a focus refresh is still running', async () => {
+    const panel = await mount('chat');
+    let refreshSignal: AbortSignal | undefined;
+    vi.mocked(api.getChatDefaults)
+      .mockImplementationOnce((_, options) => new Promise((_resolve, reject) => {
+        refreshSignal = options?.signal;
+        refreshSignal?.addEventListener('abort', () => reject(refreshSignal?.reason), {once: true});
+      }))
+      .mockResolvedValue({version: 4, settings});
+    vi.mocked(api.sendChatCommand).mockImplementation(async (_, operationKey) => accepted(operationKey));
+
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(refreshSignal).toBeDefined();
+    expect(panel.result.current.command.busy).toBe(false);
+    await start(panel);
+
+    expect(refreshSignal?.aborted).toBe(true);
+    expect(api.preflightChat).toHaveBeenCalledExactlyOnceWith({
+      scope: context.scope, intent: {...intent, defaultsVersion: 4},
+    }, expect.anything());
+    expect(api.sendChatCommand).toHaveBeenCalledOnce();
+    expect(panel.result.current.draft.draft.text).toBe('');
+  });
+
+  it('keeps a send failure visible after a successful focus refresh', async () => {
+    const panel = await mount('chat');
+    vi.mocked(api.preflightChat).mockRejectedValueOnce(new Error('connection lost'));
+    await start(panel);
+    const problem = panel.result.current.command.problem;
+    expect(problem).toContain('预检');
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(panel.result.current.command.problem).toBe(problem);
+    expect(panel.result.current.draft.draft.text).toBe('first');
+  });
+
   it('associates a recovered run preview only with its accepted execution', async () => {
     const panel = await mount('chat');
     vi.mocked(api.sendChatCommand).mockRejectedValueOnce(new Error('connection lost'));

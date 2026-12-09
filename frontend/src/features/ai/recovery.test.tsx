@@ -505,6 +505,15 @@ it.each([
   fireEvent.change(input, {target: {value: '检查正文'}});
   const send = screen.getByRole('button', {name: '发送'});
   await waitFor(() => expect(send).toBeEnabled());
+  let focusRefresh: AbortSignal | undefined;
+  vi.mocked(publicChat.getChatDefaults).mockImplementationOnce((_, request) => new Promise((_resolve, reject) => {
+    focusRefresh = request?.signal;
+    focusRefresh?.addEventListener('abort', () => reject(focusRefresh?.reason), {once: true});
+  }));
+  act(() => window.dispatchEvent(new Event('focus')));
+  expect(focusRefresh).toBeDefined();
+  await waitFor(() => expect(send).toBeEnabled());
+  expect(focusRefresh?.aborted).toBe(false);
   if (modelPlacement === 'host') {
     fireEvent.compositionStart(input);
     fireEvent.keyDown(input, {key: 'Enter'});
@@ -515,6 +524,7 @@ it.each([
     fireEvent.click(send);
   }
   await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+  expect(focusRefresh?.aborted).toBe(true);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(api.turnsForChat).not.toHaveBeenCalled();
   expect(publicChat.preflightChat).toHaveBeenCalledOnce();
