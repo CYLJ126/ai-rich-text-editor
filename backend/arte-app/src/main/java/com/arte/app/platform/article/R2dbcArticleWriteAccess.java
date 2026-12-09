@@ -1,38 +1,30 @@
 package com.arte.app.platform.article;
 
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.ArticleSharingService.Selection;
 import com.arte.article.application.access.ArticleResourceStates;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
-import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.contract.ArticleOrganization.ShareItem;
+import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.access.ResourceAclSupport;
-import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantSourceEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.AccessDecision;
-import com.arte.app.platform.persistence.R2dbcResourceAcl;
-import com.arte.core.pojo.access.ResourceAccess;
-import com.arte.core.pojo.access.ResourceDescriptor;
-import com.arte.core.pojo.access.ResourceGrant;
-import com.arte.core.pojo.access.ResourceOwnership;
-import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.access.ResourceType;
-import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
+import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -41,37 +33,14 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_ATTACH;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_CREATE;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_SHARE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
-import static com.arte.core.constant.platform.PlatformActions.COLLECTION_CREATE;
-import static com.arte.core.constant.platform.PlatformActions.COLLECTION_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.COLLECTION_SHARE;
-import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
-import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
-import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
+import static com.arte.core.constant.platform.PlatformActions.*;
+import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
  * 在文章写入事务内锁定工作区、文章身份、ACL 及生效的容器共享来源。
@@ -91,6 +60,15 @@ final class R2dbcArticleWriteAccess {
 
     private record DisplayResource(Scope scope, ResourceRef resource) {}
     private record DisplayFacts(Head head, ResourceAccess acl, Mono<List<ResourceGrant>> grants) {}
+
+    /**
+     * 目录候选的一条授权。授权记录无效时，整篇文章从本批结果中排除。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/09 ✾
+     */
+    private record FolderArticleGrant(String resourceKey, ResourceGrant grant) {
+    }
 
     R2dbcArticleWriteAccess(DatabaseClient database, R2dbcWorkspaceAccessStore workspaces, PlatformJson json,
                            Clock clock, boolean organizationEnabled) {
@@ -218,6 +196,85 @@ final class R2dbcArticleWriteAccess {
 
     Mono<Set<String>> allowedFolderOptions(WorkspaceSnapshot snapshot, List<String> folderIds) {
         return allowedContainers(snapshot, ARTICLE_FOLDER, folderIds, Set.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_EDIT));
+    }
+
+    Mono<List<String>> readableFolderArticles(Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<String> ids) {
+        if (ids.isEmpty() || ResourceAclSupport.policy(ARTICLE_READ, snapshot, false) != AccessReasonEnum.ALLOWED) {
+            return Mono.just(List.of());
+        }
+        return folderArticleHeads(scope, ids).flatMap(heads -> folderArticleAccess(heads).flatMap(roots ->
+                        folderArticleGrants(roots).flatMap(grants -> Flux.fromIterable(ids)
+                                .concatMap(id -> {
+                                    String key = resourceKey(new ResourceRef(scope.tenantId(), ARTICLE, id));
+                                    ResourceAccess acl = roots.get(key);
+                                    List<ResourceGrant> records = grants.getOrDefault(key, List.of());
+                                    if (acl == null || records.size() > MAX_GRANTS || records.stream().anyMatch(Objects::isNull)) {
+                                        return Mono.empty();
+                                    }
+                                    return requireAction(principal, new Target(scope, id), snapshot, heads.get(key), acl, records, ARTICLE_READ, true)
+                                            .thenReturn(id).onErrorResume(ignored -> Mono.empty());
+                                }, 1).collectList())))
+                // 批量 SQL 失败时沿用逐篇验权，避免一次失败遮蔽其他可读文章。
+                .onErrorResume(ignored -> Flux.fromIterable(ids)
+                        .concatMap(id -> requireRead(principal, new Target(scope, id), snapshot)
+                                .thenReturn(id).onErrorResume(PlatformException.class, failure -> Mono.empty()), 1)
+                        .collectList());
+    }
+
+    private Mono<Map<String, Head>> folderArticleHeads(Scope scope, List<String> ids) {
+        ResourceOwnership ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        return database.sql("""
+                        SELECT id, state, version, created_by, access_restriction_mode FROM arte_article_document
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id IN (:ids) FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("ids", ids)
+                .map((row, metadata) -> readHead(row, new ResourceRef(scope.tenantId(), ARTICLE, row.get("id", String.class)), ownership))
+                .all().collectMap(head -> resourceKey(head.descriptor().resource()));
+    }
+
+    private Mono<Map<String, ResourceAccess>> folderArticleAccess(Map<String, Head> heads) {
+        if (heads.isEmpty()) {
+            return Mono.just(Map.of());
+        }
+        return database.sql("""
+                        SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
+                        FROM arte_platform_resource_access WHERE resource_key IN (:keys) FOR UPDATE
+                        """).bind("keys", List.copyOf(heads.keySet()))
+                .map((row, metadata) -> {
+                    ResourceDescriptor descriptor = heads.get(row.get("resource_key", String.class)).descriptor();
+                    try {
+                        return Optional.of(readAccess(row, descriptor.resource(), descriptor.ownership()));
+                    } catch (RuntimeException rejected) {
+                        return Optional.<ResourceAccess>empty();
+                    }
+                }).all().filter(Optional::isPresent).map(Optional::orElseThrow)
+                .collectMap(acl -> resourceKey(acl.resource()));
+    }
+
+    private Mono<Map<String, List<ResourceGrant>>> folderArticleGrants(Map<String, ResourceAccess> roots) {
+        if (roots.isEmpty()) {
+            return Mono.just(Map.of());
+        }
+        // 在授权表本身执行锁定读取，并为每个资源单独保留授权数量上限。
+        return database.sql("""
+                        SELECT grants.id, grants.resource_key, grants.source_identity_digest, grants.payload, grants.version
+                        FROM arte_platform_resource_access acl
+                        JOIN LATERAL (
+                            SELECT id, resource_key, source_identity_digest, payload, version
+                            FROM arte_platform_resource_grant
+                            WHERE resource_key = acl.resource_key ORDER BY id LIMIT :limit FOR UPDATE
+                        ) grants ON TRUE
+                        WHERE acl.resource_key IN (:keys)
+                        ORDER BY grants.resource_key, grants.id FOR UPDATE OF acl
+                        """).bind("keys", List.copyOf(roots.keySet())).bind("limit", MAX_GRANTS + 1)
+                .map((row, metadata) -> {
+                    String key = row.get("resource_key", String.class);
+                    try {
+                        return new FolderArticleGrant(key, readGrant(row, roots.get(key).resource()));
+                    } catch (RuntimeException rejected) {
+                        return new FolderArticleGrant(key, null);
+                    }
+                }).all().collect(HashMap::new,
+                        (grants, row) -> grants.computeIfAbsent(row.resourceKey(), key -> new ArrayList<>()).add(row.grant()));
     }
 
     Mono<Set<String>> allowedContainers(WorkspaceSnapshot snapshot, ResourceType type, List<String> ids, Set<Action> actions) {
@@ -565,9 +622,13 @@ final class R2dbcArticleWriteAccess {
         return scope(target, """
                 SELECT state, version, created_by, access_restriction_mode FROM arte_article_document
                 WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
-                """ + locking(lock)).map((row, metadata) -> new Head(new ResourceDescriptor(resource, ownership,
-                row.get("state", String.class), row.get("version", Long.class), row.get("created_by", String.class)),
-                row.get("access_restriction_mode", String.class))).one().switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
+                """ + locking(lock)).map((row, metadata) -> readHead(row, resource, ownership))
+                .one().switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
+    private static Head readHead(Row row, ResourceRef resource, ResourceOwnership ownership) {
+        return new Head(new ResourceDescriptor(resource, ownership, row.get("state", String.class),
+                row.get("version", Long.class), row.get("created_by", String.class)), row.get("access_restriction_mode", String.class));
     }
 
     private Mono<ResourceAccess> access(ResourceDescriptor descriptor) {

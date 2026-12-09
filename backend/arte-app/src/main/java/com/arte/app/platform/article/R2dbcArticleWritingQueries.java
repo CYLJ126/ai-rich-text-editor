@@ -76,7 +76,6 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
-import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
@@ -1067,7 +1066,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                                 .collectList().map(folders -> new FolderContents(folders, List.of()))
                                 : visibleFolderPage(limit, skip, 0, new ArrayList<String>(limit),
                                         offset -> organization.folderArticleIds(scope, parentId, offset, FOLDER_CONTENT_BATCH),
-                                        ids -> readableArticles(principal, snapshot, scope, ids).collectList())
+                                ids -> articles.readableFolderArticles(principal, snapshot, scope, ids))
                                 .flatMap(ids -> organization.folderArticleSummaries(scope, ids))
                                 .map(summaries -> new FolderContents(found, summaries)));
             });

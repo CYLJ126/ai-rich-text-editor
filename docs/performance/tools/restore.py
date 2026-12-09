@@ -14,6 +14,7 @@ from snapshot import DAILYWORK, IDENTIFIER, INVENTORY, TARGET, command, sql
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("snapshot", type=Path)
 parser.add_argument("--container", default="mysql")
+parser.add_argument("--host-port", type=int, default=3306)
 parser.add_argument("--database-user", choices=("arte_test_u", "arte_perf_p01"), default="arte_test_u")
 parser.add_argument("--database-password-file", type=Path, default=Path("docs/performance/.local/mysql-password"))
 parser.add_argument("--replace", action="store_true", help="Replace tables in the local performance database")
@@ -33,8 +34,8 @@ with gzip.open(archive, "rb") as data:
     if hashlib.file_digest(data, "sha256").hexdigest() != manifest["snapshotSha256"]:
         raise SystemExit("Snapshot checksum does not match the verified manifest")
 mapping = subprocess.check_output(["docker", "port", args.container, "3306/tcp"], text=True)
-if mapping.strip() != "127.0.0.1:3306":
-    raise SystemExit("Target container must publish MySQL on 127.0.0.1:3306")
+if mapping.strip() != f"127.0.0.1:{args.host_port}":
+    raise SystemExit("Target container must publish MySQL on the specified loopback port")
 env = dict(os.environ, MYSQL_PWD=args.database_password_file.read_text().rstrip("\r\n"))
 cli = command(args.container, "mysql", "127.0.0.1", 3306, args.database_user, TARGET, "PREFERRED")
 if sql(cli, env, "SELECT DATABASE()") != [TARGET]:

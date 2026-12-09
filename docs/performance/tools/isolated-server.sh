@@ -24,7 +24,7 @@ esac
 umask 077
 mkdir -p "$private/logs" "$private/fixed-model"
 test -f "$jar"
-test "$(docker port "$mysql_container" 3306/tcp)" = '127.0.0.1:3306'
+test "$(docker port "$mysql_container" 3306/tcp)" = "127.0.0.1:${ARTE_PERF_MYSQL_HOST_PORT:-3306}"
 db_user=${ARTE_PERF_DB_USER:-arte_test_u}
 case "$db_user" in arte_test_u|arte_perf_p01) ;; *) exit 2 ;; esac
 password_file=${ARTE_PERF_DB_PASSWORD_FILE:-"$private/mysql-password"}

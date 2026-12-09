@@ -3,6 +3,7 @@ import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
 import {resolve, sep} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 
 const [fixturePath, outputPath, repetitions = '30', parallelism = '1'] = process.argv.slice(2);
 const count = Number(repetitions);
@@ -123,6 +124,13 @@ async function execute(steps, vars, warmup) {
           ? typeof value === 'string' && documentText(JSON.parse(value)) === step.check.documentTextEquals
           : Object.is(value, step.check.equals);
       }
+        if (sample.ok && step.checks) {
+            sample.ok = step.checks.every(check => {
+                const result = field(data, check.field);
+                const actual = check.pluck && Array.isArray(result) ? result.map(item => field(item, check.pluck)) : result;
+                return isDeepStrictEqual(actual, expand(check.equals, vars));
+            });
+        }
       if (step.saveAs && sample.ok) {
         const value = step.select ? field(data, step.select.path).find(item =>
           step.select.withField !== undefined ? field(item, step.select.withField) !== undefined

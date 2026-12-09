@@ -2,13 +2,11 @@ package com.arte.app.platform.article;
 
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.serialization.CanonicalJson;
+import com.arte.app.platform.article.R2dbcArticleDeliveryWriteStore.StoredDelivery;
 import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.Head;
 import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.Revision;
 import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.RevisionChange;
-import com.arte.app.platform.article.R2dbcArticleOrganizationStore.CurrentCollection;
 import com.arte.app.platform.article.R2dbcArticleOrganizationStore.CurrentFolder;
-import com.arte.app.platform.article.R2dbcArticleOrganizationStore.CollectionRelation;
-import com.arte.app.platform.article.R2dbcArticleDeliveryWriteStore.StoredDelivery;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
@@ -63,7 +61,6 @@ import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnaps
 import com.arte.core.enums.access.*;
 import com.arte.core.enums.collection.CollectionMemberOperation;
 import com.arte.core.enums.platform.*;
-import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
@@ -90,7 +87,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.access.AccessDeniedException;
@@ -119,26 +115,6 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.DELIVERY_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.EXPORT_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.IMPORT_BATCH_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.POLICY_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.THREAD_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.TRASH_BATCH_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.TRASH_RESULT;
-import static com.arte.article.contract.ArticleOrganization.COLLECTION_RESULT;
-import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
-import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
-import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
-import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
-import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
-import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
-import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
-import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
-import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
-import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.article.application.ArticleCollectionService.COLLECTION_VIEW_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.article.contract.ArticleSearch.REBUILD_RESULT;
@@ -3632,6 +3608,10 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Void> requireRead(Principal principal, Target target, WorkspaceSnapshot snapshot) {
         return access.requireRead(principal, target, snapshot).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
+    }
+
+    Mono<List<String>> readableFolderArticles(Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<String> ids) {
+        return access.readableFolderArticles(principal, snapshot, scope, ids);
     }
 
     @Override
