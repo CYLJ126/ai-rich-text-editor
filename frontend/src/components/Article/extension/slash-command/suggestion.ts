@@ -383,8 +383,9 @@ const getSuggestions = (onImage?: (range: Range) => void,
       });
     },
     render: () => {
-      let component: ReactRenderer<SuggestionListHandle, SuggestionListProps>;
+      let component: ReactRenderer<SuggestionListHandle, SuggestionListProps> | undefined;
       let initialPositionFrame: number | undefined;
+      let showAfter = 0;
       let showTimer: ReturnType<typeof setTimeout> | undefined;
 
       const setInitialPosition = (editor: Editor, element: HTMLElement) => {
@@ -405,65 +406,52 @@ const getSuggestions = (onImage?: (range: Range) => void,
         initialPositionFrame = undefined;
       };
 
-      return {
-        onStart: (props) => {
-          if (initialPositionFrame !== undefined) {
-            cancelAnimationFrame(initialPositionFrame);
-          }
-          component = new ReactRenderer(SuggestionList, {
-            props: {...props, onImage},
-            editor: props.editor,
-          });
-          if (!props.clientRect) {
-            return;
-          }
-          if (component.element instanceof HTMLElement) {
-            const element = component.element;
-            // 挂载到 body，脱离文档流，不撑高编辑器容器
-            element.style.position = 'fixed';
-            element.style.zIndex = '50';
-            element.style.visibility = 'hidden';
-            element.style.top = '0';
-            element.style.left = '0';
-            document.body.appendChild(element);
-            // 短暂等待第二个斜杠，避免快速触发行内补全时菜单闪现。
-            showTimer = setTimeout(() => {
-              showTimer = undefined;
-              initialPositionFrame = requestAnimationFrame(() => {
-                setInitialPosition(props.editor, element);
-              });
-            }, 200);
-          }
-        },
+      const closeMenu = () => {
+        clearTimeout(showTimer);
+        if (initialPositionFrame !== undefined) cancelAnimationFrame(initialPositionFrame);
+        showTimer = undefined;
+        initialPositionFrame = undefined;
+        component?.element.remove();
+        component?.destroy();
+        component = undefined;
+      };
 
-        onUpdate(props) {
+      const renderMenu = (props: SuggestionListProps) => {
+        // Tiptap 在实际匹配结果前还会发送一次空的加载状态。
+        if (props.loading) return;
+        if (!props.items.length || !props.clientRect) {
+          closeMenu();
+          return;
+        }
+        if (component) {
           component.updateProps(props);
+          return;
+        }
+        component = new ReactRenderer(SuggestionList, {props: {...props, onImage}, editor: props.editor});
+        const element = component.element;
+        element.style.position = 'fixed';
+        element.style.zIndex = '50';
+        element.style.visibility = 'hidden';
+        element.style.top = '0';
+        element.style.left = '0';
+        document.body.appendChild(element);
+        const positionMenu = () => {
+          initialPositionFrame = requestAnimationFrame(() => setInitialPosition(props.editor, element));
+        };
+        // 首次输入 / 略作等待，避免快速输入 // 时菜单闪现。
+        const delay = showAfter - performance.now();
+        if (delay > 0) showTimer = setTimeout(positionMenu, delay);
+        else positionMenu();
+      };
+
+      return {
+        onStart: props => {
+          showAfter = performance.now() + 200;
+          renderMenu(props);
         },
-
-        onKeyDown(props) {
-          if (props.event.key === 'Escape') {
-            // popup?.hide();
-            //component.destroy();
-
-            return true;
-          }
-
-          return component.ref?.onKeyDown(props) ?? false;
-        },
-
-        onExit() {
-          // popup?.destroy();
-          if (showTimer !== undefined) {
-            clearTimeout(showTimer);
-            showTimer = undefined;
-          }
-          if (initialPositionFrame !== undefined) {
-            cancelAnimationFrame(initialPositionFrame);
-            initialPositionFrame = undefined;
-          }
-          component?.element.remove();
-          component?.destroy();
-        },
+        onUpdate: renderMenu,
+        onKeyDown: props => props.event.key === 'Escape' || (component?.ref?.onKeyDown(props) ?? false),
+        onExit: closeMenu,
       };
     },
   };

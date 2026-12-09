@@ -6,7 +6,6 @@
 import {exitSuggestion, type SuggestionKeyDownProps, type SuggestionProps} from '@tiptap/suggestion';
 import type {Range} from '@tiptap/core';
 import type {LucideIcon} from 'lucide-react';
-import {i18nText} from '@/utils/i18n';
 import React, {forwardRef, useEffect, useImperativeHandle, useRef, useState,} from 'react';
 import {AudioInputDialog} from '../audio';
 import {ImageInputDialog} from '../image';
@@ -195,8 +194,7 @@ export const SuggestionList = forwardRef<
           boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
         }}
       >
-        {props.items.length > 0 ? (
-          props.items.map((item, i) => (
+        {props.items.map((item, i) => (
             <div
               key={item.id}
               ref={(el) => {
@@ -276,18 +274,7 @@ export const SuggestionList = forwardRef<
                 </span>
               </div>
             </div>
-          ))
-        ) : (
-          <div
-            style={{
-              padding: '8px 12px',
-              fontSize: '14px',
-              color: '#64748b',
-            }}
-          >
-            {i18nText('app.common.noResults')}
-          </div>
-        )}
+        ))}
       </div>
       <MermaidInputDialog
         isOpen={openMermaidInputDialog}

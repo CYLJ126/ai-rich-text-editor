@@ -2409,6 +2409,41 @@ describe('原版文章内容页', () => {
       expect(editor.state.selection.from).toBe(slashFrom);
     });
 
+  it('斜杠无匹配时隐藏列表，退格后恢复过滤结果和完整列表', async () => {
+    openArticle();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
+    act(() => {
+      editor.chain().setTextSelection(6).insertContent('/').run();
+    });
+    const menuFor = async (title: string) => (await screen.findByText(title)).closest('.tiny-scrollbar')!;
+    const fullMenu = await menuFor('在正文中提问或生成内容');
+    const fullCount = fullMenu.childElementCount;
+    act(() => {
+      editor.commands.insertContent('ai');
+    });
+    await waitFor(() => expect(fullMenu.childElementCount).toBeLessThan(fullCount));
+    const filteredCount = fullMenu.childElementCount;
+    act(() => {
+      editor.commands.insertContent('网关');
+    });
+    await waitFor(() => expect(fullMenu).not.toBeInTheDocument());
+    expect(screen.queryByText('暂无结果')).not.toBeInTheDocument();
+    expect(editor.getText()).toBe('原来的正文/ai网关');
+    act(() => {
+      const end = editor.state.selection.from;
+      editor.commands.deleteRange({from: end - 2, to: end});
+    });
+    const restored = await menuFor('在正文中提问或生成内容');
+    expect(restored.childElementCount).toBe(filteredCount);
+    act(() => {
+      const end = editor.state.selection.from;
+      editor.commands.deleteRange({from: end - 2, to: end});
+    });
+    await waitFor(() => expect(restored.childElementCount).toBe(fullCount));
+    expect(editor.getText()).toBe('原来的正文/');
+  });
+
   it('在段中按 Esc 或移动到右侧原文可关闭斜杠菜单并保留斜杠', async () => {
     openArticle();
     const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
