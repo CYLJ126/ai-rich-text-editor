@@ -3,6 +3,7 @@ import type {Editor, JSONContent, Range} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import type {Slice} from '@tiptap/pm/model';
 import {Selection} from '@tiptap/pm/state';
+import {isInTable} from '@tiptap/pm/tables';
 import type {EditorView} from '@tiptap/pm/view';
 import {EditorContent, useEditor} from '@tiptap/react';
 import {useQueryClient} from '@tanstack/react-query';
@@ -168,6 +169,14 @@ export interface ArticleWritingEditorProps {
   classicLayout?: boolean;
 }
 
+const closeNotice = {'aria-label': '关闭提示'};
+
+function isTextInsertion(selection: Selection) {
+  const node = selection.$from.parent;
+  return selection.empty && node.type.name === 'paragraph' && typeof node.attrs.nodeId === 'string' &&
+    node.content.content.every(child => child.isText || child.type.name === 'hardBreak');
+}
+
 type EditorAiTask = 'POLISH' | 'TRANSLATE' | 'CONTINUE';
 
 export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
@@ -221,7 +230,8 @@ export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
   if (!recovery && !skippedRecovery && detail.editable && entries.length) return <div className="p-5">
     <Alert type="info" title="发现本地写作记录"
            description="恢复时会核对原操作和文章版本。选择打开服务端版本并保存成功后，本次跳过的本地正文会退出恢复列表。"/>
-    {recoveryError && <Alert type="warning" title={recoveryError}/>}
+    {recoveryError &&
+      <Alert type="warning" title={recoveryError} closable={{...closeNotice, onClose: () => setRecoveryError('')}}/>}
     <Space wrap className="mt-3">
       {entries.map(entry => <Button key={entry.key} disabled={recoveryBusy} onClick={() => void recover(entry)}>
         {entry.value.draft ? draftMessage('recoverLocal', {revision: entry.value.draft.baseRevision})
@@ -314,7 +324,7 @@ function EditorSession({
   }>();
   const [quickSidebarFocus, setQuickSidebarFocus] = useState(0);
   const slashAi = useRef<(range: Range) => void>(() => undefined);
-  const slashAiEnabled = useRef(false);
+  const canOpenSlashAi = useRef<() => boolean>(() => false);
   const quickKey = useRef<(event: KeyboardEvent) => boolean>(() => false);
 
   const currentDetail = writing.remoteDetail.current;
@@ -377,7 +387,7 @@ function EditorSession({
       save: () => void saveRef.current()
     }), SlashCommand.configure({
       suggestion: getSuggestions(range => openImageAt.current(range), {
-        enabled: () => slashAiEnabled.current, open: range => slashAi.current(range),
+          enabled: () => canOpenSlashAi.current(), open: range => slashAi.current(range),
         }, canvasWriting ? (type, range) => openCanvasAt.current(type, range) : undefined,
         range => openWhiteboardAt.current(range), canvasHandwriting ? '手绘白板' : '手绘白板原型',
         canvasWriting && canvasAi ? (type, range) => openCanvasAiAt.current(type, range) : undefined),
@@ -927,7 +937,8 @@ function EditorSession({
   });
   const canQuickAsk = sharedArticleAi && !quick.unavailableTasks.includes('QUESTION');
   const canQuickWrite = !quick.unavailableTasks.includes('WRITE_AT_CURSOR');
-  slashAiEnabled.current = quickAllowed && (canQuickWrite || canQuickAsk);
+  canOpenSlashAi.current = () => !!editor?.isEditable && quickAllowed && (canQuickWrite || canQuickAsk) &&
+    editor.state.selection.$from.depth === 1 && isTextInsertion(editor.state.selection);
   const slashAnchorId = quickAllowed && quick.entry?.task === 'WRITE_AT_CURSOR' ? quick.entry.selection.insertion?.nodeId : undefined;
   const [slashCardHost, setSlashCardHost] = useState<HTMLElement>();
   useLayoutEffect(() => {
@@ -993,9 +1004,7 @@ function EditorSession({
     const {selection} = editor.state;
     const {$from} = selection;
     const node = $from.parent;
-    if (!selection.empty || node.type.name !== 'paragraph' || typeof node.attrs.nodeId !== 'string' ||
-      Array.from({length: node.childCount}, (_, index) => node.child(index))
-        .some(child => !child.isText && child.type.name !== 'hardBreak')) return;
+    if (!isTextInsertion(selection)) return;
     if (task === 'WRITE_AT_CURSOR' && $from.depth !== 1) return;
     const text = node.textBetween(0, node.content.size, '', '\n');
     if (task === 'INLINE_COMPLETE' && ($from.parentOffset !== node.content.size || !text.trim())) return;
@@ -1012,15 +1021,7 @@ function EditorSession({
   }
 
   slashAi.current = range => {
-    if (!editor?.isEditable || !slashAiEnabled.current) return;
-    const {$from} = editor.state.selection;
-    const node = $from.parent;
-    if ($from.depth !== 1 || node.type.name !== 'paragraph' || typeof node.attrs.nodeId !== 'string' ||
-      Array.from({length: node.childCount}, (_, index) => node.child(index))
-        .some(child => !child.isText && child.type.name !== 'hardBreak')) {
-      setUiError('请在正文的普通段落中使用 AI 任务。');
-      return;
-    }
+    if (!editor || !canOpenSlashAi.current()) return;
     editor.chain().deleteRange(range).setTextSelection(range.from).run();
     const entry = captureQuickInsertion('WRITE_AT_CURSOR');
     if (entry) quick.open(entry);
@@ -1040,12 +1041,11 @@ function EditorSession({
         return true;
       }
     }
-    if (event.key !== '/' || event.repeat || !editor.state.selection.empty || quick.unavailableTasks.includes('INLINE_COMPLETE')) return false;
+    if (event.key !== '/' || event.repeat || isInTable(editor.state) ||
+      quick.unavailableTasks.includes('INLINE_COMPLETE')) return false;
     const {$from} = editor.state.selection;
     const node = $from.parent;
-    if (node.type.name !== 'paragraph' || typeof node.attrs.nodeId !== 'string' || $from.parentOffset !== node.content.size ||
-      Array.from({length: node.childCount}, (_, index) => node.child(index))
-        .some(child => !child.isText && child.type.name !== 'hardBreak')) return false;
+    if (!isTextInsertion(editor.state.selection) || $from.parentOffset !== node.content.size) return false;
     const prefix = node.textBetween(0, $from.parentOffset, '', '\n');
     if (!prefix.endsWith('/') || /[:/]\/$/.test(prefix) || !prefix.slice(0, -1).trim() ||
       $from.marks().some(mark => mark.type.name === 'link' || mark.type.name === 'code')) return false;
@@ -1892,21 +1892,28 @@ function EditorSession({
     element?.animate?.([{backgroundColor: 'var(--ant-color-warning-bg)'}, {backgroundColor: 'transparent'}], 1600);
   };
   const feedback = <>
-    {noticeError && <Alert type="warning" title={noticeError} showIcon/>}
-    {classicLayout && model.draft && <Alert type="info" showIcon
+    {noticeError && <Alert type="warning" title={noticeError} showIcon
+                           closable={{...closeNotice, onClose: () => setNoticeError('')}}/>}
+    {classicLayout && model.draft &&
+      <Alert key={`draft-${model.draft.draftId}`} type="info" showIcon closable={closeNotice}
                                             title={draftMessage('branch', {revision: model.draft.baseRevision})}
                                             description={draftStatus}
                                             action={versionsSlot && <Button size="small"
                                                                             onClick={versionsSlot.open}>{draftMessage('manage')}</Button>}/>}
-    {classicLayout && draftError && !versionsSlot?.active && <Alert type="warning" title={draftError}/>}
+    {classicLayout && draftError && !versionsSlot?.active &&
+      <Alert key={`draft-error-${draftError}`} type="warning" title={draftError} closable={closeNotice}/>}
     {classicLayout && !versionsSlot?.active && (draftCommitNotice || versionNotice) && !model.pending &&
-      <p role="status">{draftCommitNotice || versionNotice}</p>}
+      <Alert key={`receipt-${draftCommitNotice || versionNotice}`} type="success" role="status"
+             title={draftCommitNotice || versionNotice} closable={closeNotice}/>}
     {!pendingAiAdoptions && !summaryRefreshing && remoteRevision !== undefined && remoteRevision > model.revisionNo &&
-      <Alert type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
+      <Alert key={`remote-${remoteRevision}`} type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
+             closable={closeNotice}
              action={<Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>}/>}
-    {warning && <Alert type="warning" title={warning} showIcon action={canLocateIssue &&
+    {warning && <Alert key={`warning-${warning}`} type="warning" title={warning} showIcon
+                       closable={{...closeNotice, onClose: () => setUiError('')}} action={canLocateIssue &&
       <Button size="small" onClick={locateDocumentIssue}>定位问题内容</Button>}/>}
-    {writing.storageFailure && <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon/>}
+    {writing.storageFailure &&
+      <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon closable={closeNotice}/>}
     {(showRecovery || writing.storageFailure) && <Space wrap>
       {status !== 'conflict' && <Button onClick={writing.retry}>重试或核对原操作</Button>}
       {status === 'conflict' && !model.draft && !model.pending && <Button type="primary" loading={currentSaveBusy}

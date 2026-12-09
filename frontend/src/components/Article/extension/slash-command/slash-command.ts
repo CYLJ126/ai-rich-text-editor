@@ -5,6 +5,7 @@
 
 import {type Editor, Extension, type Range} from "@tiptap/core";
 import {PluginKey, type Transaction} from "@tiptap/pm/state";
+import {isInTable} from "@tiptap/pm/tables";
 import Suggestion, {type SuggestionOptions} from "@tiptap/suggestion";
 
 type OnCommandSelect = (props: { editor: Editor; range: Range }) => void;
@@ -56,7 +57,7 @@ export const SlashCommand = Extension.create<SlashCommandOptions>({
         },
         allow: ({state, range}) => {
           const $slash = state.doc.resolve(range.from);
-          return !$slash.parent.type.spec.code &&
+          return !isInTable(state) && !$slash.parent.type.spec.code &&
             !$slash.nodeAfter?.marks.some(mark => mark.type.name === 'code' || mark.type.name === 'link') &&
             !/\b(?:https?|ftp):(?:\/\/[^\s]*|\/)?$/i.test($slash.nodeBefore?.text ?? '');
         },

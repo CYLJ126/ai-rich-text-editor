@@ -1997,7 +1997,9 @@ describe('原版文章内容页', () => {
     expect(image).toHaveAttribute('width', '120');
 
     fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
-    expect(await screen.findByText(error)).toBeInTheDocument();
+    const warning = (await screen.findByText(error)).closest('[role="alert"]') as HTMLElement;
+    fireEvent.click(within(warning).getByRole('button', {name: '关闭提示'}));
+    await waitFor(() => expect(screen.queryByText(error)).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', {name: '重试或核对原操作'}));
     await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledTimes(2));
     expect(vi.mocked(submitArticleWrite).mock.calls[1][0].body).toEqual(vi.mocked(submitArticleWrite).mock.calls[0][0].body);
@@ -2467,6 +2469,32 @@ describe('原版文章内容页', () => {
     });
     expect(slashCommandPluginKey.getState(editor.state)?.active).toBe(false);
     expect(editor.getText()).toBe('原来的/正文');
+  });
+
+  it.each(['tableCell', 'tableHeader'])('在 %s 内将斜杠保留为正文', async cellType => {
+    openArticle();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
+    act(() => {
+      editor.commands.setContent({
+        type: 'doc', content: [{
+          type: 'table', content: [{
+            type: 'tableRow', content: [{
+              type: cellType, content: [{type: 'paragraph', content: [{type: 'text', text: '网关'}]}],
+            }]
+          }]
+        }]
+      });
+      editor.commands.setTextSelection(6);
+      editor.commands.insertContent('/');
+    });
+    expect(slashCommandPluginKey.getState(editor.state)?.active).toBe(false);
+    expect(fireEvent.keyDown(area, {key: '/'})).toBe(true);
+    act(() => {
+      editor.commands.insertContent('/协议');
+    });
+    expect(editor.state.selection.$from.parent.textContent).toBe('网关//协议');
+    expect(screen.queryByText('请在正文的普通段落中使用 AI 任务。')).not.toBeInTheDocument();
   });
 
   it.each(['code', 'link'])('在 %s 中输入斜杠保留普通输入行为', async kind => {
