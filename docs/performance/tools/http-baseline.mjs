@@ -41,7 +41,7 @@ function expand(value, vars) {
 let token;
 async function request(step, body) {
   const path = step.path;
-  if (!/^(?:article|ai|workspace|auth)\/[A-Za-z0-9/-]+$/.test(path)
+  if ((!/^(?:article|ai|workspace|auth)\/[A-Za-z0-9/-]+$/.test(path) && path !== 'resource/access/batchCheckResourceAccess')
       || /dailywork/i.test(path)) throw new Error('Unexpected scenario path');
   const headers = {'Content-Type': 'application/json'};
   if (token) headers.Authorization = 'Bearer ' + token;

@@ -76,6 +76,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
@@ -962,6 +963,31 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                     return articles.folderReadable(principal, new Target(target.scope(), position.folderId()), snapshot)
                             .map(readable -> readable ? position : new Position(target.articleId(), null, 0, position.version()));
                 })));
+    }
+
+    @Override
+    public Mono<List<Folder>> folderPath(Authentication authentication, Target target) {
+        return authenticated(authentication, principal -> articles.articleReadSnapshot(principal, target)
+                .flatMap(snapshot -> organization.position(target, false)
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                        .flatMap(position -> position.folderId() == null ? Mono.just(List.of())
+                                : organization.folderAncestors(target.scope(), position.folderId()).flatMap(folders ->
+                                        articles.allowedFolders(snapshot, folders.stream().map(Folder::id).distinct().toList(), false)
+                                                .map(allowed -> visibleFolderPath(folders, allowed))))));
+    }
+
+    static List<Folder> visibleFolderPath(List<Folder> leafFirst, Set<String> allowed) {
+        var path = new ArrayList<Folder>();
+        var visited = new HashSet<String>();
+        for (var folder : leafFirst) {
+            if (!allowed.contains(folder.id())) break;
+            if (!visited.add(folder.id()) || path.size() >= MAX_FOLDER_DEPTH) throw new ArticleFailure(NOT_FOUND);
+            path.add(folder);
+        }
+        if (path.isEmpty()) return List.of();
+        var head = path.getLast();
+        path.set(path.size() - 1, new Folder(head.scope(), head.id(), null, head.name(), head.rank(), head.version()));
+        return List.copyOf(path.reversed());
     }
 
     @Override

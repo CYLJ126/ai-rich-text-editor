@@ -6,7 +6,7 @@ import type {ArticleDetail} from '@/services/arte-article/writing';
 import {getWorkspace} from '@/services/platform/workspace';
 import {i18nText} from '@/utils/i18n';
 import CharacterCount from './components/article/CharacterCount';
-import {getVisibleFolderPath} from './getVisibleFolderPath';
+import {getFolderPath} from '@/services/arte-article/organization';
 
 interface Props {
   detail: ArticleDetail;
@@ -73,7 +73,7 @@ export function ArticlePropertiesPanel({
     }).catch(() => {
       if (!signal.aborted) setLocation(previous => ({...previous, workspace: undefined}));
     });
-    if (organization) void getVisibleFolderPath(target, signal).then(folders => {
+    if (organization) void getFolderPath(target, signal).then(folders => {
       if (!signal.aborted) setLocation(previous => ({
         ...previous,
         path: folders.map(folder => folder.name).join(' / ')

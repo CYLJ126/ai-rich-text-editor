@@ -266,6 +266,10 @@ public class ResourceAccessController {
                 ? modelAcl(targets.getFirst().resource()) : null;
         var decisions = display != null ? display.batchCheckResources(auth, targets, this::checkInSnapshot)
                 : model == null ? executor.call(auth, actor -> authorization.batchCheck(actor, targets)) : model.check(auth, targets);
+        if (display != null && articleChecks != null && targets.stream().anyMatch(target -> articleResource(target.resource()))) {
+            var article = articleChecks.getIfAvailable();
+            if (article != null) decisions = article.shareDisplayFacts(decisions);
+        }
         return decisions.map(values -> checked(request.requests(), values))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }

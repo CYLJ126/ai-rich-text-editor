@@ -1,0 +1,122 @@
+{
+  "count": 8,
+  "concurrency": 4,
+  "scenarios": {
+    "catalog-path-legacy": {
+      "article/articles/position": {
+        "valid": 8,
+        "p50": 104.82,
+        "p95": 188.32,
+        "max": 188.32,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": null,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "get-C": {
+        "valid": 8,
+        "p50": 112.31,
+        "p95": 147.9,
+        "max": 147.9,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": null,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "get-B": {
+        "valid": 8,
+        "p50": 111.33,
+        "p95": 132.4,
+        "max": 132.4,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": null,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "get-A": {
+        "valid": 8,
+        "p50": 84.24,
+        "p95": 106.08,
+        "max": 106.08,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": null,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "catalog-lists-and-actions": {
+      "list-A": {
+        "valid": 8,
+        "p50": 97.25,
+        "p95": 137.63,
+        "max": 137.63,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": null,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "list-B": {
+        "valid": 8,
+        "p50": 102.75,
+        "p95": 143.01,
+        "max": 143.01,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": null,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "list-C": {
+        "valid": 8,
+        "p50": 98.34,
+        "p95": 159.91,
+        "max": 159.91,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": null,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "resource/access/batchCheckResourceAccess": {
+        "valid": 8,
+        "p50": 173.57,
+        "p95": 242.77,
+        "max": 242.77,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": null,
+        "sqlSamples": 0,
+        "sqlCountP95": null,
+        "sqlSumMsP95": null,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    }
+  }
+}

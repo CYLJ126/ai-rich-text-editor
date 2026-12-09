@@ -1,0 +1,267 @@
+{
+  "setup": [
+    {
+      "path": "article/articles/list",
+      "body": {
+        "limit": 100
+      },
+      "expect": "items.0.articleId",
+      "saveAs": "article",
+      "select": {
+        "path": "items",
+        "field": "title",
+        "excludePrefix": "P01 performance fixture"
+      }
+    },
+    {
+      "path": "article/folders/create",
+      "body": {
+        "scope": "$ref:article.scope",
+        "parentId": null,
+        "name": "P10 performance A"
+      },
+      "write": true,
+      "saveAs": "A",
+      "expect": "value.id"
+    },
+    {
+      "path": "article/folders/create",
+      "body": {
+        "scope": "$ref:article.scope",
+        "parentId": "$ref:A.value.id",
+        "name": "P10 performance B"
+      },
+      "write": true,
+      "saveAs": "B",
+      "expect": "value.id"
+    },
+    {
+      "path": "article/folders/create",
+      "body": {
+        "scope": "$ref:article.scope",
+        "parentId": "$ref:B.value.id",
+        "name": "P10 performance C"
+      },
+      "write": true,
+      "saveAs": "C",
+      "expect": "value.id"
+    },
+    {
+      "path": "article/articles/create",
+      "body": {
+        "scope": "$ref:article.scope",
+        "title": "P10 performance fixture",
+        "document": {
+          "schemaVersion": "article-tiptap-v1",
+          "json": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "attrs": {
+                  "nodeId": "perf-paragraph"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Baseline fixture."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "folderId": "$ref:C.value.id"
+      },
+      "write": true,
+      "saveAs": "created",
+      "expect": "value.articleId"
+    }
+  ],
+  "scenes": [
+    {
+      "name": "catalog-path-legacy",
+      "steps": [
+        {
+          "path": "article/articles/position",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:created.value.articleId"
+          },
+          "expect": "folderId"
+        },
+        {
+          "name": "get-C",
+          "path": "article/folders/get",
+          "body": {
+            "scope": "$ref:article.scope",
+            "id": "$ref:C.value.id"
+          },
+          "expect": "id"
+        },
+        {
+          "name": "get-B",
+          "path": "article/folders/get",
+          "body": {
+            "scope": "$ref:article.scope",
+            "id": "$ref:B.value.id"
+          },
+          "expect": "id"
+        },
+        {
+          "name": "get-A",
+          "path": "article/folders/get",
+          "body": {
+            "scope": "$ref:article.scope",
+            "id": "$ref:A.value.id"
+          },
+          "expect": "id"
+        }
+      ]
+    },
+    {
+      "name": "catalog-path-batch",
+      "steps": [
+        {
+          "path": "article/articles/folderPath",
+          "body": {
+            "scope": "$ref:article.scope",
+            "articleId": "$ref:created.value.articleId"
+          },
+          "check": {
+            "field": "2.name",
+            "equals": "P10 performance C"
+          }
+        }
+      ]
+    },
+    {
+      "name": "catalog-lists-and-actions",
+      "steps": [
+        {
+          "name": "list-A",
+          "path": "article/folders/list",
+          "body": {
+            "scope": "$ref:article.scope",
+            "parentId": "$ref:A.value.id",
+            "page": {
+              "current": 1,
+              "size": 30
+            }
+          },
+          "expect": "folders.0.id"
+        },
+        {
+          "name": "list-B",
+          "path": "article/folders/list",
+          "body": {
+            "scope": "$ref:article.scope",
+            "parentId": "$ref:B.value.id",
+            "page": {
+              "current": 1,
+              "size": 30
+            }
+          },
+          "expect": "folders.0.id"
+        },
+        {
+          "name": "list-C",
+          "path": "article/folders/list",
+          "body": {
+            "scope": "$ref:article.scope",
+            "parentId": "$ref:C.value.id",
+            "page": {
+              "current": 1,
+              "size": 30
+            }
+          },
+          "expect": "articles.0.articleId"
+        },
+        {
+          "path": "resource/access/batchCheckResourceAccess",
+          "body": {
+            "requests": [
+              {
+                "target": {
+                  "scope": "$ref:article.scope",
+                  "resourceType": "article-folder",
+                  "resourceId": "$ref:A.value.id"
+                },
+                "action": "article-folder:edit"
+              },
+              {
+                "target": {
+                  "scope": "$ref:article.scope",
+                  "resourceType": "article-folder",
+                  "resourceId": "$ref:A.value.id"
+                },
+                "action": "article-folder:delete"
+              },
+              {
+                "target": {
+                  "scope": "$ref:article.scope",
+                  "resourceType": "article-folder",
+                  "resourceId": "$ref:B.value.id"
+                },
+                "action": "article-folder:edit"
+              },
+              {
+                "target": {
+                  "scope": "$ref:article.scope",
+                  "resourceType": "article-folder",
+                  "resourceId": "$ref:B.value.id"
+                },
+                "action": "article-folder:delete"
+              },
+              {
+                "target": {
+                  "scope": "$ref:article.scope",
+                  "resourceType": "article-folder",
+                  "resourceId": "$ref:C.value.id"
+                },
+                "action": "article-folder:edit"
+              },
+              {
+                "target": {
+                  "scope": "$ref:article.scope",
+                  "resourceType": "article-folder",
+                  "resourceId": "$ref:C.value.id"
+                },
+                "action": "article-folder:delete"
+              },
+              {
+                "target": {
+                  "scope": "$ref:article.scope",
+                  "resourceType": "article",
+                  "resourceId": "$ref:created.value.articleId"
+                },
+                "action": "article:edit"
+              },
+              {
+                "target": {
+                  "scope": "$ref:article.scope",
+                  "resourceType": "article",
+                  "resourceId": "$ref:created.value.articleId"
+                },
+                "action": "article:delete"
+              },
+              {
+                "target": {
+                  "scope": "$ref:article.scope",
+                  "resourceType": "article",
+                  "resourceId": "$ref:created.value.articleId"
+                },
+                "action": "article:export"
+              }
+            ]
+          },
+          "check": {
+            "field": "0.allowed",
+            "equals": true
+          },
+          "expect": "8.allowed"
+        }
+      ]
+    }
+  ]
+}

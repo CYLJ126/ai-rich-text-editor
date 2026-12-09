@@ -11,7 +11,7 @@ import {
   ShareAltOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
-import {type InfiniteData, useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
+import {infiniteQueryOptions, type InfiniteData, useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Button, Input, Tag} from 'antd';
 import {type ReactNode, useCallback, useEffect, useId, useRef, useState} from 'react';
 import type {WorkspaceSelection} from '@/components/Workspace';
@@ -23,6 +23,7 @@ import type {ArticleScope} from '@/services/arte-article/contract';
 import {
   articleFolderPageSize,
   type Folder,
+  getFolderPath,
   listDetachedCatalog,
   listFolders
 } from '@/services/arte-article/organization';
@@ -31,7 +32,6 @@ import type {ArticleSummary, ArticleTarget} from '@/services/arte-article/writin
 import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
 import {i18nText} from '@/utils/i18n';
 import type {ArticleSearchFolder} from '../../ArticleSearchFolderPicker';
-import {getVisibleFolderPath} from '../../getVisibleFolderPath';
 import {useCatalogTitle} from '../../ArticleSidebarLayout';
 import {
   ArticleCatalogActions,
@@ -80,6 +80,19 @@ const isHidden = (error: unknown) => error instanceof AiApiError &&
 const loginExpired = (error: unknown) => error instanceof AiApiError && error.httpStatus === 401;
 const collaboratorsKey = 'collaborators';
 type Allows = ReturnType<typeof useCatalogAccess>['allows'];
+
+function catalogBranchQuery(userId: string, scope: ArticleScope, id: string | null) {
+  return infiniteQueryOptions({
+    queryKey: ['article-catalog', userId, branchKey(scope, id)],
+    initialPageParam: 1,
+    queryFn: ({pageParam, signal}) => listFolders(scope, id, pageParam, signal),
+    getNextPageParam: (last, _pages, page) =>
+      last.folders.length === articleFolderPageSize || last.articles.length === articleFolderPageSize ? page + 1 : undefined,
+    staleTime: 15_000,
+    refetchOnWindowFocus: 'always',
+    retry: false,
+  });
+}
 
 function workspaceLabel(workspace: WorkspaceView, mine: boolean) {
   const {identity} = workspace;
@@ -148,7 +161,18 @@ export default function ArticleCatalogSidebar(props: Props) {
   const location = useQuery({
     queryKey: ['article-catalog-position', userId, scope && scopeKey(scope), currentArticle?.articleId],
     enabled: active && !!currentArticle,
-    queryFn: ({signal}) => getVisibleFolderPath(currentArticle!, signal),
+    queryFn: async ({signal}) => {
+      if (!currentArticle) throw new Error('Missing current article');
+      const path = await getFolderPath(currentArticle, signal);
+      const ids = [null, ...path.map(folder => folder.id)];
+      for (let start = 0; start < ids.length; start += 4) {
+        signal.throwIfAborted();
+        await Promise.all(ids.slice(start, start + 4).map(id =>
+          client.prefetchInfiniteQuery(catalogBranchQuery(userId, currentArticle.scope, id))));
+      }
+      signal.throwIfAborted();
+      return path;
+    },
     retry: false,
   });
   const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -454,13 +478,8 @@ function CatalogBranch({
   // A null position can also represent a restricted folder. Verify root membership before expanding it.
   const checkingRoot = !folder && !!soughtArticle;
   const pages = useInfiniteQuery({
-    queryKey: ['article-catalog', userId, key],
+    ...catalogBranchQuery(userId, scope, id),
     enabled: active && (expanded || checkingRoot),
-    initialPageParam: 1,
-    queryFn: ({pageParam, signal}) => listFolders(scope, id, pageParam, signal),
-    getNextPageParam: (last, _pages, page) =>
-      last.folders.length === articleFolderPageSize || last.articles.length === articleFolderPageSize ? page + 1 : undefined,
-    retry: false,
   });
   const unavailable = pages.isError && (isHidden(pages.error) || loginExpired(pages.error));
   const rows = unavailable ? [] : pages.data?.pages ?? [];

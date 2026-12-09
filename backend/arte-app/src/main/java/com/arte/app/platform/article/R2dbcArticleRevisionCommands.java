@@ -2727,6 +2727,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.checkInSnapshot(request, snapshot);
     }
 
+    /** Reuse resource facts inside one display batch while evaluating each action separately. */
+    public <T> Mono<T> shareDisplayFacts(Mono<T> batch) {
+        return access.shareDisplayFacts(batch);
+    }
+
     Mono<AccessView> managedResourceAccess(Principal principal, Container container) {
         var scope = container.scope();
         var ref = container.resource();

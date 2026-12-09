@@ -170,6 +170,13 @@ public class ArticleOrganizationController {
         return queries.position(authentication, target).map(ResultContext::success);
     }
 
+    /** 读取文章从最近可见祖先到所属目录的路径。 */
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/articles/folderPath")
+    public Mono<ResultContext<?>> folderPath(Authentication authentication, @RequestBody Target target) {
+        return queries.folderPath(authentication, target).map(ResultContext::success);
+    }
+
     /** 移动文章或变更目录排序。 */
     @PreAuthorize("isAuthenticated()")
     @PostMapping("/articles/{operation:move|reorder}")

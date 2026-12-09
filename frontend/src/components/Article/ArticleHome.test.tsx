@@ -10,7 +10,7 @@ import ArticlePage from '@/pages/Article';
 import {AiApiError} from '@/services/arte-ai/request';
 import {commitImport, previewImport} from '@/services/arte-article/collaboration';
 import {
-  getFolder,
+  getFolderPath,
   getJoinPreview,
   getPosition,
   listDetachedCatalog,
@@ -76,7 +76,7 @@ vi.mock('@/services/platform/resourceTags', async original => ({
 }));
 vi.mock('@/services/arte-article/organization', async original => ({
   ...await original<typeof import('@/services/arte-article/organization')>(),
-  articleFolderPageSize: 30, getFolder: vi.fn(), getPosition: vi.fn(), listDetachedCatalog: vi.fn(),
+  articleFolderPageSize: 30, getFolderPath: vi.fn(), getPosition: vi.fn(), listDetachedCatalog: vi.fn(),
   listOrganizedArticles: vi.fn(), listFolders: vi.fn(),
   organizationWrite: vi.fn(), getJoinPreview: vi.fn(),
 }));
@@ -212,6 +212,7 @@ describe('Article home', () => {
       data: {capabilities: {writing: true, keywordSearch: true, organization: true, governance: true}},
     });
     vi.mocked(getPosition).mockResolvedValue({articleId: article.articleId, folderId: null, rank: 0, version: 1});
+    vi.mocked(getFolderPath).mockResolvedValue([]);
     vi.mocked(listFolders).mockResolvedValue({folders: [], articles: []});
     catalogChecks(() => true);
   });
@@ -620,7 +621,7 @@ describe('Article home', () => {
     vi.mocked(getPosition).mockImplementation(async () => ({
       articleId: article.articleId, folderId: moved ? calligraphy.id : null, rank: 0, version: moved ? 4 : 3,
     }));
-    vi.mocked(getFolder).mockImplementation(async (_scope, id) => id === calligraphy.id ? calligraphy : literature);
+    vi.mocked(getFolderPath).mockImplementation(async () => moved ? [literature, calligraphy] : []);
     vi.mocked(getJoinPreview).mockResolvedValue({recipients: [], confirmation: 'preview'});
     const write = vi.mocked(organizationWrite);
     write.mockImplementation(async () => {
@@ -668,7 +669,7 @@ describe('Article home', () => {
       rank: 0,
       version: 1
     });
-    vi.mocked(getFolder).mockResolvedValue(folder);
+    vi.mocked(getFolderPath).mockResolvedValue([folder]);
     render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
     await screen.findByText('Alpha');
     fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
@@ -711,11 +712,14 @@ describe('Article home', () => {
       rank: 0,
       version: 1,
     }));
-    vi.mocked(getFolder).mockImplementation(async (_scope, id) => id === child.id ? child : parent);
+    vi.mocked(getFolderPath).mockImplementation(async target => target.articleId === article.articleId ? [parent, child] : []);
+    let releaseRootPage!: () => void;
+    const slowRootPage = new Promise<void>(resolve => { releaseRootPage = resolve; });
     vi.mocked(listFolders).mockImplementation(async (scope, id, page) => {
       if (scope.workspaceId === otherArticle.scope.workspaceId) return {folders: [], articles: []};
       if (id === child.id) return {folders: [], articles: [article]};
       if (id === parent.id) return {folders: [child], articles: []};
+      if (page === 1) await slowRootPage;
       return {
         folders: page === 1 ? Array.from({length: 30}, (_, index) => ({...parent, id: `p${index}`})) : [parent],
         articles: []
@@ -726,9 +730,11 @@ describe('Article home', () => {
     await screen.findByRole('region', {name: '文章详情'});
     const sidebar = within(screen.getByRole('complementary'));
     fireEvent.click(sidebar.getByRole('button', {name: '目录'}));
-    await waitFor(() => expect(listFolders).toHaveBeenCalledWith(article.scope, null, 2, expect.any(AbortSignal)));
     await waitFor(() => expect(listFolders).toHaveBeenCalledWith(article.scope, parent.id, 1, expect.any(AbortSignal)));
     await waitFor(() => expect(listFolders).toHaveBeenCalledWith(article.scope, child.id, 1, expect.any(AbortSignal)));
+    expect(vi.mocked(getFolderPath)).toHaveBeenCalledOnce();
+    await act(async () => releaseRootPage());
+    await waitFor(() => expect(listFolders).toHaveBeenCalledWith(article.scope, null, 2, expect.any(AbortSignal)));
     expect(await sidebar.findByRole('button', {name: 'Alpha'})).toHaveAttribute('aria-current', 'page');
     expect(sidebar.getByRole('button', {name: '设计'})).toHaveAttribute('aria-expanded', 'true');
 

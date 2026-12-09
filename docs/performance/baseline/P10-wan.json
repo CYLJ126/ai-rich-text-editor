@@ -1,0 +1,138 @@
+{
+  "count": 5,
+  "concurrency": 1,
+  "scenarios": {
+    "catalog-path-legacy": {
+      "article/articles/position": {
+        "valid": 5,
+        "p50": 900.05,
+        "p95": 931.92,
+        "max": 931.92,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 929.76,
+        "sqlSamples": 5,
+        "sqlCountP95": 18,
+        "sqlSumMsP95": 674.35,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "get-C": {
+        "valid": 5,
+        "p50": 887.44,
+        "p95": 972.77,
+        "max": 972.77,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 970.5,
+        "sqlSamples": 5,
+        "sqlCountP95": 18,
+        "sqlSumMsP95": 680.3,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "get-B": {
+        "valid": 5,
+        "p50": 884.45,
+        "p95": 912.82,
+        "max": 912.82,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 908.93,
+        "sqlSamples": 5,
+        "sqlCountP95": 18,
+        "sqlSumMsP95": 677.29,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "get-A": {
+        "valid": 5,
+        "p50": 772.63,
+        "p95": 779.12,
+        "max": 779.12,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 775.2,
+        "sqlSamples": 5,
+        "sqlCountP95": 15,
+        "sqlSumMsP95": 565.78,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "catalog-path-batch": {
+      "article/articles/folderPath": {
+        "valid": 5,
+        "p50": 879.47,
+        "p95": 934.37,
+        "max": 934.37,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 931.48,
+        "sqlSamples": 5,
+        "sqlCountP95": 18,
+        "sqlSumMsP95": 715.38,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    },
+    "catalog-lists-and-actions": {
+      "list-A": {
+        "valid": 5,
+        "p50": 902.77,
+        "p95": 911.34,
+        "max": 911.34,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 907.59,
+        "sqlSamples": 5,
+        "sqlCountP95": 18,
+        "sqlSumMsP95": 694.13,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "list-B": {
+        "valid": 5,
+        "p50": 891.08,
+        "p95": 900.36,
+        "max": 900.36,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 897.06,
+        "sqlSamples": 5,
+        "sqlCountP95": 18,
+        "sqlSumMsP95": 676.92,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "list-C": {
+        "valid": 5,
+        "p50": 960.27,
+        "p95": 1023.78,
+        "max": 1023.78,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 1020.71,
+        "sqlSamples": 5,
+        "sqlCountP95": 20,
+        "sqlSumMsP95": 777.02,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      },
+      "resource/access/batchCheckResourceAccess": {
+        "valid": 5,
+        "p50": 1155.6,
+        "p95": 1202.16,
+        "max": 1202.16,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 1198.38,
+        "sqlSamples": 5,
+        "sqlCountP95": 22,
+        "sqlSumMsP95": 840.52,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
-import {useQueries} from '@tanstack/react-query';
+import {type QueryClient, useQueries, useQueryClient} from '@tanstack/react-query';
 import {z} from 'zod';
 import {sameScope} from '@/features/ai/storage';
-import {postResult} from '@/services/arte-ai/request';
+import {currentAiCredential, postResult} from '@/services/arte-ai/request';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import type {Folder} from '@/services/arte-article/organization';
 import type {ArticleSummary} from '@/services/arte-article/writing';
@@ -52,9 +52,11 @@ export function entryChecks(page: {folders: Folder[]; articles: ArticleSummary[]
   return checks;
 }
 
-async function checkActions(checks: Check[], signal: AbortSignal) {
+async function checkActions(checks: Check[], signal: AbortSignal, credential: string | null) {
   const allowed = new Map<string, boolean>();
   for (let start = 0; start < checks.length; start += 100) {
+    signal.throwIfAborted();
+    if (currentAiCredential() !== credential) throw new DOMException('Account changed', 'AbortError');
     const requests = checks.slice(start, start + 100);
     const {body} = await postResult('batchCheckResourceAccess', {requests}, {signal}, undefined, '/arte/resource/access');
     const results = resultSchema.parse(body.data);
@@ -71,15 +73,80 @@ async function checkActions(checks: Check[], signal: AbortSignal) {
   return allowed;
 }
 
+type AccessJob = {
+  checks: Check[];
+  signal: AbortSignal;
+  resolve: (value: Map<string, boolean>) => void;
+  reject: (error: unknown) => void;
+};
+
+const queued = new WeakMap<QueryClient, Map<string, AccessJob[]>>();
+
+async function flushChecks(jobs: AccessJob[], credential: string | null) {
+  const active = jobs.filter(job => {
+    if (!job.signal.aborted) return true;
+    job.reject(job.signal.reason);
+    return false;
+  });
+  if (!active.length) return;
+  const controller = new AbortController();
+  const cancel = () => {
+    if (active.every(job => job.signal.aborted)) controller.abort();
+  };
+  for (const job of active) job.signal.addEventListener('abort', cancel, {once: true});
+  try {
+    const unique = [...new Map(active.flatMap(job => job.checks).map(check => [checkKey(check), check])).values()];
+    const decisions = await checkActions(unique, controller.signal, credential);
+    if (currentAiCredential() !== credential) throw new DOMException('Account changed', 'AbortError');
+    for (const job of active) {
+      if (job.signal.aborted) job.reject(job.signal.reason);
+      else job.resolve(new Map(job.checks.map(check => [checkKey(check), decisions.get(checkKey(check)) === true])));
+    }
+  } catch (error) {
+    for (const job of active) job.reject(error);
+  } finally {
+    for (const job of active) job.signal.removeEventListener('abort', cancel);
+  }
+}
+
+function checkCatalogActions(client: QueryClient, userId: string, checks: Check[], signal: AbortSignal) {
+  const credential = currentAiCredential();
+  const key = JSON.stringify([userId, credential]);
+  let byUser = queued.get(client);
+  if (!byUser) {
+    byUser = new Map();
+    queued.set(client, byUser);
+  }
+  const queue = byUser;
+  return new Promise<Map<string, boolean>>((resolve, reject) => {
+    const job = {checks, signal, resolve, reject};
+    const existing = queue.get(key);
+    if (existing) {
+      existing.push(job);
+      return;
+    }
+    const jobs = [job];
+    queue.set(key, jobs);
+    // Newly opened branches mount together and keep their own query cache entries.
+    queueMicrotask(() => {
+      queue.delete(key);
+      void flushChecks(jobs, credential);
+    });
+  });
+}
+
 export function useCatalogAccess(userId: string, active: boolean, batches: Check[][]) {
+  const client = useQueryClient();
   const queries = useQueries({queries: batches.filter(batch => batch.length).map(checks => ({
     queryKey: ['article-catalog-access', userId, checks],
-    queryFn: ({signal}: {signal: AbortSignal}) => checkActions(checks, signal),
+    queryFn: ({signal}: {signal: AbortSignal}) => checkCatalogActions(client, userId, checks, signal),
     enabled: active, retry: false, staleTime: 30_000,
   }))});
   const decisions = new Map<string, boolean>();
   for (const query of queries) {
-    if (!query.isError) query.data?.forEach((allowed, key) => decisions.set(key, allowed));
+    if (!query.isError) query.data?.forEach((allowed, key) => {
+      decisions.set(key, allowed);
+    });
   }
   return {
     allows: (target: Target, action: Permission) => decisions.get(checkKey({target, action})),

@@ -34,7 +34,9 @@ public final class AiHttpObservationWebFilter implements WebFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         var request = exchange.getRequest();
         String path = request.getPath().pathWithinApplication().value();
-        if (!path.startsWith("/ai/") && !path.startsWith("/article/ai/")) return chain.filter(exchange);
+        if (!path.startsWith("/ai/") && !path.startsWith("/article/ai/") && !path.startsWith("/article/folders/")
+                && !path.equals("/article/articles/folderPath") && !path.equals("/article/articles/position")
+                && !path.equals("/resource/access/batchCheckResourceAccess")) return chain.filter(exchange);
         var response = exchange.getResponse();
         var metric = new RequestObservation(request.getMethod().name(), path, request.getHeaders().getFirst("X-Arte-Measurement-Id"));
         response.getHeaders().set("X-Arte-Trace-Id", metric.traceId);

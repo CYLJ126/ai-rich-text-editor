@@ -24,6 +24,7 @@ import static com.arte.app.platform.article.R2dbcArticleRevisionCommands.changed
 import static com.arte.app.platform.article.R2dbcArticleRevisionCommands.written;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
@@ -247,6 +248,26 @@ final class R2dbcArticleOrganizationStore {
         }
         return query.map((row, metadata) -> new Folder(scope, row.get("id", String.class), row.get("parent_id", String.class),
                 row.get("name", String.class), row.get("sort_rank", Long.class), row.get("version", Long.class))).all().collectList();
+    }
+
+    Mono<List<Folder>> folderAncestors(Scope scope, String folderId) {
+        return database.sql("""
+                        WITH RECURSIVE ancestors (id, parent_id, name, sort_rank, version, depth) AS (
+                            SELECT id, parent_id, name, sort_rank, version, 1
+                            FROM arte_article_folder
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND id = :folder AND state = 'ACTIVE'
+                            UNION ALL
+                            SELECT parent.id, parent.parent_id, parent.name, parent.sort_rank, parent.version, child.depth + 1
+                            FROM ancestors child JOIN arte_article_folder parent ON parent.id = child.parent_id
+                            WHERE parent.tenant_id = :tenant AND parent.workspace_id = :space AND parent.state = 'ACTIVE'
+                              AND child.depth <= :maxDepth
+                        )
+                        SELECT id, parent_id, name, sort_rank, version FROM ancestors ORDER BY depth
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
+                .bind("folder", folderId).bind("maxDepth", MAX_FOLDER_DEPTH)
+                .map((row, metadata) -> new Folder(scope, row.get("id", String.class), row.get("parent_id", String.class),
+                        row.get("name", String.class), row.get("sort_rank", Long.class), row.get("version", Long.class)))
+                .all().collectList();
     }
 
     Mono<List<String>> folderArticleIds(Scope scope, String parent, long offset, int limit) {

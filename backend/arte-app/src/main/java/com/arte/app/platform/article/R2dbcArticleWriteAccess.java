@@ -48,6 +48,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
@@ -86,6 +87,10 @@ final class R2dbcArticleWriteAccess {
     private final PlatformJson json;
     private final Clock clock;
     private final boolean organizationEnabled;
+    private final Object displayFactsKey = new Object();
+
+    private record DisplayResource(Scope scope, ResourceRef resource) {}
+    private record DisplayFacts(Head head, ResourceAccess acl, Mono<List<ResourceGrant>> grants) {}
 
     R2dbcArticleWriteAccess(DatabaseClient database, R2dbcWorkspaceAccessStore workspaces, PlatformJson json,
                            Clock clock, boolean organizationEnabled) {
@@ -502,13 +507,22 @@ final class R2dbcArticleWriteAccess {
     Mono<AccessDecision> checkInSnapshot(AccessRequest request, WorkspaceSnapshot snapshot) {
         var ref = request.resource();
         var target = new Target(request.scope().requireWorkspace(), ref.resourceId());
-        return resourceHead(target, ref, false).flatMap(head -> access(head.descriptor(), false)
-                .flatMap(root -> {
-                    var policy = ResourceAclSupport.policy(request.action(), snapshot, false);
-                    var reason = policy != AccessReasonEnum.ALLOWED ? Mono.just(policy) : grants(ref, false).flatMap(records ->
-                            grantDecision(snapshot.member().subjectId(), target, snapshot, head, root, records, request.action(), false));
-                    return reason.map(value -> R2dbcResourceAcl.decision(snapshot, head.descriptor(), root, value, clock.instant()));
-                }));
+        return Mono.deferContextual(context -> {
+            Mono<DisplayFacts> loaded = resourceHead(target, ref, false).flatMap(head -> access(head.descriptor(), false)
+                    .map(acl -> new DisplayFacts(head, acl, grants(ref, false).cache())));
+            var shared = context.<Map<DisplayResource, Mono<DisplayFacts>>>getOrDefault(displayFactsKey, null);
+            if (shared == null) return loaded;
+            return shared.computeIfAbsent(new DisplayResource(target.scope(), ref), ignored -> loaded.cache());
+        }).flatMap(facts -> {
+            var policy = ResourceAclSupport.policy(request.action(), snapshot, false);
+            var reason = policy != AccessReasonEnum.ALLOWED ? Mono.just(policy) : facts.grants().flatMap(records ->
+                    grantDecision(snapshot.member().subjectId(), target, snapshot, facts.head(), facts.acl(), records, request.action(), false));
+            return reason.map(value -> R2dbcResourceAcl.decision(snapshot, facts.head().descriptor(), facts.acl(), value, clock.instant()));
+        });
+    }
+
+    <T> Mono<T> shareDisplayFacts(Mono<T> batch) {
+        return batch.contextWrite(context -> context.put(displayFactsKey, new ConcurrentHashMap<DisplayResource, Mono<DisplayFacts>>()));
     }
 
     private Mono<Head> resourceHead(Target target, ResourceRef ref, boolean lock) {

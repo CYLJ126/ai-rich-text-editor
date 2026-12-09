@@ -1,4 +1,5 @@
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
+import {AiApiError, shareAiRead} from '@/services/arte-ai/request';
 import type {TagSelection} from '@/services/platform/resourceTags';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import type {ArticleHomeQuery, ArticleScope} from './contract';
@@ -168,6 +169,27 @@ export const getFolder = (scope: ArticleScope, id: string, signal?: AbortSignal)
   articlePost<Folder>('folders/get', {scope, id}, signal);
 export const getPosition = (target: ArticleTarget, signal?: AbortSignal) =>
   articlePost<Position>('articles/position', target, signal);
+export const getFolderPath = (target: ArticleTarget, signal?: AbortSignal) =>
+  shareAiRead(['article-folder-path', target.scope, target.articleId], signal, async current => {
+    try {
+      return await articlePost<Folder[]>('articles/folderPath', target, current);
+    } catch (error) {
+      // During independent frontend and backend restarts, older servers may lack this route.
+      if (!(error instanceof AiApiError) || error.httpStatus !== 404 || error.code) throw error;
+      const {folderId} = await getPosition(target, current);
+      const path: Folder[] = [];
+      const visited = new Set<string>();
+      let id = folderId;
+      while (id) {
+        if (visited.has(id)) throw new Error('Invalid folder path');
+        visited.add(id);
+        const folder = await getFolder(target.scope, id, current);
+        path.unshift(folder);
+        id = folder.parentId;
+      }
+      return path;
+    }
+  });
 export const listCollections = (scope: ArticleScope, current = 1, signal?: AbortSignal) =>
   articlePost<Page<CollectionView>>('collections/list', {scope, page: {current, size: 30}}, signal);
 export const listCollectionItems = (target: Container, current: number, signal?: AbortSignal) =>
