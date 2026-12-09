@@ -153,7 +153,7 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
             }
           }
           command.run<SaveReceipt>('articles/create', {
-            scope, title: '', folderId: folder?.id, sharingConfirmation,
+            scope, title: name.trim(), folderId: folder?.id, sharingConfirmation,
             document: {
               schemaVersion: ARTICLE_SCHEMA.schemaVersion,
               json: {type: 'doc', content: [{type: 'paragraph', attrs: {nodeId: articleRandomId()}}]}
@@ -258,8 +258,10 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
       {action === 'createArticle' && <p>将在{folder ? `目录「${folder.name}」` : '当前空间根目录'}中新建空白文章。</p>}
       {action === 'copy' && <p>{i18nText('app.article.sidebar.catalog.copyHint')}</p>}
       <Form layout="vertical">
-        {needsName && <Form.Item label={article ? '副本标题' : '目录名称'} htmlFor="article-catalog-name">
-          <Input id="article-catalog-name" value={name} maxLength={article ? 500 : 100}
+        {(needsName || action === 'createArticle') &&
+          <Form.Item label={action === 'createArticle' ? '文章标题' : article ? '副本标题' : '目录名称'}
+                     htmlFor="article-catalog-name">
+            <Input id="article-catalog-name" value={name} maxLength={article || action === 'createArticle' ? 500 : 100}
                  disabled={blocked} onChange={event => setName(event.target.value)}/>
         </Form.Item>}
         {action === 'reorder' && <Form.Item label="排序位置" htmlFor="article-catalog-rank" extra="序号越小越靠前。">

@@ -11,7 +11,7 @@ import {
   ShareAltOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
-import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
+import {type InfiniteData, useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Button, Input, Tag} from 'antd';
 import {type ReactNode, useCallback, useEffect, useId, useRef, useState} from 'react';
 import type {WorkspaceSelection} from '@/components/Workspace';
@@ -170,6 +170,35 @@ export default function ArticleCatalogSidebar(props: Props) {
   const drag = useArticleCatalogDrag({
     canChangeArticle: props.canChangeArticle, currentArticleVersion: props.currentArticleVersion,
     onChanged: refreshCatalog,
+    onArticleReordered: (target, {parentId, side, anchorId}) => {
+      const query = {queryKey: ['article-catalog', userId, branchKey(target.scope, parentId)], exact: true};
+      // A read started before the write may still contain the previous order.
+      void client.cancelQueries(query, {revert: false});
+      type Contents = Awaited<ReturnType<typeof listFolders>>;
+      const data = client.getQueryData<InfiniteData<Contents>>(query.queryKey);
+      const articles = data?.pages.flatMap(page => page.articles) ?? [];
+      const source = articles.find(article => article.articleId === target.articleId);
+      const siblings = articles.filter(article => article.articleId !== target.articleId);
+      const anchor = siblings.findIndex(article => article.articleId === anchorId);
+      const lastPage = data?.pages.at(-1);
+      // Dropping onto the folder appends at the end, which can be outside the loaded pages.
+      if (!data || !source || (side === 'INSIDE'
+        ? lastPage?.articles.length === articleFolderPageSize : anchor < 0)) {
+        void client.invalidateQueries(query);
+        return;
+      }
+      const index = side === 'INSIDE' ? siblings.length : anchor + Number(side === 'AFTER');
+      siblings.splice(index, 0, source);
+      let offset = 0;
+      const pages = data.pages.map(page => {
+        const start = offset;
+        offset += page.articles.length;
+        return {...page, articles: siblings.slice(start, offset)};
+      });
+      client.setQueryData(query.queryKey, {...data, pages});
+      void client.invalidateQueries({...query, refetchType: 'none'});
+      void client.invalidateQueries({queryKey: ['article-home', userId]});
+    },
     onOpenFolder: (scope, folderId) => toggle(branchKey(scope, folderId), true)
   });
 
@@ -586,12 +615,16 @@ function CatalogArticleRow({
   if (editable) actions.push('move', 'reorder');
   if (copyable) actions.push('copy');
   if (deletable) actions.push('trash');
-  return <li className={styles.row}>
+  const drag = dragRow?.({kind: 'article', article, parentId}, {drag: editable, beside: parentEditable});
+  return <li className={styles.row} data-drop-side={drag?.['data-drop-side']}
+             onDragOver={drag?.onDragOver} onDragLeave={drag?.onDragLeave} onDrop={drag?.onDrop}>
     <ArticleTooltip title={title}>
       <button type="button" className={`${styles.node} ${styles.article}`} ref={row}
-              aria-current={selected ? 'page' : undefined} onClick={() => onOpenArticle(article)}
-              {...dragRow?.({kind: 'article', article, parentId}, {drag: editable, beside: parentEditable})}>
-        <FileTextOutlined aria-hidden/><span className={styles.name}>{title}</span>
+              aria-current={selected ? 'page' : undefined} onClick={() => onOpenArticle(article)}>
+        <span className={styles.articleContent} draggable={drag?.draggable}
+              onDragStart={drag?.onDragStart} onDragEnd={drag?.onDragEnd}>
+          <FileTextOutlined aria-hidden/><span className={styles.name}>{title}</span>
+        </span>
       </button>
     </ArticleTooltip>
     {editable === false && !deletable && <ReadOnlyMark/>}

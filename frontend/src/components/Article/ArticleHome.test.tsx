@@ -441,11 +441,12 @@ describe('Article home', () => {
     fireEvent.click(await catalog.findByRole('button', {name: '操作 · 项目文档'}));
     fireEvent.click(await screen.findByRole('menuitem', {name: '新建文章'}));
     const dialog = within(await screen.findByRole('dialog', {name: '新建文章 · 项目文档'}));
+    fireEvent.change(dialog.getByRole('textbox', {name: '文章标题'}), {target: {value: '  项目计划  '}});
     fireEvent.click(dialog.getByRole('button', {name: /^确\s*认$/}));
     await waitFor(() => expect(write).toHaveBeenCalledWith('articles/create', expect.objectContaining({
       scope: article.scope,
       folderId: folder.id,
-      title: '',
+      title: '项目计划',
       document: expect.objectContaining({json: expect.any(Object)}),
     }), expect.any(String)));
     expect(await screen.findByText('article-02 / tenant / space-a')).toBeInTheDocument();
@@ -486,7 +487,7 @@ describe('Article home', () => {
     expect(collaborators).toHaveAttribute('aria-expanded', 'false');
     const alpha = await catalog.findByRole('button', {name: 'Alpha'});
     expect(await within(alpha.closest('li')!).findByRole('img', {name: '只读'})).toBeVisible();
-    expect(alpha).toHaveAttribute('draggable', 'false');
+    expect(alpha.querySelector('[draggable="true"]')).toBeNull();
     expect(catalog.queryByRole('button', {name: '操作 · Alpha'})).not.toBeInTheDocument();
     expect(catalog.queryByRole('button', {name: '操作 · 我的个人空间'})).not.toBeInTheDocument();
 
@@ -548,7 +549,7 @@ describe('Article home', () => {
     const dataTransfer = {effectAllowed: 'none', dropEffect: 'none', setData: vi.fn()};
     const foreign = catalog.getByRole('button', {name: '空间 B'});
     await waitFor(() => expect(childRow).toHaveAttribute('draggable', 'true'));
-    for (const [source, target] of [[articleRow, foreign], [parentRow, childRow]]) {
+    for (const [source, target] of [[within(articleRow).getByText(article.title), foreign], [parentRow, childRow]]) {
       fireEvent.dragStart(source, {dataTransfer});
       fireEvent.dragOver(target, {dataTransfer});
       expect(target).not.toHaveAttribute('data-drop-side');
@@ -557,7 +558,7 @@ describe('Article home', () => {
     }
     expect(write).not.toHaveBeenCalled();
 
-    fireEvent.dragStart(articleRow, {dataTransfer});
+    fireEvent.dragStart(within(articleRow).getByText(article.title), {dataTransfer});
     fireEvent.dragOver(parentRow, {dataTransfer});
     expect(parentRow).toHaveAttribute('data-drop-side', 'INSIDE');
     fireEvent.drop(parentRow, {dataTransfer});
@@ -565,6 +566,43 @@ describe('Article home', () => {
       target: {scope: article.scope, articleId: article.articleId}, folderId: parent.id,
       expectedPositionVersion: 3, placement: {scope: article.scope, side: 'INSIDE'}, sharingConfirmation: 'preview',
     }), expect.any(String)));
+  });
+
+  it.each([['BEFORE', 4], ['AFTER', 24]] as const)('drops a title %s a sibling in the same folder', async (side, offset) => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const folder = {scope: article.scope, id: 'folder', parentId: null, name: '文章目录', rank: 0, version: 1};
+    const anchor = {...otherArticle, scope: article.scope};
+    const originalOrder = side === 'AFTER' ? [article, anchor] : [anchor, article];
+    vi.mocked(listFolders).mockImplementation(async (_scope, parent) => parent === folder.id
+      ? {folders: [], articles: originalOrder} : {folders: [folder], articles: []});
+    vi.mocked(getPosition).mockResolvedValue({articleId: article.articleId, folderId: folder.id, rank: 0, version: 3});
+    vi.mocked(organizationWrite).mockResolvedValue({value: {version: 4}} as never);
+    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    await screen.findByText(article.title);
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    fireEvent.click(catalog.getByRole('button', {name: '空间 A'}));
+    fireEvent.click(await catalog.findByRole('button', {name: folder.name}));
+    const source = within(await catalog.findByRole('button', {name: article.title})).getByText(article.title);
+    await waitFor(() => expect(source.closest('[draggable="true"]')).toBeInTheDocument());
+    const target = catalog.getByRole('button', {name: anchor.title}).closest('li')!;
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({top: 100, height: 28} as DOMRect);
+    const dataTransfer = {setData: vi.fn(), effectAllowed: 'none', dropEffect: 'none'};
+    fireEvent.dragStart(source, {dataTransfer});
+    for (const type of ['dragover', 'drop']) {
+      const event = new MouseEvent(type, {bubbles: true, cancelable: true, clientY: 100 + offset});
+      Object.defineProperty(event, 'dataTransfer', {value: dataTransfer});
+      fireEvent(target, event);
+      if (type === 'dragover') expect(target).toHaveAttribute('data-drop-side', side);
+    }
+    await waitFor(() => expect(organizationWrite).toHaveBeenCalledWith('articles/reorder', expect.objectContaining({
+      target: {scope: article.scope, articleId: article.articleId}, folderId: folder.id,
+      expectedPositionVersion: 3, placement: {scope: article.scope, side, anchorId: anchor.articleId},
+    }), expect.any(String)));
+    const contents = within(catalog.getByRole('button', {name: folder.name}).closest('li')!);
+    await waitFor(() => expect(contents.getAllByRole('button', {name: /^(Alpha|Beta)$/})
+      .map(button => button.textContent)).toEqual([...originalOrder].reverse().map(item => item.title)));
   });
 
   it('moves the open article into the empty area of a nested folder using the saved editor version', async () => {
@@ -605,7 +643,7 @@ describe('Article home', () => {
     const empty = await contents.findByText('此目录暂无你可访问的内容');
     await waitFor(() => expect(folder).toHaveAttribute('draggable', 'true'));
     const dataTransfer = {effectAllowed: 'none', dropEffect: 'none', setData: vi.fn()};
-    fireEvent.dragStart(articleRow, {dataTransfer});
+    fireEvent.dragStart(within(articleRow).getByText(article.title), {dataTransfer});
     fireEvent.dragOver(empty, {dataTransfer});
     expect(empty).toHaveAttribute('data-drop-side', 'INSIDE');
     fireEvent.drop(empty, {dataTransfer});

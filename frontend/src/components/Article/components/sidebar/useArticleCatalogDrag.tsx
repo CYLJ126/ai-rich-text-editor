@@ -48,10 +48,17 @@ function destination(source: Source, row: CatalogDragItem, fraction: number): De
   };
 }
 
-export function useArticleCatalogDrag({canChangeArticle, currentArticleVersion, onChanged, onOpenFolder}: {
+export function useArticleCatalogDrag({
+                                        canChangeArticle,
+                                        currentArticleVersion,
+                                        onChanged,
+                                        onArticleReordered,
+                                        onOpenFolder
+                                      }: {
   canChangeArticle?: (target: ArticleTarget) => boolean;
   currentArticleVersion?: (target: ArticleTarget) => number | undefined;
   onChanged: (change?: CatalogChange) => void;
+  onArticleReordered: (target: ArticleTarget, destination: Destination) => void;
   onOpenFolder: (scope: ArticleScope, folderId: string | null) => void;
 }) {
   const source = useRef<Source>(null);
@@ -108,8 +115,14 @@ export function useArticleCatalogDrag({canChangeArticle, currentArticleVersion, 
       command.run<Position>(moving ? 'articles/move' : 'articles/reorder', {
         target, expectedArticleVersion: articleVersion, expectedPositionVersion: position.version,
         folderId: parentId, placement, sharingConfirmation,
-      }, result => done(moving && result.version !== position.version
-        ? {kind: 'move', target, previous: articleVersion} : undefined), refresh);
+      }, result => {
+        if (moving) {
+          done(result.version !== position.version ? {kind: 'move', target, previous: articleVersion} : undefined);
+        } else {
+          onOpenFolder(scope, parentId);
+          onArticleReordered(target, destination);
+        }
+      }, refresh);
     } catch (failure) {
       command.setError(errorText(failure));
       onChanged();
