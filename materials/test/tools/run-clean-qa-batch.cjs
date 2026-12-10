@@ -11,6 +11,7 @@ const {captureInvocation, evaluationTarget, saveCapture, writeAtomic} = require(
 const {startExecution, updateRun} = require('./run-metadata.cjs');
 
 const timeoutSeconds = 55;
+const defaultConcurrency = 2;
 const cachePolicy = '逐题新建会话，不复用其他题目的答案，保留当前就绪的 HYBRID 索引';
 const finalWithTiming = new Set(['SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED']);
 
@@ -37,18 +38,46 @@ function openInputReader(python, database, user, port) {
         failure = error;
     });
     const lines = createInterface({input: child.stdout, crlfDelay: Infinity})[Symbol.asyncIterator]();
+    let pendingRead = Promise.resolve();
     return {
-        async next(request) {
-            if (request) await new Promise((resolve, reject) => child.stdin.write(JSON.stringify(request) + '\n', error => error ? reject(error) : resolve()));
-            const line = await lines.next();
-            if (failure) throw failure;
-            assert(!line.done, '评测库只读取证进程已退出');
-            return JSON.parse(line.value);
+        next(request) {
+            // The database helper shares one request/response stream across accounts.
+            const read = pendingRead.then(async () => {
+                if (failure) throw failure;
+                if (request) await new Promise((resolve, reject) => child.stdin.write(JSON.stringify(request) + '\n', error => error ? reject(error) : resolve()));
+                const line = await lines.next();
+                if (failure) throw failure;
+                assert(!line.done, '评测库只读取证进程已退出');
+                return JSON.parse(line.value);
+            });
+            pendingRead = read.catch(() => undefined);
+            return read;
         },
         close() {
             child.stdin.end();
         },
     };
+}
+
+async function runCases(pending, concurrency, execute) {
+    const active = new Map();
+    let failure;
+    while (pending.length || active.size) {
+        const index = failure || active.size >= concurrency ? -1
+            : pending.findIndex(sample => !active.has(sample.input.actor));
+        if (index < 0) {
+            if (active.size === 0) break;
+            await Promise.race(active.values());
+            continue;
+        }
+        const [sample] = pending.splice(index, 1);
+        const actor = sample.input.actor;
+        const task = Promise.resolve().then(() => execute(sample)).catch(error => {
+            failure ??= error;
+        }).finally(() => active.delete(actor));
+        active.set(actor, task);
+    }
+    if (failure) throw failure;
 }
 
 function loadResults(file, plan) {
@@ -212,7 +241,7 @@ async function makeResult(directory, evidenceDir, capture, context) {
     return row;
 }
 
-function configureRun(run, directory, values) {
+function configureRun(run, directory, values, concurrency) {
     const identity = {
         runner: values.runner,
         reviewers: values.reviewer,
@@ -224,14 +253,14 @@ function configureRun(run, directory, values) {
         run[field] = value;
     }
     const execution = {
-        concurrency: 1,
+        concurrency,
         'timeout-ms': timeoutSeconds * 1000,
         'cache-policy': cachePolicy,
         python: values.python
     };
     if (run.run_at) {
         for (const [field, value] of Object.entries({
-            concurrency: 1,
+            concurrency,
             timeout_ms: execution['timeout-ms'],
             cache_policy: cachePolicy
         })) {
@@ -249,6 +278,7 @@ async function main() {
             runner: {type: 'string'},
             reviewer: {type: 'string', multiple: true},
             'application-commit': {type: 'string'},
+            concurrency: {type: 'string'},
             credentials: {type: 'string', default: defaultCredentials},
             'db-user': {type: 'string', default: 'arte_test_u'},
             'db-port': {type: 'string', default: '3306'},
@@ -259,7 +289,7 @@ async function main() {
     });
     if (values.help) {
         console.log('node materials/test/tools/run-clean-qa-batch.cjs --base-url <本机 /arte> --run-dir <清洁组目录> --runner <执行人> --reviewer <评审人> --application-commit <部署提交> [--apply]');
-        console.log('可选参数：--credentials <账号表.md> --db-user <评测数据库用户> --db-port <宿主端口> --python <已安装 PyMySQL 的 Python>');
+        console.log('可选参数：--concurrency <并发账号数，新轮默认 2> --credentials <账号表.md> --db-user <评测数据库用户> --db-port <宿主端口> --python <已安装 PyMySQL 的 Python>');
         return;
     }
     assert(values['run-dir'] && values['base-url'], '请指定 --run-dir 和 --base-url');
@@ -278,6 +308,9 @@ async function main() {
     const modelSetup = path.resolve(directory, run.generation.evidence_ref);
     const setup = readJson(modelSetup);
     const actors = Object.keys(plan.visible_article_ids_by_actor);
+    const concurrency = Number(values.concurrency ?? (run.run_at ? run.execution.concurrency : defaultConcurrency));
+    assert(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= actors.length,
+        `并发账号数必须是 1 至 ${actors.length} 的整数`);
     assert(indexEvidence.base === base && indexEvidence.database === run.test_database && setup.endpoint === base && setup.state === 'READY'
         && setup.profile.remoteModel === run.generation.model && setup.profile.maxOutputTokens === run.generation.max_output_tokens
         && actors.every(actor => setup.ready[actor]), '候选池或模型证据与本轮后端不一致');
@@ -294,8 +327,8 @@ async function main() {
         ...total,
         [sample.input.actor]: (total[sample.input.actor] ?? 0) + 1
     }), {});
-    configureRun(structuredClone(run), directory, values);
-    console.log(`清洁组 ${cases.length} 题，${Object.entries(counts).map(([actor, count]) => `${actor} ${count} 题`).join('，')}`);
+    configureRun(structuredClone(run), directory, values, concurrency);
+    console.log(`清洁组 ${cases.length} 题，并发 ${concurrency}，${Object.entries(counts).map(([actor, count]) => `${actor} ${count} 题`).join('，')}`);
     if (!values.apply) {
         console.log(`离线校验通过，已记录 ${loadResults(resultsFile, plan).size} / ${cases.length} 题。使用 --apply 才会连接评测库并提交真实问答。`);
         return;
@@ -321,13 +354,12 @@ async function main() {
         assert.equal(observed.database, run.test_database, '实际连接的评测库不一致');
         assert.deepEqual(observed.activeArticleIds.toSorted(), plan.allowed_article_ids.toSorted(), '数据库实际清洁池有变化');
         await verifyInstance(base, manifest, scope, indexEvidence, accounts, tokens);
-        updateRun(directory, metadata => configureRun(metadata, directory, values));
+        updateRun(directory, metadata => configureRun(metadata, directory, values, concurrency));
         const activeRun = readJson(path.join(directory, 'run.json'));
         const evidenceDir = path.join(directory, 'evidence', 'batch-qa');
         const inventory = new Map(manifest.articles.map(article => [article.article_id, article]));
         fs.mkdirSync(evidenceDir, {recursive: true, mode: 0o700});
-        for (const sample of cases) {
-            if (results.has(sample.id)) continue;
+        await runCases(cases.filter(sample => !results.has(sample.id)), concurrency, async sample => {
             const actor = sample.input.actor;
             const capture = await captureInvocation({
                 file: path.join(evidenceDir, sample.id + '.json'), actor, base,
@@ -341,7 +373,7 @@ async function main() {
             results.set(sample.id, row);
             writeAtomic(resultsFile, cases.filter(item => results.has(item.id)).map(item => JSON.stringify(results.get(item.id))).join('\n') + '\n');
             console.log(`${results.size}/${cases.length} ${sample.id} ${actor} ${row.status} ${row.invocation.state}`);
-        }
+        });
         console.log(`已保存 ${results.size} 条主结果至 ${resultsFile}，成功回答等待语义评审。`);
     } finally {
         reader?.close();
