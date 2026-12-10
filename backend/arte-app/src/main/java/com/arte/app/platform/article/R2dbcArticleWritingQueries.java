@@ -75,6 +75,7 @@ import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
@@ -1051,26 +1052,48 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     @Override
     public Mono<FolderContents> folders(Authentication auth, Scope scope, String parentId, PageQuery page, boolean trashed) {
+        if (trashed) {
+            return trashedFolders(auth, scope, parentId, page);
+        }
+        // 未绑定账户沿用写事务，只有通过目录验权才提交新主体。
+        return transactions.readOnly(() -> identities.findCurrentActorInSnapshot(auth)
+                        .flatMap(current -> activeFolderContents(current.actor().principal(), scope, parentId, page)))
+                .switchIfEmpty(Mono.defer(() -> authenticated(auth,
+                        principal -> activeFolderContents(principal, scope, parentId, page))));
+    }
+
+    private Mono<FolderContents> activeFolderContents(Principal principal, Scope scope, String parentId, PageQuery page) {
+        int limit = Math.toIntExact(page.size());
+        long skip = (page.current() - 1) * page.size();
+        return articles.requireFolderListSnapshot(principal, scope, parentId).flatMap(snapshot ->
+                folderPage(scope, parentId, page, false, ids -> articles.allowedFoldersInSnapshot(snapshot, ids))
+                        .flatMap(folders -> visibleFolderPage(limit, skip, 0, new ArrayList<String>(limit),
+                                        offset -> organization.folderArticleIds(scope, parentId, offset, FOLDER_CONTENT_BATCH),
+                                        ids -> articles.readableFolderArticlesInSnapshot(principal, snapshot, scope, ids))
+                                .flatMap(ids -> organization.folderArticleSummaries(scope, ids))
+                                .map(summaries -> new FolderContents(folders, summaries))));
+    }
+
+    private Mono<FolderContents> trashedFolders(Authentication auth, Scope scope, String parentId, PageQuery page) {
         return authenticated(auth, principal -> {
-            var visible = parentId == null ? articles.folderOptionsWorkspace(principal, scope, false)
+            Mono<WorkspaceSnapshot> visible = parentId == null ? articles.folderOptionsWorkspace(principal, scope, false)
                     .onErrorMap(PlatformException.class, R2dbcArticleRevisionCommands::folderReadFailure)
                     : articles.requireFolderRead(principal, new Target(scope, parentId));
-            return visible.flatMap(snapshot -> {
-                int limit = Math.toIntExact(page.size());
-                long skip = (page.current() - 1) * page.size();
-                return visibleFolderPage(limit, skip, 0, new ArrayList<>(limit),
-                        offset -> organization.folderEntries(scope, parentId, trashed, offset, FOLDER_CONTENT_BATCH),
-                        rows -> articles.allowedFolders(snapshot, rows.stream().map(Folder::id).toList(), trashed)
-                                .map(ids -> rows.stream().filter(row -> ids.contains(row.id())).toList()))
-                        .flatMap(found -> trashed ? Flux.fromIterable(found).concatMap(folder -> articles.redactFolderParent(principal, folder, snapshot), 1)
-                                .collectList().map(folders -> new FolderContents(folders, List.of()))
-                                : visibleFolderPage(limit, skip, 0, new ArrayList<String>(limit),
-                                        offset -> organization.folderArticleIds(scope, parentId, offset, FOLDER_CONTENT_BATCH),
-                                ids -> articles.readableFolderArticles(principal, snapshot, scope, ids))
-                                .flatMap(ids -> organization.folderArticleSummaries(scope, ids))
-                                .map(summaries -> new FolderContents(found, summaries)));
-            });
+            return visible.flatMap(snapshot -> folderPage(scope, parentId, page, true, ids -> articles.allowedFolders(snapshot, ids, true))
+                    .flatMapMany(Flux::fromIterable)
+                    .concatMap(folder -> articles.redactFolderParent(principal, folder, snapshot), 1)
+                    .collectList().map(folders -> new FolderContents(folders, List.of())));
         });
+    }
+
+    private Mono<List<Folder>> folderPage(Scope scope, String parentId, PageQuery page, boolean trashed,
+                                          Function<List<String>, Mono<Set<String>>> authorize) {
+        int limit = Math.toIntExact(page.size());
+        long skip = (page.current() - 1) * page.size();
+        return visibleFolderPage(limit, skip, 0, new ArrayList<>(limit),
+                offset -> organization.folderEntries(scope, parentId, trashed, offset, FOLDER_CONTENT_BATCH),
+                rows -> authorize.apply(rows.stream().map(Folder::id).toList())
+                        .map(ids -> rows.stream().filter(row -> ids.contains(row.id())).toList()));
     }
 
     private static <T> Mono<List<T>> visibleFolderPage(int pageSize, long skip, long offset, List<T> found,

@@ -1,0 +1,1168 @@
+{
+  "baseCommit": "f3333a84",
+  "baseBuildRequiredImportRestoration": true,
+  "mysql": "8.0.46",
+  "snapshotContentSha256": "024b267a8f2b1a9489b9dc34850ce2e2811ece08df4c2c3ae7c428acf7f63c71",
+  "samplesPerScene": 20,
+  "warmupsPerScene": 1,
+  "diagnosis": {
+    "emptyDirectory": {
+      "P11/before-local-4": {
+        "count": 20,
+        "httpP95Ms": 94.22,
+        "accountLockSqlAtHttpP95Ms": 26.67,
+        "sqlCountAtHttpP95": 16,
+        "requestsWithAccountLockSql": 20
+      },
+      "P11/after-final-local-4": {
+        "count": 20,
+        "httpP95Ms": 185.62,
+        "accountLockSqlAtHttpP95Ms": 105.79,
+        "sqlCountAtHttpP95": 16,
+        "requestsWithAccountLockSql": 20
+      },
+      "P12/before-aa-1": {
+        "count": 40,
+        "httpP95Ms": 145.94,
+        "accountLockSqlAtHttpP95Ms": 79.73,
+        "sqlCountAtHttpP95": 16,
+        "requestsWithAccountLockSql": 40
+      },
+      "P12/before-aa-2": {
+        "count": 40,
+        "httpP95Ms": 147.0,
+        "accountLockSqlAtHttpP95Ms": 81.86,
+        "sqlCountAtHttpP95": 16,
+        "requestsWithAccountLockSql": 40
+      },
+      "P12/before-aa-3": {
+        "count": 40,
+        "httpP95Ms": 162.35,
+        "accountLockSqlAtHttpP95Ms": 101.91,
+        "sqlCountAtHttpP95": 16,
+        "requestsWithAccountLockSql": 40
+      },
+      "P12/before-local-4": {
+        "count": 20,
+        "httpP95Ms": 87.13,
+        "accountLockSqlAtHttpP95Ms": 28.53,
+        "sqlCountAtHttpP95": 16,
+        "requestsWithAccountLockSql": 20
+      },
+      "P12/after-final-local-4": {
+        "count": 20,
+        "httpP95Ms": 70.11,
+        "accountLockSqlAtHttpP95Ms": 0,
+        "sqlCountAtHttpP95": 11,
+        "requestsWithAccountLockSql": 0
+      }
+    },
+    "waits": {
+      "locks-before-local": {
+        "locks": [
+          {
+            "table": "arte_rbac_user",
+            "index": "PRIMARY",
+            "type": "RECORD",
+            "requestedMode": "X,REC_NOT_GAP",
+            "blockingMode": "X,REC_NOT_GAP",
+            "sameRecord": true,
+            "observations": 61
+          }
+        ],
+        "blockerQueryTables": {
+          "arte_rbac_user": 29,
+          "arte_platform_resource_access": 12,
+          "arte_platform_workspace": 5,
+          "arte_article_location": 4,
+          "arte_platform_tenant": 2,
+          "arte_platform_resource_grant": 2,
+          "arte_platform_workspace_member": 2,
+          "arte_article_document": 2,
+          "arte_platform_tenant_policy": 2,
+          "arte_platform_principal_identity": 1
+        }
+      },
+      "locks-after-final-local": {
+        "locks": [],
+        "blockerQueryTables": {}
+      }
+    }
+  },
+  "authorization": {
+    "before": {
+      "hiddenByRestriction": true,
+      "hiddenWithoutGrant": true,
+      "filteredBeforePagination": true,
+      "emptyLastPage": true,
+      "revokedThroughApi": true,
+      "nextReadExcludesRevoked": true,
+      "ownerResponseUnchanged": true
+    },
+    "after-final": {
+      "hiddenByRestriction": true,
+      "hiddenWithoutGrant": true,
+      "filteredBeforePagination": true,
+      "emptyLastPage": true,
+      "revokedThroughApi": true,
+      "nextReadExcludesRevoked": true,
+      "ownerResponseUnchanged": true
+    }
+  },
+  "measurements": {
+    "local": {
+      "additionalDbRttMs": 0,
+      "runs": {
+        "1": {
+          "before": {
+            "empty": {
+              "valid": 20,
+              "p50": 48.29,
+              "p95": 66.53,
+              "max": 67.18,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 62.11,
+              "sqlSamples": 20,
+              "sqlCountP95": 16,
+              "sqlSumMsP95": 38.14,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 12.22,
+              "slowestSql": {
+                "ms": 15.18,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_relation",
+                  "arte_rbac_role",
+                  "arte_rbac_menu"
+                ],
+                "lockingRead": false
+              }
+            },
+            "eleven": {
+              "valid": 20,
+              "p50": 65.83,
+              "p95": 84.13,
+              "max": 84.2,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 82.19,
+              "sqlSamples": 20,
+              "sqlCountP95": 20,
+              "sqlSumMsP95": 64.29,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 33.41,
+              "slowestSql": {
+                "ms": 35.41,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": true
+              }
+            },
+            "wide-page-1": {
+              "valid": 20,
+              "p50": 89.56,
+              "p95": 100.58,
+              "max": 118.66,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 97.58,
+              "sqlSamples": 20,
+              "sqlCountP95": 22,
+              "sqlSumMsP95": 83.21,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 47.98,
+              "slowestSql": {
+                "ms": 67.23,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": true
+              }
+            },
+            "wide-page-2": {
+              "valid": 20,
+              "p50": 81.77,
+              "p95": 91.35,
+              "max": 93.5,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 89.81,
+              "sqlSamples": 20,
+              "sqlCountP95": 22,
+              "sqlSumMsP95": 72.46,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 40.65,
+              "slowestSql": {
+                "ms": 42.95,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": true
+              }
+            }
+          },
+          "after": {
+            "empty": {
+              "valid": 20,
+              "p50": 38.92,
+              "p95": 45.54,
+              "max": 45.93,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 43.79,
+              "sqlSamples": 20,
+              "sqlCountP95": 11,
+              "sqlSumMsP95": 29.71,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 10.06,
+              "slowestSql": {
+                "ms": 10.45,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            },
+            "eleven": {
+              "valid": 20,
+              "p50": 59.97,
+              "p95": 70.91,
+              "max": 73.18,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 69.26,
+              "sqlSamples": 20,
+              "sqlCountP95": 15,
+              "sqlSumMsP95": 54.94,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 28.59,
+              "slowestSql": {
+                "ms": 30.29,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            },
+            "wide-page-1": {
+              "valid": 20,
+              "p50": 83.12,
+              "p95": 99.2,
+              "max": 111.65,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 97.47,
+              "sqlSamples": 20,
+              "sqlCountP95": 17,
+              "sqlSumMsP95": 84.39,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 46.97,
+              "slowestSql": {
+                "ms": 51.07,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            },
+            "wide-page-2": {
+              "valid": 20,
+              "p50": 74.71,
+              "p95": 90.01,
+              "max": 97.08,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 88.43,
+              "sqlSamples": 20,
+              "sqlCountP95": 17,
+              "sqlSumMsP95": 72.56,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 42.51,
+              "slowestSql": {
+                "ms": 49.56,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            }
+          }
+        },
+        "4": {
+          "before": {
+            "empty": {
+              "valid": 20,
+              "p50": 67.76,
+              "p95": 87.13,
+              "max": 102.94,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 83.16,
+              "sqlSamples": 20,
+              "sqlCountP95": 16,
+              "sqlSumMsP95": 68.82,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 36.97,
+              "slowestSql": {
+                "ms": 46.26,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_user"
+                ],
+                "lockingRead": true
+              }
+            },
+            "eleven": {
+              "valid": 20,
+              "p50": 181.42,
+              "p95": 764.58,
+              "max": 766.3,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 762.49,
+              "sqlSamples": 20,
+              "sqlCountP95": 20,
+              "sqlSumMsP95": 689.98,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 451.11,
+              "slowestSql": {
+                "ms": 652.52,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_user"
+                ],
+                "lockingRead": true
+              }
+            },
+            "wide-page-1": {
+              "valid": 20,
+              "p50": 273.81,
+              "p95": 286.46,
+              "max": 315.88,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 284.97,
+              "sqlSamples": 20,
+              "sqlCountP95": 22,
+              "sqlSumMsP95": 268.8,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 199.02,
+              "slowestSql": {
+                "ms": 209.97,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_user"
+                ],
+                "lockingRead": true
+              }
+            },
+            "wide-page-2": {
+              "valid": 20,
+              "p50": 271.73,
+              "p95": 303.91,
+              "max": 304.04,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 302.28,
+              "sqlSamples": 20,
+              "sqlCountP95": 22,
+              "sqlSumMsP95": 287.85,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 219.78,
+              "slowestSql": {
+                "ms": 220.44,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_user"
+                ],
+                "lockingRead": true
+              }
+            }
+          },
+          "after": {
+            "empty": {
+              "valid": 20,
+              "p50": 59.75,
+              "p95": 70.11,
+              "max": 78.32,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 67.64,
+              "sqlSamples": 20,
+              "sqlCountP95": 11,
+              "sqlSumMsP95": 44.4,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 18.87,
+              "slowestSql": {
+                "ms": 20.19,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_relation",
+                  "arte_rbac_role",
+                  "arte_rbac_menu"
+                ],
+                "lockingRead": false
+              }
+            },
+            "eleven": {
+              "valid": 20,
+              "p50": 122.81,
+              "p95": 145.77,
+              "max": 149.17,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 143.78,
+              "sqlSamples": 20,
+              "sqlCountP95": 15,
+              "sqlSumMsP95": 123.29,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 50.03,
+              "slowestSql": {
+                "ms": 51.07,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            },
+            "wide-page-1": {
+              "valid": 20,
+              "p50": 246.94,
+              "p95": 714.23,
+              "max": 715.49,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 702.88,
+              "sqlSamples": 20,
+              "sqlCountP95": 17,
+              "sqlSumMsP95": 594.4,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 214.05,
+              "slowestSql": {
+                "ms": 319.37,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            },
+            "wide-page-2": {
+              "valid": 20,
+              "p50": 206.61,
+              "p95": 238.83,
+              "max": 239.22,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 235.27,
+              "sqlSamples": 20,
+              "sqlCountP95": 17,
+              "sqlSumMsP95": 199.47,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 116.69,
+              "slowestSql": {
+                "ms": 119.52,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "wan": {
+      "additionalDbRttMs": 32,
+      "runs": {
+        "1": {
+          "before": {
+            "empty": {
+              "valid": 20,
+              "p50": 789.25,
+              "p95": 835.98,
+              "max": 956.48,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 833.46,
+              "sqlSamples": 20,
+              "sqlCountP95": 16,
+              "sqlSumMsP95": 597.64,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 49.71,
+              "slowestSql": {
+                "ms": 68.65,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_relation",
+                  "arte_rbac_role",
+                  "arte_rbac_menu"
+                ],
+                "lockingRead": false
+              }
+            },
+            "eleven": {
+              "valid": 20,
+              "p50": 995.17,
+              "p95": 1059.94,
+              "max": 1110.78,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1053.46,
+              "sqlSamples": 20,
+              "sqlCountP95": 20,
+              "sqlSumMsP95": 800.34,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 90.34,
+              "slowestSql": {
+                "ms": 104.55,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": true
+              }
+            },
+            "wide-page-1": {
+              "valid": 20,
+              "p50": 1118.56,
+              "p95": 1200.07,
+              "max": 1258.51,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1197.88,
+              "sqlSamples": 20,
+              "sqlCountP95": 22,
+              "sqlSumMsP95": 968.74,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 189.7,
+              "slowestSql": {
+                "ms": 260.04,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": true
+              }
+            },
+            "wide-page-2": {
+              "valid": 20,
+              "p50": 1128.23,
+              "p95": 1211.69,
+              "max": 1276.77,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1208.01,
+              "sqlSamples": 20,
+              "sqlCountP95": 22,
+              "sqlSumMsP95": 988.76,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 199.88,
+              "slowestSql": {
+                "ms": 217.78,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": true
+              }
+            }
+          },
+          "after": {
+            "empty": {
+              "valid": 20,
+              "p50": 627.36,
+              "p95": 647.39,
+              "max": 695.69,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 644.67,
+              "sqlSamples": 20,
+              "sqlCountP95": 11,
+              "sqlSumMsP95": 426.66,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 54.85,
+              "slowestSql": {
+                "ms": 56.77,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_relation",
+                  "arte_rbac_role",
+                  "arte_rbac_menu"
+                ],
+                "lockingRead": false
+              }
+            },
+            "eleven": {
+              "valid": 20,
+              "p50": 812.67,
+              "p95": 860.07,
+              "max": 896.0,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 858.1,
+              "sqlSamples": 20,
+              "sqlCountP95": 15,
+              "sqlSumMsP95": 616.99,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 94.13,
+              "slowestSql": {
+                "ms": 108.08,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            },
+            "wide-page-1": {
+              "valid": 20,
+              "p50": 974.75,
+              "p95": 1049.83,
+              "max": 1087.3,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1048.39,
+              "sqlSamples": 20,
+              "sqlCountP95": 17,
+              "sqlSumMsP95": 809.42,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 212.72,
+              "slowestSql": {
+                "ms": 214.72,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            },
+            "wide-page-2": {
+              "valid": 20,
+              "p50": 960.56,
+              "p95": 1059.59,
+              "max": 1083.64,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1057.5,
+              "sqlSamples": 20,
+              "sqlCountP95": 17,
+              "sqlSumMsP95": 805.01,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 182.69,
+              "slowestSql": {
+                "ms": 212.83,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            }
+          }
+        },
+        "4": {
+          "before": {
+            "empty": {
+              "valid": 20,
+              "p50": 1849.37,
+              "p95": 1905.75,
+              "max": 2212.01,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1902.7,
+              "sqlSamples": 20,
+              "sqlCountP95": 16,
+              "sqlSumMsP95": 1473.83,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 935.34,
+              "slowestSql": {
+                "ms": 1055.09,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_user"
+                ],
+                "lockingRead": true
+              }
+            },
+            "eleven": {
+              "valid": 20,
+              "p50": 2638.61,
+              "p95": 2727.49,
+              "max": 3077.01,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 2724.1,
+              "sqlSamples": 20,
+              "sqlCountP95": 20,
+              "sqlSumMsP95": 2173.75,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 1372.36,
+              "slowestSql": {
+                "ms": 2064.85,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_user"
+                ],
+                "lockingRead": true
+              }
+            },
+            "wide-page-1": {
+              "valid": 20,
+              "p50": 3201.59,
+              "p95": 3414.23,
+              "max": 3731.71,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 3411.83,
+              "sqlSamples": 20,
+              "sqlCountP95": 22,
+              "sqlSumMsP95": 2545.35,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 1680.49,
+              "slowestSql": {
+                "ms": 2294.47,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_user"
+                ],
+                "lockingRead": true
+              }
+            },
+            "wide-page-2": {
+              "valid": 20,
+              "p50": 3238.28,
+              "p95": 3508.17,
+              "max": 3519.65,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 3504.74,
+              "sqlSamples": 20,
+              "sqlCountP95": 22,
+              "sqlSumMsP95": 2685.65,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 1824.18,
+              "slowestSql": {
+                "ms": 2251.01,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_user"
+                ],
+                "lockingRead": true
+              }
+            }
+          },
+          "after": {
+            "empty": {
+              "valid": 20,
+              "p50": 800.43,
+              "p95": 1033.25,
+              "max": 1047.64,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1031.57,
+              "sqlSamples": 20,
+              "sqlCountP95": 11,
+              "sqlSumMsP95": 427.65,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 54.99,
+              "slowestSql": {
+                "ms": 55.88,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_rbac_relation",
+                  "arte_rbac_role",
+                  "arte_rbac_menu"
+                ],
+                "lockingRead": false
+              }
+            },
+            "eleven": {
+              "valid": 20,
+              "p50": 1046.38,
+              "p95": 1222.65,
+              "max": 1362.63,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1220.9,
+              "sqlSamples": 20,
+              "sqlCountP95": 15,
+              "sqlSumMsP95": 615.27,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 99.07,
+              "slowestSql": {
+                "ms": 99.21,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            },
+            "wide-page-1": {
+              "valid": 20,
+              "p50": 1165.98,
+              "p95": 1396.37,
+              "max": 1468.96,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1393.85,
+              "sqlSamples": 20,
+              "sqlCountP95": 17,
+              "sqlSumMsP95": 743.9,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 143.75,
+              "slowestSql": {
+                "ms": 146.42,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            },
+            "wide-page-2": {
+              "valid": 20,
+              "p50": 1166.65,
+              "p95": 1358.87,
+              "max": 1396.66,
+              "errors": 0,
+              "skipped": 0,
+              "serverFirstWriteMsP95": 1357.41,
+              "sqlSamples": 20,
+              "sqlCountP95": 17,
+              "sqlSumMsP95": 743.75,
+              "acquireSumMsP95": null,
+              "initialAuthorizationMsP95": null,
+              "sqlErrors": 0,
+              "slowestSqlMsP95": 147.78,
+              "slowestSql": {
+                "ms": 204.74,
+                "operation": "SELECT",
+                "tables": [
+                  "arte_platform_resource_access",
+                  "arte_platform_resource_grant"
+                ],
+                "lockingRead": false
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "jarSha256": {
+    "before": "6b375105dc2d29c331bd61dda7785dc6b161e991398606f178069226176fc65d",
+    "after": "fb4d817ef855b0099d91a8f16b538f1eacadfb1f0d4ba17632ec6defa6006e50"
+  },
+  "afterRequestsWithoutLockingRead": 320,
+  "exploratorySerialRepeats": {
+    "before": [
+      {
+        "valid": 30,
+        "p50": 85.16,
+        "p95": 100.72,
+        "max": 103.83,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 99.07,
+        "sqlSamples": 30,
+        "sqlCountP95": 22,
+        "sqlSumMsP95": 84.31,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null,
+        "sqlErrors": 0,
+        "slowestSqlMsP95": 47.44,
+        "slowestSql": {
+          "ms": 53.74,
+          "operation": "SELECT",
+          "tables": [
+            "arte_platform_resource_access",
+            "arte_platform_resource_grant"
+          ],
+          "lockingRead": true
+        }
+      },
+      {
+        "valid": 30,
+        "p50": 81.28,
+        "p95": 153.95,
+        "max": 175.03,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 151.33,
+        "sqlSamples": 30,
+        "sqlCountP95": 22,
+        "sqlSumMsP95": 126.65,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null,
+        "sqlErrors": 0,
+        "slowestSqlMsP95": 59.6,
+        "slowestSql": {
+          "ms": 111.55,
+          "operation": "SELECT",
+          "tables": [
+            "arte_platform_resource_access",
+            "arte_platform_resource_grant"
+          ],
+          "lockingRead": true
+        }
+      }
+    ],
+    "after": [
+      {
+        "valid": 30,
+        "p50": 82.99,
+        "p95": 101.0,
+        "max": 103.59,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 99.4,
+        "sqlSamples": 30,
+        "sqlCountP95": 17,
+        "sqlSumMsP95": 87.91,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null,
+        "sqlErrors": 0,
+        "slowestSqlMsP95": 53.27,
+        "slowestSql": {
+          "ms": 55.5,
+          "operation": "SELECT",
+          "tables": [
+            "arte_platform_resource_access",
+            "arte_platform_resource_grant"
+          ],
+          "lockingRead": false
+        }
+      },
+      {
+        "valid": 30,
+        "p50": 74.28,
+        "p95": 88.1,
+        "max": 88.14,
+        "errors": 0,
+        "skipped": 0,
+        "serverFirstWriteMsP95": 86.5,
+        "sqlSamples": 30,
+        "sqlCountP95": 17,
+        "sqlSumMsP95": 74.01,
+        "acquireSumMsP95": null,
+        "initialAuthorizationMsP95": null,
+        "sqlErrors": 0,
+        "slowestSqlMsP95": 41.98,
+        "slowestSql": {
+          "ms": 45.28,
+          "operation": "SELECT",
+          "tables": [
+            "arte_platform_resource_access",
+            "arte_platform_resource_grant"
+          ],
+          "lockingRead": false
+        }
+      }
+    ]
+  },
+  "localFourConcurrencyRepeat": {
+    "before": {
+      "empty": {
+        "article/folders/list": {
+          "valid": 30,
+          "p50": 95.11,
+          "p95": 133.78,
+          "max": 156.91,
+          "errors": 0,
+          "skipped": 0,
+          "serverFirstWriteMsP95": 129.34,
+          "sqlSamples": 30,
+          "sqlCountP95": 16,
+          "sqlSumMsP95": 103.78,
+          "acquireSumMsP95": null,
+          "initialAuthorizationMsP95": null,
+          "sqlErrors": 0,
+          "slowestSqlMsP95": 57.0,
+          "slowestSql": {
+            "ms": 75.58,
+            "operation": "SELECT",
+            "tables": [
+              "arte_rbac_user"
+            ],
+            "lockingRead": true
+          }
+        }
+      },
+      "wide-page-1": {
+        "article/folders/list": {
+          "valid": 30,
+          "p50": 318.17,
+          "p95": 483.45,
+          "max": 499.75,
+          "errors": 0,
+          "skipped": 0,
+          "serverFirstWriteMsP95": 481.58,
+          "sqlSamples": 30,
+          "sqlCountP95": 22,
+          "sqlSumMsP95": 465.01,
+          "acquireSumMsP95": null,
+          "initialAuthorizationMsP95": null,
+          "sqlErrors": 0,
+          "slowestSqlMsP95": 344.88,
+          "slowestSql": {
+            "ms": 357.48,
+            "operation": "SELECT",
+            "tables": [
+              "arte_rbac_user"
+            ],
+            "lockingRead": true
+          }
+        }
+      }
+    },
+    "after": {
+      "empty": {
+        "article/folders/list": {
+          "valid": 30,
+          "p50": 67.67,
+          "p95": 82.68,
+          "max": 86.17,
+          "errors": 0,
+          "skipped": 0,
+          "serverFirstWriteMsP95": 81.0,
+          "sqlSamples": 30,
+          "sqlCountP95": 11,
+          "sqlSumMsP95": 56.33,
+          "acquireSumMsP95": null,
+          "initialAuthorizationMsP95": null,
+          "sqlErrors": 0,
+          "slowestSqlMsP95": 19.33,
+          "slowestSql": {
+            "ms": 19.59,
+            "operation": "SELECT",
+            "tables": [
+              "arte_rbac_relation",
+              "arte_rbac_role",
+              "arte_rbac_menu"
+            ],
+            "lockingRead": false
+          }
+        }
+      },
+      "wide-page-1": {
+        "article/folders/list": {
+          "valid": 30,
+          "p50": 235.96,
+          "p95": 271.38,
+          "max": 273.83,
+          "errors": 0,
+          "skipped": 0,
+          "serverFirstWriteMsP95": 268.62,
+          "sqlSamples": 30,
+          "sqlCountP95": 17,
+          "sqlSumMsP95": 231.03,
+          "acquireSumMsP95": null,
+          "initialAuthorizationMsP95": null,
+          "sqlErrors": 0,
+          "slowestSqlMsP95": 125.52,
+          "slowestSql": {
+            "ms": 132.73,
+            "operation": "SELECT",
+            "tables": [
+              "arte_platform_resource_access",
+              "arte_platform_resource_grant"
+            ],
+            "lockingRead": false
+          }
+        }
+      }
+    }
+  }
+}

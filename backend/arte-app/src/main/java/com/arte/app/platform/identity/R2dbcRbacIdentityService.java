@@ -54,6 +54,16 @@ public final class R2dbcRbacIdentityService {
                 .flatMap(account -> resolveLocked(account, null)));
     }
 
+    /** 在当前事务快照内复核登录账户和稳定主体。尚未建立绑定时返回空。 */
+    public Mono<CurrentActor> findCurrentActorInSnapshot(Authentication authentication) {
+        return withSnapshot(authentication, snapshot -> transactions.requireActive()
+                .then(authenticatedAccount(snapshot, false))
+                .flatMap(account -> accountBinding(account.id(), false).map(binding -> {
+                    RbacIdentityRules.validateBinding(binding, account);
+                    return actor(binding.identity(), account);
+                })));
+    }
+
     /** 在已授权的邀请查询后精确匹配启用账户，并取得或建立其稳定主体。 */
     public Mono<Principal> findInvitationPrincipal(String name) {
         return resolveAuthenticatedName(name).map(current -> current.actor().principal());
@@ -262,7 +272,7 @@ public final class R2dbcRbacIdentityService {
     }
 
     /**
-     * 已在本事务锁定的主体和当前 RBAC 账号名。
+     * 已在本事务复核的主体和当前 RBAC 账号名。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 15:06 ✾

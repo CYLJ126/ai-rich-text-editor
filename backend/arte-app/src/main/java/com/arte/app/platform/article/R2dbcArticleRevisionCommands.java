@@ -115,6 +115,26 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.DELIVERY_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.EXPORT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.IMPORT_BATCH_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.POLICY_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.THREAD_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.TRASH_BATCH_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.TRASH_RESULT;
+import static com.arte.article.contract.ArticleOrganization.COLLECTION_RESULT;
+import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
+import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
+import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
+import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
+import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
+import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
+import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
+import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
+import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
+import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.article.application.ArticleCollectionService.COLLECTION_VIEW_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.article.contract.ArticleSearch.REBUILD_RESULT;
@@ -2994,6 +3014,15 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.allowedContainers(snapshot, ARTICLE_FOLDER, ids, Set.of(trashed ? ARTICLE_FOLDER_RESTORE : ARTICLE_FOLDER_READ));
     }
 
+    Mono<Set<String>> allowedFoldersInSnapshot(WorkspaceSnapshot snapshot, List<String> ids) {
+        return access.allowedContainers(snapshot, ARTICLE_FOLDER, ids, Set.of(ARTICLE_FOLDER_READ), false);
+    }
+
+    Mono<WorkspaceSnapshot> requireFolderListSnapshot(Principal principal, Scope scope, String parentId) {
+        return access.requireFolderListSnapshot(principal, scope, parentId)
+                .onErrorMap(PlatformException.class, R2dbcArticleRevisionCommands::folderReadFailure);
+    }
+
     Mono<Set<String>> allowedCollections(WorkspaceSnapshot snapshot, List<String> ids, boolean trashed) {
         return access.allowedContainers(snapshot, COLLECTION, ids, Set.of(trashed ? COLLECTION_RESTORE : COLLECTION_READ));
     }
@@ -3610,8 +3639,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.requireRead(principal, target, snapshot).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
     }
 
-    Mono<List<String>> readableFolderArticles(Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<String> ids) {
-        return access.readableFolderArticles(principal, snapshot, scope, ids);
+    Mono<List<String>> readableFolderArticlesInSnapshot(Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<String> ids) {
+        return access.readableFolderArticlesInSnapshot(principal, snapshot, scope, ids);
     }
 
     @Override

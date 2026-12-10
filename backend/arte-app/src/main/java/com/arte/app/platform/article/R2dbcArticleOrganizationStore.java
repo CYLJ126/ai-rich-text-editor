@@ -241,7 +241,7 @@ final class R2dbcArticleOrganizationStore {
         DatabaseClient.GenericExecuteSpec query = database.sql("""
                         SELECT id, parent_id, name, sort_rank, version FROM arte_article_folder
                         WHERE tenant_id = :tenant AND workspace_id = :space AND
-                        """ + condition + " LIMIT :limit OFFSET :offset FOR SHARE")
+                        """ + condition + " LIMIT :limit OFFSET :offset" + (trashed ? " FOR SHARE" : ""))
                 .bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("limit", limit).bind("offset", offset);
         if (!trashed) {
             query = parent == null ? query.bindNull("parent", String.class) : query.bind("parent", parent);
@@ -275,7 +275,7 @@ final class R2dbcArticleOrganizationStore {
                         SELECT l.article_id FROM arte_article_location l JOIN arte_article_document d
                           ON d.tenant_id = l.tenant_id AND d.workspace_id = l.workspace_id AND d.id = l.article_id
                         WHERE l.tenant_id = :tenant AND l.workspace_id = :space AND d.state = 'ACTIVE' AND l.folder_id <=> :parent
-                        ORDER BY l.sort_rank, l.article_id LIMIT :limit OFFSET :offset FOR SHARE
+                        ORDER BY l.sort_rank, l.article_id LIMIT :limit OFFSET :offset
                         """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("limit", limit).bind("offset", offset);
         return (parent == null ? query.bindNull("parent", String.class) : query.bind("parent", parent)).mapValue(String.class).all().collectList();
     }
@@ -288,7 +288,7 @@ final class R2dbcArticleOrganizationStore {
                         SELECT d.id, d.title, d.author_display, d.updated_by, d.version, d.current_revision, d.updated_at, r.metadata_snapshot
                         FROM arte_article_document d LEFT JOIN arte_article_revision r ON r.tenant_id = d.tenant_id
                           AND r.workspace_id = d.workspace_id AND r.article_id = d.id AND r.revision_no = d.current_revision
-                        WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id IN (:ids) FOR SHARE
+                        WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id IN (:ids)
                         """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("ids", ids).map((row, metadata) -> {
                     Summary summary = new Summary(scope, row.get("id", String.class), row.get("title", String.class), row.get("author_display", String.class),
                             row.get("updated_by", String.class), row.get("version", Long.class), row.get("current_revision", Long.class),

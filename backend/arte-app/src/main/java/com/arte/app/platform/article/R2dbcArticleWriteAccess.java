@@ -188,17 +188,32 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<WorkspaceSnapshot> requireWorkspaceAction(Principal principal, Scope scope, Action action) {
-        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> {
-            var decision = DefaultRolePermissions.workspace(action, snapshot);
-            return decision == AccessReasonEnum.ALLOWED ? Mono.just(snapshot) : Mono.error(permissionFailure(decision));
-        });
+        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> requireWorkspaceAction(snapshot, action));
+    }
+
+    private Mono<WorkspaceSnapshot> requireWorkspaceAction(WorkspaceSnapshot snapshot, Action action) {
+        AccessReasonEnum decision = DefaultRolePermissions.workspace(action, snapshot);
+        return decision == AccessReasonEnum.ALLOWED ? Mono.just(snapshot) : Mono.error(permissionFailure(decision));
+    }
+
+    Mono<WorkspaceSnapshot> requireFolderListSnapshot(Principal principal, Scope scope, String parentId) {
+        if (parentId != null && !organizationEnabled) {
+            return Mono.error(rejected(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+        }
+        return workspaces.displaySnapshot(principal, scope)
+                .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
+                .onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.SPACE_CLOSING
+                        ? rejected(PlatformErrorCodeEnum.SPACE_READ_ONLY) : failure)
+                .flatMap(snapshot -> parentId == null ? requireWorkspaceAction(snapshot, WORKSPACE_READ)
+                        : requireFolderReadInSnapshot(principal, new Target(scope, parentId), snapshot).thenReturn(snapshot))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
     Mono<Set<String>> allowedFolderOptions(WorkspaceSnapshot snapshot, List<String> folderIds) {
         return allowedContainers(snapshot, ARTICLE_FOLDER, folderIds, Set.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_EDIT));
     }
 
-    Mono<List<String>> readableFolderArticles(Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<String> ids) {
+    Mono<List<String>> readableFolderArticlesInSnapshot(Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<String> ids) {
         if (ids.isEmpty() || ResourceAclSupport.policy(ARTICLE_READ, snapshot, false) != AccessReasonEnum.ALLOWED) {
             return Mono.just(List.of());
         }
@@ -211,12 +226,12 @@ final class R2dbcArticleWriteAccess {
                                     if (acl == null || records.size() > MAX_GRANTS || records.stream().anyMatch(Objects::isNull)) {
                                         return Mono.empty();
                                     }
-                                    return requireAction(principal, new Target(scope, id), snapshot, heads.get(key), acl, records, ARTICLE_READ, true)
+                                    return requireAction(principal, new Target(scope, id), snapshot, heads.get(key), acl, records, ARTICLE_READ, false)
                                             .thenReturn(id).onErrorResume(ignored -> Mono.empty());
                                 }, 1).collectList())))
                 // 批量 SQL 失败时沿用逐篇验权，避免一次失败遮蔽其他可读文章。
                 .onErrorResume(ignored -> Flux.fromIterable(ids)
-                        .concatMap(id -> requireRead(principal, new Target(scope, id), snapshot)
+                        .concatMap(id -> requireReadInSnapshot(principal, new Target(scope, id), snapshot)
                                 .thenReturn(id).onErrorResume(PlatformException.class, failure -> Mono.empty()), 1)
                         .collectList());
     }
@@ -225,7 +240,7 @@ final class R2dbcArticleWriteAccess {
         ResourceOwnership ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
         return database.sql("""
                         SELECT id, state, version, created_by, access_restriction_mode FROM arte_article_document
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND id IN (:ids) FOR UPDATE
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id IN (:ids)
                         """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("ids", ids)
                 .map((row, metadata) -> readHead(row, new ResourceRef(scope.tenantId(), ARTICLE, row.get("id", String.class)), ownership))
                 .all().collectMap(head -> resourceKey(head.descriptor().resource()));
@@ -237,7 +252,7 @@ final class R2dbcArticleWriteAccess {
         }
         return database.sql("""
                         SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
-                        FROM arte_platform_resource_access WHERE resource_key IN (:keys) FOR UPDATE
+                        FROM arte_platform_resource_access WHERE resource_key IN (:keys)
                         """).bind("keys", List.copyOf(heads.keySet()))
                 .map((row, metadata) -> {
                     ResourceDescriptor descriptor = heads.get(row.get("resource_key", String.class)).descriptor();
@@ -254,17 +269,17 @@ final class R2dbcArticleWriteAccess {
         if (roots.isEmpty()) {
             return Mono.just(Map.of());
         }
-        // 在授权表本身执行锁定读取，并为每个资源单独保留授权数量上限。
+        // 为每个资源单独保留授权数量上限，沿用逐篇读取的完整性检查。
         return database.sql("""
                         SELECT grants.id, grants.resource_key, grants.source_identity_digest, grants.payload, grants.version
                         FROM arte_platform_resource_access acl
                         JOIN LATERAL (
                             SELECT id, resource_key, source_identity_digest, payload, version
                             FROM arte_platform_resource_grant
-                            WHERE resource_key = acl.resource_key ORDER BY id LIMIT :limit FOR UPDATE
+                            WHERE resource_key = acl.resource_key ORDER BY id LIMIT :limit
                         ) grants ON TRUE
                         WHERE acl.resource_key IN (:keys)
-                        ORDER BY grants.resource_key, grants.id FOR UPDATE OF acl
+                        ORDER BY grants.resource_key, grants.id
                         """).bind("keys", List.copyOf(roots.keySet())).bind("limit", MAX_GRANTS + 1)
                 .map((row, metadata) -> {
                     String key = row.get("resource_key", String.class);
@@ -278,6 +293,10 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<Set<String>> allowedContainers(WorkspaceSnapshot snapshot, ResourceType type, List<String> ids, Set<Action> actions) {
+        return allowedContainers(snapshot, type, ids, actions, true);
+    }
+
+    Mono<Set<String>> allowedContainers(WorkspaceSnapshot snapshot, ResourceType type, List<String> ids, Set<Action> actions, boolean lock) {
         if (ids.isEmpty() || actions.stream().anyMatch(action -> ResourceAclSupport.policy(action, snapshot, false) != AccessReasonEnum.ALLOWED)) {
             return Mono.just(Set.of());
         }
@@ -287,8 +306,8 @@ final class R2dbcArticleWriteAccess {
                 .collect(Collectors.toMap(PlatformJson::resourceKey, ref -> ref));
         return database.sql("""
                         SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
-                        FROM arte_platform_resource_access WHERE resource_key IN (:keys) FOR SHARE
-                        """).bind("keys", List.copyOf(refs.keySet())).map((row, metadata) -> {
+                        FROM arte_platform_resource_access WHERE resource_key IN (:keys)
+                        """ + (lock ? " FOR SHARE" : "")).bind("keys", List.copyOf(refs.keySet())).map((row, metadata) -> {
                     try {
                         return Optional.of(readAccess(row, refs.get(row.get("resource_key", String.class)), owner));
                     } catch (RuntimeException rejected) {

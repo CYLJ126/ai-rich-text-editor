@@ -1,6 +1,7 @@
 package com.arte.app.platform.identity;
 
 import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService.CurrentActor;
 import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
@@ -69,6 +70,25 @@ class R2dbcRbacAccountIdentityTest {
         var genericLogin = UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of());
         assertUnauthenticated(() -> database.transactions().required(() ->
                 identities.requireCurrentActor(genericLogin)).block(WAIT));
+    }
+
+    @Test
+    void sessionSnapshotOnlyReadsExistingBindingsAndRejectsAStaleOrRetiredAccount() {
+        Authentication authentication = login(1, "alice", BIRTH);
+        Mono<CurrentActor> snapshot = identities.findCurrentActorInSnapshot(authentication);
+        assertNull(database.transactions().readOnly(() -> snapshot).block(WAIT));
+        assertEquals(0L, database.scalar("SELECT COUNT(*) FROM arte_platform_principal_identity", Long.class));
+
+        CurrentActor bound = current(1, "alice", BIRTH);
+        CurrentActor read = database.transactions().readOnly(() -> snapshot).block(WAIT);
+        assertNotNull(read);
+        assertEquals(bound.actor().principal(), read.actor().principal());
+        assertEquals(bound.accountName(), read.accountName());
+        assertUnauthenticated(() -> database.transactions().readOnly(() ->
+                identities.findCurrentActorInSnapshot(login(1, "alice", BIRTH.minusDays(1)))).block(WAIT));
+
+        database.execute("UPDATE arte_platform_principal_identity SET retired_at=CURRENT_TIMESTAMP");
+        assertUnauthenticated(() -> database.transactions().readOnly(() -> snapshot).block(WAIT));
     }
 
     @Test
