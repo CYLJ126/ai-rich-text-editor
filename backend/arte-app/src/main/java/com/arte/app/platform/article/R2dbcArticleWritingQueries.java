@@ -1,5 +1,6 @@
 package com.arte.app.platform.article;
 
+import com.arte.app.platform.article.R2dbcArticleOrganizationStore.FolderArticleCandidate;
 import com.arte.app.platform.article.R2dbcArticleCatalogReadStore.FeedCandidate;
 import com.arte.app.platform.article.R2dbcArticleInteractionStore.DiscussionRevision;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
@@ -1067,10 +1068,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         long skip = (page.current() - 1) * page.size();
         return articles.requireFolderListSnapshot(principal, scope, parentId).flatMap(snapshot ->
                 folderPage(scope, parentId, page, false, ids -> articles.allowedFoldersInSnapshot(snapshot, ids))
-                        .flatMap(folders -> visibleFolderPage(limit, skip, 0, new ArrayList<String>(limit),
-                                        offset -> organization.folderArticleIds(scope, parentId, offset, FOLDER_CONTENT_BATCH),
-                                        ids -> articles.readableFolderArticlesInSnapshot(principal, snapshot, scope, ids))
-                                .flatMap(ids -> organization.folderArticleSummaries(scope, ids))
+                        .flatMap(folders -> visibleFolderPage(limit, skip, 0, new ArrayList<FolderArticleCandidate>(limit),
+                                        offset -> organization.folderArticleCandidates(scope, parentId, offset, FOLDER_CONTENT_BATCH),
+                                        candidates -> articles.readableFolderArticlesInSnapshot(principal, snapshot, scope, candidates))
+                                .flatMap(pageArticles -> organization.folderArticleSummaries(scope,
+                                        pageArticles.stream().map(FolderArticleCandidate::articleId).toList()))
                                 .map(summaries -> new FolderContents(folders, summaries))));
     }
 

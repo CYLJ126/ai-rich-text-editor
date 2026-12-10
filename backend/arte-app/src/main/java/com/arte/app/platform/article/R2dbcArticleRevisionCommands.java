@@ -7,6 +7,7 @@ import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.Head;
 import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.Revision;
 import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.RevisionChange;
 import com.arte.app.platform.article.R2dbcArticleOrganizationStore.CurrentFolder;
+import com.arte.app.platform.article.R2dbcArticleOrganizationStore.FolderArticleCandidate;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
@@ -3639,8 +3640,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.requireRead(principal, target, snapshot).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
     }
 
-    Mono<List<String>> readableFolderArticlesInSnapshot(Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<String> ids) {
-        return access.readableFolderArticlesInSnapshot(principal, snapshot, scope, ids);
+    Mono<List<FolderArticleCandidate>> readableFolderArticlesInSnapshot(
+            Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<FolderArticleCandidate> candidates) {
+        return access.readableFolderArticlesInSnapshot(principal, snapshot, scope, candidates);
     }
 
     @Override

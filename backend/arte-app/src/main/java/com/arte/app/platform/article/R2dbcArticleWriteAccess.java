@@ -1,5 +1,6 @@
 package com.arte.app.platform.article;
 
+import com.arte.app.platform.article.R2dbcArticleOrganizationStore.FolderArticleCandidate;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
@@ -31,11 +32,15 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+import java.util.zip.InflaterInputStream;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
@@ -62,13 +67,20 @@ final class R2dbcArticleWriteAccess {
     private record DisplayFacts(Head head, ResourceAccess acl, Mono<List<ResourceGrant>> grants) {}
 
     /**
-     * 目录候选的一条授权。授权记录无效时，整篇文章从本批结果中排除。
+     * MySQL 按文章聚合的授权列。原始载荷单独保留以复用授权完整性检查。
      *
      * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/12/09 ✾
+     * @since 2026/12/10 ✾
      */
-    private record FolderArticleGrant(String resourceKey, ResourceGrant grant) {
-    }
+    private record FolderGrantRow(String id, String digest, String payload, Long version) {}
+
+    /**
+     * 目录候选及其已核对结构的文章事实。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/10 ✾
+     */
+    private record FolderCandidateAccess(FolderArticleCandidate candidate, Head head) {}
 
     R2dbcArticleWriteAccess(DatabaseClient database, R2dbcWorkspaceAccessStore workspaces, PlatformJson json,
                            Clock clock, boolean organizationEnabled) {
@@ -213,49 +225,51 @@ final class R2dbcArticleWriteAccess {
         return allowedContainers(snapshot, ARTICLE_FOLDER, folderIds, Set.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_EDIT));
     }
 
-    Mono<List<String>> readableFolderArticlesInSnapshot(Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<String> ids) {
-        if (ids.isEmpty() || ResourceAclSupport.policy(ARTICLE_READ, snapshot, false) != AccessReasonEnum.ALLOWED) {
+    Mono<List<FolderArticleCandidate>> readableFolderArticlesInSnapshot(
+            Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<FolderArticleCandidate> candidates) {
+        if (candidates.isEmpty() || ResourceAclSupport.policy(ARTICLE_READ, snapshot, false) != AccessReasonEnum.ALLOWED) {
             return Mono.just(List.of());
         }
-        return folderArticleHeads(scope, ids).flatMap(heads -> folderArticleAccess(heads).flatMap(roots ->
-                        folderArticleGrants(roots).flatMap(grants -> Flux.fromIterable(ids)
-                                .concatMap(id -> {
-                                    String key = resourceKey(new ResourceRef(scope.tenantId(), ARTICLE, id));
+        return Mono.fromSupplier(() -> folderCandidateAccess(scope, candidates)).flatMap(articles ->
+                folderArticleAccess(articles).flatMap(roots ->
+                        folderArticleGrants(roots).flatMap(grants -> Flux.fromIterable(articles.entrySet())
+                                .concatMap(entry -> {
+                                    String key = entry.getKey();
                                     ResourceAccess acl = roots.get(key);
                                     List<ResourceGrant> records = grants.getOrDefault(key, List.of());
-                                    if (acl == null || records.size() > MAX_GRANTS || records.stream().anyMatch(Objects::isNull)) {
+                                    if (acl == null || records.isEmpty()) {
                                         return Mono.empty();
                                     }
-                                    return requireAction(principal, new Target(scope, id), snapshot, heads.get(key), acl, records, ARTICLE_READ, false)
-                                            .thenReturn(id).onErrorResume(ignored -> Mono.empty());
+                                    FolderArticleCandidate candidate = entry.getValue().candidate();
+                                    return requireAction(principal, new Target(scope, candidate.articleId()), snapshot, entry.getValue().head(),
+                                            acl, records, ARTICLE_READ, false).thenReturn(candidate).onErrorResume(ignored -> Mono.empty());
                                 }, 1).collectList())))
                 // 批量 SQL 失败时沿用逐篇验权，避免一次失败遮蔽其他可读文章。
-                .onErrorResume(ignored -> Flux.fromIterable(ids)
-                        .concatMap(id -> requireReadInSnapshot(principal, new Target(scope, id), snapshot)
-                                .thenReturn(id).onErrorResume(PlatformException.class, failure -> Mono.empty()), 1)
+                .onErrorResume(ignored -> Flux.fromIterable(candidates)
+                        .concatMap(candidate -> requireReadInSnapshot(principal, new Target(scope, candidate.articleId()), snapshot)
+                                .thenReturn(candidate).onErrorResume(PlatformException.class, failure -> Mono.empty()), 1)
                         .collectList());
     }
 
-    private Mono<Map<String, Head>> folderArticleHeads(Scope scope, List<String> ids) {
-        ResourceOwnership ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
-        return database.sql("""
-                        SELECT id, state, version, created_by, access_restriction_mode FROM arte_article_document
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND id IN (:ids)
-                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("ids", ids)
-                .map((row, metadata) -> readHead(row, new ResourceRef(scope.tenantId(), ARTICLE, row.get("id", String.class)), ownership))
-                .all().collectMap(head -> resourceKey(head.descriptor().resource()));
+    private static Map<String, FolderCandidateAccess> folderCandidateAccess(Scope scope, List<FolderArticleCandidate> candidates) {
+        ResourceOwnership owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        Map<String, FolderCandidateAccess> articles = new LinkedHashMap<>();
+        for (FolderArticleCandidate candidate : candidates) {
+            ResourceRef ref = new ResourceRef(scope.tenantId(), ARTICLE, candidate.articleId());
+            Head head = new Head(new ResourceDescriptor(ref, owner, candidate.state(), candidate.version(), candidate.creator()),
+                    candidate.restriction());
+            articles.put(resourceKey(ref), new FolderCandidateAccess(candidate, head));
+        }
+        return articles;
     }
 
-    private Mono<Map<String, ResourceAccess>> folderArticleAccess(Map<String, Head> heads) {
-        if (heads.isEmpty()) {
-            return Mono.just(Map.of());
-        }
+    private Mono<Map<String, ResourceAccess>> folderArticleAccess(Map<String, FolderCandidateAccess> articles) {
         return database.sql("""
                         SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
                         FROM arte_platform_resource_access WHERE resource_key IN (:keys)
-                        """).bind("keys", List.copyOf(heads.keySet()))
+                        """).bind("keys", List.copyOf(articles.keySet()))
                 .map((row, metadata) -> {
-                    ResourceDescriptor descriptor = heads.get(row.get("resource_key", String.class)).descriptor();
+                    ResourceDescriptor descriptor = articles.get(row.get("resource_key", String.class)).head().descriptor();
                     try {
                         return Optional.of(readAccess(row, descriptor.resource(), descriptor.ownership()));
                     } catch (RuntimeException rejected) {
@@ -269,27 +283,59 @@ final class R2dbcArticleWriteAccess {
         if (roots.isEmpty()) {
             return Mono.just(Map.of());
         }
-        // 为每个资源单独保留授权数量上限，沿用逐篇读取的完整性检查。
+        // 每篇返回一个结果行，内层保留原授权上限并多读一条以识别超限。
         return database.sql("""
-                        SELECT grants.id, grants.resource_key, grants.source_identity_digest, grants.payload, grants.version
+                        SELECT acl.resource_key, packed.grant_count, packed.records
                         FROM arte_platform_resource_access acl
                         JOIN LATERAL (
-                            SELECT id, resource_key, source_identity_digest, payload, version
-                            FROM arte_platform_resource_grant
-                            WHERE resource_key = acl.resource_key ORDER BY id LIMIT :limit
-                        ) grants ON TRUE
+                            SELECT COUNT(*) AS grant_count,
+                                   COMPRESS(JSON_ARRAYAGG(JSON_OBJECT('id', g.id, 'digest', g.source_identity_digest,
+                                       'payload', g.payload, 'version', g.version))) AS records
+                            FROM (
+                                SELECT id, source_identity_digest, payload, version
+                                FROM arte_platform_resource_grant
+                                WHERE resource_key = acl.resource_key ORDER BY id LIMIT :limit
+                            ) g
+                        ) packed ON TRUE
                         WHERE acl.resource_key IN (:keys)
-                        ORDER BY grants.resource_key, grants.id
                         """).bind("keys", List.copyOf(roots.keySet())).bind("limit", MAX_GRANTS + 1)
                 .map((row, metadata) -> {
                     String key = row.get("resource_key", String.class);
-                    try {
-                        return new FolderArticleGrant(key, readGrant(row, roots.get(key).resource()));
-                    } catch (RuntimeException rejected) {
-                        return new FolderArticleGrant(key, null);
-                    }
-                }).all().collect(HashMap::new,
-                        (grants, row) -> grants.computeIfAbsent(row.resourceKey(), key -> new ArrayList<>()).add(row.grant()));
+                    long count = row.get("grant_count", Long.class);
+                    List<ResourceGrant> records = count == 0 || count > MAX_GRANTS ? List.of()
+                            : readFolderGrants(row.get("records", byte[].class), roots.get(key).resource(), count);
+                    return Map.entry(key, records);
+                }).all().collectMap(Map.Entry::getKey, Map.Entry::getValue);
+    }
+
+    private List<ResourceGrant> readFolderGrants(byte[] records, ResourceRef ref, long expectedCount) {
+        // MySQL COMPRESS 在 zlib 数据前写入 4 字节的原文长度。
+        if (records == null || records.length <= Integer.BYTES) {
+            throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+        }
+        String payload;
+        try (InflaterInputStream input = new InflaterInputStream(
+                new ByteArrayInputStream(records, Integer.BYTES, records.length - Integer.BYTES))) {
+            payload = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException invalidCompression) {
+            throw unavailable(invalidCompression);
+        }
+        FolderGrantRow[] rows = json.read(payload, FolderGrantRow[].class);
+        if (rows.length != expectedCount) {
+            throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+        }
+        try {
+            // JSON 聚合无顺序保证。UTF-8 字节序对应授权 ID 列的 utf8mb4_bin 排序。
+            Arrays.sort(rows, Comparator.comparing(row -> row.id().getBytes(StandardCharsets.UTF_8), Arrays::compareUnsigned));
+            List<ResourceGrant> grants = new ArrayList<>(rows.length);
+            for (FolderGrantRow row : rows) {
+                grants.add(verifiedGrant(ref, row.id(), row.digest(), row.payload(), row.version()));
+            }
+            return grants;
+        } catch (RuntimeException rejected) {
+            // 任一授权记录损坏时，该文章不参与可见结果。
+            return List.of();
+        }
     }
 
     Mono<Set<String>> allowedContainers(WorkspaceSnapshot snapshot, ResourceType type, List<String> ids, Set<Action> actions) {
@@ -716,11 +762,17 @@ final class R2dbcArticleWriteAccess {
     }
 
     private ResourceGrant readGrant(Row row, ResourceRef ref) {
-        var grant = json.read(row.get("payload", String.class), ResourceGrant.class);
-        if (!ref.equals(grant.resource()) || !resourceKey(ref).equals(row.get("resource_key", String.class))
-                || !grant.id().equals(row.get("id", String.class))
-                || !resourceGrantSourceKey(grant).equals(row.get("source_identity_digest", String.class))
-                || grant.version() != row.get("version", Long.class)) {
+        if (!resourceKey(ref).equals(row.get("resource_key", String.class))) {
+            throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+        }
+        return verifiedGrant(ref, row.get("id", String.class), row.get("source_identity_digest", String.class),
+                row.get("payload", String.class), row.get("version", Long.class));
+    }
+
+    private ResourceGrant verifiedGrant(ResourceRef ref, String id, String digest, String payload, Long version) {
+        ResourceGrant grant = json.read(payload, ResourceGrant.class);
+        if (!ref.equals(grant.resource()) || !grant.id().equals(id)
+                || !resourceGrantSourceKey(grant).equals(digest) || grant.version() != version) {
             throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
         }
         return grant;

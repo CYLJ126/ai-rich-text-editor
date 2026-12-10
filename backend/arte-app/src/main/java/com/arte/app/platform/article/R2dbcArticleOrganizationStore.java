@@ -270,15 +270,27 @@ final class R2dbcArticleOrganizationStore {
                 .all().collectList();
     }
 
-    Mono<List<String>> folderArticleIds(Scope scope, String parent, long offset, int limit) {
+    Mono<List<FolderArticleCandidate>> folderArticleCandidates(Scope scope, String parent, long offset, int limit) {
         DatabaseClient.GenericExecuteSpec query = database.sql("""
-                        SELECT l.article_id FROM arte_article_location l JOIN arte_article_document d
+                        SELECT l.article_id, d.state, d.version, d.created_by, d.access_restriction_mode
+                        FROM arte_article_location l JOIN arte_article_document d
                           ON d.tenant_id = l.tenant_id AND d.workspace_id = l.workspace_id AND d.id = l.article_id
                         WHERE l.tenant_id = :tenant AND l.workspace_id = :space AND d.state = 'ACTIVE' AND l.folder_id <=> :parent
                         ORDER BY l.sort_rank, l.article_id LIMIT :limit OFFSET :offset
                         """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("limit", limit).bind("offset", offset);
-        return (parent == null ? query.bindNull("parent", String.class) : query.bind("parent", parent)).mapValue(String.class).all().collectList();
+        return (parent == null ? query.bindNull("parent", String.class) : query.bind("parent", parent))
+                .map((row, metadata) -> new FolderArticleCandidate(row.get("article_id", String.class), row.get("state", String.class),
+                        row.get("version", Long.class), row.get("created_by", String.class), row.get("access_restriction_mode", String.class)))
+                .all().collectList();
     }
+
+    /**
+     * 按目录顺序读取的文章及同次查询取得的验权事实。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/12/10 ✾
+     */
+    record FolderArticleCandidate(String articleId, String state, long version, String creator, String restriction) {}
 
     Mono<List<Summary>> folderArticleSummaries(Scope scope, List<String> ids) {
         if (ids.isEmpty()) {
