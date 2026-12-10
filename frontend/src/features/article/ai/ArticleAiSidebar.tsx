@@ -1,5 +1,5 @@
 import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, Tooltip, Typography} from 'antd';
-import {FilePenLine, Image as ImageIcon, MessagesSquare, Settings2, MessageSquareText} from 'lucide-react';
+import {FilePenLine, Image as ImageIcon, MessageSquareText, MessagesSquare, Settings2} from 'lucide-react';
 import {history} from '@umijs/max';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
@@ -562,11 +562,11 @@ export default function ArticleAiSidebar(props: Props) {
                                onOpenToolSettings={() => undefined}
                                onInteraction={setInteraction} writable={writable}
                                presentation={{
-                                 workArea: directoryId, publicSend: true, modelPlacement: 'host',
-                                 scrollComposerActions: true,
+                                 workArea: directoryId, publicSend: true, initiallyCompact: true,
                                  configurationPendingMessage: requestedModel
-                                   ? '所选模型尚未就绪，请核对侧栏顶部的预算状态。'
+                                   ? compatibleBudgets.length > 1 && !budget ? '请为所选模型选择兼容预算。' : '所选模型尚未就绪，请核对模型和预算状态。'
                                    : '请在会话配置中保存修改后的参数。',
+                                 onOpenConfiguration: () => setTab('settings'),
                                  renderMaterialPicker: controls => <ArticleChatMaterials {...controls} target={target}
                                                                                          base={props.base}
                                                                                          active={active && tab === 'messages'}

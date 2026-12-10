@@ -996,10 +996,14 @@ function WorkspaceChat({
               initialImageFiles={newImageFiles.conversationId === selectedId ? newImageFiles.files : undefined}
               onInitialImagesConsumed={() => setNewImageFiles({files: []})}
               presentation={{
-                workArea: 'chat', publicSend, modelPlacement: 'composer',
+                workArea: 'chat', publicSend,
                 configurationPendingMessage,
                 configurationUnavailableMessage,
                 onConfigurationUnavailable: reloadChatOptions,
+                onOpenConfiguration: () => {
+                  setTab('settings');
+                  layout.open('settings');
+                },
                 renderMaterialPicker: controls => <ChatArticlePicker {...controls} scope={context.scope}/>,
               }}
               toolbarEnd={articleOrigin?.conversationId === selectedId &&

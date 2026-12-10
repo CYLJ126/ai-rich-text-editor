@@ -64,7 +64,8 @@ export function useChatCommands(
   const [lastReceipt, setLastReceipt] = useState<ChatSendReceipt | null>(null);
   const [defaults, setDefaults] = useState<ChatDefaults | null>(null);
   const [ready, setReady] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [foreground, setForeground] = useState<'send' | 'check' | 'other' | null>(null);
+  const busy = foreground !== null;
   const [problem, setProblem] = useState('');
   const [refreshProblem, setRefreshProblem] = useState('');
   const [storageError, setStorageError] = useState(initial.damaged);
@@ -190,7 +191,9 @@ export function useChatCommands(
   }
 
   // Explicit actions do their own fresh reads and can supersede a passive refresh.
-  async function run(action: (signal: AbortSignal) => Promise<void>, fallback: string, background = false) {
+  async function run(action: (signal: AbortSignal) => Promise<void>, fallback: string,
+                     kind: 'background' | 'send' | 'check' | 'other' = 'other') {
+    const background = kind === 'background';
     const previous = active.current;
     if (!mounted.current || mounted.current.signal.aborted || (previous && (background || !previous.background))) return;
     previous?.controller.abort();
@@ -198,7 +201,7 @@ export function useChatCommands(
     const credential = currentAiCredential();
     const operation = {controller, background};
     active.current = operation;
-    setBusy(!background);
+    setForeground(background ? null : kind);
     if (!background) {
       setProblem('');
       setCorrection(null);
@@ -226,14 +229,14 @@ export function useChatCommands(
     } finally {
       if (active.current === operation) {
         active.current = null;
-        if (!controller.signal.aborted && credential === currentAiCredential()) setBusy(false);
+        if (!controller.signal.aborted && credential === currentAiCredential()) setForeground(null);
       }
     }
   }
 
   const reload = (background = false) => run(async signal => {
     await refresh(signal, true);
-  }, '无法读取发送和会话配置，请重试。', background);
+  }, '无法读取发送和会话配置，请重试。', background ? 'background' : 'other');
 
   useEffect(() => {
     if (!available) return;
@@ -337,7 +340,7 @@ export function useChatCommands(
       local.current = original;
       setUnregistered(true);
       await transmit(original, signal, true);
-    }, '预检或原发送尚未确认，请核对当前状态。');
+    }, '预检或原发送尚未确认，请核对当前状态。', 'send');
   }
 
   function recover(action: 'check' | 'continue' | 'withdraw') {
@@ -362,7 +365,7 @@ export function useChatCommands(
       } else if (action === 'check') {
         await refresh(signal, true);
       }
-    }, '暂无明确的受理结论，请继续核对原发送。');
+    }, '暂无明确的受理结论，请继续核对原发送。', action === 'check' ? 'check' : 'other');
   }
 
   return {
@@ -370,6 +373,8 @@ export function useChatCommands(
     ready,
     defaults,
     busy,
+    sending: foreground === 'send',
+    checking: foreground === 'check',
     problem: problem || refreshProblem,
     correction,
     storageError,

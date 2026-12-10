@@ -4,7 +4,13 @@ import type {ComponentProps} from 'react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import BusinessChatPanel from '@/features/ai/BusinessChatPanel';
 import {ChatAttachmentMenu} from '@/features/ai/ChatImageUploads';
-import {type ChatMediaOption, type ChatModelOption, type ConversationResponse, discoverChatOptions, getConversation} from '@/services/arte-ai';
+import {
+  type ChatMediaOption,
+  type ChatModelOption,
+  type ConversationResponse,
+  discoverChatOptions,
+  getConversation
+} from '@/services/arte-ai';
 import {type ArticleAiLink, articleChatWindow, articleConversationOrigin} from '@/services/arte-article/ai';
 import {getWorkspace} from '@/services/platform/workspace';
 import * as modelUsage from '@/services/platform/modelUsage';
@@ -95,12 +101,14 @@ it('从添加菜单引用当前文章的固定选区', async () => {
   const add = screen.getByRole('button', {name: '添加附件或资料'});
   fireEvent.click(add);
   fireEvent.click(await screen.findByRole('button', {name: '引用资料'}));
-  fireEvent.mouseDown(screen.getByRole('combobox', {name: '添加本次资料'}));
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择资料类型'}));
   fireEvent.click(await screen.findByText('当前选区'));
   fireEvent.click(screen.getByRole('button', {name: '添加资料'}));
   expect(capture).toHaveBeenCalledOnce();
   expect(onChange).toHaveBeenCalledWith([{
-    label: '正文选区', selection: {resourceType: 'article', resourceId: target.articleId, version: '1', rangeRef: 'paragraph:2:5'},
+    label: '正文选区',
+    preview: '选中文字',
+    selection: {resourceType: 'article', resourceId: target.articleId, version: '1', rangeRef: 'paragraph:2:5'},
   }]);
   expect(add).toHaveAttribute('aria-expanded', 'false');
 });

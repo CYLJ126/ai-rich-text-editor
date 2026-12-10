@@ -6,6 +6,7 @@ import {type BrowserContext, readValue, storageKey, writeValue} from './storage'
 export interface ComposerMaterial {
   label: string;
   selection: ResourceSelection;
+  preview?: string;
 }
 
 interface ComposerDraft {

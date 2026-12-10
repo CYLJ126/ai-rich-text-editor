@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Checkbox, Flex, Input, Modal, Popover, Select, Typography} from 'antd';
-import {DownOutlined, EllipsisOutlined, ExclamationCircleOutlined, UpOutlined} from '@ant-design/icons';
+import {CloseOutlined, DownOutlined, EllipsisOutlined, ExclamationCircleOutlined, UpOutlined} from '@ant-design/icons';
 import {
   type ChatDefaultSettings,
   type ChatPreview,
@@ -21,11 +21,11 @@ export interface ChatPanelOptions {
   /** The host's stable workspace identifier. Remount the panel on identity changes. */
   workArea: string;
   publicSend: boolean;
-  modelPlacement?: 'composer' | 'host';
-  scrollComposerActions?: boolean;
+  initiallyCompact?: boolean;
   configurationPendingMessage?: string;
   configurationUnavailableMessage?: string;
   onConfigurationUnavailable?: () => void;
+  onOpenConfiguration?: () => void;
   initialMaterials?: ComposerMaterial[];
   renderMaterialPicker?: (controls: {
     materials: ComposerMaterial[];
@@ -140,7 +140,7 @@ export function ChatComposer({
                                modelActions,
                                stop,
                                recovery,
-                               scrollActions = false,
+                               initiallyCompact = false,
                              }: {
   inputRef: React.Ref<React.ComponentRef<typeof Input.TextArea>>;
   value: string;
@@ -168,7 +168,7 @@ export function ChatComposer({
   modelActions?: React.ReactNode;
   stop?: React.ReactNode;
   recovery?: React.ReactNode;
-  scrollActions?: boolean;
+  initiallyCompact?: boolean;
 }) {
   const composing = useRef(false);
   const container = useRef<HTMLDivElement>(null);
@@ -176,10 +176,10 @@ export function ChatComposer({
   const statusContainer = useRef<HTMLDivElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const [compact, setCompact] = useState(scrollActions);
   const [composerWidth, setComposerWidth] = useState<number>();
   const [maxInputHeight, setMaxInputHeight] = useState<number>();
   const [statusOpen, setStatusOpen] = useState(false);
+  const [overflowOpen, setOverflowOpen] = useState(false);
   const statusDetailsId = React.useId();
   const composerId = React.useId();
   useEffect(() => {
@@ -190,8 +190,10 @@ export function ChatComposer({
     if (!node || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => {
       const width = entries[0].contentRect.width;
-      setComposerWidth(width);
-      setCompact(width < 700);
+      if (width > 0) {
+        setComposerWidth(width);
+        if (width >= 700) setOverflowOpen(false);
+      }
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -215,9 +217,18 @@ export function ChatComposer({
     return () => observer.disconnect();
   }, []);
   const messages = [...new Set([reason, ...statusItems].filter(Boolean))];
-  const tight = compact && composerWidth !== undefined && composerWidth < 520;
-  const hideExample = tight && composerWidth !== undefined && composerWidth < 280;
+  const compact = composerWidth === undefined ? initiallyCompact : composerWidth < 700;
+  const tight = composerWidth !== undefined && composerWidth < 520;
+  const narrowest = composerWidth !== undefined && composerWidth < 300;
   const expandable = messages.length > 1 || hasStatusDetails;
+  const interruptAction = stop || recovery;
+  const collapseAction = <Button type="text" className={narrowest ? undefined : 'ai-composer-collapse'}
+                                 aria-label="收起输入区" title="收起输入区"
+                                 aria-expanded aria-controls={composerId} icon={<DownOutlined/>} onClick={() => {
+    setOverflowOpen(false);
+    setStatusOpen(false);
+    setCollapsed(true);
+  }}>{narrowest && '收起输入区'}</Button>;
   useEffect(() => {
     if (!messages.length || !expandable) setStatusOpen(false);
   }, [messages.length, expandable]);
@@ -241,7 +252,7 @@ export function ChatComposer({
                 requestAnimationFrame(() => textAreaContainer.current?.querySelector('textarea')?.focus());
               }}/>
       {messages.length > 0 && <span className="ai-composer-collapsed-indicator" aria-hidden="true"/>}
-      {stop && <div className="ai-composer-collapsed-stop">{stop}</div>}
+      {interruptAction && <div className="ai-composer-collapsed-action">{interruptAction}</div>}
     </div>}
     <Flex ref={container} id={composerId} hidden={collapsed} vertical gap={8} className="ai-composer"
           onDragOver={event => {
@@ -299,39 +310,35 @@ export function ChatComposer({
                     onKeyDown={event => {
                       if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return;
                       event.preventDefault();
-                      if (!blocked && (value.trim() || hasImageInput)) {
+                      if (!blocked && !busy && !interruptAction && (value.trim() || hasImageInput)) {
                         onSend();
                       }
                     }}/>
-      {scrollActions && <div className="ai-composer-enter">{stop || recovery ||
-        <Button type="text" aria-label="发送" title="Enter 发送，Shift + Enter 换行" loading={busy}
-                disabled={blocked || (!value.trim() && !hasImageInput)} onClick={onSend}>Enter ↵</Button>}</div>}
     </div>
-    <Flex align="center" gap={8} className="ai-compose-actions">
-      <Button type="text" className="ai-composer-collapse" aria-label="收起输入区" title="收起输入区"
-              aria-expanded aria-controls={composerId} icon={<DownOutlined/>} onClick={() => {
-        setStatusOpen(false);
-        setCollapsed(true);
-      }}/>
+      <Flex align="center" className="ai-compose-actions">
+        {!narrowest && collapseAction}
       {addAction}
-      {!hideExample && exampleAction}
-      {historyControl}
+        {!tight && exampleAction}
+        {!narrowest && historyControl}
       {compact ? <>
         {!tight && <div className="ai-compact-primary">{compactPrimary}</div>}
         {modelControl && <div className="ai-compact-model">{modelControl}</div>}
-        <Popover trigger="click" placement="topLeft" content={<Flex vertical gap={8}
-                                                                    className="ai-compose-overflow">{hideExample && exampleAction}{tight && compactPrimary}{compactControls ?? controls}{modelActions}</Flex>}>
+        <Popover trigger="click" placement="topLeft" open={overflowOpen} onOpenChange={setOverflowOpen}
+                 content={<Flex vertical align="start" gap={8} className="ai-compose-overflow">
+                   {narrowest && historyControl}{tight && exampleAction}{tight && compactPrimary}
+                   {compactControls ?? controls}{modelActions}{narrowest && collapseAction}
+                 </Flex>}>
           <Button aria-label={overflowActive ? '更多配置，有已启用的配置' : '更多配置'} shape="circle" size="small"
                   color="default" variant="outlined"
                   className={`ai-composer-control${overflowActive ? ' ai-overflow-active' : ''}`}
                   icon={<EllipsisOutlined/>}/>
         </Popover></> : <div className="ai-compose-controls">{controls}{modelControl}{modelActions}</div>}
-      {!scrollActions && <div className="ai-compose-send">{stop || recovery ||
-        <Button aria-label="发送" type="primary" shape="circle"
+        <div className="ai-compose-send">{interruptAction ||
+          <Button aria-label="发送" title="Enter 发送，Shift + Enter 换行" type="primary" shape="circle"
                 icon={<svg className="ai-send-icon" viewBox="0 0 24 24" aria-hidden="true">
                   <path fill="currentColor" d="M3 3.6 21 12 3 20.4l2.3-7 9.1-1.4-9.1-1.4L3 3.6Z"/>
                 </svg>} loading={busy}
-                disabled={blocked || (!value.trim() && !hasImageInput)} onClick={onSend}/>}</div>}
+                  disabled={blocked || (!value.trim() && !hasImageInput)} onClick={onSend}/>}</div>
     </Flex>
     </Flex></>;
 }
@@ -445,22 +452,35 @@ export function ChatMaterials({state, disabled}: {
   const [capacity, setCapacity] = useState(1);
   useEffect(() => {
     if (!rowRef.current || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => setCapacity(entry.contentRect.width < 500 ? 1 : Math.max(0, Math.floor((entry.contentRect.width - 80) / 180))));
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      if (width > 0) setCapacity(Math.max(1, Math.floor((width - 140) / 176)));
+    });
     observer.observe(rowRef.current);
     return () => observer.disconnect();
   }, []);
-  const materialButton = (material: ComposerMaterial, index: number) => <Button key={JSON.stringify(material.selection)}
-                                                                                size="small"
-                                                                                className="ai-material-chip"
-                                                                                disabled={disabled}
-                                                                                title={`${material.label} · ${material.selection.version}`}
-                                                                                aria-label={`移除资料：${material.label}`}
-                                                                                onClick={() => patch({materials: draft.materials.filter((_, i) => i !== index)})}>{material.label} ×</Button>;
+  const materialChip = (material: ComposerMaterial) => <span key={JSON.stringify(material.selection)}
+                                                             className="ai-material-chip">
+    <Popover trigger="click" placement="topLeft" content={<div className="ai-material-detail">
+      <Typography.Text strong>{material.label}</Typography.Text>
+      <div>版本 {material.selection.version}</div>
+      {material.preview && <div>{material.preview}</div>}
+    </div>}>
+      <Button type="text" size="small" className="ai-material-name" title={material.label}
+              aria-label={`查看资料：${material.label}`}>{material.label}</Button>
+    </Popover>
+    <Button type="text" size="small" className="ai-material-remove" icon={<CloseOutlined/>} disabled={disabled}
+            aria-label={`移除资料：${material.label}`}
+            onClick={() => patch({materials: draft.materials.filter(item => item !== material)})}/>
+  </span>;
+  const overflow = draft.materials.slice(capacity);
   const controls = <>
-    {draft.materials.slice(0, capacity).map(materialButton)}
-    {draft.materials.length > capacity &&
-      <Popover trigger="click" content={<Flex vertical gap={6}>{draft.materials.map(materialButton)}</Flex>}>
-        <Button className="ai-material-overflow" size="small">+{draft.materials.length - capacity} 项</Button>
+    {draft.materials.slice(0, capacity).map(materialChip)}
+    {overflow.length > 0 &&
+      <Popover trigger="click" placement="topLeft"
+               content={<Flex vertical align="start" gap={6}>{overflow.map(materialChip)}</Flex>}>
+        <Button className="ai-material-overflow" size="small"
+                aria-label={`查看另外 ${overflow.length} 项资料`}>+{overflow.length} 项</Button>
       </Popover>}
     {draft.rewriteSource &&
       <Button className="ai-material-overflow" size="small" disabled={disabled} onClick={() => patch({
@@ -471,7 +491,12 @@ export function ChatMaterials({state, disabled}: {
     })}>移除历史回答来源</Button>}
   </>;
   const hasMaterials = draft.materials.length > 0 || !!draft.rewriteSource;
-  return <div ref={rowRef} className="ai-materials" hidden={!hasMaterials}>{controls}</div>;
+  return <div ref={rowRef} className="ai-materials" hidden={!hasMaterials}>
+    {draft.materials.length > 0 && <span className="ai-material-label" role="status">本次资料
+      <span className="sr-only">已添加 {draft.materials.length} 项</span>
+    </span>}
+    {controls}
+  </div>;
 }
 
 export function ChatHistorySelector({state, disabled}: {

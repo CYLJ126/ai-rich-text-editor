@@ -14,7 +14,13 @@ import {discoverToolChat, submitToolChat} from '@/services/arte-ai/toolChat';
 import {listToolBindings} from '@/services/arte-ai/tool';
 import * as publicChat from '@/services/arte-ai/chatCommands';
 import {availableToolBudgets} from '@/services/arte-ai/toolInvocation';
-import {type ChatImageDraft, previewChatImage, readImageContent, registerChatImage, uploadChatImage} from '@/services/arte-ai/images';
+import {
+  type ChatImageDraft,
+  previewChatImage,
+  readImageContent,
+  registerChatImage,
+  uploadChatImage
+} from '@/services/arte-ai/images';
 
 vi.mock('@/services/arte-ai/chatCommands', async original => ({
   ...await original<typeof import('@/services/arte-ai/chatCommands')>(),
@@ -198,7 +204,7 @@ it.each([false, true])('shows examples only for a confirmed empty conversation, 
                             presentation={{
                               workArea: compact ? 'article:a1' : 'chat',
                               publicSend: true,
-                              scrollComposerActions: compact
+                              initiallyCompact: compact
                             }}
                             t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
@@ -250,7 +256,7 @@ it.each([false, true])('hides examples when opening a conversation with existing
                             presentation={{
                               workArea: compact ? 'article:a1' : 'chat',
                               publicSend: true,
-                              scrollComposerActions: compact
+                              initiallyCompact: compact
                             }}
                             t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
@@ -470,9 +476,12 @@ it('keeps Shift+Enter and composing Enter from sending, then allows ordinary Ent
 });
 
 it.each([
-  {workArea: 'article:a1', modelPlacement: 'host'},
-  {workArea: 'chat', modelPlacement: 'composer'},
-] as const)('sends on the first action without a dialog in $workArea', async ({workArea, modelPlacement}) => {
+  {workArea: 'article:a1', initiallyCompact: true},
+  {workArea: 'chat', initiallyCompact: false},
+] as const)('sends on the first action and pins recovery to the same toolbar in $workArea', async ({
+                                                                                                     workArea,
+                                                                                                     initiallyCompact
+                                                                                                   }) => {
   const assistant = {type: 'chat-profile' as const, id: 'writer', version: '1'};
   const settings = {assistant, tools: []};
   vi.mocked(publicChat.getChatDefaults).mockResolvedValue({version: 7, settings});
@@ -493,17 +502,21 @@ it.each([
   const selection = {resourceType: 'article', resourceId: 'a1', version: 'v3'};
   render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
                             presentation={{
-                              workArea, publicSend: true, modelPlacement,
+                              workArea, publicSend: true, initiallyCompact,
                               initialMaterials: [{label: '正文', selection}]
                             }}
                             t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
   expect(screen.getByRole('combobox', {name: '当前发送模型'})).toBeInTheDocument();
   expect(screen.getByRole('combobox', {name: '助手使用方式'})).toBeInTheDocument();
+  if (initiallyCompact) fireEvent.click(screen.getByRole('button', {name: '更多配置'}));
   expect(screen.getByRole('button', {name: '工具使用方式'})).toBeInTheDocument();
+  if (initiallyCompact) fireEvent.click(screen.getByRole('button', {name: '更多配置'}));
   const input = screen.getByLabelText('输入问题');
   fireEvent.change(input, {target: {value: '检查正文'}});
   const send = screen.getByRole('button', {name: '发送'});
+  const sendArea = send.closest('.ai-compose-send');
+  expect(sendArea?.parentElement).toHaveClass('ai-compose-actions');
   await waitFor(() => expect(send).toBeEnabled());
   let focusRefresh: AbortSignal | undefined;
   vi.mocked(publicChat.getChatDefaults).mockImplementationOnce((_, request) => new Promise((_resolve, reject) => {
@@ -514,7 +527,7 @@ it.each([
   expect(focusRefresh).toBeDefined();
   await waitFor(() => expect(send).toBeEnabled());
   expect(focusRefresh?.aborted).toBe(false);
-  if (modelPlacement === 'host') {
+  if (initiallyCompact) {
     fireEvent.compositionStart(input);
     fireEvent.keyDown(input, {key: 'Enter'});
     expect(publicChat.preflightChat).not.toHaveBeenCalled();
@@ -536,8 +549,25 @@ it.each([
   expect(publicChat.sendChatCommand).toHaveBeenCalledWith({
     scope, intent, confirmation: 'preview-token', mode: 'ONCE'
   }, expect.any(String), expect.anything());
-  expect(await screen.findByText('核对原发送')).toBeInTheDocument();
+  await waitFor(() => expect(sendArea).toHaveTextContent('核对发送结果'));
+  const recover = screen.getByText('核对发送结果');
+  expect(recover.closest('.ai-compose-send')).toBe(sendArea);
   expect(input).toHaveValue('检查正文');
+});
+
+it.each(['article:a1', 'chat'])('explains missing model configuration with a direct action in %s', async workArea => {
+  vi.mocked(publicChat.getChatDefaults).mockResolvedValue({version: 7, settings: {assistant: null, tools: []}});
+  vi.mocked(publicChat.getChatCommandStatus).mockResolvedValue(null);
+  vi.mocked(publicChat.getRecentChatCommands).mockResolvedValue([]);
+  const onOpenConfiguration = vi.fn();
+  render(<BusinessChatPanel config={null} context={context} conversation={conversation} options={[]} dirty={false}
+                            presentation={{workArea, publicSend: true, onOpenConfiguration}}
+                            t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
+  expect(await screen.findByText('请选择模型和兼容预算。')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '查看配置'}));
+  expect(onOpenConfiguration).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', {name: '发送'})).toBeDisabled();
 });
 
 it.each([
@@ -576,7 +606,11 @@ it.each([
   const panel = (selected: api.ChatModelOption) => <ConfigProvider theme={{token: {motion: false}}}><BusinessChatPanel
                             config={{...config, bindingId: selected.binding.id}} context={context}
                             conversation={conversation} options={[selected]} dirty={false}
-                            presentation={{workArea, publicSend: true, scrollComposerActions: workArea.startsWith('article:')}}
+                            presentation={{
+                              workArea,
+                              publicSend: true,
+                              initiallyCompact: workArea.startsWith('article:')
+                            }}
                             onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/></ConfigProvider>;
   const view = render(panel(option));

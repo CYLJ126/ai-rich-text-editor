@@ -81,13 +81,20 @@ import {
 import {useChatCommands} from './useChatCommands';
 import {type ChatResultEvidence, type VisionChatPart} from '@/services/arte-ai/chatCommands';
 import {useChatComposerDraft} from './chatComposerDraft';
-import {ChatAttachmentMenu, ChatImageDrafts, DocumentDownload, HistoricalChatImage, useChatImages, useHistoryDocuments} from './ChatImageUploads';
+import {
+  ChatAttachmentMenu,
+  ChatImageDrafts,
+  DocumentDownload,
+  HistoricalChatImage,
+  useChatImages,
+  useHistoryDocuments
+} from './ChatImageUploads';
 import {isChatDocument} from '@/services/arte-ai/images';
 import ChatResultActions from './ChatResultActions';
 import {ThinkingControl} from './ThinkingControls';
 import ChatExamples from './ChatExamples';
 import {ThinkingPanel} from './ThinkingPanel';
-import {ComposerChoiceLabel, ModelPickerLabel, modelIconName} from './ComposerChoiceLabel';
+import {ComposerChoiceLabel, modelIconName, ModelPickerLabel} from './ComposerChoiceLabel';
 import {generationFailure} from './generationFailure';
 import {type ChatImageArtifact, successfulImageVersions} from './chatMediaHistory';
 import ChatImagePreview from './ChatImagePreview';
@@ -270,6 +277,7 @@ export default function BusinessChatPanel({
   const directory = useChatSelectionDirectory(context, publicSend);
   const [settingsNotice, setSettingsNotice] = useState('');
   const originalPublicSend = !!command.pending || command.unregistered;
+  const sendAwaitingConfirmation = originalPublicSend && !command.sending;
   const currentChoices = draftState.draft;
   const effectiveTools = currentChoices.tools.mode === 'INHERIT' ? command.defaults?.settings.tools ?? [] : currentChoices.tools.values;
   const thinkingProblem = !publicSend || !config ? ''
@@ -341,7 +349,7 @@ export default function BusinessChatPanel({
   }
   const imageCount = imageItems.length + (selectedImage ? 1 : 0);
   const hasImages = imageCount > 0;
-  const imageProcessingFailed = imageItems.some(item => item.draft?.state === 'FAILED');
+  const attachmentFailed = (item: (typeof images.items)[number]) => item.draft?.state === 'FAILED' || (!item.busy && !!item.notice);
   const materialsUnavailable = !writable ? '当前空间只读。' : location ? '请返回最新聊天后再添加。'
     : imageMode ? '当前生图模式只接收文字描述。' : undefined;
   const attachmentsUnavailable = materialsUnavailable ?? (!config ? '请先选择聊天模型。' : undefined);
@@ -786,8 +794,11 @@ export default function BusinessChatPanel({
     <Alert type="error" title={failure instanceof AiApiError ? failure.message : '读取失败，请重试。'}
            action={retry && <Button onClick={retry}>重试</Button>}/> : null;
   const hasPendingFees = pendingFees.budgetRef === config?.budgetRef && pendingFees.count > 0;
+  const recoveryStatus = '上一条消息的发送结果待确认。';
+  const configurationStatus = dirty ? presentation?.configurationPendingMessage || '请完成配置后再发送。'
+    : !config ? '请选择模型和兼容预算。' : '';
   const reason = !writable ? '此空间当前只读，不能创建新调用。' : chat.recoveryBlocked ? t('recovery.damaged')
-    : originalPublicSend ? '原消息待确认。'
+    : sendAwaitingConfirmation ? recoveryStatus
       : configurationUnavailable ? configurationUnavailable
       : draftState.storageError && publicSend ? '草稿保存失败，请检查浏览器存储。'
         : incompleteSelection ? '请选择本轮指定的助手或工具。'
@@ -797,12 +808,10 @@ export default function BusinessChatPanel({
     : pending || toolPending ? t('recovery.confirmOriginal')
       : chat.executionLoading || chat.executionError || !chat.executionState ? t('recovery.occupancyUnknown')
         : chat.executionState.activeExecution || chat.activeIds.length || runBusy ? t('recovery.busy')
-          : toolModelUnsupported ? '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。'
+                        : configurationStatus ? configurationStatus
+                          : toolModelUnsupported ? '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。'
             : toolChoiceInvalid ? '请选择工具并填写模型及工具所需币种的本次费用上限。'
-                          : dirty && presentation?.configurationPendingMessage ? presentation.configurationPendingMessage
-                            : !config ? (presentation?.modelPlacement === 'host' ? '' : '请选择模型和兼容预算。')
-                              : dirty ? '请完成配置后再发送。'
-                                : thinkingProblem ? thinkingProblem
+                              : thinkingProblem ? thinkingProblem
                 : chat.historyLoading ? '正在恢复历史…' : chat.historyError ? '历史读取失败，请刷新状态。'
                   : chat.budgetLoading ? '正在刷新预算…' : chat.budgetError ? '预算读取失败，请刷新状态。'
                     : !available ? hasPendingFees ? t('recovery.insufficientWithPending')
@@ -816,16 +825,20 @@ export default function BusinessChatPanel({
     (reason === t('recovery.occupancyUnknown') && !chat.executionError && (chat.executionLoading || !chat.executionState)) ||
     (reason === '正在核对会话配置与原发送。' && !command.problem && !command.storageError);
   const statusReason = tooLarge ? '本轮文本超过模型输入字节上限。' : transientReason ? '' : reason;
-  const primaryStatus = chat.recoveryBlocked ? t('recovery.damaged') : originalPublicSend ? '原消息待确认。' :
+  const primaryStatus = chat.recoveryBlocked ? t('recovery.damaged') : sendAwaitingConfirmation ? recoveryStatus :
     command.available && command.storageError ? '原发送记录无法安全读写。请检查浏览器存储。' : statusReason;
-  const mediaStatus = chat.recoveryBlocked || originalPublicSend || command.storageError ? primaryStatus
+  const mediaStatus = chat.recoveryBlocked || sendAwaitingConfirmation || command.storageError ? primaryStatus
     : !mediaBudget ? '生图模型尚未就绪，请核对使用条件。' : '';
+  const attachmentStatus = imageBlocked ? !option?.imageInputSupported && config ? '请切回带「读图」标签的模型，或移除图片。'
+      : imageUnavailable ?? (imageItems.some(attachmentFailed) ? '有图片处理失败，请重试或移除该图片。' : '等待图片就绪。')
+    : documentBlocked ? documentUnavailable ?? (documentItems.some(attachmentFailed) ? '有文档处理失败，请重试或移除该文档。' : '等待文档就绪。') : '';
+  const composerStatus = imageMode ? mediaStatus : primaryStatus || attachmentStatus;
   const statusItems = [
     imageMode ? mediaStatus : statusReason,
     command.available && command.storageError && '原发送记录无法安全读写。请检查浏览器存储。',
     command.available && command.problem,
     command.available && command.lastReceipt?.state === 'NOT_ACCEPTED' && '已确认原消息未受理，草稿仍可编辑。',
-    command.available && (command.pending || command.unregistered) && '原消息待确认。',
+    command.available && sendAwaitingConfirmation && recoveryStatus,
     publicSend && draftState.storageError && '草稿暂时无法保存，请检查浏览器存储。',
     toolCommand.storageError && '工具聊天恢复记录无法安全保存或读取。',
     toolCommand.error != null && '工具聊天请求未能确认。',
@@ -850,7 +863,10 @@ export default function BusinessChatPanel({
     !imageMode && thinkingProblem,
     !imageMode && tooLarge && '本轮文本超过模型输入字节上限。',
   ].filter((value): value is string => typeof value === 'string' && !!value);
-  const displayedStatus = (imageMode ? mediaStatus : primaryStatus) || statusItems[0] || '';
+  const displayedStatus = composerStatus || statusItems[0] || '';
+  const openConfiguration = presentation?.onOpenConfiguration;
+  const showConfigurationAction = writable && !!displayedStatus && openConfiguration &&
+    (displayedStatus === configurationStatus || displayedStatus === configurationUnavailable);
   const hasStatusDetails = Boolean(
     command.available && (command.storageError ||
       (command.problem && (!command.ready || (writable && effectiveTools.length > 0 && command.correction))) ||
@@ -1265,7 +1281,7 @@ export default function BusinessChatPanel({
     </Flex>
     <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
                   placeholder={imageMode ? '描述你想生成的图片' : undefined}
-                  scrollActions={presentation?.scrollComposerActions}
+                  initiallyCompact={presentation?.initiallyCompact}
                   blocked={imageMode ? mediaBlocked : blocked || tooLarge || imageBlocked || documentBlocked || (publicSend && !sendConfigurationReady)}
                   hasImageInput={!imageMode && (hasImages || hasDocuments) && !imageBlocked && !documentBlocked}
                   onFiles={publicSend ? files => images.add(files, attachmentRestrictions) : undefined}
@@ -1284,21 +1300,21 @@ export default function BusinessChatPanel({
                       onClose,
                     }))}/>}
                   busy={chat.submitting || toolCommand.busy || command.busy}
-                  reason={imageMode ? mediaStatus
-                    : primaryStatus || (imageBlocked ? !option?.imageInputSupported && config
-                      ? '请切回带「读图」标签的模型，或移除图片。'
-                      : imageUnavailable ?? (imageProcessingFailed ? '有图片处理失败，请查看附件提示或移除该图片。' : '等待图片就绪。')
-                      : documentBlocked ? documentUnavailable ?? '等待文档就绪。' : '')}
+                  reason={composerStatus}
                   statusItems={statusItems} hasStatusDetails={hasStatusDetails}
-                  statusAction={displayedStatus === '历史读取失败，请刷新状态。' ?
+                  statusAction={showConfigurationAction ?
+                    <Button type="link" size="small" onClick={openConfiguration}>查看配置</Button> :
+                    displayedStatus === '历史读取失败，请刷新状态。' ?
                     <Button type="link" size="small" onClick={() => void chat.loadHistory()}>重试</Button> :
                     displayedStatus === '预算读取失败，请刷新状态。' ?
                       <Button type="link" size="small" onClick={() => void chat.loadBudget()}>重试</Button> : undefined}
-                  recovery={originalPublicSend ? <Button type="primary" loading={command.busy}
-                                                         onClick={() => void command.recover('check')}>核对原发送</Button> : undefined}
+                  recovery={sendAwaitingConfirmation && <Button type="primary" className="ai-composer-recovery"
+                                                                loading={command.checking} disabled={command.busy}
+                                                                onClick={() => void command.recover('check')}>
+                    {command.checking ? '正在核对…' : '核对发送结果'}</Button>}
                   stop={chat.activeIds.length > 0 &&
-                    <Button loading={chat.stopping} disabled={chat.stopRequested === chat.activeIds[0]}
-                            onClick={() => void chat.stop(chat.activeIds[0])}>{chat.stopRequested ? '正在请求停止' : '停止生成'}</Button>}
+                    <Button loading={chat.stopping} disabled={chat.stopping || chat.stopRequested === chat.activeIds[0]}
+                            onClick={() => void chat.stop(chat.activeIds[0])}>{chat.stopping || chat.stopRequested === chat.activeIds[0] ? '正在停止…' : '停止生成'}</Button>}
                   beforeInput={<>
                     {(mediaId || imageMode) && <Flex align="center" gap={8} wrap>
                       {selectedMedia && selectedMedia.budgetRefs.length > 1 &&

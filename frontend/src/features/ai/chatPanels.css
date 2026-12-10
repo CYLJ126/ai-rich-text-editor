@@ -747,6 +747,7 @@
 }
 
 .ai-composer-collapse.ant-btn {
+  flex: none;
   width: 32px;
   min-width: 32px;
   height: 32px;
@@ -757,12 +758,6 @@
   position: relative;
   inset: auto;
   flex: none;
-}
-
-.ai-composer-collapse.ant-btn {
-  position: absolute;
-  left: var(--ai-composer-padding);
-  bottom: calc(var(--ai-composer-padding) - 1.5px);
 }
 
 .ai-composer-collapsed-indicator {
@@ -845,7 +840,6 @@
 }
 
 .ai-composer-text {
-  position: relative;
   min-width: 0;
 }
 
@@ -855,24 +849,14 @@
   box-shadow: none;
   background: transparent;
   resize: none;
-  padding: 8px 12px 30px;
+  padding: 8px 12px;
   overflow-y: auto;
-}
-
-.ai-composer-enter {
-  position: absolute;
-  right: 4px;
-  bottom: 2px;
-}
-
-.ai-composer-enter .ant-btn:not(:disabled) {
-  color: #348455;
 }
 
 .ai-compose-actions {
   min-width: 0;
   flex-wrap: nowrap;
-  padding-left: 38px;
+  gap: 8px;
 }
 
 .ai-history-control {
@@ -889,6 +873,30 @@
   width: max-content;
   min-width: 0;
   max-width: 100%;
+}
+
+@container (max-width: 420px) {
+  .ai-compose-actions.ant-flex {
+    gap: 4px;
+  }
+
+  .ai-composer-status-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@container (max-width: 360px) {
+  .ai-compose-actions > .ai-history-control {
+    flex: none;
+  }
+
+  .ai-compose-actions > .ai-history-control .ai-choice-text {
+    display: none;
+  }
 }
 
 .ai-history-modified.ant-select {
@@ -1124,39 +1132,32 @@
   border-color: transparent;
 }
 
-.ai-material-chip.ant-btn:not(:disabled) {
-  background: #dff2e6 !important;
-  border-color: transparent;
-  color: #176b43;
-  border-radius: 999px;
-}
-
-.ai-material-chip.ant-btn:not(:disabled):hover,
-.ai-material-chip.ant-btn:not(:disabled):focus,
-.ai-material-chip.ant-btn:not(:disabled):active {
-  border-color: #64bd89 !important;
-  color: #176b43 !important;
-}
-
-.ai-material-chip.ant-btn:not(:disabled):focus-visible {
-  outline-color: #64bd89;
-}
-
-.ai-material-chip.ant-btn, .ai-material-overflow.ant-btn {
+.ai-material-overflow.ant-btn {
   height: 29px;
   border-radius: 999px;
 }
 
 .ai-compose-send {
-  margin-left: auto;
+  flex: none;
+  margin-inline-start: auto;
 }
 
-.ai-compose-send .ant-btn-primary {
+:is(.ai-compose-send, .ai-composer-collapsed-action) .ant-btn-primary:not(:disabled) {
   background: #64bd89;
   border-color: #64bd89;
 }
 
-.ai-compose-send .ant-btn-primary:disabled {
+:is(.ai-compose-send, .ai-composer-collapsed-action) .ai-composer-recovery.ant-btn:not(:disabled) {
+  color: #103d29;
+}
+
+:is(.ai-compose-send, .ai-composer-collapsed-action) .ai-composer-recovery.ant-btn:disabled {
+  background: #dff2e6;
+  border-color: #dff2e6;
+  color: #176b43;
+}
+
+.ai-compose-send .ant-btn-primary:disabled:not(.ai-composer-recovery) {
   background: #c5e5cf;
   border-color: transparent;
   color: #fff;
@@ -1224,6 +1225,7 @@
 .ai-materials {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
@@ -1232,31 +1234,49 @@
   display: none;
 }
 
-.ai-materials > .ant-select {
-  flex: 0 0 auto;
-  max-width: 180px;
+.ai-material-label {
+  flex: none;
+  color: var(--ant-color-text-secondary, #595959);
+  font-size: 12px;
 }
 
 .ai-materials > .ant-btn {
   flex: 0 0 auto;
 }
 
-.ai-material-chip.ant-btn {
-  max-width: 170px;
+.ai-material-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: min(170px, 100%);
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: #dff2e6;
+}
+
+.ai-material-chip .ant-btn:not(:disabled) {
+  color: #176b43;
+}
+
+.ai-material-name.ant-btn {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.ai-material-remove.ant-btn {
+  flex: none;
+}
+
+.ai-material-detail {
+  max-width: min(264px, calc(100vw - 48px));
+  overflow-wrap: anywhere;
 }
 
 .ai-material-picker {
   min-width: 220px;
   max-width: 300px;
-}
-
-@container (max-width: 699px) {
-  .ai-materials {
-    flex-wrap: wrap;
-    max-height: 64px;
-  }
 }
 
 /* 目录仅保留最多 100 条真实行；关闭原生锚定，由窗口提交统一恢复滚动锚点。 */

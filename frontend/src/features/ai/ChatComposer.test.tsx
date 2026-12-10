@@ -1,4 +1,5 @@
 import React from 'react';
+import {ConfigProvider} from 'antd';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {ChatComposer, ChatHistorySelector, ChatMaterials, TurnSelectors} from './ChatComposer';
@@ -27,7 +28,7 @@ it.each([false, true])('collapses and restores the composer with draft, controls
     const [value, setValue] = React.useState('保留的草稿');
     return <div className="ai-chat"><ChatComposer inputRef={null} value={value} onChange={setValue}
                                                      blocked={false} busy={false} reason="需要处理的状态"
-                                                     onSend={vi.fn()} scrollActions={compact}
+                                                  onSend={vi.fn()} initiallyCompact={compact}
                                                      beforeInput={<button>已引用文章</button>}
                                                      controls={<button>助手配置</button>}
                                                      stop={<button onClick={stop}>停止生成</button>}/></div>;
@@ -176,7 +177,7 @@ it('keeps non-default history visible in the lower toolbar when the composer nar
     patch: vi.fn()
   } as unknown as React.ComponentProps<typeof ChatHistorySelector>['state'];
   const view = render(<ChatComposer inputRef={null} value="" onChange={vi.fn()} blocked={false} busy={false}
-                                    reason="" onSend={vi.fn()} scrollActions
+                                    reason="" onSend={vi.fn()} initiallyCompact
                                     historyControl={<ChatHistorySelector state={state} disabled={false}/>}
                                     compactPrimary={<button>助手</button>} modelControl={<button>模型</button>}/>);
   const composer = view.container.querySelector('.ai-composer')!;
@@ -190,22 +191,42 @@ it('keeps non-default history visible in the lower toolbar when the composer nar
   expect(screen.getByText('不使用历史')).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '助手'})).not.toBeInTheDocument();
   expect(screen.getByRole('button', {name: '模型'}).closest('.ai-compose-actions')).not.toBeNull();
+  expect(screen.getByRole('button', {name: '发送'}).closest('.ai-compose-actions')).not.toBeNull();
   fireEvent.click(screen.getByRole('button', {name: '更多配置'}));
   expect(screen.getByRole('button', {name: '助手'})).toBeInTheDocument();
   expect(screen.getByRole('combobox', {name: '历史资料使用方式'})).toBeInTheDocument();
+  act(() => observer!.callback([{contentRect: {width: 260}} as ResizeObserverEntry], {} as ResizeObserver));
+  expect(screen.getByRole('combobox', {name: '历史资料使用方式'}).closest('.ai-compose-overflow')).not.toBeNull();
+  expect(screen.getByRole('button', {name: '收起输入区'}).closest('.ai-compose-overflow')).not.toBeNull();
+  expect(screen.getByRole('button', {name: '发送'}).closest('.ai-compose-send')).not.toBeNull();
 });
 
-it('does not reserve an upper content row when no material is selected', () => {
+it('shows selected materials on demand and uses a separate remove action', async () => {
   const state = {
     draft: {materials: [], rewriteSource: undefined},
     patch: vi.fn()
   } as unknown as React.ComponentProps<typeof ChatMaterials>['state'];
-  const view = render(<ChatMaterials state={state} disabled={false}/>);
+  const materials = (value: typeof state) => <ConfigProvider theme={{token: {motion: false}}}>
+    <ChatMaterials state={value} disabled={false}/>
+  </ConfigProvider>;
+  const view = render(materials(state));
   expect(view.container.querySelector('.ai-materials')).toHaveAttribute('hidden');
-  const material = {label: '文章', selection: {resourceType: 'article' as const, resourceId: 'a', version: '1'}};
-  view.rerender(<ChatMaterials state={{...state, draft: {...state.draft, materials: [material]}}} disabled={false}/>);
+  const material = {
+    label: '文章',
+    preview: '选区摘录',
+    selection: {resourceType: 'article' as const, resourceId: 'a', version: '1'}
+  };
+  const reference = {label: '参考文章', selection: {resourceType: 'article' as const, resourceId: 'b', version: '2'}};
+  view.rerender(materials({...state, draft: {...state.draft, materials: [material, reference]}}));
   expect(view.container.querySelector('.ai-materials')).not.toHaveAttribute('hidden');
-  expect(screen.getByRole('button', {name: '移除资料：文章'})).toBeInTheDocument();
+  expect(screen.getByText('本次资料')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '查看资料：文章'}));
+  await waitFor(() => expect(screen.getByText('选区摘录')).toBeVisible());
+  expect(state.patch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: '查看另外 1 项资料'}));
+  expect(await screen.findByRole('button', {name: '查看资料：参考文章'})).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '移除资料：参考文章'}));
+  expect(state.patch).toHaveBeenCalledWith({materials: [material]});
 });
 
 it('keeps the existing history-mode choices when using the lower selector', async () => {
@@ -288,7 +309,7 @@ it.each([false, true])('keeps status outside the composer flow and retains recov
     blocked: true,
     busy: false,
     onSend: vi.fn(),
-    scrollActions: compact
+    initiallyCompact: compact
   };
   const recover = vi.fn();
   const view = render(<ChatComposer {...props} reason=""/>);
@@ -317,7 +338,7 @@ it.each([false, true])('closes details on outside clicks and typing without dism
     blocked: true,
     busy: false,
     onSend: vi.fn(),
-    scrollActions: compact
+    initiallyCompact: compact
   };
   const recover = vi.fn();
   const details = <button onClick={recover}>继续原发送</button>;

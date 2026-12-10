@@ -76,8 +76,10 @@ export default function ArticleChatMaterials({
         if (kind === 'chapter' && !chapter) return;
         const fixed = range?.base ?? base;
         const draft = kind !== 'formal' && !!fixed.draftId;
+        const excerpt = range?.text.trim().replace(/\s+/g, ' ');
         item = {
           label: range ? '正文选区' : chapter?.title ?? (draft ? '整篇已同步草稿' : '整篇正式正文'),
+          ...(excerpt ? {preview: excerpt.length > 120 ? `${excerpt.slice(0, 120).replace(/[\uD800-\uDBFF]$/, '')}…` : excerpt} : {}),
           selection: {
             resourceType: 'article', resourceId: target.articleId, version: String(fixed.revisionNo),
             ...(draft ? {draftId: fixed.draftId, draftRevision: fixed.draftRevision} : {}),
@@ -98,7 +100,7 @@ export default function ArticleChatMaterials({
   }
 
   return <Flex vertical gap={8} className="ai-material-picker">
-      <Select size="small" aria-label="添加本次资料" placeholder="添加本次资料" allowClear value={kind}
+    <Select size="small" aria-label="选择资料类型" placeholder="选择资料类型" allowClear value={kind}
               disabled={disabled || materials.length >= 16}
               options={[
                 {value: 'formal', label: '整篇正式正文'},
