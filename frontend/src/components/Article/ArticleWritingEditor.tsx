@@ -1540,7 +1540,7 @@ function EditorSession({
     };
   }, [keywordSearch, tenantId, workspaceId, articleId]);
   const upload = async (files: File[], position?: number) => {
-    if (!editor || !canWrite || uploadInFlight.current) return;
+    if (!editor || !canWrite || uploadInFlight.current) return false;
     const anchor = position === undefined ? undefined : trackArticleUploadPosition(editor, position);
     uploadInFlight.current = true;
     setUploading(true);
@@ -1548,7 +1548,7 @@ function EditorSession({
       const nodes: JSONContent[] = [];
       for (const file of files) {
         const attachment = await uploadAttachment(target.scope, file);
-        if (editor.isDestroyed || !editor.isEditable) return;
+        if (editor.isDestroyed || !editor.isEditable) return false;
         if (anchor && anchor.position() === undefined) throw new Error('附件插入位置已删除，请重新拖入正文。');
         const blob = new File([file], attachment.name, {type: attachment.mediaType});
         localFiles.current.set(attachment.id, {file: blob, revision: readRevision, draftId});
@@ -1567,15 +1567,16 @@ function EditorSession({
         : editor.chain().focus().insertContent(nodes).run();
       if (!inserted) throw new Error('无法在当前位置插入附件。');
       setUiError('');
-    } catch (failure) {
-      setUiError(errorText(failure));
+      return true;
     } finally {
       anchor?.stop();
       uploadInFlight.current = false;
       setUploading(false);
     }
   };
-  pasteFiles.current = (files, position) => void upload(files, position);
+  pasteFiles.current = (files, position) => {
+    void upload(files, position).catch(failure => setUiError(errorText(failure)));
+  };
   pasteReferences.current = (view, slice, selection) => {
     try {
       const clip = readArticleAttachmentClipboard(slice);
@@ -2051,11 +2052,10 @@ function EditorSession({
                                                  disabled={!canWrite || !clean || !!model.draft}
                                                  uploadEnabled={!!collaboration}
                                                  onClose={() => setCoverOpen(false)}
-                                                 onSave={async coverAttachmentId => {
+                                                 onSave={async cover => {
                                                    const saved = await writing.updateMetadata({
                                                      ...writing.remoteDetail.current.metadata,
-                                                     cover: null,
-                                                     coverAttachmentId,
+                                                     ...cover,
                                                    });
                                                    if (!saved) throw new Error('封面未保存，请处理当前保存状态后重试。');
                                                    void queryClient.invalidateQueries({queryKey: ['article-home', chatUserId ?? subjectId]});
@@ -2438,6 +2438,15 @@ function EditorSession({
     {imageInsert && canInsertImage && <ImageInputDialog isOpen httpsOnly
                                                         onOpenChange={open => !open && setImageInsert(undefined)}
                                                         onSubmit={insertImage}
+                                                        onUpload={collaboration ? async file => {
+                                                          if (editor?.state.doc !== imageInsert.doc) {
+                                                            throw new Error('正文已变更，请关闭弹窗后重新选择插入位置。');
+                                                          }
+                                                          if (!await upload([file], imageInsert.range.from)) {
+                                                            throw new Error('当前无法上传图片，请稍后重试。');
+                                                          }
+                                                          setImageInsert(undefined);
+                                                        } : undefined}
                                                         onImport={collaboration ? importRemoteImage : undefined}/>}
     <Modal open={!!metadata} title="文章属性" onCancel={() => setMetadata(undefined)}
            okButtonProps={{disabled: !clean || !detail.editable || !!model.draft}}

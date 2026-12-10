@@ -7,7 +7,10 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAttachmentStore;
-import com.arte.article.infrastructure.ArticleAttachmentStore.*;
+import com.arte.article.infrastructure.ArticleAttachmentStore.Content;
+import com.arte.article.infrastructure.ArticleAttachmentStore.Reference;
+import com.arte.article.infrastructure.ArticleAttachmentStore.Row;
+import com.arte.article.infrastructure.ArticleAttachmentStore.Stored;
 import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.api.access.ResourceRegistrationService;
@@ -19,6 +22,7 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.SynchronousTransactionRunner;
+import com.arte.core.utils.media.pic.StaticSvg;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -81,7 +85,8 @@ public final class ArticleAttachmentService implements AutoCloseable {
      */
     private static final Map<String, String> MEDIA_BY_EXTENSION = Map.ofEntries(
             Map.entry("png", "image/png"), Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"),
-            Map.entry("gif", "image/gif"), Map.entry("wav", "audio/wav"), Map.entry("mp3", "audio/mpeg"),
+            Map.entry("gif", "image/gif"), Map.entry("svg", StaticSvg.MEDIA_TYPE),
+            Map.entry("wav", "audio/wav"), Map.entry("mp3", "audio/mpeg"),
             Map.entry("mp4", "video/mp4"), Map.entry("m4v", "video/mp4"),
             Map.entry("mov", "video/quicktime"), Map.entry("webm", "video/webm"));
     /**
@@ -162,6 +167,9 @@ public final class ArticleAttachmentService implements AutoCloseable {
                 || !digest.matches("[a-f0-9]{64}")) {
             throw new IllegalArgumentException("invalid upload manifest");
         }
+        if (StaticSvg.MEDIA_TYPE.equals(media) && size > StaticSvg.MAX_BYTES) {
+            throw new ArticleFailure(ATTACHMENT_SVG_LIMIT);
+        }
         return safe;
     }
 
@@ -232,6 +240,7 @@ public final class ArticleAttachmentService implements AutoCloseable {
 
     public static int packagedLimit(String media) {
         // 一张公开派生 PNG 可能比原始图片大。恢复其包或创建副本时保留交付字节。
+        if (StaticSvg.MEDIA_TYPE.equals(media)) return StaticSvg.MAX_BYTES;
         return "image/png".equals(media) ? MAX_PACKAGED_IMAGE_BYTES : INLINE_BYTES;
     }
 
@@ -699,17 +708,21 @@ public final class ArticleAttachmentService implements AutoCloseable {
     }
 
     public static void inspect(String expected, byte[] bytes) {
-        if (expected.startsWith("image/")) {
+        if (StaticSvg.MEDIA_TYPE.equals(expected)) {
+            ArticleSvg.validate(new ByteArrayInputStream(bytes), bytes.length);
+        } else if (expected.startsWith("image/")) {
             inspectImage(expected, new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes)));
-            return;
-        }
-        if (!DOWNLOAD_MEDIA_TYPE.equals(expected) && !matchesMedia(expected, bytes)) {
+        } else if (!DOWNLOAD_MEDIA_TYPE.equals(expected) && !matchesMedia(expected, bytes)) {
             throw new ArticleFailure(INVALID_DOCUMENT);
         }
     }
 
     private static void inspect(String expected, ArticleUploadFile staged) throws IOException {
-        if (expected.startsWith("image/")) {
+        if (StaticSvg.MEDIA_TYPE.equals(expected)) {
+            try (var input = Files.newInputStream(staged.path())) {
+                ArticleSvg.validate(input, Files.size(staged.path()));
+            }
+        } else if (expected.startsWith("image/")) {
             inspectImage(expected, new FileImageInputStream(staged.path().toFile()));
         } else {
             try (var input = Files.newInputStream(staged.path())) {

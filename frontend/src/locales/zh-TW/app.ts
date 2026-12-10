@@ -689,6 +689,8 @@ export default {
   'app.article.canvas.mindmapeditor.978b1c69': '思維導圖編輯器尚未初始化',
 
   // components/Article/extension/image/image-input-dialog.tsx
+  'app.article.image.imageinputdialog.uploadImage': '上傳圖片',
+  'app.article.image.imageinputdialog.uploadFormats': '請選擇 PNG、JPEG、GIF 或 SVG 圖片。',
   'app.article.image.imageinputdialog.087fcf11': '圖片高度',
   'app.article.image.imageinputdialog.0dab141a': '圖片內容說明',
   'app.article.image.imageinputdialog.13ae2a60': '插入圖片',
@@ -2071,6 +2073,13 @@ export default {
   'app.article.canvas.ai.historyError': '無法讀取或建立對話，請稍後重試。',
   'app.article.canvas.ai.articleSaveFailed': '文章儲存失敗，請重試或手動儲存後再繼續。',
   // 当前文章组件继续复用的翻译条目。
+  'app.article.article.articlecovermodal.address': '封面連結網址',
+  'app.article.article.articlecovermodal.addressPlaceholder': 'HTTPS 圖片直連或站內路徑，例如 /img/cover/example.jpg',
+  'app.article.article.articlecovermodal.invalidAddress': '請輸入有效的 HTTPS 圖片直連或以 / 開頭的站內圖片路徑。',
+  'app.article.article.articlecovermodal.previewLoading': '正在載入封面預覽…',
+  'app.article.article.articlecovermodal.previewFailed': '無法載入此圖片，請檢查網址和存取權限。',
+  'app.article.article.articlecovermodal.invalidFile': '請選擇 8 MiB 以內的 PNG、JPEG、GIF 或 SVG 圖片。',
+  'app.article.article.articlecovermodal.svgTooLarge': 'SVG 檔案大小須在 1 MiB 以內。',
   'app.article.article.articlecovermodal.15c989b4': '封面保存失敗',
   'app.article.article.articlecovermodal.20028740': '封面已保存',
   'app.article.article.articlecovermodal.2eb6f68a': '封面已清除',

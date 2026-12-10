@@ -168,8 +168,12 @@ async function result<T>(response: Response): Promise<T> {
   return body.data;
 }
 
+const svgMediaType = 'image/svg+xml';
+export const ARTICLE_IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/svg+xml,.svg';
+export const ARTICLE_MAX_SVG_BYTES = 1024 * 1024;
+
 const attachmentMedia: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: svgMediaType,
   wav: 'audio/wav', mp3: 'audio/mpeg',
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
 };
@@ -180,11 +184,15 @@ const mediaAliases: Record<string, string> = {
   'application/mp4': 'video/mp4', 'video/m4v': 'video/mp4', 'video/x-m4v': 'video/mp4',
 };
 
-function uploadMediaType(file: File) {
+export function articleAttachmentMediaType(file: File) {
   const extension = file.name.includes('.') ? file.name.split('.').at(-1)?.toLowerCase() ?? '' : '';
   const fromName = Object.hasOwn(attachmentMedia, extension) ? attachmentMedia[extension] : undefined;
   const type = Object.hasOwn(mediaAliases, file.type) ? mediaAliases[file.type] : file.type;
   return fromName ?? (supportedMedia.has(type) ? type : 'application/octet-stream');
+}
+
+export function isArticleImageFile(file: File) {
+  return articleAttachmentMediaType(file).startsWith('image/');
 }
 
 export const ARTICLE_MAX_ATTACHMENT_BYTES = 512 * 1024 * 1024;
@@ -201,7 +209,8 @@ async function attachmentDigest(file: File): Promise<string> {
 
 export async function uploadAttachment(scope: ArticleScope, file: File): Promise<Attachment> {
   if (!file.size || file.size > ARTICLE_MAX_ATTACHMENT_BYTES) throw new Error('附件大小必须在 1 字节至 512 MiB 之间');
-  const mediaType = uploadMediaType(file);
+  const mediaType = articleAttachmentMediaType(file);
+  if (mediaType === svgMediaType && file.size > ARTICLE_MAX_SVG_BYTES) throw new Error('SVG 文件大小须在 1 MiB 以内');
   const uploaded = await collaborationWrite<Attachment>('attachments/createUpload', {
     scope, name: file.name, mediaType, size: file.size, digest: await attachmentDigest(file),
   });

@@ -1,8 +1,8 @@
 package com.arte.app.platform.ai.image;
 
-import javax.xml.stream.XMLInputFactory;
-import javax.xml.stream.XMLStreamConstants;
-import javax.xml.stream.XMLStreamReader;
+import com.arte.core.utils.media.pic.StaticSvg;
+
+import javax.xml.stream.XMLStreamException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -23,19 +23,9 @@ import java.util.stream.Stream;
  * @since 2026/12/3 18:00 ✾
  */
 final class AiNativeImageCodec {
-    static final String SVG = "image/svg+xml";
+    static final String SVG = StaticSvg.MEDIA_TYPE;
     static final String HEIC = "image/heic";
     static final String HEIF = "image/heif";
-    private static final String SVG_NAMESPACE = "http://www.w3.org/2000/svg";
-    private static final int SVG_BYTES = 1024 * 1024;
-    private static final Set<String> SVG_ELEMENTS = Set.of("svg", "g", "path", "rect", "circle", "ellipse", "line",
-            "polyline", "polygon", "text", "tspan", "title", "desc", "defs", "linearGradient", "radialGradient", "stop");
-    private static final Set<String> SVG_ATTRIBUTES = Set.of("id", "version", "viewBox", "width", "height", "preserveAspectRatio",
-            "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "d", "points", "transform", "fill", "fill-opacity",
-            "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-dasharray",
-            "stroke-dashoffset", "stroke-miterlimit", "opacity", "font-family", "font-size", "font-style", "font-weight",
-            "text-anchor", "dominant-baseline", "dx", "dy", "gradientUnits", "gradientTransform", "spreadMethod", "fx", "fy",
-            "fr", "offset", "stop-color", "stop-opacity");
     private static final Set<String> HEIC_BRANDS = Set.of("heic", "heix", "heim", "heis");
     private static final Set<String> SEQUENCE_BRANDS = Set.of("hevc", "hevx", "hevm", "hevs", "msf1", "avif", "avis");
 
@@ -101,98 +91,14 @@ final class AiNativeImageCodec {
     }
 
     static void svg(Path source) throws IOException {
-        if (Files.size(source) > SVG_BYTES) {
-            throw AiUploadFailure.limit();
-        }
-        XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
-        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        if (Files.size(source) > StaticSvg.MAX_BYTES) throw AiUploadFailure.limit();
         try (InputStream bytes = Files.newInputStream(source)) {
-            XMLStreamReader xml = factory.createXMLStreamReader(bytes);
-            try {
-                int depth = 0;
-                int elements = 0;
-                while (xml.hasNext()) {
-                    int event = xml.next();
-                    if (event == XMLStreamConstants.DTD || event == XMLStreamConstants.ENTITY_REFERENCE
-                            || event == XMLStreamConstants.PROCESSING_INSTRUCTION) {
-                        throw AiUploadFailure.invalid();
-                    }
-                    if (event == XMLStreamConstants.END_ELEMENT) {
-                        depth--;
-                    }
-                    if (event != XMLStreamConstants.START_ELEMENT) {
-                        continue;
-                    }
-                    if (++depth > 32 || ++elements > 2048) {
-                        throw AiUploadFailure.limit();
-                    }
-                    String kind = xml.getLocalName();
-                    if (!SVG_NAMESPACE.equals(xml.getNamespaceURI()) || !SVG_ELEMENTS.contains(kind)
-                            || ("svg".equals(kind) != (depth == 1))) {
-                        throw AiUploadFailure.invalid();
-                    }
-                    if (depth == 1) {
-                        svgDimensions(xml);
-                    }
-                    if (xml.getAttributeCount() > 30) {
-                        throw AiUploadFailure.limit();
-                    }
-                    for (int index = 0; index < xml.getAttributeCount(); index++) {
-                        String namespace = xml.getAttributeNamespace(index);
-                        String attribute = xml.getAttributeLocalName(index);
-                        String value = xml.getAttributeValue(index);
-                        if ((namespace != null && !namespace.isEmpty()) || !SVG_ATTRIBUTES.contains(attribute)
-                                || value.indexOf('\\') >= 0 || value.length() > 32_768) {
-                            throw AiUploadFailure.invalid();
-                        }
-                        if (value.toLowerCase(Locale.ROOT).contains("url")
-                                && (!("fill".equals(attribute) || "stroke".equals(attribute))
-                                || !value.matches("url\\(#[A-Za-z_][A-Za-z0-9_.-]*\\)"))) {
-                            throw AiUploadFailure.invalid();
-                        }
-                    }
-                }
-                if (elements == 0) {
-                    throw AiUploadFailure.invalid();
-                }
-            } finally {
-                xml.close();
-            }
-        } catch (javax.xml.stream.XMLStreamException | NumberFormatException invalid) {
-            throw AiUploadFailure.invalid();
-        }
-    }
-
-    private static void svgDimensions(XMLStreamReader xml) {
-        String width = xml.getAttributeValue(null, "width");
-        String height = xml.getAttributeValue(null, "height");
-        String box = xml.getAttributeValue(null, "viewBox");
-        if ((width == null || height == null) && box == null) {
-            throw AiUploadFailure.invalid();
-        }
-        double boxWidth = 0;
-        double boxHeight = 0;
-        if (box != null) {
-            String[] values = box.trim().split("[\\s,]+");
-            if (values.length != 4 || !Double.isFinite(Double.parseDouble(values[0]))
-                    || !Double.isFinite(Double.parseDouble(values[1]))) {
-                throw AiUploadFailure.invalid();
-            }
-            boxWidth = dimension(values[2]);
-            boxHeight = dimension(values[3]);
-        }
-        double imageWidth = width == null ? boxWidth : dimension(width.replaceFirst("px$", ""));
-        double imageHeight = height == null ? boxHeight : dimension(height.replaceFirst("px$", ""));
-        AiImageDecoder.pixels((int) Math.ceil(imageWidth), (int) Math.ceil(imageHeight));
-    }
-
-    private static double dimension(String value) {
-        double number = Double.parseDouble(value);
-        if (!Double.isFinite(number) || number <= 0 || number > 8192) {
+            StaticSvg.validate(bytes);
+        } catch (StaticSvg.LimitExceeded limit) {
             throw AiUploadFailure.limit();
+        } catch (XMLStreamException invalid) {
+            throw AiUploadFailure.invalid();
         }
-        return number;
     }
 
     static void heic(Path source) throws IOException {

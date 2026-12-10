@@ -1,9 +1,9 @@
 package com.arte.article.transport;
 
+import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.spi.ArticleWritingQueries.AttachmentDownload;
-import com.arte.article.contract.ArticleCollaboration.Binary;
-
+import com.arte.core.utils.media.pic.StaticSvg;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.*;
@@ -37,9 +37,7 @@ final class ArticleBinaryResponse {
 
     static ResponseEntity<byte[]> file(Binary binary, String range, boolean download) {
         HttpHeaders headers = privateHeaders();
-        headers.setContentType(MediaType.parseMediaType(binary.mediaType()));
-        headers.setContentDisposition((download ? ContentDisposition.attachment() : ContentDisposition.inline())
-                .filename(binary.name(), StandardCharsets.UTF_8).build());
+        fileHeaders(headers, binary.name(), binary.mediaType(), download);
         byte[] bytes = binary.bytes();
         headers.set("Accept-Ranges", "bytes");
         if (range != null) {
@@ -86,13 +84,19 @@ final class ArticleBinaryResponse {
                 return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).headers(headers).build();
             }
         }
-        headers.setContentType(MediaType.parseMediaType(file.mediaType()));
-        headers.setContentDisposition((download ? ContentDisposition.attachment() : ContentDisposition.inline())
-                .filename(file.name(), StandardCharsets.UTF_8).build());
+        fileHeaders(headers, file.name(), file.mediaType(), download);
         headers.setContentLength(length);
         long offset = start;
         long count = length;
         return ResponseEntity.status(status).headers(headers).body(Flux.defer(() -> file.bytes().apply(offset, count)));
+    }
+
+    private static void fileHeaders(HttpHeaders headers, String name, String mediaType, boolean download) {
+        boolean svg = StaticSvg.MEDIA_TYPE.equals(mediaType);
+        if (svg) headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+        headers.setContentType(MediaType.parseMediaType(mediaType));
+        headers.setContentDisposition((download || svg ? ContentDisposition.attachment() : ContentDisposition.inline())
+                .filename(name, StandardCharsets.UTF_8).build());
     }
 
     static Mono<byte[]> read(ServerHttpRequest request, int limit) {

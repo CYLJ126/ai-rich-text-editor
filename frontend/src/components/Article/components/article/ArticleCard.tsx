@@ -37,13 +37,18 @@ const useStyles = createStyles(() => ({
 }));
 
 // ── 封面渲染 ──
-export const renderCover = (cover?: string, title?: string) => (
+export const renderCover = (
+  cover?: string, title?: string, {onLoad, onError}: { onLoad?: () => void; onError?: () => void } = {},
+) => (
   <div className="flex aspect-video w-full items-center justify-center overflow-hidden bg-[#f5f7fb] text-[#8c8c8c]">
     {cover ? (
       <img
+        key={cover}
         src={cover}
         alt={title || i18nText("app.article.article.articlecard.63d211db")}
         className="h-full w-full object-cover"
+        onLoad={onLoad}
+        onError={onError}
       />
     ) : (
       <FileTextOutlined className="text-[32px]"/>

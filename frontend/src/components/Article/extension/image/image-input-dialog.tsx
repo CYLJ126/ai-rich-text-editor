@@ -1,7 +1,8 @@
 import {i18nText} from '@/utils/i18n';
-import {CloudDownloadOutlined} from '@ant-design/icons';
-import {Button, Input, InputNumber, Modal, theme, Typography} from 'antd';
+import {CloudDownloadOutlined, UploadOutlined} from '@ant-design/icons';
+import {Button, Input, InputNumber, Modal, theme, Typography, Upload} from 'antd';
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
+import {ARTICLE_IMAGE_ACCEPT, isArticleImageFile} from '@/services/arte-article/collaboration';
 import {useEffect, useRef, useState} from 'react';
 import {isAbsoluteHttpUrl} from '../MyLink/linkUrl';
 
@@ -44,6 +45,7 @@ export function ImageInputDialog({
   onOpenChange,
   onSubmit,
                                    onImport,
+                                   onUpload,
                                    httpsOnly = false,
                                    attachmentAddress,
 }: {
@@ -52,6 +54,7 @@ export function ImageInputDialog({
   onOpenChange: (open: boolean) => void;
   onSubmit: (attributes: ImageAttributes, imported?: ImportedImage) => void;
   onImport?: (url: string) => Promise<ImportedImage>;
+  onUpload?: (file: File) => Promise<void>;
   httpsOnly?: boolean;
   attachmentAddress?: string;
 }) {
@@ -62,8 +65,9 @@ export function ImageInputDialog({
   });
   const [error, setError] = useState<string>();
   const [imported, setImported] = useState<ImportedImage>();
-  const [importing, setImporting] = useState(false);
-  const importPending = useRef(false);
+  const [pendingAction, setPendingAction] = useState<'import' | 'upload'>();
+  const actionPending = useRef(false);
+  const busy = !!pendingAction;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -97,25 +101,29 @@ export function ImageInputDialog({
     return src;
   };
 
-  const importImage = async () => {
-    if (!onImport || imported || importPending.current) return;
-    const src = validatedSource(true);
-    if (!src) return;
-    importPending.current = true;
-    setImporting(true);
+  const runImageAction = async (kind: 'import' | 'upload', action: () => Promise<void>, fallbackError: string) => {
+    if (actionPending.current) return;
+    actionPending.current = true;
+    setPendingAction(kind);
     setError(undefined);
     try {
-      setImported(await onImport(src));
+      await action();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '图片导入失败');
+      setError(failure instanceof Error ? failure.message : fallbackError);
     } finally {
-      importPending.current = false;
-      setImporting(false);
+      actionPending.current = false;
+      setPendingAction(undefined);
     }
   };
 
+  const importImage = () => {
+    if (!onImport || imported || actionPending.current) return;
+    const src = validatedSource(true);
+    if (src) void runImageAction('import', async () => setImported(await onImport(src)), '图片导入失败');
+  };
+
   const handleSubmit = () => {
-    if (importPending.current) return;
+    if (actionPending.current) return;
     const src = imported || (attachmentAddress && attributes.src.trim() === attachmentAddress)
       ? '' : validatedSource(httpsOnly);
     if (src === undefined) return;
@@ -144,21 +152,34 @@ export function ImageInputDialog({
       title={value ? i18nText("app.article.image.imageinputdialog.aba31061") : i18nText("app.article.image.imageinputdialog.13ae2a60")}
       width={640}
       mask={{closable: false}}
-      closable={!importing}
-      keyboard={!importing}
-      onCancel={() => !importPending.current && onOpenChange(false)}
+      closable={!busy}
+      keyboard={!busy}
+      onCancel={() => !actionPending.current && onOpenChange(false)}
       destroyOnHidden
       footer={
         <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8}}>
-          <Button disabled={importing}
+          <Button disabled={busy}
                   onClick={() => onOpenChange(false)}>{i18nText("app.article.image.imageinputdialog.e1ce6692")}</Button>
-          <Button type="primary" disabled={importing} onClick={handleSubmit}>
+          <Button type="primary" disabled={busy} onClick={handleSubmit}>
             {value ? i18nText("app.article.image.imageinputdialog.7cf8b53a") : i18nText("app.article.image.imageinputdialog.7c01f1e5")}
           </Button>
         </div>
       }
     >
       <div style={{display: 'flex', flexDirection: 'column', gap: 16}}>
+        {onUpload && <Upload accept={ARTICLE_IMAGE_ACCEPT} showUploadList={false} disabled={busy}
+                             beforeUpload={file => {
+                               if (isArticleImageFile(file)) {
+                                 void runImageAction('upload', () => onUpload(file), '图片上传失败');
+                               } else {
+                                 setError(i18nText('app.article.image.imageinputdialog.uploadFormats'));
+                               }
+                               return false;
+                             }}>
+          <Button disabled={busy} loading={pendingAction === 'upload'} icon={<UploadOutlined/>}>
+            {i18nText('app.article.image.imageinputdialog.uploadImage')}
+          </Button>
+        </Upload>}
         <div style={fieldStyle}>
           <label htmlFor="image-src">{i18nText("app.article.image.imageinputdialog.db65d8e7")}</label>
           <div className="flex items-center gap-2">
@@ -166,7 +187,7 @@ export function ImageInputDialog({
               id="image-src"
               value={imported?.address ?? attributes.src}
               status={error ? 'error' : undefined}
-              disabled={importing}
+              disabled={busy}
               placeholder="https://.../image.jpg"
               autoFocus
               onChange={(event) => updateAttribute('src', event.target.value)}
@@ -174,7 +195,7 @@ export function ImageInputDialog({
             />
             {onImport &&
               <ArticleTooltip title="导入为文章附件" autoAdjustOverflow={false} placement="bottom">
-                <Button icon={<CloudDownloadOutlined/>} loading={importing}
+                <Button icon={<CloudDownloadOutlined/>} loading={pendingAction === 'import'} disabled={busy}
                         aria-label="导入为文章附件" onClick={() => void importImage()}/>
               </ArticleTooltip>}
           </div>

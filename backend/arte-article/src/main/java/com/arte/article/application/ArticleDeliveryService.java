@@ -29,6 +29,7 @@ import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.SynchronousTransactionRunner;
 import com.arte.core.spi.workspace.TenantStore;
 import com.arte.core.spi.workspace.WorkspaceStore;
+import com.arte.core.utils.media.pic.StaticSvg;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -758,6 +759,9 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
 
     /** 将允许外发的原始图像编码为交付派生图。 */
     public static Binary raster(Binary original) {
+        if (StaticSvg.MEDIA_TYPE.equals(original.mediaType())) {
+            return ArticleSvg.raster(original);
+        }
         if (!DELIVERY_MEDIA.contains(original.mediaType())) {
             throw new ArticleFailure(CAPABILITY_NOT_READY);
         }

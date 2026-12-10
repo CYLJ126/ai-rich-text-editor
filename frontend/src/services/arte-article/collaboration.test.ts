@@ -19,6 +19,21 @@ it('shows the article API description when the binary upload is rejected', async
   await expect(uploadAttachment({tenantId: 'tenant', workspaceId: 'workspace'}, file)).rejects.toThrow(desc);
 });
 
+it('uploads an SVG as an image when the browser provides only its filename', async () => {
+  const body = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"/>';
+  const file = new File([body], 'Diagram.SVG');
+  const scope = {tenantId: 'tenant', workspaceId: 'workspace'};
+  const value = {id: 'diagram', mediaType: 'image/svg+xml'};
+  vi.mocked(articlePost).mockResolvedValueOnce({operationId: 'receipt', value});
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({success: true, data: {value}})));
+
+  await expect(uploadAttachment(scope, file)).resolves.toEqual(value);
+  expect(articlePost).toHaveBeenLastCalledWith('attachments/createUpload', {
+    scope, name: file.name, mediaType: 'image/svg+xml', size: file.size,
+    digest: createHash('sha256').update(body).digest('hex'),
+  }, undefined, expect.any(String));
+});
+
 it('accepts exactly 512 MiB and calculates SHA-256 without loading the whole file', async () => {
   const step = 1024 * 1024;
   const data = new Uint8Array(step);

@@ -1,12 +1,14 @@
 package com.arte.article.transport;
 
 import com.arte.article.application.ArticleAttachmentService;
-import org.junit.jupiter.api.Test;
 import com.arte.article.spi.ArticleWritingQueries.AttachmentDownload;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
 import reactor.core.publisher.Flux;
 
 import java.util.Arrays;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ArticleBinaryResponseTest {
@@ -30,5 +32,17 @@ class ArticleBinaryResponseTest {
         var rejected = ArticleBinaryResponse.download(file, "bytes=536870912-", false);
         assertEquals(416, rejected.getStatusCode().value());
         assertEquals("bytes */536870912", rejected.getHeaders().getFirst("Content-Range"));
+    }
+
+    @Test
+    void servesSvgBytesForImagePreviewsWithoutAnInlineDocumentResponse() {
+        byte[] payload = {12};
+        var svg = new AttachmentDownload("diagram.svg", "image/svg+xml", payload.length,
+                (offset, length) -> Flux.just(payload));
+        var response = ArticleBinaryResponse.download(svg, null, false);
+        assertEquals("image/svg+xml", response.getHeaders().getFirst(HttpHeaders.CONTENT_TYPE));
+        assertEquals("attachment", response.getHeaders().getContentDisposition().getType());
+        assertEquals("default-src 'none'; sandbox", response.getHeaders().getFirst("Content-Security-Policy"));
+        assertArrayEquals(payload, response.getBody().blockFirst());
     }
 }

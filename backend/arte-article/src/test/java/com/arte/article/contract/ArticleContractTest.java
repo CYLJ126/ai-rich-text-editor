@@ -11,6 +11,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.InputStream;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -41,8 +42,12 @@ class ArticleContractTest {
         String local = "/arte/richText/file/local/image/2026/11/0123456789abcdef0123456789abcdef.png";
         assertEquals(local, new ArticleWriting.Metadata("", local).cover());
         assertDoesNotThrow(() -> new ArticleWriting.Metadata("", "https://example.com/cover.png"));
-        assertThrows(IllegalArgumentException.class, () -> new ArticleWriting.Metadata("", "//example.com/cover.png"));
-        assertThrows(IllegalArgumentException.class, () -> new ArticleWriting.Metadata("", local + ".svg"));
+        String projectPath = "/img/cover/diagram%20one.svg?v=2";
+        assertEquals(projectPath, new ArticleWriting.Metadata("", projectPath).cover());
+        for (String invalid : List.of("//example.com/cover.png", local + ".svg", "/img/%2e%2e/arte/cover",
+                "/%2fexample.com/cover.png", "/img/%5c/example.png", "/img/cover/%0a", "http://example.com/cover.png")) {
+            assertThrows(IllegalArgumentException.class, () -> new ArticleWriting.Metadata("", invalid), invalid);
+        }
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.arte.core.pojo.platform.Scope;
 
 import java.net.URI;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -70,12 +71,21 @@ public final class ArticleWriting {
                 }
             }
             if (cover != null) {
-                URI uri = java.net.URI.create(cover);
+                URI uri = URI.create(cover);
                 boolean https = "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null;
-                if (cover.length() > 2048 || !https && !LOCAL_COVER.matcher(cover).matches()) {
+                if (cover.length() > 2048 || !https && !LOCAL_COVER.matcher(cover).matches() && !projectPath(cover, uri)) {
                     throw new IllegalArgumentException("invalid cover");
                 }
             }
+        }
+
+        private static boolean projectPath(String cover, URI uri) {
+            String path = uri.getPath();
+            return cover.startsWith("/") && !cover.startsWith("//") && uri.getRawAuthority() == null
+                    && path != null && path.length() > 1 && !path.contains("//") && !path.contains("\\")
+                    && !path.equalsIgnoreCase("/arte") && !path.regionMatches(true, 0, "/arte/", 0, 6)
+                    && path.chars().noneMatch(Character::isISOControl)
+                    && Arrays.stream(path.split("/")).noneMatch(segment -> segment.equals(".") || segment.equals(".."));
         }
 
         public Metadata(String summary, String cover) {

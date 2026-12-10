@@ -1891,7 +1891,8 @@ describe('原版文章内容页', () => {
       }
     });
     const pasted = new File(['image'], '粘贴.png', {type: 'image/png'});
-    const dropped = new File(['another image'], '拖入.png', {type: 'image/png'});
+    const dropped = new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"/>'],
+      '拖入.svg', {type: 'image/svg+xml'});
     vi.mocked(uploadAttachment)
       .mockResolvedValueOnce({id: 'pasted-image', name: pasted.name, mediaType: pasted.type, version: 1})
       .mockResolvedValueOnce({id: 'dropped-image', name: dropped.name, mediaType: dropped.type, version: 1});
@@ -2104,7 +2105,10 @@ describe('原版文章内容页', () => {
     }
   });
 
-  it('上传封面为私有附件，重新打开可预览并能清除', async () => {
+  it.each([
+    ['封面.png', 'image/png'],
+    ['封面.svg', 'image/svg+xml'],
+  ])('上传 %s 为私有封面，重新打开可预览并能清除', async (name, mediaType) => {
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL() {
         return 'blob:article-cover-preview';
@@ -2114,7 +2118,8 @@ describe('原版文章内容页', () => {
       }
     });
     const id = 'cover-attachment-1';
-    const file = new File(['PNG'], '封面.png', {type: 'image/png'});
+    const file = new File([mediaType === 'image/svg+xml'
+      ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"/>' : 'PNG'], name, {type: mediaType});
     vi.mocked(uploadAttachment).mockResolvedValue({id, name: file.name, mediaType: file.type, version: 1});
     vi.mocked(readAttachment).mockResolvedValue(file);
     vi.mocked(getWritingArticle).mockResolvedValueOnce({
@@ -2155,6 +2160,86 @@ describe('原版文章内容页', () => {
         metadata: {...detail.metadata, coverAttachmentId: null}, expectedVersion: 6,
       }
     }));
+  });
+
+  it.each(['/img/cover/diagram.svg', 'https://images.example.test/diagram.svg'])(
+    '预览并保存封面链接 %s', async address => {
+      const id = 'previous-cover';
+      const starting = {
+        ...detail, metadata: {...detail.metadata, coverAttachmentId: id},
+        article: {...detail.article, coverAttachmentId: id},
+      };
+      vi.mocked(readAttachment).mockResolvedValue(new Blob(['PNG'], {type: 'image/png'}));
+      vi.mocked(getWritingArticle).mockResolvedValueOnce({
+        ...starting, metadata: {...detail.metadata, cover: address, coverAttachmentId: null},
+        article: {...detail.article, articleVersion: 6, revisionNo: 4, cover: address, coverAttachmentId: null},
+      });
+      vi.mocked(submitArticleWrite).mockResolvedValue({
+        operationId: 'op', status: 1, delivery: 0, resultVersion: 6, acceptedAt: detail.article.updatedAt,
+        completedAt: detail.article.updatedAt,
+        value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
+      });
+      openArticle(starting, true);
+      fireEvent.click(await screen.findByRole('button', {name: '修改封面'}));
+      const modal = within(await screen.findByRole('dialog', {name: '设置文章封面'}));
+      const input = modal.getByRole('textbox', {name: '封面链接地址'});
+      const save = modal.getByRole('button', {name: '保存封面'});
+      fireEvent.change(input, {target: {value: '//images.example.test/cover.svg'}});
+      expect(modal.getByRole('alert')).toHaveTextContent('请输入有效的 HTTPS 图片直链');
+      expect(save).toBeDisabled();
+
+      fireEvent.change(input, {target: {value: '/img/cover/missing.svg'}});
+      fireEvent.error(await modal.findByRole('img', {name: '文章封面'}));
+      expect(modal.getByRole('alert')).toHaveTextContent('无法加载此图片');
+      expect(save).toBeDisabled();
+      fireEvent.change(input, {target: {value: address}});
+      const image = await modal.findByRole('img', {name: '文章封面'});
+      expect(image).toHaveAttribute('src', address);
+      expect(save).toBeDisabled();
+      fireEvent.load(image);
+      fireEvent.click(save);
+      await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+        path: 'articles/updateMetadata',
+        body: expect.objectContaining({metadata: {...detail.metadata, cover: address, coverAttachmentId: null}}),
+      })));
+      expect(uploadAttachment).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole('dialog', {name: '设置文章封面'})).not.toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', {name: '修改封面'}));
+      const reopened = within(await screen.findByRole('dialog', {name: '设置文章封面'}));
+      expect(reopened.getByRole('textbox', {name: '封面链接地址'})).toHaveValue(address);
+    },
+  );
+
+  it('从插入图片弹窗上传 SVG，在正文中显示为图片', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() {
+        return 'blob:article-svg-preview';
+      }
+
+      static revokeObjectURL() {
+      }
+    });
+    const file = new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"/>'], '图示.svg');
+    const attachmentId = 'uploaded-svg';
+    vi.mocked(uploadAttachment).mockResolvedValue({
+      id: attachmentId,
+      name: file.name,
+      mediaType: 'image/svg+xml',
+      version: 1
+    });
+    openArticle({}, true);
+    const paragraph = await screen.findByText('原来的正文');
+    const {editor} = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
+    fireEvent.click(screen.getByRole('button', {name: '插入图片'}));
+    const modal = await screen.findByRole('dialog', {name: '插入图片'});
+    const input = modal.querySelector('input[type=file]')!;
+    expect(input).toHaveAttribute('accept', expect.stringContaining('image/svg+xml'));
+    fireEvent.change(input, {target: {files: [file]}});
+    expect(await screen.findByRole('img', {name: '图示.svg'})).toHaveAttribute('src', 'blob:article-svg-preview');
+    expect(editor.getJSON().content).toEqual(expect.arrayContaining([
+      expect.objectContaining({type: 'image', attrs: expect.objectContaining({attachmentId})}),
+    ]));
+    expect(uploadAttachment).toHaveBeenCalledWith(detail.article.scope, file);
   });
 
   it('从文章路由打开，使用原版工具栏和后端文章范围保存标题及 Markdown 修改', async () => {
