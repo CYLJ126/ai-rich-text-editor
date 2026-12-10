@@ -216,4 +216,13 @@ if (require.main === module) {
     }
 }
 
-module.exports = {indexOptions, indexConfig, plannedActors, recordModel, recordPilot, recordScope, updateRun};
+module.exports = {
+    indexOptions,
+    indexConfig,
+    plannedActors,
+    recordModel,
+    recordPilot,
+    recordScope,
+    startExecution,
+    updateRun
+};

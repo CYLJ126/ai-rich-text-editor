@@ -69,6 +69,8 @@ def summarize(cases, records):
                     counts["points_total"] += len(expected["required_points"])
             continue
         require(status == "completed", f"{ident}: answer verdict requires completed QA")
+        require(judgment.get('review_status') != 'pending',
+                f'{ident}: answer is pending review; record the verdict and mark it reviewed before aggregating')
         for claim in sequence(judgment, 'claims'):
             require(isinstance(claim["text"],str) and bool(claim["text"].strip()), f"{ident}: empty fact claim")
             require(claim["verdict"] in {"correct","incorrect","unsupported"}, f"{ident}: invalid claim grade")

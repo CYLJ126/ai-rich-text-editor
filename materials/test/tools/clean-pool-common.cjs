@@ -107,4 +107,35 @@ async function logout(base, actor, token) {
     await post(base, '/auth/logout', {}, token).catch(() => console.warn(`${actor} 评测会话未能正常退出`));
 }
 
-module.exports = {testRoot, defaultCredentials, readJson, readAccounts, readPlan, endpoint, post, login, logout};
+async function readVisibleIds(base, token, pages) {
+    const ids = [];
+    const seenCursors = new Set();
+    let cursor;
+    do {
+        const request = {workspaceFilters: [], limit: 50, ...(cursor ? {cursor} : {})};
+        const page = await post(base, '/article/articles/list', request, token);
+        if (pages) pages.push({request, response: page});
+        assert(Array.isArray(page.items) && page.items.every(item => typeof item.articleId === 'string'),
+            '文章列表返回了无效条目');
+        ids.push(...page.items.map(item => item.articleId));
+        cursor = page.nextCursor;
+        if (cursor) {
+            assert(typeof cursor === 'string' && !seenCursors.has(cursor), '文章列表游标无效或重复');
+            seenCursors.add(cursor);
+        }
+    } while (cursor);
+    return ids.sort();
+}
+
+module.exports = {
+    testRoot,
+    defaultCredentials,
+    readJson,
+    readAccounts,
+    readPlan,
+    endpoint,
+    post,
+    login,
+    logout,
+    readVisibleIds
+};

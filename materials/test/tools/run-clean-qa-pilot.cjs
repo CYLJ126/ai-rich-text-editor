@@ -1,100 +1,23 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {randomUUID} = require('node:crypto');
-const {setTimeout: delay} = require('node:timers/promises');
 const {parseArgs} = require('node:util');
-const {testRoot, defaultCredentials, readJson, readAccounts, readPlan, endpoint, post, login, logout} =
+const {testRoot, defaultCredentials, readJson, readAccounts, readPlan, endpoint, login, logout} =
     require('./clean-pool-common.cjs');
 const {recordPilot, updateRun} = require('./run-metadata.cjs');
+const {captureInvocation, evaluationTarget, saveCapture} = require('./clean-qa-common.cjs');
 
 const originalActor = 'U1';
 const caseIds = ['QA-001', 'QA-019'];
-const pendingStates = new Set(['ACCEPTED', 'WAITING_APPROVAL', 'QUEUED', 'RUNNING']);
-const articleAi = '/article/ai';
-
-function saveCapture(file, capture, initial = false) {
-    const destination = initial ? file : `${file}.${randomUUID()}.tmp`;
-    fs.writeFileSync(destination, JSON.stringify(capture, null, 2) + '\n', {mode: 0o600, flag: 'wx'});
-    if (!initial) fs.renameSync(destination, file);
-}
-
 async function captureCase({actor, base, token, directory, target, model, sample, evidence, visibleIds, modelSetup}) {
     const file = path.join(directory, `${sample.id}.json`);
-    let capture;
-    if (fs.existsSync(file)) {
-        capture = readJson(file);
-        assert.equal(capture.endpoint, base, '试跑记录指向不同的后端');
-        assert.equal(capture.modelSetup, modelSetup, '试跑记录使用不同的模型准备证据');
-        assert.deepEqual(capture.target, target, '试跑记录指向不同的文章会话');
-        assert.equal(capture.caseId, sample.id);
-        assert.equal(capture.actor, actor, '试跑记录的评测账号不一致');
-        assert(capture.request, `${sample.id} 未保存完整请求，请先核对原文章会话 ${capture.operationKey}`);
-        if (!capture.accepted && !capture.recoveredOperation) {
-            try {
-                capture.recoveredOperation = await post(base, articleAi + '/receipt', {
-                    target,
-                    key: capture.operationKey
-                }, token);
-                assert(capture.recoveredOperation, '原操作回执为空');
-                saveCapture(file, capture);
-            } catch (error) {
-                if (error.httpStatus !== 404 || error.code !== 'NOT_FOUND') {
-                    throw new Error(`${sample.id} 原提交未确认，已保留操作键 ${capture.operationKey}（${error.message}）`);
-                }
-            }
-        }
-    } else {
-        capture = {
-            caseId: sample.id, actor, endpoint: base, modelSetup, target,
-            operationKey: `clean-pilot-${sample.id}-${randomUUID()}`
-        };
-        saveCapture(file, capture, true);
-        const conversation = await post(base, articleAi + '/conversations/create', {target}, token, capture.operationKey + '-conv');
-        assert(conversation.conversationId, '文章会话未返回会话 ID');
-        capture.conversation = conversation;
-        capture.request = {
-            question: {
-                target, text: sample.input.question, conversationId: conversation.conversationId, expectedVersion: 0,
-                selection: {material: 'NONE', before: false, after: false}, references: [], usePreferences: false,
-                binding: model.binding, capability: model.capability, budgetRef: model.budgetRef, maxInputTokens: 10000,
-                generation: {maxOutputTokens: 1024, stopSequences: []}, timeoutSeconds: 55,
-            },
-            workspaceFilters: [],
-        };
-        saveCapture(file, capture);
-    }
-
-    if (!capture.accepted && !capture.recoveredOperation) {
-        try {
-            capture.accepted = await post(base, articleAi + '/retrieval/submit', capture.request, token, capture.operationKey);
-        } catch (error) {
-            if (error.httpStatus === 404 && !error.code) {
-                throw new Error(`${error.message}，请核对运行中的后端是否已启用 arte.article.search.qa-enabled 并重启`);
-            }
-            throw error;
-        }
-        saveCapture(file, capture);
-    }
+    const capture = await captureInvocation({
+        file, actor, base, token, target, model, sample, modelSetup, operationPrefix: 'clean-pilot',
+    });
+    assert(!capture.rejection, capture.rejection?.message);
     const invocationId = capture.accepted?.operation?.invocationId ?? capture.recoveredOperation?.invocationId;
-    assert(invocationId, `${sample.id} 回执缺少调用 ID，原操作键 ${capture.operationKey}`);
-    if (!capture.proposal) {
-        const deadline = Date.now() + 75_000;
-        do {
-            capture.status = await post(base, '/ai/invocation/getInvocationStatus', {
-                    scope: target.scope,
-                    invocationId
-                }, token,
-                undefined, 8_000);
-            if (!pendingStates.has(capture.status.state)) break;
-            await delay(1500);
-        } while (Date.now() < deadline);
-        saveCapture(file, capture);
-        assert(capture.status.state === 'SUCCEEDED',
-            `${sample.id} 执行状态 ${capture.status.state}${capture.status.error?.code ? ` (${capture.status.error.code})` : ''}，调用 ${invocationId}`);
-        capture.proposal = await post(base, articleAi + '/proposal', {target, invocationId}, token);
-        saveCapture(file, capture);
-    }
+    assert(capture.status.state === 'SUCCEEDED',
+        `${sample.id} 执行状态 ${capture.status.state}${capture.status.error?.code ? ` (${capture.status.error.code})` : ''}，调用 ${invocationId}`);
 
     const ranking = capture.accepted?.retrieval;
     assert(ranking?.mode === 'HYBRID', `${sample.id} 缺少原始 HYBRID 排名，调用 ${invocationId}`);
@@ -155,11 +78,7 @@ async function main() {
     const model = setup.ready?.[actor];
     assert(setup.endpoint === base && setup.state === 'READY' && setup.profile.maxOutputTokens === 1024 && model?.binding
         && model.capability && model.budgetRef, `${actor} 模型准备证据与本轮地址或生成配置不符`);
-    const workspaceRef = `P${actor.slice(1)}`;
-    const anchor = manifest.articles.find(item => item.author_ref === actor && item.workspace_ref === workspaceRef
-        && item.tenant_id === model.scope.tenantId && item.workspace_id === model.scope.workspaceId && visibleIds.includes(item.article_id));
-    assert(anchor, `${actor} 的评测模型空间内缺少可读的文章会话锚点`);
-    const target = {scope: model.scope, articleId: anchor.article_id};
+    const target = evaluationTarget(actor, model, manifest, visibleIds);
     const samples = new Map(fs.readFileSync(path.join(testRoot, 'dataset.jsonl'), 'utf8').trim().split('\n')
         .map(line => JSON.parse(line)).map(sample => [sample.id, sample]));
     const cases = caseIds.map(id => {

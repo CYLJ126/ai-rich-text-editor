@@ -4,7 +4,7 @@ const {randomUUID} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const {parseArgs} = require('node:util');
-const {defaultCredentials, readJson, readAccounts, readPlan, endpoint, post, login, logout} =
+const {defaultCredentials, readJson, readAccounts, readPlan, endpoint, post, login, logout, readVisibleIds} =
     require('./clean-pool-common.cjs');
 const {indexOptions, indexConfig, recordScope, updateRun} = require('./run-metadata.cjs');
 
@@ -50,26 +50,6 @@ function compareIds(actual, expected) {
         missing: expected.filter(id => !actualSet.has(id)),
         unexpected: actual.filter(id => !expectedSet.has(id)),
     };
-}
-
-async function readVisibleIds(base, token, pages) {
-    const ids = [];
-    const seenCursors = new Set();
-    let cursor;
-    do {
-        const request = {workspaceFilters: [], limit: 50, ...(cursor ? {cursor} : {})};
-        const page = await post(base, '/article/articles/list', request, token);
-        pages.push({request, response: page});
-        assert(Array.isArray(page.items) && page.items.every(item => typeof item.articleId === 'string'),
-            '文章列表返回了无效条目');
-        ids.push(...page.items.map(item => item.articleId));
-        cursor = page.nextCursor;
-        if (cursor) {
-            assert(typeof cursor === 'string' && !seenCursors.has(cursor), '文章列表游标无效或重复');
-            seenCursors.add(cursor);
-        }
-    } while (cursor);
-    return ids.sort();
 }
 
 const scopeOf = source => ({tenantId: source.tenant_id, workspaceId: source.workspace_id});
