@@ -104,6 +104,8 @@ arte.article.search.elasticsearch.namespace=local
 # 按需在运行时覆盖共享游标密钥。
 # ARTE_ARTICLE_SEARCH_CURSOR_KEY=
 arte.article.search.semantic.enabled=false
+# 隔离评测需要执行文章检索问答时启用。
+arte.article.search.qa-enabled=false
 # ============= 文章检索配置 end =============
 
 # ============= 文章附件配置 start =============
