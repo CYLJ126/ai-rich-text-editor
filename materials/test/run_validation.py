@@ -61,8 +61,9 @@ def read_json(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def load_run(directory):
-    run = read_json(directory / 'run.json')
+def load_run(directory, *, run=None):
+    if run is None:
+        run = read_json(directory / 'run.json')
     plan, cases, inventory = plan_for(string(run, 'corpus_profile'))
     require(read_json(directory / 'plan.json') == plan, 'plan.json differs from the plan generated for the frozen dataset')
     require(run.get('dataset') == plan['dataset'] and run.get('metric_definition_version') == METRIC_VERSION,

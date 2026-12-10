@@ -60,12 +60,13 @@ def plan_for(profile):
     return plan, cases, inventory
 
 
-def prepare(directory, profile, kind):
+def prepare(directory, profile, kind, *, runner=None, reviewers=(), application_commit=None):
     require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', directory.name), 'Use a path with a safe run name')
     plan, _, _ = plan_for(profile)
     directory.mkdir(parents=True, exist_ok=False, mode=0o700)
     run = load_json('run-template.json')
     run.update(dataset=plan['dataset'], run_id=directory.name, execution_kind=kind, corpus_profile=profile, **hashes())
+    run.update(runner=runner, reviewers=list(reviewers), application_commit=application_commit)
     if profile not in RETRIEVAL_PROFILES:
         run['retrieval'] = None
     if profile == 'permission-v1':
@@ -81,9 +82,13 @@ if __name__ == '__main__':
     parser.add_argument('directory', type=Path)
     parser.add_argument('--profile', required=True, choices=PROFILES)
     parser.add_argument('--kind', default='real', choices=('real', 'simulated'))
+    parser.add_argument('--runner')
+    parser.add_argument('--reviewer', action='append', default=[])
+    parser.add_argument('--application-commit')
     args = parser.parse_args()
     try:
-        _, result = prepare(args.directory, args.profile, args.kind)
+        _, result = prepare(args.directory, args.profile, args.kind, runner=args.runner,
+                            reviewers=args.reviewer, application_commit=args.application_commit)
     except (ValueError, OSError) as error:
         parser.exit(2, f'{error}\n')
     print(f'{args.profile}: {len(result["case_ids"])} cases in {args.directory}')

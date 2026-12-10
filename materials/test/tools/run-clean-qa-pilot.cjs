@@ -6,6 +6,7 @@ const {setTimeout: delay} = require('node:timers/promises');
 const {parseArgs} = require('node:util');
 const {testRoot, defaultCredentials, readJson, readAccounts, readPlan, endpoint, post, login, logout} =
     require('./clean-pool-common.cjs');
+const {recordPilot, updateRun} = require('./run-metadata.cjs');
 
 const originalActor = 'U1';
 const caseIds = ['QA-001', 'QA-019'];
@@ -198,6 +199,9 @@ async function main() {
             }));
         }
         assert(scores.every(Boolean), isControl ? '无权限对照发现受限证据，请检查试跑记录' : '至少一题的冻结引文未进入 Top 5，请检查试跑证据');
+        if (!isControl && readJson(path.join(runDir, 'run.json')).generation?.evidence_ref) {
+            updateRun(runDir, metadata => recordPilot(metadata, runDir));
+        }
         console.log(isControl ? '两题的排名与回答来源均未发现受限证据。请按调用 ID 核对实际入模记录。'
             : '两题均取得完整回答并命中冻结证据。请复核回答及实际入模记录。');
     } finally {

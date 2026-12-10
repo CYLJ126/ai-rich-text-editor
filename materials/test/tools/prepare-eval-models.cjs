@@ -6,6 +6,7 @@ const {setTimeout: wait} = require('node:timers/promises');
 const {parseArgs} = require('node:util');
 const {testRoot, defaultCredentials, readJson, readAccounts, endpoint, post, login, logout} =
     require('./clean-pool-common.cjs');
+const {plannedActors, recordModel, updateRun} = require('./run-metadata.cjs');
 
 const control = '/workspace/ai/';
 const draft = '/ai/model-draft/';
@@ -132,7 +133,7 @@ async function preparePlatform(admin, profile, updateBudget) {
         });
     }
     const current = await admin.read(control + 'getCatalog');
-    return {plan, preset, catalogRevision: current.version};
+    return {plan, preset, catalogRevision: current.version, connection};
 }
 
 function evalPolicy(rules, allowModelCreation) {
@@ -390,7 +391,12 @@ async function main() {
             evidence.catalog = {
                 planRef: platform.plan.planRef,
                 rate: platform.plan.rate,
-                revision: platform.catalogRevision
+                revision: platform.catalogRevision,
+                connection: {
+                    reference: platform.connection.reference,
+                    providerId: platform.connection.providerId,
+                    maxResponseBytes: platform.connection.maxResponseBytes,
+                },
             };
         } finally {
             await logout(base, 'admin', adminToken);
@@ -422,6 +428,10 @@ async function main() {
     } finally {
         saveEvidence();
         console.log(`模型准备证据 ${evidencePath}`);
+    }
+    if (run.generation && plannedActors(directory).every(actor => evidence.ready[actor])) {
+        updateRun(directory, metadata => recordModel(metadata, directory, evidencePath));
+        console.log('已将本轮模型和预算配置登记到 run.json。');
     }
 }
 

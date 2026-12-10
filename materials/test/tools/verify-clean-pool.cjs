@@ -6,6 +6,7 @@ const path = require('node:path');
 const {parseArgs} = require('node:util');
 const {defaultCredentials, readJson, readAccounts, readPlan, endpoint, post, login, logout} =
     require('./clean-pool-common.cjs');
+const {indexOptions, indexConfig, recordScope, updateRun} = require('./run-metadata.cjs');
 
 const activeSql = "SELECT id FROM arte_article_document WHERE state = 'ACTIVE' ORDER BY id";
 const databaseReader = `
@@ -112,7 +113,12 @@ async function verify(options) {
     const captureRef = `evidence/clean-pool-check-${stamp}-${randomUUID().slice(0, 8)}.json`;
     const capture = {
         at: new Date().toISOString(), base, database: options.database,
-        database_check: {query: activeSql}, actor_pages: {}, index_status: {}, searches: {}, failures: []
+        database_check: {query: activeSql},
+        actor_pages: {},
+        index_status: {},
+        index_config: indexConfig(options),
+        searches: {},
+        failures: []
     };
 
     async function observe(label, check) {
@@ -190,7 +196,7 @@ async function verify(options) {
     writeJson(path.join(directory, 'scope.json'), {
         active_article_ids: activeIds, visible_article_ids_by_actor: visibleIds, capture_ref: captureRef,
     });
-    writeJson(runFile, {...run, test_database: options.database, scope_evidence_ref: 'scope.json'});
+    updateRun(directory, metadata => recordScope(metadata, directory));
     console.log(`核对通过。MySQL ${activeIds.length} 篇，${Object.keys(visibleIds).length} 个账号，${Object.keys(capture.index_status).length} 个空间索引，${probes.length} 条索引抽检。`);
     console.log('已保存 scope.json 并登记到 run.json。');
 }
@@ -201,12 +207,13 @@ async function main() {
             plan: {type: 'string'}, 'base-url': {type: 'string'}, database: {type: 'string'},
             credentials: {type: 'string', default: defaultCredentials},
             'db-user': {type: 'string', default: 'arte_test_u'}, 'db-port': {type: 'string', default: '3306'},
-            python: {type: 'string', default: 'python3'}, help: {type: 'boolean'},
+            python: {type: 'string', default: 'python3'}, ...indexOptions, help: {type: 'boolean'},
         }
     });
     if (values.help) {
         console.log('node materials/test/tools/verify-clean-pool.cjs --plan <plan.json> --base-url <本机 /arte 地址> --database <评测库>');
         console.log('可选参数 --credentials <账号表.md> --db-user <用户> --db-port <宿主机端口> --python <Python 路径>');
+        console.log('可登记已核验的 --elasticsearch-namespace、--embedding-model、--embedding-model-version、--chunker-version');
         return;
     }
     assert(values.plan && values['base-url'] && values.database, '请指定 --plan、--base-url 和 --database');
