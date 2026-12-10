@@ -1,0 +1,10 @@
+{
+  "id": "self-eval-deepseek-flash",
+  "remoteModel": "deepseek-flash",
+  "contextWindowTokens": 16384,
+  "maxOutputTokens": 1024,
+  "currency": "CNY",
+  "inputPerMillion": "2",
+  "outputPerMillion": "8",
+  "budgetPerAccount": "10.00"
+}

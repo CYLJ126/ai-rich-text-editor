@@ -57,7 +57,7 @@ function endpoint(value) {
     return url.href.replace(/\/$/, '');
 }
 
-async function post(base, route, body, token, key) {
+async function post(base, route, body, token, key, timeoutMs = 45_000) {
     let response;
     try {
         response = await fetch(base + route, {
@@ -69,7 +69,7 @@ async function post(base, route, body, token, key) {
             },
             body: JSON.stringify(body),
             redirect: 'error',
-            signal: AbortSignal.timeout(45_000),
+            signal: AbortSignal.timeout(timeoutMs),
         });
     } catch {
         throw new Error(`${route} 请求未返回可核对的结果`);
