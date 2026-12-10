@@ -1,5 +1,5 @@
 import {EllipsisOutlined} from '@ant-design/icons';
-import {Alert, Button, Dropdown, Form, Input, InputNumber, Modal, Select, Spin} from 'antd';
+import {Alert, Button, Dropdown, Form, Input, InputNumber, type InputRef, Modal, Select, Spin} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 import {ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
@@ -58,6 +58,7 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
   const scope = item.kind === 'workspace' ? item.scope : item.kind === 'folder' ? item.folder.scope : item.article.scope;
   const folder = item.kind === 'folder' ? item.folder : undefined;
   const article = item.kind === 'article' ? item.article : undefined;
+  const isCreating = action === 'create' || action === 'createArticle';
   const chooseDestination = action === 'move' || action === 'copy';
   const needsPosition = !!article && (action === 'move' || action === 'reorder');
   const needsName = action === 'create' || action === 'rename' || action === 'copy';
@@ -71,6 +72,7 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [preparing, setPreparing] = useState(false);
+  const nameInput = useRef<InputRef>(null);
   const preparation = useRef(false);
   const command = useArticleOrganizationCommand();
   const [confirm, confirmContext] = Modal.useModal();
@@ -238,13 +240,16 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
   }
 
   const targetName = folder?.name ?? article?.title;
-  const title = action === 'create' || !targetName ? actionLabel(action) : `${actionLabel(action)} · ${targetName}`;
+  const title = targetName ? `${actionLabel(action)} · ${targetName}` : actionLabel(action);
   return <>
     {confirmContext}
     <Modal open title={title} okText={action === 'trash' ? '移入回收站' : '确认'}
            okButtonProps={{danger: action === 'trash', disabled: !ready || blocked}}
            confirmLoading={command.busy || preparing} cancelButtonProps={{disabled: blocked}}
            closable={!blocked} mask={{closable: !blocked}} keyboard={!blocked}
+           afterOpenChange={open => {
+             if (open && isCreating) nameInput.current?.focus({preventScroll: true});
+           }}
            onCancel={close} onOk={() => void submit()}>
       {loadError && <Alert showIcon type="error" title={loadError}
                            action={<Button size="small"
@@ -255,13 +260,15 @@ export function ArticleCatalogActions({request, close, canChangeArticle, onChang
                                  <Button size="small" loading={command.busy}
                                          onClick={command.retry}>重试原操作</Button>}/>}
       {action === 'trash' && <p>{folder ? '空目录可移入回收站。' : '文章的公开发布和免登录链接将撤回。'}</p>}
-      {action === 'createArticle' && <p>将在{folder ? `目录「${folder.name}」` : '当前空间根目录'}中新建空白文章。</p>}
+      {isCreating &&
+        <p>将在{folder ? `目录「${folder.name}」` : '当前空间根目录'}中新建{action === 'create' ? '目录' : '空白文章'}。</p>}
       {action === 'copy' && <p>{i18nText('app.article.sidebar.catalog.copyHint')}</p>}
       <Form layout="vertical">
         {(needsName || action === 'createArticle') &&
           <Form.Item label={action === 'createArticle' ? '文章标题' : article ? '副本标题' : '目录名称'}
                      htmlFor="article-catalog-name">
-            <Input id="article-catalog-name" value={name} maxLength={article || action === 'createArticle' ? 500 : 100}
+            <Input ref={nameInput} id="article-catalog-name" value={name}
+                   maxLength={article || action === 'createArticle' ? 500 : 100}
                  disabled={blocked} onChange={event => setName(event.target.value)}/>
         </Form.Item>}
         {action === 'reorder' && <Form.Item label="排序位置" htmlFor="article-catalog-rank" extra="序号越小越靠前。">

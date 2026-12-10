@@ -2,6 +2,7 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {request} from '@umijs/max';
+import {ConfigProvider} from 'antd';
 import {useEffect, useImperativeHandle, useState, useSyncExternalStore} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {toast} from 'sonner';
@@ -424,6 +425,41 @@ describe('Article home', () => {
     expect(catalog.getByRole('button', {name: 'Alpha'})).toBeVisible();
   });
 
+  it.each([
+    {target: 'AI 评测', title: '新建目录 · AI 评测', hint: '将在目录「AI 评测」中新建目录。', parentId: 'evaluation'},
+    {target: '空间 A', title: '新建目录', hint: '将在当前空间根目录中新建目录。', parentId: null},
+  ])('focuses the folder name and creates a folder in $target', async ({target, title, hint, parentId}) => {
+    currentWorkspace = workspaces[0];
+    list.mockResolvedValue({items: [article], nextCursor: null});
+    const folder = {scope: article.scope, id: 'evaluation', parentId: null, name: 'AI 评测', rank: 0, version: 1};
+    vi.mocked(listFolders).mockImplementation(async (scope, parent) => ({
+      folders: !parent && scope.workspaceId === article.scope.workspaceId ? [folder] : [], articles: [],
+    }));
+    const write = vi.mocked(organizationWrite);
+    write.mockResolvedValue({value: {}} as never);
+    render(<ConfigProvider theme={{token: {motion: false}}}>
+      <QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>
+    </ConfigProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
+    const catalog = within(screen.getByRole('navigation', {name: '目录'}));
+    fireEvent.click(catalog.getByRole('button', {name: '空间 A'}));
+    fireEvent.click(await catalog.findByRole('button', {name: `操作 · ${target}`}));
+    fireEvent.click(await screen.findByRole('menuitem', {name: '新建目录'}));
+
+    const dialog = within(await screen.findByRole('dialog', {name: title}));
+    const input = dialog.getByRole('textbox', {name: '目录名称'});
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(dialog.getByText(hint)).toBeVisible();
+    const confirm = dialog.getByRole('button', {name: /^确\s*认$/});
+    expect(confirm).toBeDisabled();
+    fireEvent.change(input, {target: {value: '回归测试'}});
+    fireEvent.click(confirm);
+    await waitFor(() => expect(write).toHaveBeenCalledWith('folders/create', {
+      scope: article.scope, parentId, name: '回归测试',
+    }, expect.any(String)));
+  });
+
   it('creates an article directly in the selected sidebar folder', async () => {
     currentWorkspace = workspaces[0];
     list.mockResolvedValue({items: [article], nextCursor: null});
@@ -434,7 +470,9 @@ describe('Article home', () => {
     vi.mocked(getJoinPreview).mockResolvedValue({recipients: [], confirmation: 'confirmation'} as never);
     const write = vi.mocked(organizationWrite);
     write.mockResolvedValue(creationReceipt as never);
-    render(<QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>);
+    render(<ConfigProvider theme={{token: {motion: false}}}>
+      <QueryClientProvider client={new QueryClient()}><ArticlePage/></QueryClientProvider>
+    </ConfigProvider>);
     await screen.findByText('Alpha');
     fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '目录'}));
     const catalog = within(screen.getByRole('navigation', {name: '目录'}));
@@ -442,7 +480,9 @@ describe('Article home', () => {
     fireEvent.click(await catalog.findByRole('button', {name: '操作 · 项目文档'}));
     fireEvent.click(await screen.findByRole('menuitem', {name: '新建文章'}));
     const dialog = within(await screen.findByRole('dialog', {name: '新建文章 · 项目文档'}));
-    fireEvent.change(dialog.getByRole('textbox', {name: '文章标题'}), {target: {value: '  项目计划  '}});
+    const input = dialog.getByRole('textbox', {name: '文章标题'});
+    await waitFor(() => expect(input).toHaveFocus());
+    fireEvent.change(input, {target: {value: '  项目计划  '}});
     fireEvent.click(dialog.getByRole('button', {name: /^确\s*认$/}));
     await waitFor(() => expect(write).toHaveBeenCalledWith('articles/create', expect.objectContaining({
       scope: article.scope,
