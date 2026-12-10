@@ -77,7 +77,11 @@ async function post(base, route, body, token, key, timeoutMs = 45_000) {
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.success !== true) {
         const code = String(result?.code ?? '');
-        throw new Error(`${route} HTTP ${response.status}${/^[\w.-]+$/.test(code) ? ' ' + code : ''}`);
+        const safeCode = /^[\w.-]+$/.test(code) ? code : '';
+        const error = new Error(`${route} HTTP ${response.status}${safeCode ? ' ' + safeCode : ''}`);
+        error.httpStatus = response.status;
+        error.code = safeCode;
+        throw error;
     }
     return result.data;
 }
