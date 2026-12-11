@@ -1172,11 +1172,28 @@ function EditorSession({
   const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, commentBase, selectedThreadId);
   const [remoteRevision, setRemoteRevision] = useState<number>();
   const [noticeError, setNoticeError] = useState('');
-  const refreshAiArticle = async (signal: AbortSignal) => {
-    await writing.refreshArticle(signal);
+  const remoteLoad = useRef<AbortController | null>(null);
+  const [loadingRemote, setLoadingRemote] = useState(false);
+  useEffect(() => () => remoteLoad.current?.abort(), []);
+  const refreshArticle = async (signal: AbortSignal, minimumRevision?: number) => {
+    await writing.refreshArticle(signal, minimumRevision);
     setUiError('');
     const refreshedRevision = writing.remoteDetail.current.article.revisionNo;
     setRemoteRevision(previous => previous !== undefined && previous > refreshedRevision ? previous : undefined);
+  };
+  const loadRemoteRevision = async (revision: number) => {
+    if (remoteLoad.current || !editor || uploadInFlight.current) return;
+    const controller = new AbortController();
+    remoteLoad.current = controller;
+    setLoadingRemote(true);
+    try {
+      await refreshArticle(controller.signal, revision);
+    } catch (failure) {
+      if (!controller.signal.aborted) setUiError(`无法加载远端版本。${errorText(failure)}`);
+    } finally {
+      remoteLoad.current = null;
+      if (!controller.signal.aborted) setLoadingRemote(false);
+    }
   };
   const knownRevision = Math.max(currentDetail.article.revisionNo, remoteRevision ?? 0);
   const versionHistory = useArticleVersionHistory(target, subjectId, knownRevision,
@@ -1517,7 +1534,7 @@ function EditorSession({
         if (after === undefined || page.items.some(item => item.kind === 'REVISION' || item.kind === 'LIFECYCLE')) {
           const latest = await getWritingArticle(currentTarget, controller.signal);
           if (!controller.signal.aborted && credential === currentAiCredential() && latest.article.revisionNo > currentRevision.current) {
-            setRemoteRevision(latest.article.revisionNo);
+            setRemoteRevision(previous => Math.max(latest.article.revisionNo, previous ?? 0));
           }
         }
         after = page.next;
@@ -1912,7 +1929,11 @@ function EditorSession({
     {!pendingAiAdoptions && !summaryRefreshing && remoteRevision !== undefined && remoteRevision > model.revisionNo &&
       <Alert key={`remote-${remoteRevision}`} type="info" showIcon title={`服务端已有正式修订 ${remoteRevision}`}
              closable={closeNotice}
-             action={<Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>}/>}
+             action={<Space size={8} wrap>
+               <Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>
+               <Button size="small" type="primary" loading={loadingRemote} disabled={!editor || uploading}
+                       onClick={() => void loadRemoteRevision(remoteRevision)}>直接加载</Button>
+             </Space>}/>}
     {warning && <Alert key={`warning-${warning}`} type="warning" title={warning} showIcon
                        closable={{...closeNotice, onClose: () => setUiError('')}} action={canLocateIssue &&
       <Button size="small" onClick={locateDocumentIssue}>定位问题内容</Button>}/>}
@@ -2184,7 +2205,7 @@ function EditorSession({
                         documentBytes={0} chapters={aiChapters} clean={clean && status !== 'conflict'}
                         editable={editorAction.task === 'SUMMARIZE' ? editable : canWrite}
                         governance={editorAction.task === 'SUMMARIZE' ? governance : undefined} capture={captureAiRange}
-                        onRefreshArticle={refreshAiArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
+                        onRefreshArticle={refreshArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
                         onAdopt={applyAiAdoption}/>}
     </> : <>
     <Space wrap>
@@ -2281,7 +2302,7 @@ function EditorSession({
                                                clean={clean} editable={editable} capture={captureAiRange}
                       chapters={aiChapters}
                                                documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
-                      onRefreshArticle={refreshAiArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
+                      onRefreshArticle={refreshArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
                       onAdopt={applyAiAdoption}/>}
       {feedback}
     <Space wrap>
@@ -2405,7 +2426,7 @@ function EditorSession({
                         governance={governance} automation={automation} automationAgent={automationAgent}
                         documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
                         onNavigate={(proceed, description) => leave(proceed, description ?? '打开 AI 聊天')}
-                        onRefreshArticle={refreshAiArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
+                        onRefreshArticle={refreshArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
                         onAdopt={applyAiAdoption} canInsertImage={canInsertImage && !!collaboration}
                         onInsertImage={collaboration ? insertGeneratedImage : undefined}/>, aiSlot.target)}
     <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}

@@ -2789,6 +2789,54 @@ describe('原版文章内容页', () => {
     }
   });
 
+  it('从远端修订提示直接加载正文，读到旧修订时保留提示，成功后关闭', async () => {
+    const original = {...detail, editable: false};
+    const announced: ArticleDetail = {
+      ...original, article: {...detail.article, articleVersion: 6, revisionNo: 4},
+    };
+    const latest: ArticleDetail = {
+      ...original,
+      article: {...detail.article, articleVersion: 7, revisionNo: 5, title: '远端新版标题'},
+      document: {
+        ...detail.document,
+        canonicalJson: detail.document.canonicalJson.replace('原来的正文', '远端新版正文')
+      },
+    };
+    let finishRead!: (value: ArticleDetail) => void;
+    vi.mocked(locateWritingArticle).mockResolvedValue(original);
+    vi.mocked(getWritingArticle).mockResolvedValueOnce(announced).mockResolvedValueOnce(original)
+      .mockImplementationOnce(() => new Promise(resolve => {
+        finishRead = resolve;
+      }));
+    vi.mocked(request).mockImplementation(async url => url === '/arte/article/events'
+      ? {status: 200, data: {success: true, data: {items: [], next: 1}}}
+      : {status: 404, data: {success: false}});
+    try {
+      render(articlePage('doc', false, undefined, undefined, false, false, undefined, false, true));
+      const banner = await screen.findByText('服务端已有正式修订 4');
+      expect(screen.getByRole('button', {name: '查看远端版本'})).toBeVisible();
+      const load = screen.getByRole('button', {name: '直接加载'});
+      fireEvent.click(load);
+      await screen.findByText(/暂未读到最新文章版本/);
+      expect(banner).toBeInTheDocument();
+      expect(screen.getByText('原来的正文', {selector: '.tiptap p'})).toBeVisible();
+
+      fireEvent.click(load);
+      fireEvent.click(load);
+      expect(getWritingArticle).toHaveBeenCalledTimes(3);
+      expect(banner).toBeInTheDocument();
+      await act(async () => finishRead(latest));
+
+      expect(await screen.findByText('远端新版正文', {selector: '.tiptap p'})).toBeVisible();
+      expect(screen.getByRole('textbox', {name: '文章标题'})).toHaveValue('远端新版标题');
+      expect(banner).not.toBeInTheDocument();
+      expect(screen.queryByText(/暂未读到最新文章版本/)).not.toBeInTheDocument();
+      expect(submitArticleWrite).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(request).mockReset();
+    }
+  });
+
   it('采纳回执与修订通知交错到达时，原地同步正文且不显示远端修订横幅', async () => {
     const target = {scope: detail.article.scope, articleId: detail.article.articleId};
     const base = {articleVersion: 5, revisionNo: 3, draftId: null, draftRevision: null};

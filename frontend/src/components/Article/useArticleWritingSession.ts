@@ -667,7 +667,7 @@ export function useArticleWritingSession(
   const canReplaceDocument = () => isCurrent() && !state.pending && !inFlight.current && !tagWriteInFlight.current
     && !state.dirty && !state.markdown && !composition.current;
 
-  const refreshArticle = async (signal: AbortSignal) => {
+  const refreshArticle = async (signal: AbortSignal, minimumRevision?: number) => {
     const unavailable = '当前有未同步的修改或操作，请先处理后再刷新。';
     if (!canReplaceDocument()) throw new Error(unavailable);
     const {generation, articleVersion, revisionNo, draft: currentDraft, instance} = state;
@@ -684,7 +684,7 @@ export function useArticleWritingSession(
       throw new Error(unavailable);
     }
     if (fresh.article.articleVersion < remoteDetail.current.article.articleVersion ||
-      fresh.article.revisionNo < remoteDetail.current.article.revisionNo) {
+      fresh.article.revisionNo < Math.max(remoteDetail.current.article.revisionNo, minimumRevision ?? 0)) {
       throw new Error('暂未读到最新文章版本，请重试。');
     }
     if (currentDraft && draft?.draft.state === 'EDITING' &&
