@@ -1,4 +1,4 @@
-import {useCallback, useLayoutEffect, useReducer, useRef} from 'react';
+import {useCallback, useReducer} from 'react';
 
 export type ChatRegion = 'list' | 'chat' | 'settings';
 export type ChatLayoutMode = 'three' | 'two' | 'single';
@@ -79,10 +79,8 @@ export function chatLayoutReducer(state: ChatLayoutState, action: Action): ChatL
 
 /** 容器宽度决定模式；仅页面内记忆尺寸，不读取或写入旧浏览器布局偏好。 */
 export function useChatLayout() {
-  const container = useRef<HTMLDivElement>(null);
   const [state, dispatch] = useReducer(chatLayoutReducer, undefined, () => initialChatLayout());
-  useLayoutEffect(() => {
-    const root = container.current;
+  const container = useCallback((root: HTMLDivElement | null) => {
     if (!root) return;
     const measure = (width: number) => dispatch({type: 'measure', width});
     measure(root.clientWidth);

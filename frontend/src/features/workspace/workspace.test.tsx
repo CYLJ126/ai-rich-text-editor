@@ -11,7 +11,7 @@ import {
   workspaceStorageKey
 } from './useWorkspace';
 import {AiApiError} from '@/services/arte-ai';
-import {writeValue} from '@/features/ai/storage';
+import {clearAccountSession, readValue, writeValue} from '@/features/ai/storage';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/platform/workspace', async original => ({
@@ -45,6 +45,7 @@ let counter = 0;
 beforeEach(() => {
   vi.clearAllMocks();
   sessionStorage.clear();
+  localStorage.clear();
   vi.mocked(api.getWorkspace).mockImplementation(async scope => reply(view(scope)));
   vi.mocked(api.getWorkspacePreference).mockResolvedValue(reply(preference));
   vi.mocked(api.browseAccessibleWorkspaces).mockResolvedValue({
@@ -303,12 +304,60 @@ it('shares directory, preference and in-flight startup reads between header and 
   expect(api.getWorkspacePreference).toHaveBeenCalledTimes(1);
   expect(api.browseAccessibleWorkspaces).toHaveBeenCalledTimes(1);
 });
-it('restores a valid tab selection before server startup and last-access preferences', async () => {
+it('gives the configured startup space priority over both browser caches and the server recent space', async () => {
   const userId = `account-${++counter}`;
   writeValue(workspaceStorageKey(userId, 'currentWorkspace'), b);
+  const localKey = workspaceStorageKey(userId, 'recentWorkspace');
+  writeValue(localKey, b, true);
+  vi.mocked(api.getWorkspacePreference).mockResolvedValue(reply({...preference, startupScope: a, lastScope: b}));
+  const hook = renderHook(() => useWorkspaceDirectory(userId));
+  await waitFor(() => expect(hook.result.current.current?.scope).toEqual(a));
+  expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith(a, expect.anything());
+  expect(readValue(localKey, true).value).toEqual(b);
+});
+
+it('persists a confirmed selection across sessions for its account only', async () => {
+  const userId = `account-${++counter}`;
+  const first = renderHook(() => useWorkspaceDirectory(userId));
+  await waitFor(() => expect(first.result.current.current?.scope).toEqual(a));
+  await act(async () => {
+    await first.result.current.select(b);
+  });
+  first.unmount();
+  clearAccountSession(userId);
+  expect(sessionStorage.getItem(workspaceStorageKey(userId, 'currentWorkspace'))).toBeNull();
+
+  const restored = renderHook(() => useWorkspaceDirectory(userId));
+  const otherUserId = `account-${++counter}`;
+  const other = renderHook(() => useWorkspaceDirectory(otherUserId));
+  await waitFor(() => expect(restored.result.current.current?.scope).toEqual(b));
+  await waitFor(() => expect(other.result.current.current?.scope).toEqual(a));
+});
+
+it('restores the browser recent space when the startup space is no longer accessible', async () => {
+  const userId = `account-${++counter}`;
+  const unavailable = {...a, workspaceId: 'deleted'};
+  writeValue(workspaceStorageKey(userId, 'recentWorkspace'), b, true);
+  vi.mocked(api.getWorkspacePreference).mockResolvedValue(reply({...preference, startupScope: unavailable}));
+  vi.mocked(api.getWorkspace).mockRejectedValueOnce(new AiApiError(403, {desc: 'hidden'}));
   const hook = renderHook(() => useWorkspaceDirectory(userId));
   await waitFor(() => expect(hook.result.current.current?.scope).toEqual(b));
-  expect(api.getWorkspace).toHaveBeenCalledWith(b, expect.anything());
+  expect(api.getWorkspace).toHaveBeenNthCalledWith(1, unavailable, expect.anything());
+  expect(api.getWorkspace).toHaveBeenNthCalledWith(2, b, expect.anything());
+});
+
+it('retries the same recent space after a temporary failure without falling through', async () => {
+  const userId = `account-${++counter}`;
+  const localKey = workspaceStorageKey(userId, 'recentWorkspace');
+  writeValue(localKey, b, true);
+  vi.mocked(api.getWorkspace).mockRejectedValueOnce(new AiApiError(503, {desc: 'unavailable'}));
+  const hook = renderHook(() => useWorkspaceDirectory(userId));
+  await waitFor(() => expect(hook.result.current.loaded).toBe(true));
+  expect(hook.result.current.current).toBeNull();
+  expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith(b, expect.anything());
+  expect(readValue(localKey, true).value).toEqual(b);
+  await act(() => hook.result.current.load());
+  expect(hook.result.current.current?.scope).toEqual(b);
 });
 it('does not switch this tab when another tab changes navigation preferences', async () => {
   const userId = `account-${++counter}`;

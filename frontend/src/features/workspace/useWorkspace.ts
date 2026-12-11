@@ -186,7 +186,11 @@ class WorkspaceDirectory {
   private accept(view: api.WorkspaceView, deliberate = false) {
     if (deliberate) this.revision++;
     this.update({current: view, canCreate: false, canRename: false});
-    if (!this.management && !writeValue(workspaceStorageKey(this.userId, 'currentWorkspace'), view.scope)) this.update({warning: STORAGE_WARNING});
+    if (!this.management) {
+      const tabSaved = writeValue(workspaceStorageKey(this.userId, 'currentWorkspace'), view.scope);
+      const recentSaved = !deliberate || writeValue(workspaceStorageKey(this.userId, 'recentWorkspace'), view.scope, true);
+      if (!tabSaved || !recentSaved) this.update({warning: STORAGE_WARNING});
+    }
     void this.checkPermissions(view);
     if (deliberate && !this.management) window.dispatchEvent(new CustomEvent('arte-workspace-selected', {
       detail: {
@@ -306,13 +310,16 @@ class WorkspaceDirectory {
       // Never initialize on network/401/403/503 failures or while a previous command is uncertain.
       const stored = this.management ? null : readValue<api.WorkspaceScope>(workspaceStorageKey(this.userId, 'currentWorkspace'));
       const parsed = api.workspaceScopeSchema.safeParse(stored?.value);
+      const recentKey = workspaceStorageKey(this.userId, 'recentWorkspace');
+      const recent = this.management ? null : readValue<api.WorkspaceScope>(recentKey, true).value;
+      const cached = api.workspaceScopeSchema.safeParse(recent).data;
       let prefs: Awaited<ReturnType<typeof api.getWorkspacePreference>> | undefined;
       try {
         prefs = await api.getWorkspacePreference({signal: controller.signal});
       } catch (failure) {
         if (failure instanceof AiApiError && failure.httpStatus === 404 && failure.code === 'PLATFORM_NOT_FOUND'
           && !controller.signal.aborted && !this.stopped && !this.state.pending && !this.state.recoveryBlocked && !this.write) {
-          if (this.management || this.state.current || parsed.success) {
+          if (this.management || this.state.current || cached || parsed.success) {
             this.update({preference: null});
           } else {
             await this.initialize();
@@ -333,28 +340,41 @@ class WorkspaceDirectory {
       });
       if (this.management) return;
       if (stored?.warning || (stored?.value && !parsed.success)) this.update({warning: '保存的空间选择无法读取，已重新校验启动或默认空间。'});
-      const preferred = this.state.current?.scope ?? (parsed.success ? parsed.data : null)
-        ?? prefs?.body.data.startupScope ?? prefs?.body.data.lastScope ?? prefs?.body.data.defaultScope;
-      if (!preferred) throw new Error('当前空间和个人空间偏好均不可用。');
-      let view: api.WorkspaceView;
-      let fallback = false;
-      try {
-        const response = await api.getWorkspace(preferred, {signal: controller.signal});
-        view = validateView(preferred, response.body.data);
-      } catch (failure) {
-        if (!isHidden(failure) || this.stopped || controller.signal.aborted || selectionRevision !== this.revision) throw failure;
-        this.update({current: null, canCreate: false, canRename: false});
-        if (!prefs) {
-          if (!this.state.pending && !this.state.recoveryBlocked && !this.write) await this.initialize();
+      // A live selection belongs to this tab. On startup, the account's explicit preference takes precedence over caches.
+      const candidates = [this.state.current?.scope, preference?.startupScope, cached,
+        preference?.lastScope, parsed.data, preference?.defaultScope];
+      const checked: api.WorkspaceScope[] = [];
+      for (const candidate of candidates) {
+        if (!candidate || checked.some(scope => sameScope(scope, candidate))) continue;
+        if (this.stopped || controller.signal.aborted || selectionRevision !== this.revision) return;
+        try {
+          const response = await api.getWorkspace(candidate, {signal: controller.signal});
+          const view = validateView(candidate, response.body.data);
+          if (this.stopped || controller.signal.aborted || selectionRevision !== this.revision) return;
+          this.accept(view);
+          if (checked.length) this.update({
+            warning: sameScope(candidate, preference?.defaultScope)
+              ? '原空间已不可访问，已回到个人默认空间。'
+              : '原空间已不可访问，已恢复上次使用的空间。'
+          });
           return;
+        } catch (failure) {
+          if (this.stopped || controller.signal.aborted || selectionRevision !== this.revision) return;
+          if (!isHidden(failure)) throw failure;
+          checked.push(candidate);
+          if (sameScope(candidate, this.state.current?.scope)) {
+            this.update({current: null, canCreate: false, canRename: false});
+          }
+          if (sameScope(candidate, cached) && sameScope(readValue<api.WorkspaceScope>(recentKey, true).value, cached)) {
+            removeValue(recentKey, true);
+          }
         }
-        const response = await api.getWorkspace(prefs.body.data.defaultScope, {signal: controller.signal});
-        view = validateView(prefs.body.data.defaultScope, response.body.data);
-        fallback = true;
       }
-      if (this.stopped || controller.signal.aborted || selectionRevision !== this.revision) return;
-      this.accept(view);
-      if (fallback) this.update({warning: '原空间已不可访问，已回到个人默认空间。'});
+      if (!preference && !this.state.pending && !this.state.recoveryBlocked && !this.write) {
+        await this.initialize();
+      } else {
+        throw new Error('无法恢复工作空间，请重新选择。');
+      }
     } catch (failure) {
       if (!this.stopped && !controller.signal.aborted && selectionRevision === this.revision) {
         this.update({error: failure});

@@ -6,6 +6,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import * as api from '@/services/arte-ai';
 import type {WorkspaceView} from '@/services/platform/workspace';
 import * as platform from '@/services/platform/workspace';
+import {getWorkspaceAi} from '@/services/platform/ai';
 import * as modelUsage from '@/services/platform/modelUsage';
 import ChatPage from './index';
 import WorkspaceQuickSelect from '@/features/workspace/WorkspaceQuickSelect';
@@ -201,6 +202,53 @@ async function chooseConversation() {
   fireEvent.click(await screen.findByRole('button', {name: '打开会话：我的会话'}));
   await screen.findByLabelText('输入问题');
 }
+
+it.each([[1440, 'three'], [1000, 'two'], [420, 'single']] as const)(
+  'shows the chat skeleton and the correct default panels at %ipx while workspace and AI settings load',
+  async (width, mode) => {
+    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof platform.getWorkspacePreference>>>();
+    const pendingAi = Promise.withResolvers<Awaited<ReturnType<typeof getWorkspaceAi>>>();
+    vi.mocked(platform.getWorkspacePreference).mockReturnValueOnce(pending.promise);
+    vi.mocked(getWorkspaceAi).mockReturnValueOnce(pendingAi.promise);
+    try {
+      const {container} = render(<ChatPage/>);
+      const panels = () => container.querySelector('.ai-layout');
+      expect(screen.getByRole('status')).toHaveTextContent('正在打开聊天…');
+      expect(panels()).toHaveAttribute('data-layout-mode', mode);
+      expect(panels()?.querySelector('[data-region="settings"]')?.hasAttribute('hidden')).toBe(mode !== 'three');
+      expect(screen.queryByText('空间名称')).not.toBeInTheDocument();
+      expect(api.queryConversationWindow).not.toHaveBeenCalled();
+
+      pending.resolve(reply({defaultScope: scope, startupScope: null, lastScope: null, favorites: [], version: 0}));
+      await screen.findByText('正在加载会话…');
+      if (mode !== 'single') expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('空间A');
+      expect(panels()).toHaveAttribute('data-layout-mode', mode);
+      expect(screen.queryByText('管理当前空间模型')).not.toBeInTheDocument();
+      expect(api.queryConversationWindow).not.toHaveBeenCalled();
+
+      pendingAi.resolve(reply({
+        mode: 'DATABASE', needsImport: false, configuration: null,
+        models: [], canManage: false, workspaceVersion: 1, templateVersion: 1, defaults: null
+      }));
+      await waitFor(() => expect(api.queryConversationWindow).toHaveBeenCalled());
+      expect(panels()).toHaveAttribute('data-layout-mode', mode);
+      expect(panels()?.querySelector('[data-region="settings"]')?.hasAttribute('hidden')).toBe(mode !== 'three');
+    } finally {
+      clientWidth.mockRestore();
+    }
+  });
+
+it('keeps the chat layout and offers retry when the startup space cannot yet be read', async () => {
+  vi.mocked(platform.getWorkspacePreference).mockRejectedValueOnce(new api.AiApiError(503, {code: 'UNAVAILABLE'}));
+  const {container} = render(<ChatPage/>);
+  await screen.findByText('暂时无法恢复工作空间');
+  expect(container.querySelector('.ai-layout')).toBeInTheDocument();
+  expect(screen.queryByText('空间名称')).not.toBeInTheDocument();
+  expect(api.queryConversationWindow).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: /^重\s*试$/}));
+  await chooseConversation();
+});
 
 it('reuses the workspace model directory when switching conversations', async () => {
   const other = {...conversation, conversationId: 'other-conversation', title: '另一个会话'};

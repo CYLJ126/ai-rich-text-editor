@@ -20,12 +20,14 @@ export default function ConversationDirectorySidebar({
                                                        search: controller,
                                                        onSearchOpen,
                                                        presentation,
+                                                       initialLoading,
                                                        titleSearch,
                                                        createBesideSearch = false,
                                                      }: {
   directory: ConversationDirectory; writable: boolean; readBlocked: boolean;
   onOpen: (id: string) => void; onCreate: () => void; header?: React.ReactNode;
   presentation?: DirectoryPresentation;
+  initialLoading?: React.ReactNode;
   createBesideSearch?: boolean;
   titleSearch?: DirectorySearchInput & { results: ConversationDirectory };
   search?: ConversationSearch; onSearchOpen?: (row: ConversationSearchItem, mode: 'message' | 'conversation') => void;
@@ -72,7 +74,7 @@ export default function ConversationDirectorySidebar({
     {!readBlocked && controller?.active ?
       <ConversationSearchResults search={controller} onOpen={onSearchOpen ?? (() => {
       })}/>
-      :
+      : initialLoading && !readBlocked && directory.listLoading && !directory.records.length ? initialLoading :
       <ConversationDirectoryList key={titleSearch?.active ? 'title-search' : 'directory'}
                                  directory={titleSearch?.active ? titleSearch.results : directory} writable={writable}
                                  readBlocked={readBlocked} onOpen={onOpen} presentation={presentation}/>}

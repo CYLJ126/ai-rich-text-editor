@@ -16,7 +16,7 @@ export default function WorkspaceAiPreparation({
                                                  children,
                                                  refreshRevision = 0,
                                                  onUnsafeChange,
-                                                 fallback, onOpenModels
+                                                 fallback, renderPending, onOpenModels
                                                }: {
   scope: WorkspaceScope;
   context: BrowserContext;
@@ -25,6 +25,7 @@ export default function WorkspaceAiPreparation({
   refreshRevision?: number;
   onUnsafeChange?: (unsafe: boolean) => void;
   fallback?: React.ReactNode;
+  renderPending?: (status?: React.ReactNode) => React.ReactNode;
   onOpenModels?: () => void;
 }) {
   const [revision, setRevision] = useState(0);
@@ -62,5 +63,6 @@ export default function WorkspaceAiPreparation({
                                     onClick={onOpenModels ?? (() => history.push(aiLocation('models', context.userId, {})))}>打开模型配置</Button>}/>
       : <Alert type="info" title={error}
                action={<Button onClick={() => setRevision(value => value + 1)}>重新检查</Button>}/>;
+  if (renderPending) return <>{renderPending(state === 'loading' ? undefined : status)}</>;
   return <Flex vertical gap={12} className="ai-bootstrap ai-preparation-panel">{status}{fallback}</Flex>;
 }

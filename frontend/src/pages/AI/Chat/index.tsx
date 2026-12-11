@@ -49,7 +49,7 @@ import ModelManager from '@/features/ai/ModelManager';
 import PreparedModelNotice, {useModelChatHandoff} from '@/features/ai/PreparedModelNotice';
 import {clearModelChatHandoff, type ModelChatHandoff, readModelChatHandoff} from '@/features/ai/modelUsageRecovery';
 import type {ModelChange} from '@/features/ai/useModelManagement';
-import {registerWorkspaceGuard, useCurrentWorkspace} from '@/features/workspace/useWorkspace';
+import {registerWorkspaceGuard, useWorkspaceDirectory} from '@/features/workspace/useWorkspace';
 import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
 import {getWorkspaceAi} from '@/services/platform/ai';
 import {type ArticleAiLink, articleConversationOrigin} from '@/services/arte-article/ai';
@@ -86,7 +86,8 @@ import {currentConversation, type LocatedHistory, locateSearchMessage} from '@/f
 import ConversationDirectorySidebar from '@/features/ai/ConversationDirectorySidebar';
 import ConversationDirectoryHeader from '@/features/ai/ConversationDirectoryHeader';
 import ChatWorkspaceLayout from '@/features/ai/ChatWorkspaceLayout';
-import {useChatLayout} from '@/features/ai/useChatLayout';
+import {type ChatLayout, useChatLayout} from '@/features/ai/useChatLayout';
+import ChatWorkspaceSkeleton, {ChatLoadingContent, ChatLoadingRows} from './ChatWorkspaceSkeleton';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import type {ConfigurationRejected} from '@/features/ai/configurationInvalidation';
 import {
@@ -102,6 +103,7 @@ import './style.css';
 
 function WorkspaceChat({
                          userId,
+                         layout,
                          workspace,
                          t,
                          translate,
@@ -114,6 +116,7 @@ function WorkspaceChat({
                          articleConversation
                        }: {
   userId: string;
+  layout: ChatLayout;
   articleConversation?: string;
   workspaceManager: React.ReactNode;
   workspaceRevision: number;
@@ -235,8 +238,6 @@ function WorkspaceChat({
     setExternalModel(undefined);
     setAutomaticBudgetTarget(undefined);
   }, [selectedId]);
-  // 布局，各栏状态、可见性、尺寸等计算
-  const layout = useChatLayout();
   // 右侧辅助栏显示哪个标签页
   const [tab, setTab] = useState('settings');
   const [workspaceSelectOpen, setWorkspaceSelectOpen] = useState(false);
@@ -729,6 +730,7 @@ function WorkspaceChat({
   // 左侧会话列表
   const list = <ConversationDirectorySidebar
     directory={conversations} readBlocked={readBlocked}
+    initialLoading={<ChatLoadingRows/>}
     search={search} onSearchOpen={openSearch}
     writable={workspace.state === 0 || workspace.state === null}
     onCreate={createConversation}
@@ -1086,9 +1088,7 @@ function WorkspaceChat({
               toolSettingsContainer={toolSettingsContainer}
               toolSettingsActive={layout.visible.settings && tab === 'ai-tool'}
               writable={workspace.state === 0 || workspace.state === null}/>
-            : conversations.listLoading ?
-              <Flex vertical align="center" justify="center" gap={16} className="ai-empty" role="status">
-                <Spin size="small"/><Typography.Text>正在读取会话列表…</Typography.Text></Flex>
+            : conversations.listLoading ? <ChatLoadingContent/>
               : conversations.listError ?
                 <Flex vertical align="center" justify="center" gap={16} className="ai-empty">
                   <Empty description="暂时无法加载会话，请稍后重试。"/>
@@ -1209,18 +1209,17 @@ export default function ChatPage() {
     defaultMessage: messages[id as keyof typeof messages] ?? id
   });
   const t = (key: string) => translate(`app.aiChat.${key}`);
-  const current = useCurrentWorkspace(userId);
+  const directory = useWorkspaceDirectory(userId);
+  const current = directory.current;
+  const layout = useChatLayout();
   const protect = useRef<((proceed: () => void) => void) | null>(null);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
-  const catalogUnsafe = false;
-  const [preparationUnsafe, setPreparationUnsafe] = useState(false);
   const [workspaceDetailsUnsafe, setWorkspaceDetailsUnsafe] = useState(false);
   const [workspaceDetailsWarning, setWorkspaceDetailsWarning] = useState('');
   useAiLeaveGuard(workspaceDetailsUnsafe, () => setWorkspaceDetailsWarning('请先保存或放弃空间详情修改，再离开或切换空间。'));
   useEffect(() => {
     if (!workspaceDetailsUnsafe) setWorkspaceDetailsWarning('');
   }, [workspaceDetailsUnsafe]);
-  const aiPreparationRevision = 0;
   const fixedScopeKey = `arte.ai.fixedScope.v1.${encodeURIComponent(JSON.stringify([userId]))}`;
   const [legacy, setLegacy] = useState<{ userId: string; scope: AiScope } | null>(() => {
     const candidate = readValue<AiScope>(fixedScopeKey).value;
@@ -1250,17 +1249,19 @@ export default function ChatPage() {
     if (!articleIntent || !userId) return;
     const controller = new AbortController();
     void getWorkspace(articleIntent.scope, {signal: controller.signal}).then(({body}) => {
-      if (!controller.signal.aborted && sameScope(body.data.scope, articleIntent.scope)) {
-        setArticleWorkspace({id: articleIntent.conversationId, user: userId, workspace: body.data});
-      }
+      if (controller.signal.aborted) return;
+      if (!sameScope(body.data.scope, articleIntent.scope)) throw new Error('会话空间与链接不一致');
+      setArticleWorkspace({id: articleIntent.conversationId, user: userId, workspace: body.data});
     }).catch(() => {
       if (!controller.signal.aborted) setArticleLinkError('无法读取关联会话的工作空间');
     });
     return () => controller.abort();
   }, [articleIntent, userId]);
   const articleView = articleWorkspace && articleWorkspace.user === userId && articleWorkspace.id === articleIntent?.conversationId
+  && sameScope(articleWorkspace.workspace.scope, articleIntent.scope)
     ? articleWorkspace : null;
-  const workspace = articleView?.workspace ?? (legacy?.userId === userId ? {
+  const articlePending = !!articleIntent && !articleView && !articleLinkError;
+  const workspace = articlePending ? null : articleView?.workspace ?? (legacy?.userId === userId ? {
     scope: legacy.scope,
     name: '手动连接的 AI 工作空间',
     state: null
@@ -1271,9 +1272,8 @@ export default function ChatPage() {
       setWorkspaceDetailsWarning('请先保存或放弃空间详情修改，再离开或切换空间。');
       return;
     }
-    if (catalogUnsafe || preparationUnsafe) return;
     if (protect.current) protect.current(proceed); else proceed();
-  }), [userId, catalogUnsafe, preparationUnsafe, workspaceDetailsUnsafe]);
+  }), [userId, workspaceDetailsUnsafe]);
   useEffect(() => {
     const selected = (event: Event) => {
       if ((event as CustomEvent).detail.userId !== userId) return;
@@ -1287,7 +1287,6 @@ export default function ChatPage() {
   useEffect(() => {
     if (previousAccount.current && previousAccount.current !== userId) {
       clearAccountSession(previousAccount.current);
-      setPreparationUnsafe(false);
       setWorkspaceDetailsUnsafe(false);
       setWorkspaceDetailsWarning('');
     }
@@ -1303,26 +1302,23 @@ export default function ChatPage() {
     const proceed = () => history.push(aiLocation('models', userId, source ? {chat: source, returnTo: 'chat'} : {}));
     if (protect.current) protect.current(proceed); else proceed();
   };
+  const openPlatformConfiguration = () => {
+    const proceed = () => history.push('/AI/ModelPlans');
+    if (protect.current) protect.current(proceed); else proceed();
+  };
   const workspaceDetails = workspace && workspace.state !== null
     ? <WorkspaceDetailForm userId={userId} scope={workspace.scope} onUnsafeChange={setWorkspaceDetailsUnsafe}/>
     : <Alert type="info" title="请选择公共工作空间后查看和编辑详情。"/>;
-  // 空间尚未就绪时列表未挂载，保留同一菜单作为连接固定授权空间的入口。
-  const workspaceFallback = <>
-    <Flex className="ai-bootstrap-workspace">
-      {/* 工作空间下拉 */}
-      <WorkspaceQuickSelect
-        userId={userId}
-        scope={workspace?.scope}
-        name={workspace?.name}
-        onConnect={connectWorkspace}
-        onPlatformConfig={() => {
-          const proceed = () => history.push('/AI/ModelPlans');
-          if (protect.current) protect.current(proceed); else proceed();
-        }}/>
-    </Flex>
-    {workspaceDetails}
-    {workspace && <Button onClick={openModelConfiguration}>管理当前空间模型</Button>}
-  </>;
+  const renderPending = (status?: React.ReactNode) => <ChatWorkspaceSkeleton
+    layout={layout} status={status}
+    message={articlePending ? '正在加载关联会话…' : workspace ? undefined : '正在打开聊天…'}
+    picker={<WorkspaceQuickSelect userId={userId} scope={workspace?.scope}
+                                  name={workspace?.name ?? (status ? undefined : '正在恢复空间…')}
+                                  disabled={!workspace && !status}
+                                  onConnect={connectWorkspace} onPlatformConfig={openPlatformConfiguration}/>}/>;
+  const workspaceUnavailable = !workspace && !articlePending && directory.loaded && !directory.loading && !directory.saving;
+  const loginExpired = directory.error instanceof AiApiError && directory.error.httpStatus === 401;
+  const recoverPending = !!directory.pending && !directory.recoveryBlocked;
   return <Flex component="main" vertical gap={12} ref={pageRef} className="ai-page" style={{height: pageHeight}}
                aria-label="AI 聊天">
     {articleLinkError && <Alert type="warning" title={articleLinkError}/>}
@@ -1333,7 +1329,6 @@ export default function ChatPage() {
                if (protect.current) protect.current(proceed); else proceed();
              }}>返回当前空间</Button>}/>}
     {workspaceDetailsWarning && workspaceDetailsUnsafe && <Alert type="info" title={workspaceDetailsWarning}/>}
-    {catalogUnsafe && <Alert type="warning" title="平台配置操作尚未可靠保存，请确认原操作后再切换空间。"/>}
     {legacy?.userId === userId && <Alert type="info" title="当前使用手动指定的已有 AI scope" description={<>
       <Descriptions column={1} size="small" className="ai-info" items={[
         {key: 'tenant', label: '租户', children: legacy.scope.tenantId},
@@ -1344,23 +1339,27 @@ export default function ChatPage() {
       <WorkspaceAiPreparation
         key={JSON.stringify([userId, workspace.scope])} scope={workspace.scope}
         context={{userId, scope: workspace.scope}} legacy={workspace.state === null}
-        refreshRevision={aiPreparationRevision} onUnsafeChange={setPreparationUnsafe}
-        fallback={workspaceFallback} onOpenModels={openModelConfiguration}>
+        renderPending={renderPending} onOpenModels={openModelConfiguration}>
         {/* 页面主体内容：会话列表、聊天内容、右侧辅助栏 */}
         <WorkspaceChat
-          userId={userId} workspace={workspace} articleConversation={articleView?.id} t={t} translate={translate}
+          userId={userId} layout={layout} workspace={workspace} articleConversation={articleView?.id} t={t}
+          translate={translate}
           protectRef={protect}
           onChooseWorkspace={() => setWorkspaceRevision(value => value + 1)}
           workspaceRevision={workspaceRevision}
-          onConnect={connectWorkspace} onPlatformConfig={() => {
-          const proceed = () => history.push('/AI/ModelPlans');
-          if (protect.current) protect.current(proceed); else proceed();
-        }}
+          onConnect={connectWorkspace} onPlatformConfig={openPlatformConfiguration}
           workspaceManager={workspaceDetails}/>
       </WorkspaceAiPreparation>
-      : <Flex vertical className="ai-bootstrap">
-        <Typography.Paragraph>请选择或初始化个人默认空间；也可连接当前账号已有的合法 AI 工作空间。</Typography.Paragraph>
-        {workspaceFallback}
-      </Flex>}
+      : renderPending(workspaceUnavailable && <Alert type="warning"
+                                                     title={loginExpired ? '登录已失效，请重新登录。' : '暂时无法恢复工作空间'}
+                                                     action={loginExpired ? <Button href="/user/login">重新登录</Button>
+                                                       : <Flex gap={8} wrap>
+                                                         <Button
+                                                           onClick={() => void (recoverPending ? directory.retry() : directory.load())}>
+                                                           {recoverPending ? '确认原操作' : '重试'}
+                                                         </Button>
+                                                         <Button
+                                                           onClick={() => layout.open('list')}>查看空间列表</Button>
+                                                       </Flex>}/>)}
   </Flex>;
 }

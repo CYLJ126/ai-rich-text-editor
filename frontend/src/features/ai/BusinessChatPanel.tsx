@@ -903,7 +903,7 @@ export default function BusinessChatPanel({
                 icon={toolsExpanded ? <MenuFoldOutlined/> : <MenuUnfoldOutlined/>}
                 onClick={() => setToolsExpanded(value => !value)}/>
         {toolsExpanded && <Flex align="center" gap={8} wrap className="ai-chat-tools-actions">
-      <Button loading={located.active ? located.loading : chat.historyLoading} onClick={() => {
+          <Button disabled={located.active ? located.loading : chat.historyLoading} onClick={() => {
         if (located.active) {
           captureLocatedAnchor();
           void located.rebuild();
@@ -912,7 +912,7 @@ export default function BusinessChatPanel({
         setOlderCache({version: conversation.version, turns: []});
         void chat.loadHistory();
       }}>刷新历史</Button>
-      <Button loading={chat.executionLoading} onClick={chat.resume}>{t('recovery.refresh')}</Button>
+          <Button disabled={chat.executionLoading} onClick={chat.resume}>{t('recovery.refresh')}</Button>
       <Button onClick={() => setFees(true)}>查看费用</Button>
       <Typography.Text>{chat.budget ? `可用余额 ${chat.budget.available} ${chat.budget.currency}` : '可用余额待查询'}</Typography.Text>
         </Flex>}

@@ -212,7 +212,20 @@ it.each([false, true])('shows examples only for a confirmed empty conversation, 
   expect(screen.queryByRole('button', {name: '示例问题'})).not.toBeInTheDocument();
   await act(async () => resolveFirst(page()));
   expect(await screen.findByRole('button', {name: '示例问题'})).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', {name: /刷新历史/}));
+  const historyButton = screen.getByRole('button', {name: '刷新历史'});
+  const statusButton = screen.getByRole('button', {name: 'recovery.refresh'});
+  const execution = Promise.withResolvers<Awaited<ReturnType<typeof api.getConversationExecutionState>>>();
+  vi.mocked(api.getConversationExecutionState).mockReturnValueOnce(execution.promise);
+  fireEvent.click(historyButton);
+  await waitFor(() => expect(statusButton).toBeDisabled());
+  for (const button of [historyButton, statusButton]) {
+    expect(button).toBeDisabled();
+    expect(button.querySelector('svg')).toBeNull();
+  }
+  await act(async () => execution.resolve(result({
+    conversationId: conversation.conversationId, version: conversation.version,
+    activeExecution: null, observedAt: conversation.updatedAt,
+  })));
   await waitFor(() => expect(api.queryTurnsOfConversation).toHaveBeenCalledTimes(2));
   expect(screen.getByRole('button', {name: '示例问题'})).toBeInTheDocument();
   const turn: api.ConversationTurnResponse = {
@@ -223,6 +236,8 @@ it.each([false, true])('shows examples only for a confirmed empty conversation, 
   };
   await act(async () => resolveRefresh(page([turn])));
   expect(await screen.findByText('已有历史')).toBeInTheDocument();
+  expect(historyButton).toBeEnabled();
+  expect(statusButton).toBeEnabled();
   expect(screen.queryByRole('button', {name: '示例问题'})).not.toBeInTheDocument();
 });
 
