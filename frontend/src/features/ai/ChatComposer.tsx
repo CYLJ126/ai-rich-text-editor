@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Checkbox, Flex, Input, Modal, Popover, Select, Typography} from 'antd';
-import {CloseOutlined, DownOutlined, EllipsisOutlined, ExclamationCircleOutlined, UpOutlined} from '@ant-design/icons';
+import {DownOutlined, EllipsisOutlined, ExclamationCircleOutlined, UpOutlined} from '@ant-design/icons';
 import {
   type ChatDefaultSettings,
   type ChatPreview,
@@ -441,62 +441,6 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
       </Button>
     </Popover>}
   </>;
-}
-
-export function ChatMaterials({state, disabled}: {
-  state: ReturnType<typeof useChatComposerDraft>;
-  disabled: boolean;
-}) {
-  const {draft, patch} = state;
-  const rowRef = useRef<HTMLDivElement>(null);
-  const [capacity, setCapacity] = useState(1);
-  useEffect(() => {
-    if (!rowRef.current || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry.contentRect.width;
-      if (width > 0) setCapacity(Math.max(1, Math.floor((width - 140) / 176)));
-    });
-    observer.observe(rowRef.current);
-    return () => observer.disconnect();
-  }, []);
-  const materialChip = (material: ComposerMaterial) => <span key={JSON.stringify(material.selection)}
-                                                             className="ai-material-chip">
-    <Popover trigger="click" placement="topLeft" content={<div className="ai-material-detail">
-      <Typography.Text strong>{material.label}</Typography.Text>
-      <div>版本 {material.selection.version}</div>
-      {material.preview && <div>{material.preview}</div>}
-    </div>}>
-      <Button type="text" size="small" className="ai-material-name" title={material.label}
-              aria-label={`查看资料：${material.label}`}>{material.label}</Button>
-    </Popover>
-    <Button type="text" size="small" className="ai-material-remove" icon={<CloseOutlined/>} disabled={disabled}
-            aria-label={`移除资料：${material.label}`}
-            onClick={() => patch({materials: draft.materials.filter(item => item !== material)})}/>
-  </span>;
-  const overflow = draft.materials.slice(capacity);
-  const controls = <>
-    {draft.materials.slice(0, capacity).map(materialChip)}
-    {overflow.length > 0 &&
-      <Popover trigger="click" placement="topLeft"
-               content={<Flex vertical align="start" gap={6}>{overflow.map(materialChip)}</Flex>}>
-        <Button className="ai-material-overflow" size="small"
-                aria-label={`查看另外 ${overflow.length} 项资料`}>+{overflow.length} 项</Button>
-      </Popover>}
-    {draft.rewriteSource &&
-      <Button className="ai-material-overflow" size="small" disabled={disabled} onClick={() => patch({
-      rewriteSource: undefined,
-      historyMode: 'DEFAULT',
-      tools: {mode: 'INHERIT', values: []},
-      assistant: {mode: 'INHERIT', values: []},
-    })}>移除历史回答来源</Button>}
-  </>;
-  const hasMaterials = draft.materials.length > 0 || !!draft.rewriteSource;
-  return <div ref={rowRef} className="ai-materials" hidden={!hasMaterials}>
-    {draft.materials.length > 0 && <span className="ai-material-label" role="status">本次资料
-      <span className="sr-only">已添加 {draft.materials.length} 项</span>
-    </span>}
-    {controls}
-  </div>;
 }
 
 export function ChatHistorySelector({state, disabled}: {

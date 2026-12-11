@@ -71,7 +71,6 @@ import {
   ChatCommandFeedback,
   ChatComposer,
   ChatHistorySelector,
-  ChatMaterials,
   type ChatPanelOptions,
   ChatPreflightDetails,
   toolBindingReference,
@@ -81,9 +80,10 @@ import {
 import {useChatCommands} from './useChatCommands';
 import {type ChatResultEvidence, type VisionChatPart} from '@/services/arte-ai/chatCommands';
 import {useChatComposerDraft} from './chatComposerDraft';
+import {ChatComposerAttachments} from './ChatComposerAttachments';
 import {
   ChatAttachmentMenu,
-  ChatImageDrafts,
+  chatFileState,
   DocumentDownload,
   HistoricalChatImage,
   useChatImages,
@@ -208,6 +208,7 @@ export default function BusinessChatPanel({
     version: number;
     allowConversion: boolean
   }>();
+  const [attachmentReview, setAttachmentReview] = useState<{ clientId: string }>();
   const [imagePreview, setImagePreview] = useState<{
     turnId: string;
     source: 'generated' | 'message';
@@ -349,7 +350,6 @@ export default function BusinessChatPanel({
   }
   const imageCount = imageItems.length + (selectedImage ? 1 : 0);
   const hasImages = imageCount > 0;
-  const attachmentFailed = (item: (typeof images.items)[number]) => item.draft?.state === 'FAILED' || (!item.busy && !!item.notice);
   const materialsUnavailable = !writable ? '当前空间只读。' : location ? '请返回最新聊天后再添加。'
     : imageMode ? '当前生图模式只接收文字描述。' : undefined;
   const attachmentsUnavailable = materialsUnavailable ?? (!config ? '请先选择聊天模型。' : undefined);
@@ -829,12 +829,15 @@ export default function BusinessChatPanel({
     command.available && command.storageError ? '原发送记录无法安全读写。请检查浏览器存储。' : statusReason;
   const mediaStatus = chat.recoveryBlocked || sendAwaitingConfirmation || command.storageError ? primaryStatus
     : !mediaBudget ? '生图模型尚未就绪，请核对使用条件。' : '';
-  const attachmentStatus = imageBlocked ? !option?.imageInputSupported && config ? '请切回带「读图」标签的模型，或移除图片。'
-      : imageUnavailable ?? (imageItems.some(attachmentFailed) ? '有图片处理失败，请重试或移除该图片。' : '等待图片就绪。')
-    : documentBlocked ? documentUnavailable ?? (documentItems.some(attachmentFailed) ? '有文档处理失败，请重试或移除该文档。' : '等待文档就绪。') : '';
+  const failedAttachment = images.items.find(item => (item.removal || item.draft?.state !== 'READY') && chatFileState(item)?.tone === 'error');
+  const attachmentFailure = failedAttachment && `${failedAttachment.name} · ${chatFileState(failedAttachment)?.label}。`;
+  const attachmentStatus = attachmentFailure || (imageBlocked ? !option?.imageInputSupported && config ? '请切回带「读图」标签的模型，或移除图片。'
+      : imageUnavailable ?? (imageCount > 4 ? '本轮最多使用 4 张图片。' : '等待图片就绪。')
+    : documentBlocked ? documentUnavailable ?? '等待文档就绪。' : '');
   const composerStatus = imageMode ? mediaStatus : primaryStatus || attachmentStatus;
   const statusItems = [
     imageMode ? mediaStatus : statusReason,
+    attachmentFailure,
     command.available && command.storageError && '原发送记录无法安全读写。请检查浏览器存储。',
     command.available && command.problem,
     command.available && command.lastReceipt?.state === 'NOT_ACCEPTED' && '已确认原消息未受理，草稿仍可编辑。',
@@ -1304,6 +1307,9 @@ export default function BusinessChatPanel({
                   statusItems={statusItems} hasStatusDetails={hasStatusDetails}
                   statusAction={showConfigurationAction ?
                     <Button type="link" size="small" onClick={openConfiguration}>查看配置</Button> :
+                    failedAttachment && displayedStatus === attachmentFailure ?
+                      <Button type="link" size="small"
+                              onClick={() => setAttachmentReview({clientId: failedAttachment.clientId})}>查看附件</Button> :
                     displayedStatus === '历史读取失败，请刷新状态。' ?
                     <Button type="link" size="small" onClick={() => void chat.loadHistory()}>重试</Button> :
                     displayedStatus === '预算读取失败，请刷新状态。' ?
@@ -1342,13 +1348,14 @@ export default function BusinessChatPanel({
                       {imageMode && imagePrompt.length > 800 &&
                         <Typography.Text type="warning">生图提示词最多 800 个字符。</Typography.Text>}
                     </Flex>}
-                    {selectedImage && <Flex gap={8} align="center">
-                      <Typography.Text>已选本会话生成图片</Typography.Text>
-                      <Button type="link" size="small" onClick={() => setSelectedImage(undefined)}>移除</Button>
-                    </Flex>}
-                    {imageCount > 4 && <Typography.Text type="warning">每轮最多使用 4 张图片。</Typography.Text>}
-                    <ChatImageDrafts images={images} disabled={!writable || !!location}/>
-                    {publicSend && <ChatMaterials state={draftState} disabled={!writable}/>}
+                    <ChatComposerAttachments state={publicSend ? draftState : undefined} images={images}
+                                             materialsDisabled={!writable} filesDisabled={!writable || !!location}
+                                             reviewFile={attachmentReview}
+                                             generated={selectedImage && {
+                                               id: selectedImage.artifactId,
+                                               version: selectedImage.version,
+                                               remove: () => setSelectedImage(undefined)
+                                             }}/>
                   </>}
                   historyControl={publicSend && !imageMode && <ChatHistorySelector state={draftState} disabled={!writable}/>}
                   exampleAction={!imageMode && showExamples &&

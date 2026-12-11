@@ -1,8 +1,9 @@
 import {Alert, Button, Flex, Select} from 'antd';
-import {useEffect, useState} from 'react';
+import {useState} from 'react';
+import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
 import type {ComposerMaterial} from '@/features/ai/chatComposerDraft';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
-import {type ArticleSummary, type ArticleTarget, listWritingArticles} from '@/services/arte-article/writing';
+import type {ArticleTarget} from '@/services/arte-article/writing';
 import type {CapturedRange} from './ArticleAiPanel';
 
 type Kind = 'formal' | 'draft' | 'chapter' | 'range' | 'reference';
@@ -32,62 +33,30 @@ export default function ArticleChatMaterials({
 }) {
   const [kind, setKind] = useState<Kind>();
   const [chosen, setChosen] = useState<string>();
-  const [references, setReferences] = useState<ArticleSummary[]>([]);
-  const [cursor, setCursor] = useState<string>();
-  const [nextCursor, setNextCursor] = useState<string | null>();
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    if (kind !== 'reference' || !active) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError('');
-    void listWritingArticles({workspaceFilters: [target.scope], limit: 30, cursor}, controller.signal)
-      .then(result => {
-        if (controller.signal.aborted) return;
-        const incoming = result.items.filter(item => item.articleId !== target.articleId);
-        setReferences(previous => [...new Map([...(cursor ? previous : []), ...incoming].map(item => [item.articleId, item])).values()]);
-        setNextCursor(result.nextCursor);
-      }).catch(() => {
-        if (!controller.signal.aborted) setError('暂时无法读取同空间参考文章，可重新选择资料范围后重试。');
-      }).finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [active, kind, cursor, target.articleId, target.scope.tenantId, target.scope.workspaceId]);
 
   function add() {
     setError('');
-    if (!kind || disabled || materials.length >= 16) return;
+    if (!kind || kind === 'reference' || disabled || materials.length >= 16) return;
     try {
-      let item: ComposerMaterial;
-      if (kind === 'reference') {
-        const reference = references.find(article => article.articleId === chosen);
-        if (!reference) return;
-        item = {
-          label: reference.title,
-          selection: {resourceType: 'article', resourceId: reference.articleId, version: String(reference.revisionNo)}
-        };
-      } else {
-        if (!clean && kind !== 'formal') throw new Error('请先同步修改，再选取当前编辑资料。');
-        if (kind === 'draft' && (!base.draftId || base.draftRevision == null)) throw new Error('当前没有已同步私有草稿。');
-        const range = kind === 'range' ? capture() : undefined;
-        const chapter = kind === 'chapter' ? chapters.find(chapter => chapter.id === chosen) : undefined;
-        if (kind === 'chapter' && !chapter) return;
-        const fixed = range?.base ?? base;
-        const draft = kind !== 'formal' && !!fixed.draftId;
-        const excerpt = range?.text.trim().replace(/\s+/g, ' ');
-        item = {
-          label: range ? '正文选区' : chapter?.title ?? (draft ? '整篇已同步草稿' : '整篇正式正文'),
-          ...(excerpt ? {preview: excerpt.length > 120 ? `${excerpt.slice(0, 120).replace(/[\uD800-\uDBFF]$/, '')}…` : excerpt} : {}),
-          selection: {
-            resourceType: 'article', resourceId: target.articleId, version: String(fixed.revisionNo),
-            ...(draft ? {draftId: fixed.draftId, draftRevision: fixed.draftRevision} : {}),
-            ...(range ? {rangeRef: `${range.range.nodeId}:${range.range.from}:${range.range.to}`}
-              : chapter ? {rangeRef: `chapter:${chapter.id}`} : {})
-          },
-        };
-      }
+      if (!clean && kind !== 'formal') throw new Error('请先同步修改，再选取当前编辑资料。');
+      if (kind === 'draft' && (!base.draftId || base.draftRevision == null)) throw new Error('当前没有已同步私有草稿。');
+      const range = kind === 'range' ? capture() : undefined;
+      const chapter = kind === 'chapter' ? chapters.find(chapter => chapter.id === chosen) : undefined;
+      if (kind === 'chapter' && !chapter) return;
+      const fixed = range?.base ?? base;
+      const draft = kind !== 'formal' && !!fixed.draftId;
+      const excerpt = range?.text.trim().replace(/\s+/g, ' ');
+      const item: ComposerMaterial = {
+        label: range ? '正文选区' : chapter?.title ?? (draft ? '整篇已同步草稿' : '整篇正式正文'),
+        ...(excerpt ? {preview: excerpt.length > 120 ? `${excerpt.slice(0, 120).replace(/[\uD800-\uDBFF]$/, '')}…` : excerpt} : {}),
+        selection: {
+          resourceType: 'article', resourceId: target.articleId, version: String(fixed.revisionNo),
+          ...(draft ? {draftId: fixed.draftId, draftRevision: fixed.draftRevision} : {}),
+          ...(range ? {rangeRef: `${range.range.nodeId}:${range.range.from}:${range.range.to}`}
+            : chapter ? {rangeRef: `chapter:${chapter.id}`} : {})
+        },
+      };
       if (materials.some(value => JSON.stringify(value.selection) === JSON.stringify(item.selection))) {
         setError('已添加这份固定资料。');
         return;
@@ -113,25 +82,15 @@ export default function ArticleChatMaterials({
                 setKind(value);
                 setChosen(undefined);
                 setError('');
-                if (value === 'reference') setCursor(undefined);
               }}/>
-      {(kind === 'chapter' || kind === 'reference') && <Select size="small"
-                                                               aria-label={kind === 'chapter' ? '选择固定章节' : '选择参考文章'}
-                                                               value={chosen}
-                                                               placeholder={kind === 'chapter' ? '选择章节' : '选择文章'}
-                                                               loading={loading} onChange={setChosen}
-                                                               showSearch={{optionFilterProp: 'label'}}
-                                                               options={kind === 'chapter' ? chapters.map(value => ({
-                                                                   value: value.id,
-                                                                   label: value.title
-                                                                 }))
-                                                                 : references.map(value => ({
-                                                                   value: value.articleId,
-                                                                   label: `${value.title} · 修订 ${value.revisionNo}`
-                                                                 }))}/>}
-      {kind === 'reference' && nextCursor &&
-        <Button size="small" disabled={loading} onClick={() => setCursor(nextCursor)}>加载更多</Button>}
-      {kind && <Button size="small" disabled={disabled || ((kind === 'reference' || kind === 'chapter') && !chosen)}
+    {kind === 'chapter' &&
+      <Select size="small" aria-label="选择固定章节" value={chosen} placeholder="选择章节" onChange={setChosen}
+              showSearch={{optionFilterProp: 'label'}}
+              options={chapters.map(chapter => ({value: chapter.id, label: chapter.title}))}/>}
+    {kind === 'reference' && active && <ChatArticlePicker scope={target.scope} excludeArticleId={target.articleId}
+                                                          materials={materials} onChange={onChange} disabled={disabled}
+                                                          onClose={onClose}/>}
+    {kind && kind !== 'reference' && <Button size="small" disabled={disabled || (kind === 'chapter' && !chosen)}
                        onMouseDown={event => event.preventDefault()} onClick={add}>添加资料</Button>}
       {!!materials.length &&
         <Button size="small" disabled={disabled} onClick={() => onChange([])}>清除本轮资料</Button>}

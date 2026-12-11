@@ -2,7 +2,8 @@ import React from 'react';
 import {ConfigProvider} from 'antd';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
-import {ChatComposer, ChatHistorySelector, ChatMaterials, TurnSelectors} from './ChatComposer';
+import {ChatComposer, ChatHistorySelector, TurnSelectors} from './ChatComposer';
+import {ChatComposerAttachments} from './ChatComposerAttachments';
 
 afterEach(() => {
   cleanup();
@@ -205,12 +206,12 @@ it('shows selected materials on demand and uses a separate remove action', async
   const state = {
     draft: {materials: [], rewriteSource: undefined},
     patch: vi.fn()
-  } as unknown as React.ComponentProps<typeof ChatMaterials>['state'];
+  } as unknown as NonNullable<React.ComponentProps<typeof ChatComposerAttachments>['state']>;
   const materials = (value: typeof state) => <ConfigProvider theme={{token: {motion: false}}}>
-    <ChatMaterials state={value} disabled={false}/>
+    <ChatComposerAttachments state={value}/>
   </ConfigProvider>;
   const view = render(materials(state));
-  expect(view.container.querySelector('.ai-materials')).toHaveAttribute('hidden');
+  expect(screen.queryByRole('list', {name: '本轮添加内容'})).not.toBeInTheDocument();
   const material = {
     label: '文章',
     preview: '选区摘录',
@@ -218,14 +219,12 @@ it('shows selected materials on demand and uses a separate remove action', async
   };
   const reference = {label: '参考文章', selection: {resourceType: 'article' as const, resourceId: 'b', version: '2'}};
   view.rerender(materials({...state, draft: {...state.draft, materials: [material, reference]}}));
-  expect(view.container.querySelector('.ai-materials')).not.toHaveAttribute('hidden');
-  expect(screen.getByText('本次资料')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', {name: '查看资料：文章'}));
+  expect(screen.getByRole('list', {name: '本轮添加内容'})).toHaveClass('tiny-scrollbar');
+  fireEvent.click(screen.getByRole('button', {name: '查看文章 · 文章'}));
   await waitFor(() => expect(screen.getByText('选区摘录')).toBeVisible());
   expect(state.patch).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', {name: '查看另外 1 项资料'}));
-  expect(await screen.findByRole('button', {name: '查看资料：参考文章'})).toBeVisible();
-  fireEvent.click(screen.getByRole('button', {name: '移除资料：参考文章'}));
+  expect(screen.getByRole('button', {name: '查看文章 · 参考文章'})).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '移除文章 · 参考文章'}));
   expect(state.patch).toHaveBeenCalledWith({materials: [material]});
 });
 

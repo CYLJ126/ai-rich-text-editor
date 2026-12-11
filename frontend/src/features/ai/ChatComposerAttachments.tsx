@@ -1,0 +1,135 @@
+import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
+import {CloseOutlined, LoadingOutlined} from '@ant-design/icons';
+import {Button, Popover, Typography} from 'antd';
+import {isChatDocument} from '@/services/arte-ai/images';
+import {ChatFileDraftDetail, chatFileState, type useChatImages} from './ChatImageUploads';
+import type {ComposerMaterial, useChatComposerDraft} from './chatComposerDraft';
+
+type Attachment = {
+  key: string;
+  label: string;
+  details: ReactNode;
+  thumbnail?: string;
+  state?: ReturnType<typeof chatFileState>;
+  remove?: () => void;
+  removing?: boolean;
+};
+
+function materialLabel({label, selection}: ComposerMaterial) {
+  if (selection.resourceType !== 'article') return `资料 · ${label}`;
+  if (selection.rangeRef?.startsWith('chapter:')) return `章节 · ${label}`;
+  if (selection.rangeRef) return label === '正文选区' ? '选区 · 正文' : `选区 · ${label}`;
+  return `文章 · ${label}`;
+}
+
+function reveal(row: HTMLUListElement | null, key: string | undefined, focus = false) {
+  if (!row || !key) return false;
+  const chip = Array.from(row.children).find(child => (child as HTMLElement).dataset.attachmentKey === key);
+  if (!chip) return false;
+  const viewport = row.getBoundingClientRect();
+  const item = chip.getBoundingClientRect();
+  if (item.left < viewport.left) row.scrollLeft += item.left - viewport.left - 2;
+  else if (item.right > viewport.right) row.scrollLeft += item.right - viewport.right + 2;
+  if (focus) chip.querySelector<HTMLButtonElement>('.ai-attachment-name')?.focus({preventScroll: true});
+  return true;
+}
+
+export function ChatComposerAttachments({state, images, materialsDisabled, filesDisabled, generated, reviewFile}: {
+  state?: ReturnType<typeof useChatComposerDraft>;
+  images?: ReturnType<typeof useChatImages>;
+  materialsDisabled?: boolean;
+  filesDisabled?: boolean;
+  generated?: { id: string; version: number; remove: () => void };
+  reviewFile?: { clientId: string };
+}) {
+  const row = useRef<HTMLUListElement>(null);
+  const [order, setOrder] = useState<string[]>([]);
+  const [openKey, setOpenKey] = useState<string>();
+  const attachments: Attachment[] = [];
+
+  if (state) {
+    const {draft, patch} = state;
+    for (const material of draft.materials) {
+      attachments.push({
+        key: `material:${JSON.stringify(material.selection)}`, label: materialLabel(material),
+        details: <>
+          <div>版本 {material.selection.version}</div>
+          {material.preview && <div>{material.preview}</div>}</>,
+        remove: materialsDisabled ? undefined : () => patch({materials: draft.materials.filter(item => item !== material)})
+      });
+    }
+    if (draft.rewriteSource) attachments.push({
+      key: `answer:${JSON.stringify(draft.rewriteSource)}`, label: '来源 · 历史回答',
+      details: '本次消息引用了会话中的历史回答。',
+      remove: materialsDisabled ? undefined : () => patch({
+        rewriteSource: undefined, historyMode: 'DEFAULT',
+        tools: {mode: 'INHERIT', values: []}, assistant: {mode: 'INHERIT', values: []}
+      })
+    });
+  }
+
+  if (images) {
+    for (const item of images.items) {
+      attachments.push({
+        key: `file:${item.clientId}`,
+        label: `${isChatDocument(item.mediaType) ? '文档' : '图片'} · ${item.name}`,
+        thumbnail: item.preview,
+        state: chatFileState(item),
+        details: <ChatFileDraftDetail item={item} images={images} disabled={filesDisabled}/>,
+        remove: filesDisabled ? undefined : () => images.remove(item),
+        removing: !!item.removal && !!item.busy
+      });
+    }
+  }
+
+  if (generated) attachments.push({
+    key: `generated:${generated.id}:${generated.version}`, label: '图片 · 本会话生成图片',
+    details: <div>版本 {generated.version}</div>, remove: generated.remove
+  });
+
+  const byKey = new Map(attachments.map(attachment => [attachment.key, attachment]));
+  const additions = attachments.filter(attachment => !order.includes(attachment.key)).map(attachment => attachment.key);
+  const nextOrder = [...order.filter(key => byKey.has(key)), ...additions];
+  useLayoutEffect(() => {
+    if (additions.length || nextOrder.length !== order.length) {
+      setOrder(nextOrder);
+      reveal(row.current, additions.at(-1));
+    }
+    if (openKey && !byKey.has(openKey)) setOpenKey(undefined);
+  });
+
+  useLayoutEffect(() => {
+    if (!reviewFile) return;
+    const key = `file:${reviewFile.clientId}`;
+    if (reveal(row.current, key, true)) setOpenKey(key);
+  }, [reviewFile]);
+
+  return <>
+    {nextOrder.length > 0 && <ul ref={row} className="ai-composer-attachments tiny-scrollbar" aria-label="本轮添加内容">
+      {nextOrder.map(key => {
+        const attachment = byKey.get(key)!;
+        return <li key={key} data-attachment-key={key} className="ai-attachment-chip">
+          <Popover trigger="click" placement="topLeft" open={openKey === key} destroyOnHidden
+                   onOpenChange={open => setOpenKey(current => open ? key : current === key ? undefined : current)}
+                   content={<div className="ai-attachment-detail">
+                     <Typography.Text strong>{attachment.label}</Typography.Text>
+                     {attachment.details}
+                   </div>}>
+            <Button type="text" size="small" className="ai-attachment-name" title={attachment.label}
+                    aria-label={`查看${attachment.label}`} aria-expanded={openKey === key}>
+              {attachment.thumbnail && <img className="ai-attachment-thumbnail" src={attachment.thumbnail} alt=""/>}
+              <span className="ai-attachment-label">{attachment.label}</span>
+            </Button>
+          </Popover>
+          {attachment.state && <span className="ai-attachment-state" data-tone={attachment.state.tone} role="status">
+            {attachment.state.tone === 'busy' && <LoadingOutlined aria-hidden/>}{attachment.state.label}
+          </span>}
+          {attachment.remove &&
+            <Button type="text" size="small" className="ai-attachment-remove" icon={<CloseOutlined/>}
+                    aria-label={`移除${attachment.label}`} onClick={attachment.remove} disabled={attachment.removing}/>}
+        </li>;
+      })}
+    </ul>}
+    {images?.notice && <small role="status">{images.notice}</small>}
+  </>;
+}

@@ -4,7 +4,8 @@ import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from '@tes
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
 import * as api from '@/services/arte-ai/images';
-import {ChatAttachmentMenu, ChatImageDrafts, filterChatImageFiles, HistoricalChatImage, useChatImages} from './ChatImageUploads';
+import {ChatAttachmentMenu, filterChatImageFiles, HistoricalChatImage, useChatImages} from './ChatImageUploads';
+import {ChatComposerAttachments} from './ChatComposerAttachments';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/images', async original => ({
@@ -186,9 +187,12 @@ it.each([
   const view = renderHook(() => useChatImages(context, 'chat'));
   act(() => view.result.current.add([svg]));
   await waitFor(() => expect(view.result.current.items[0]?.draft?.state).toBe('FAILED'));
-  render(<ChatImageDrafts images={view.result.current}/>);
-  expect(screen.getByText(message)).toBeVisible();
-  expect(screen.getByRole('button', {name: '移除 chart.svg'})).toBeVisible();
+  render(<ConfigProvider theme={{token: {motion: false}}}><ChatComposerAttachments
+    images={view.result.current}/></ConfigProvider>);
+  expect(screen.getByText('处理失败')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '查看图片 · chart.svg'}));
+  await waitFor(() => expect(screen.getByText(message)).toBeVisible());
+  expect(screen.getByRole('button', {name: '移除图片 · chart.svg'})).toBeVisible();
 });
 
 it('shows the server-selected frame count and preserves the first-frame label for old derivatives', async () => {
@@ -201,11 +205,15 @@ it('shows the server-selected frame count and preserves the first-frame label fo
   const view = renderHook(() => useChatImages(context, 'chat'));
   act(() => view.result.current.add([animated]));
   await waitFor(() => expect(view.result.current.items[0]?.preview).toBe('blob:preview'));
-  const visible = render(<ChatImageDrafts images={view.result.current} disabled/>);
-  expect(screen.getByText('已就绪 · 模型按顺序分析 4 / 12 帧')).toBeVisible();
+  const attachments = () => <ConfigProvider theme={{token: {motion: false}}}>
+    <ChatComposerAttachments images={view.result.current} filesDisabled/>
+  </ConfigProvider>;
+  const visible = render(attachments());
+  fireEvent.click(screen.getByRole('button', {name: '查看图片 · animation.webp'}));
+  await waitFor(() => expect(screen.getByText('已就绪 · 模型按顺序分析 4 / 12 帧')).toBeVisible());
   vi.mocked(api.readChatImage).mockResolvedValue({...normalized, visionFrames: 1});
   act(() => view.result.current.refreshSent());
   await waitFor(() => expect(view.result.current.items[0]?.draft?.visionFrames).toBe(1));
-  visible.rerender(<ChatImageDrafts images={view.result.current} disabled/>);
+  visible.rerender(attachments());
   expect(screen.getByText('已就绪 · 识图时仅使用首帧')).toBeVisible();
 });

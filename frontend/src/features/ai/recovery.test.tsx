@@ -574,6 +574,10 @@ it.each([
   {workArea: 'chat', prompt: '识别文字'},
   {workArea: 'article:a1', prompt: ''},
 ])('sends a ready picture in $workArea with one action and the fee ticket', async ({workArea, prompt}) => {
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn(() => 'blob:ready-picture');
+    static revokeObjectURL = vi.fn();
+  });
   const settings = {assistant: null, tools: []};
   const expiresAt = '2099-11-14T10:00:00Z';
   const file = new File(['image'], 'image.png', {type: 'image/png'});
@@ -603,13 +607,15 @@ it.each([
     limits: {maxInputTokens: 32768, maxOutputTokens: 512, maxInputBytes: 65536, maxOutputBytes: 65536, maxTimeoutSeconds: 120},
     defaults: {maxInputTokens: 32768, maxOutputTokens: 512, timeoutSeconds: 60},
   };
+  const article = {resourceType: 'article', resourceId: 'a1', version: '7'};
   const panel = (selected: api.ChatModelOption) => <ConfigProvider theme={{token: {motion: false}}}><BusinessChatPanel
                             config={{...config, bindingId: selected.binding.id}} context={context}
                             conversation={conversation} options={[selected]} dirty={false}
                             presentation={{
                               workArea,
                               publicSend: true,
-                              initiallyCompact: workArea.startsWith('article:')
+                              initiallyCompact: workArea.startsWith('article:'),
+                              initialMaterials: [{label: 'ARTE 评测', selection: article}]
                             }}
                             onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/></ConfigProvider>;
@@ -623,12 +629,14 @@ it.each([
   fireEvent.click(await screen.findByRole('button', {name: '上传图片'}));
   expect(openImagePicker).toHaveBeenCalledOnce();
   fireEvent.change(imageInput, {target: {files: [file]}});
-  await screen.findByText('已就绪');
+  const attachments = within(screen.getByRole('list', {name: '本轮添加内容'}));
+  expect(attachments.getByRole('button', {name: '查看文章 · ARTE 评测'})).toBeVisible();
+  await waitFor(() => expect(attachments.getByRole('button', {name: '查看图片 · image.png'}).querySelector('img')).toBeInTheDocument());
   if (prompt) {
     fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: prompt}});
     const pro = {...option, displayName: 'deepseek-v4-pro', binding: {...option.binding, id: 'pro'}, imageInputSupported: false};
     view.rerender(panel(pro));
-    expect(screen.getByText('image.png')).toBeVisible();
+    expect(attachments.getByRole('button', {name: '查看图片 · image.png'})).toBeVisible();
     expect(await screen.findByText('请切回带「读图」标签的模型，或移除图片。')).toBeVisible();
     const rejected = new File(['another image'], 'other.png', {type: 'image/png'});
     fireEvent.drop(view.container.querySelector('.ai-composer')!, {dataTransfer: {files: [rejected]}});
@@ -648,7 +656,8 @@ it.each([
   expect(screen.queryByText('确认本轮费用')).not.toBeInTheDocument();
   expect(publicChat.preflightChat).toHaveBeenCalledOnce();
   const [preflight] = vi.mocked(publicChat.preflightChat).mock.calls[0];
-  expect(preflight.intent).toMatchObject({content: [
+  expect(preflight.intent).toMatchObject({
+    resources: [article], content: [
     ...(prompt ? [{type: 'TEXT', text: prompt}] : []),
     {type: 'IMAGE', source: {kind: 'DRAFT', draftId: 'image-draft', version: 3}},
   ]});
@@ -838,7 +847,7 @@ it('keeps the latest successful image in the chat and preserves the open gallery
     fireEvent.click(dialog.getByRole('button', {name: '下一张图片'}));
     fireEvent.click(dialog.getByRole('button', {name: '用于下一轮提问'}));
     fireEvent.click(await screen.findByRole('button', {name: '使用规范化图片'}));
-    expect(await screen.findByText('已选本会话生成图片')).toBeVisible();
+    expect(await screen.findByRole('button', {name: '查看图片 · 本会话生成图片'})).toBeVisible();
 
     mounted.unmount();
     failedRerun = true;

@@ -7,13 +7,20 @@ import {type ArticleSummary, listWritingArticles} from '@/services/arte-article/
 type PickerControls = Parameters<NonNullable<ChatPanelOptions['renderMaterialPicker']>>[0];
 
 /** The chat entry can reference formal article revisions from its current workspace. */
-export default function ChatArticlePicker({scope, materials, onChange, disabled, onClose}: PickerControls & {
-  scope: ArticleScope
+export default function ChatArticlePicker({
+                                            scope,
+                                            materials,
+                                            onChange,
+                                            disabled,
+                                            onClose,
+                                            excludeArticleId
+                                          }: PickerControls & {
+  scope: ArticleScope;
+  excludeArticleId?: string;
 }) {
   const [articles, setArticles] = useState<ArticleSummary[]>([]);
   const [cursor, setCursor] = useState<string>();
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [listFailed, setListFailed] = useState(false);
@@ -28,7 +35,8 @@ export default function ChatArticlePicker({scope, materials, onChange, disabled,
     void listWritingArticles({workspaceFilters: [scope], limit: 30, cursor}, controller.signal)
       .then(result => {
         if (controller.signal.aborted) return;
-        const inScope = result.items.filter(item => item.scope.tenantId === scope.tenantId && item.scope.workspaceId === scope.workspaceId);
+        const inScope = result.items.filter(item => item.articleId !== excludeArticleId &&
+          item.scope.tenantId === scope.tenantId && item.scope.workspaceId === scope.workspaceId);
         setArticles(previous => [...new Map([...(cursor ? previous : []), ...inScope].map(item => [item.articleId, item])).values()]);
         setNextCursor(result.nextCursor && result.nextCursor !== cursor ? result.nextCursor : null);
       })
@@ -42,11 +50,11 @@ export default function ChatArticlePicker({scope, materials, onChange, disabled,
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [cursor, retry, scope.tenantId, scope.workspaceId]);
+  }, [cursor, retry, scope.tenantId, scope.workspaceId, excludeArticleId]);
 
-  function add() {
-    const article = articles.find(item => item.articleId === selected);
-    if (!article || loading || disabled || materials.length >= 16 ||
+  function add(articleId: string) {
+    const article = articles.find(item => item.articleId === articleId);
+    if (!article || loading || disabled || materials.length >= 16 || article.articleId === excludeArticleId ||
       article.scope.tenantId !== scope.tenantId || article.scope.workspaceId !== scope.workspaceId) return;
     const selection = {
       resourceType: 'article' as const,
@@ -63,21 +71,16 @@ export default function ChatArticlePicker({scope, materials, onChange, disabled,
 
   return <Flex vertical gap={8} className="ai-material-picker">
     <Typography.Text strong>引用工作空间文章</Typography.Text>
-    <Select aria-label="选择参考文章" placeholder="选择文章" value={selected} loading={loading}
-            disabled={disabled || materials.length >= 16} showSearch={{optionFilterProp: 'label'}}
+    <Select<string> aria-label="选择参考文章" placeholder="选择文章并添加" value={null} loading={loading}
+                    disabled={disabled || loading || materials.length >= 16} showSearch={{optionFilterProp: 'label'}}
             options={articles.map(article => ({
               value: article.articleId,
               label: `${article.title} · 修订 ${article.revisionNo}`
             }))}
-            onChange={value => {
-              setSelected(value);
-              setError('');
-            }}/>
+                    onSelect={add}/>
     {nextCursor && <Button size="small" disabled={loading} onClick={() => setCursor(nextCursor)}>加载更多</Button>}
     {materials.length >= 16 && <Typography.Text type="secondary">最多添加 16 项资料。</Typography.Text>}
     {error && <Alert type="warning" title={error} action={listFailed &&
       <Button size="small" onClick={() => setRetry(value => value + 1)}>重试</Button>}/>}
-    <Button size="small" type="primary" disabled={!selected || loading || disabled || materials.length >= 16}
-            onClick={add}>添加文章</Button>
   </Flex>;
 }

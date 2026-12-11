@@ -1132,11 +1132,6 @@
   border-color: transparent;
 }
 
-.ai-material-overflow.ant-btn {
-  height: 29px;
-  border-radius: 999px;
-}
-
 .ai-compose-send {
   flex: none;
   margin-inline-start: auto;
@@ -1222,56 +1217,84 @@
   width: 100%;
 }
 
-.ai-materials {
+.ai-composer-attachments {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
-  min-width: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
 }
 
-.ai-materials[hidden] {
-  display: none;
-}
-
-.ai-material-label {
-  flex: none;
-  color: var(--ant-color-text-secondary, #595959);
-  font-size: 12px;
-}
-
-.ai-materials > .ant-btn {
-  flex: 0 0 auto;
-}
-
-.ai-material-chip {
+.ai-attachment-chip {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  min-width: 0;
-  max-width: min(170px, 100%);
+  max-inline-size: min(250px, 100%);
+  block-size: 30px;
   padding: 2px 4px;
   border-radius: 999px;
   background: #dff2e6;
+  white-space: nowrap;
 }
 
-.ai-material-chip .ant-btn:not(:disabled) {
+.ai-attachment-chip .ant-btn:not(:disabled) {
   color: #176b43;
 }
 
-.ai-material-name.ant-btn {
+.ai-attachment-name.ant-btn {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  justify-content: flex-start;
+  padding-inline: 6px;
+}
+
+.ai-attachment-label {
   display: block;
-  min-width: 0;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.ai-material-remove.ant-btn {
+.ai-attachment-remove.ant-btn, .ai-attachment-state, .ai-attachment-thumbnail {
   flex: none;
 }
 
-.ai-material-detail {
+.ai-attachment-thumbnail {
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.ai-attachment-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #176b43;
+}
+
+.ai-attachment-state[data-tone='error'] {
+  color: #a4262c;
+}
+
+.ai-attachment-detail {
   max-width: min(264px, calc(100vw - 48px));
   overflow-wrap: anywhere;
+}
+
+.ai-attachment-preview {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 180px;
+  object-fit: contain;
 }
 
 .ai-material-picker {

@@ -144,7 +144,8 @@ export function ChatAttachmentMenu({unavailable, onFiles, renderMaterials, mater
   return <>
     <ChatFileInput input={imageInput} accept={ATTACHMENT_ACCEPT.image} onFiles={files => onFiles(files, 'image')}/>
     <ChatFileInput input={documentInput} accept={ATTACHMENT_ACCEPT.document} onFiles={files => onFiles(files, 'document')}/>
-    <Popover trigger="hover" placement="topLeft" mouseEnterDelay={0.05} mouseLeaveDelay={0.15} open={!!page}
+    <Popover trigger={page === 'materials' ? 'click' : 'hover'} placement="topLeft"
+             mouseEnterDelay={0.05} mouseLeaveDelay={0.15} open={!!page}
       onOpenChange={open => {
         if (!open) {
           focusOnOpen.current = false;
@@ -170,7 +171,7 @@ export function ChatAttachmentMenu({unavailable, onFiles, renderMaterials, mater
       <Button ref={trigger} type="text" shape="circle" className="ai-attachment-add" icon={<PlusOutlined/>}
               aria-label="添加附件或资料" aria-expanded={!!page} aria-controls={page ? id : undefined}
               onClick={event => {
-                if (event.detail === 0) {
+                if (page !== 'materials' && event.detail === 0) {
                   showPage('actions');
                 }
               }} onKeyDown={event => {
@@ -558,33 +559,38 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
     full: items.length >= MAX_FILES, documentsFull: items.filter(item => isChatDocument(item.mediaType)).length >= MAX_DOCUMENTS};
 }
 
-export function ChatImageDrafts({images, disabled}: {
-  images: ReturnType<typeof useChatImages>; disabled?: boolean;
+export function chatFileState(item: Item) {
+  if (!item.removal && item.draft?.state === 'READY' && !item.notice) return;
+  if (item.busy) return {tone: 'busy', label: item.removal ? '移除中' : '处理中'} as const;
+  if (item.removal) return {tone: 'error', label: '移除待确认'} as const;
+  if (item.draft?.state === 'FAILED') return {tone: 'error', label: '处理失败'} as const;
+  if (item.notice) return {tone: 'error', label: '待处理'} as const;
+  if (!item.draft || item.draft.canUpload) return {tone: 'error', label: '待续传'} as const;
+  if (item.draft.state !== 'READY') return {tone: 'busy', label: '处理中'} as const;
+  return undefined;
+}
+
+export function ChatFileDraftDetail({item, images, disabled}: {
+  item: Item; images: ReturnType<typeof useChatImages>; disabled?: boolean;
 }) {
-  if (!images.items.length && !images.notice) {
-    return null;
-  }
-  return <div className="ai-images">
-    {images.items.length > 0 && <ul className="ai-image-list">
-      {images.items.map(item => <li className="ai-image-item" key={item.clientId}>
-        {item.preview && <a href={item.preview} target="_blank" rel="noopener noreferrer" aria-label={`预览 ${item.name}`}>
-          <img src={item.preview} alt={item.name}/>
-        </a>}
-        <span className="ai-image-name" title={item.name}>{item.name}</span>
-        <small role="status">{item.removal ? item.busy ? '正在移除图片…' : '移除结果待确认。'
-          : item.notice ?? (item.draft ? feedback(item.draft) : item.busy ? '正在准备上传…' : '请选择原文件继续上传。')}</small>
-        {!disabled && <div className="ai-image-actions">
-          {!item.removal && !item.busy && (item.notice || !item.draft || item.draft.canUpload) &&
-            (item.file || item.draft && !item.draft.canUpload
-              ? <button type="button" className="ai-image-button" onClick={() => images.retry(item, !!item.file)}>重试</button>
-              : <ChatImagePicker text="重选文件" onFiles={files => images.resumeFile(item, files)}/>)}
-          <button type="button" className="ai-image-button" onClick={() => images.remove(item)}
-                  aria-label={`移除 ${item.name}`}>{item.removal && !item.busy ? '核对移除' : '移除'}</button>
-        </div>}
-      </li>)}
-    </ul>}
-    {images.notice && <small role="status">{images.notice}</small>}
-  </div>;
+  const canRetry = !item.removal && !item.busy && (item.notice || !item.draft || item.draft.canUpload);
+  return <Flex vertical align="start" gap={6}>
+    {item.preview && <a href={item.preview} target="_blank" rel="noopener noreferrer" aria-label={`预览 ${item.name}`}>
+      <img className="ai-attachment-preview" src={item.preview} alt={item.name}/>
+    </a>}
+    <small role="status">{item.removal ? item.busy ? '正在移除附件…' : '移除结果待确认。'
+      : item.notice ?? (item.draft ? feedback(item.draft) : item.busy ? '正在准备上传…' : '请选择原文件继续上传。')}</small>
+    {!disabled && <Flex gap={6} wrap>
+      {canRetry && (item.file || item.draft && !item.draft.canUpload
+        ?
+        <button type="button" className="ai-image-button" onClick={() => images.retry(item, !!item.file)}>重试</button>
+        : <ChatImagePicker text="重选文件" onFiles={files => images.resumeFile(item, files)}/>)}
+      <button type="button" className="ai-image-button" onClick={() => images.remove(item)}
+              aria-label={`在详情中移除 ${item.name}`} disabled={!!item.removal && !!item.busy}>
+        {item.removal && !item.busy ? '核对移除' : '移除'}
+      </button>
+    </Flex>}
+  </Flex>;
 }
 
 export function useHistoryDocuments(context: BrowserContext, conversationId: string, enabled: boolean, turns: string[]) {

@@ -1,20 +1,23 @@
-import React, {useState} from 'react';
+import React from 'react';
 import {ConfigProvider} from 'antd';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
+import ArticleChatMaterials from '@/features/article/ai/ArticleChatMaterials';
 import ChatArticlePicker from './ChatArticlePicker';
+import {ChatComposerAttachments} from './ChatComposerAttachments';
 import {ChatAttachmentMenu} from './ChatImageUploads';
-import type {ComposerMaterial} from './chatComposerDraft';
+import {useChatComposerDraft} from './chatComposerDraft';
 import {listWritingArticles} from '@/services/arte-article/writing';
 
 vi.mock('@/services/arte-article/writing', () => ({listWritingArticles: vi.fn()}));
 const scope = {tenantId: 'tenant', workspaceId: 'workspace'};
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
   vi.resetAllMocks();
 });
 
-it('adds a fixed revision from the current workspace and rejects duplicates', async () => {
+it.each(['chat', 'article'])('choosing a reference adds its fixed revision immediately in %s', async workArea => {
   vi.mocked(listWritingArticles).mockResolvedValue({
     items: [{
       scope,
@@ -23,41 +26,50 @@ it('adds a fixed revision from the current workspace and rejects duplicates', as
       revisionNo: 7
     } as never], nextCursor: null
   });
-  const changed = vi.fn();
-
   function Example() {
-    const [materials, setMaterials] = useState<ComposerMaterial[]>([]);
-    return <ChatAttachmentMenu unavailable={{}} onFiles={vi.fn()}
-      renderMaterials={onClose => <ChatArticlePicker scope={scope} materials={materials} disabled={false} onClose={onClose} onChange={items => {
-      setMaterials(items);
-      changed(items);
-    }}/>}/>;
+    const state = useChatComposerDraft({userId: 'picker', scope}, 'conversation', workArea, []);
+    return <>
+      <ChatComposerAttachments state={state}/>
+      <ChatAttachmentMenu unavailable={{}} onFiles={vi.fn()} renderMaterials={onClose => {
+        const props = {
+          materials: state.draft.materials, disabled: false, onClose,
+          onChange: (materials: typeof state.draft.materials) => state.patch({materials})
+        };
+        return workArea === 'chat' ? <ChatArticlePicker scope={scope} {...props}/> :
+          <ArticleChatMaterials active target={{scope, articleId: 'current'}} base={{articleVersion: 1, revisionNo: 1}}
+                                clean chapters={[]} capture={vi.fn()} {...props}/>;
+      }}/>
+    </>;
   }
 
   render(<ConfigProvider theme={{token: {motion: false}}}><Example/></ConfigProvider>);
   const add = screen.getByRole('button', {name: '添加附件或资料'});
-  fireEvent.click(add);
-  expect(listWritingArticles).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByRole('button', {name: '引用资料'}));
+
+  async function chooseArticle() {
+    fireEvent.click(add);
+    fireEvent.click(await screen.findByRole('button', {name: '引用资料'}));
+    if (workArea === 'article') {
+      fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择资料类型'}));
+      fireEvent.click(await screen.findByText('同空间参考文章'));
+    }
+    const picker = await screen.findByRole('combobox', {name: '选择参考文章'});
+    await waitFor(() => expect(picker).not.toBeDisabled());
+    fireEvent.mouseDown(picker);
+    fireEvent.click(await screen.findByText('文章一 · 修订 7'));
+  }
+
+  expect(screen.queryByRole('list', {name: '本轮添加内容'})).not.toBeInTheDocument();
+  await chooseArticle();
   await waitFor(() => expect(listWritingArticles).toHaveBeenCalledWith({
     workspaceFilters: [scope],
     limit: 30,
     cursor: undefined
   }, expect.any(AbortSignal)));
-  fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择参考文章'}));
-  fireEvent.click(await screen.findByText('文章一 · 修订 7'));
-  fireEvent.click(screen.getByRole('button', {name: '添加文章'}));
-  expect(changed).toHaveBeenCalledWith([{
-    label: '文章一',
-    selection: {resourceType: 'article', resourceId: 'a1', version: '7'}
-  }]);
+  expect(screen.getByRole('list', {name: '本轮添加内容'})).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '查看文章 · 文章一'}));
+  await waitFor(() => expect(screen.getByText('版本 7')).toBeVisible());
   expect(add).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(add);
-  fireEvent.click(await screen.findByRole('button', {name: '引用资料'}));
-  await waitFor(() => expect(listWritingArticles).toHaveBeenCalledTimes(2));
-  fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择参考文章'}));
-  fireEvent.click(await screen.findByText('文章一 · 修订 7'));
-  fireEvent.click(screen.getByRole('button', {name: '添加文章'}));
+  await chooseArticle();
   expect(await screen.findByText('这篇文章的当前版本已添加。')).toBeInTheDocument();
-  expect(changed).toHaveBeenCalledTimes(1);
+  expect(screen.getAllByRole('button', {name: '查看文章 · 文章一'})).toHaveLength(1);
 });
