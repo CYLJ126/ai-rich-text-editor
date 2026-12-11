@@ -16,12 +16,15 @@ import {
 import React, {useEffect, useRef, useState} from 'react';
 import {AiApiError, type ChatModelOption} from '@/services/arte-ai';
 import {
+  adjustChatLimits,
+  CHAT_PARAMETER_CEILINGS,
   type ChatConfigValues,
   chatScopeSchema,
   type ChatTestConfig,
   DEFAULT_CHAT_CONFIG,
   matchesModel,
   modelOptionKey,
+  recommendedChatLimits,
   selectedChatConfigSchema,
 } from './config';
 import {useConfigurationDiscovery, useSelectedBudget,} from './useConfigurationSelection';
@@ -31,18 +34,6 @@ import '../aiManagement.css';
 
 export type ConfigurationDraft = ChatConfigValues & { modelKey?: string };
 type Values = ChatConfigValues & { modelKey?: string };
-const DEFAULT_TOKEN_CEILING = 100_000;
-
-function recommendedLimits(option: ChatModelOption, current?: Values) {
-  const inputLimit = Math.min(DEFAULT_TOKEN_CEILING, option.limits.maxInputTokens);
-  // Leave room for a prompt when both model limits can nearly fill the window on their own.
-  const inputReservation = current?.maxInputTokens ?? Math.min(inputLimit, Math.ceil(option.contextWindowTokens / 2));
-  const maxOutputTokens = current?.maxOutputTokens ?? Math.min(DEFAULT_TOKEN_CEILING, option.limits.maxOutputTokens,
-    Math.max(1, option.contextWindowTokens - inputReservation));
-  const maxInputTokens = current?.maxInputTokens ?? Math.min(inputLimit,
-    Math.max(1, option.contextWindowTokens - maxOutputTokens));
-  return {maxInputTokens, maxOutputTokens, timeoutSeconds: current?.timeoutSeconds ?? option.defaults.timeoutSeconds};
-}
 
 export default function ChatConfigurationForm({
                                                 restored,
@@ -69,6 +60,8 @@ export default function ChatConfigurationForm({
                                                 onModelSelect,
                                                 modelSelectionDisabled = false,
                                                 autoApplyModelSelection = false,
+                                                autoRestoreEmpty = true,
+                                                refreshOnMount = false,
                                                 onModelNeedsConfiguration,
                                               }: {
   restored: ChatTestConfig | null;
@@ -95,6 +88,8 @@ export default function ChatConfigurationForm({
   onModelSelect?: (model: ChatModelOption | undefined) => void;
   modelSelectionDisabled?: boolean;
   autoApplyModelSelection?: boolean;
+  autoRestoreEmpty?: boolean;
+  refreshOnMount?: boolean;
   onModelNeedsConfiguration?: () => void;
 }) {
   const [form] = Form.useForm<Values>();
@@ -145,20 +140,11 @@ export default function ChatConfigurationForm({
 
   function selectModel(option: ChatModelOption | undefined, previous?: Values) {
     const sameModel = option && previous && matchesModel(previous, option);
-    let limits = option ? recommendedLimits(option, sameModel ? previous : undefined) : undefined;
-    if (option && limits && previous?.bindingId && !sameModel) {
-      const input = typeof previous.maxInputTokens === 'number'
-        ? Math.min(previous.maxInputTokens, option.limits.maxInputTokens) : limits.maxInputTokens;
-      let output = typeof previous.maxOutputTokens === 'number'
-        ? Math.min(previous.maxOutputTokens, option.limits.maxOutputTokens) : limits.maxOutputTokens;
-      const timeout = typeof previous.timeoutSeconds === 'number'
-        ? Math.min(previous.timeoutSeconds, option.limits.maxTimeoutSeconds) : option.defaults.timeoutSeconds;
-      // Keep an invalid combination visible for correction if no positive output fits.
-      if (input >= 1 && output >= 1 && input < option.contextWindowTokens) {
-        output = Math.min(output, option.contextWindowTokens - input);
-      }
-      limits = {maxInputTokens: input, maxOutputTokens: output, timeoutSeconds: timeout};
-      setLimitsAdjusted(input !== previous.maxInputTokens || output !== previous.maxOutputTokens || timeout !== previous.timeoutSeconds);
+    let limits = option ? recommendedChatLimits(option, sameModel ? previous : undefined) : undefined;
+    if (option && previous?.bindingId && !sameModel) {
+      limits = adjustChatLimits(option, previous);
+      setLimitsAdjusted(limits.maxInputTokens !== previous.maxInputTokens ||
+        limits.maxOutputTokens !== previous.maxOutputTokens || limits.timeoutSeconds !== previous.timeoutSeconds);
     } else if (!sameModel) {
       setLimitsAdjusted(false);
     }
@@ -231,7 +217,7 @@ export default function ChatConfigurationForm({
       markDirty();
       setRequestedRevision(externalModel.revision);
     }
-    if (!requireExplicitApply && !externalModel?.refresh && !refreshRevision && fixedScope && !restored && !edited.current && option && option.budgetRefs.length === 1) {
+    if (autoRestoreEmpty && !requireExplicitApply && !externalModel?.refresh && !refreshRevision && fixedScope && !restored && !edited.current && option && option.budgetRefs.length === 1) {
       const valid = selectedChatConfigSchema(option).safeParse(form.getFieldsValue(true));
       if (valid.success) onRestore(valid.data, option);
     }
@@ -249,7 +235,7 @@ export default function ChatConfigurationForm({
   }
 
   useEffect(() => {
-    if (restored || fixedScope) void loadOptions(!!restored, true, true);
+    if (restored || fixedScope) void loadOptions(!!restored, true, !refreshOnMount);
   }, []);
 
   useEffect(() => {
@@ -540,7 +526,7 @@ export default function ChatConfigurationForm({
                   disabled={!selected || discovery.loading || requestedPending}
                   onClick={() => {
                     if (!selected) return;
-                    form.setFieldsValue(recommendedLimits(selected));
+                    form.setFieldsValue(recommendedChatLimits(selected));
                     setLimitsAdjusted(false);
                     form.setFields(
                       [
@@ -561,17 +547,17 @@ export default function ChatConfigurationForm({
                   {numberField(
                     'maxInputTokens',
                     1,
-                    selected?.limits.maxInputTokens ?? 10_000_000,
+                    Math.min(selected?.limits.maxInputTokens ?? Infinity, CHAT_PARAMETER_CEILINGS.maxInputTokens),
                   )}
                   {numberField(
                     'maxOutputTokens',
                     1,
-                    selected?.limits.maxOutputTokens ?? 1_000_000,
+                    Math.min(selected?.limits.maxOutputTokens ?? Infinity, CHAT_PARAMETER_CEILINGS.maxOutputTokens),
                   )}
                   {numberField(
                     'timeoutSeconds',
                     1,
-                    selected?.limits.maxTimeoutSeconds ?? 3600,
+                    Math.min(selected?.limits.maxTimeoutSeconds ?? Infinity, CHAT_PARAMETER_CEILINGS.timeoutSeconds),
                   )}
                 </Row>
                 <Typography.Title level={2} className="ai-management-title">{t('sampling')}</Typography.Title>

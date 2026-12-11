@@ -4,7 +4,7 @@ import {Editor, type JSONContent} from '@tiptap/core';
 import {request} from '@umijs/max';
 import {App, ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {storageKey, writeValue} from '@/features/ai/storage';
+import {readValue, storageKey, writeValue} from '@/features/ai/storage';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
 import {type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
 import {AiApiError} from '@/services/arte-ai/request';
@@ -2917,14 +2917,13 @@ describe('原版文章内容页', () => {
         fireEvent.mouseDown(select);
         fireEvent.click(await screen.findByText(name, {selector: '.ant-select-item-option-content'}));
       };
+      const writingConfig = storageKey({userId: 'owner', scope}, 'article-writing-model', detail.article.articleId);
       await choose('deepseek-v4-pro · v1');
-      expect(sidebar.queryByText('已应用 deepseek-v4-pro · pro-budget')).not.toBeInTheDocument();
-      fireEvent.click(sidebar.getByRole('tab', {name: '会话配置'}));
-      const settings = within(sidebar.getByRole('tabpanel', {name: '会话配置'}));
-      expect(await settings.findByText('已应用 deepseek-v4-pro · pro-budget')).toBeVisible();
+      await waitFor(() => expect(readValue(writingConfig).value).toMatchObject({budgetRef: 'pro-budget'}));
+      expect(select.closest('.article-ai-model')?.querySelector('[role="status"]')).toBeNull();
       expect(prepareModelUsage).not.toHaveBeenCalled();
       await choose('deepseek-flash · v1 · 预算待准备');
-      expect(await settings.findByText('已应用 deepseek-flash · flash-budget')).toBeVisible();
+      await waitFor(() => expect(readValue(writingConfig).value).toMatchObject({budgetRef: 'flash-budget'}));
       expect(prepareModelUsage).toHaveBeenCalledExactlyOnceWith({
         scope,
         resourceId: 'flash',
@@ -2933,12 +2932,14 @@ describe('原版文章内容页', () => {
       expect(sidebar.queryByRole('combobox', {name: '文章 AI 兼容预算'})).not.toBeInTheDocument();
       expect(sidebar.queryByRole('button', {name: /应用发送偏好|取消修改/})).not.toBeInTheDocument();
       await choose('deepseek-v4-pro · v1');
-      expect(await settings.findByText('已应用 deepseek-v4-pro · pro-budget')).toBeVisible();
+      await waitFor(() => expect(readValue(writingConfig).value).toMatchObject({budgetRef: 'pro-budget'}));
       await choose('deepseek-flash · v1');
-      expect(await settings.findByText('已应用 deepseek-flash · flash-budget')).toBeVisible();
+      await waitFor(() => expect(readValue(writingConfig).value).toMatchObject({budgetRef: 'flash-budget'}));
       expect(prepareModelUsage).toHaveBeenCalledTimes(1);
-      fireEvent.click(sidebar.getByRole('tab', {name: '写作任务'}));
-      expect(settings.getByText('已应用 deepseek-flash · flash-budget')).not.toBeVisible();
+      fireEvent.click(sidebar.getByRole('tab', {name: '会话配置'}));
+      const settings = within(sidebar.getByRole('tabpanel', {name: '会话配置'}));
+      expect(settings.getByRole('button', {name: '选择或创建会话'})).toBeVisible();
+      expect(sidebar.queryByRole('combobox', {name: '会话模型'})).not.toBeInTheDocument();
     } finally {
       vi.mocked(request).mockReset();
       vi.mocked(discoverChatOptions).mockResolvedValue({
@@ -3011,9 +3012,9 @@ describe('原版文章内容页', () => {
       });
 
       fireEvent.click(settingsTab);
-      expect(sidebar.getByRole('textbox', {name: '会话名称'})).toHaveValue(conversation.title);
-      const enter = sidebar.getByRole('button', {name: '进入聊天'});
-      const chat = sidebar.getByRole('button', {name: '在 AI 聊天中打开'});
+      expect(await sidebar.findByText(`会话：${conversation.title}`, {selector: '.article-ai-conversation-title strong'})).toBeVisible();
+      const enter = sidebar.getByRole('button', {name: '查看侧栏消息'});
+      const chat = sidebar.getByRole('button', {name: '在完整聊天中打开'});
       expect(enter).toHaveClass('ant-btn-primary');
       expect(enter.compareDocumentPosition(chat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       fireEvent.click(enter);

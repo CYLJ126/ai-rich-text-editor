@@ -35,7 +35,7 @@ export default function ConversationDirectorySidebar({
   const composing = useRef(false);
   const createLabel = directory.hasPendingCreate ? '确认原创建操作' : '新建会话';
   const searchInput = <Input aria-label="搜索会话"
-                             placeholder={controller ? '搜索会话或消息' : titleSearch ? '搜索会话标题' : '搜索（暂未开放）'}
+                             placeholder={controller ? '搜索会话或消息' : titleSearch ? '搜索本文关联会话' : '搜索（暂未开放）'}
                              value={input?.input ?? search} disabled={readBlocked} allowClear
                              prefix={<DynamicIcon iconName="SearchOutlined"/>}
                              onChange={event => input ? input.change(event.target.value) : setSearch(event.target.value)}

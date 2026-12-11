@@ -184,7 +184,7 @@ try {
   await tab('会话列表');
   await until('关联会话待确认', () => has('发送待确认'));
   await byLabel('配置会话：关联验收会话');
-  await until('同会话配置', () => has('在 AI 聊天中打开'));
+  await until('同会话配置', () => has('在完整聊天中打开'));
   await tab('会话列表');
   await byLabel('打开会话：关联验收会话');
   const hasArticleComposer = () => evaluate(`!!document.querySelector('.article-ai-sidebar textarea[aria-label="输入问题"]')?.getClientRects().length`);
@@ -273,7 +273,7 @@ try {
   checks.push('article-deep-link-restores-authorized-conversation');
   await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
   await tab('会话配置');
-  await click('在AI聊天中打开');
+  await click('在完整聊天中打开');
   await until('实际 Chat 显示来源', () => has('返回文章'));
   assert.equal(await evaluate(`(() => {
     const toolbar = document.querySelector('[aria-label="聊天操作"]');

@@ -86,9 +86,11 @@ export function useArticleQuickAi(options: Options) {
   const sidebarConfig = useRef<ChatTestConfig | null | undefined>(undefined);
   const [modelName, setModelName] = useState<string>();
   const conversation = useRef<string | undefined>(undefined);
-  const configKey = storageKey(options.context, options.shared ? 'article-sidebar-chat-config' : 'article-ai-config', options.target.articleId);
+  const configKey = storageKey(options.context, options.shared ? 'article-writing-model' : 'article-ai-config', options.target.articleId);
+  const legacyKey = options.shared ? storageKey(options.context, 'article-sidebar-chat-config', options.target.articleId) : null;
   const config = useCallback(() => sidebarConfig.current === undefined
-    ? chatConfigSchema.safeParse(readValue(configKey).value).data ?? null : sidebarConfig.current, [configKey]);
+    ? chatConfigSchema.safeParse(readValue(configKey).value ?? (legacyKey ? readValue(legacyKey).value : null)).data ?? null
+    : sidebarConfig.current, [configKey, legacyKey]);
   const onModel = useRef((value: ChatTestConfig | null | undefined, label?: string) => {
     sidebarConfig.current = value;
     setModelName(label);

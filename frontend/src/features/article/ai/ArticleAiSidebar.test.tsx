@@ -1,12 +1,15 @@
-import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {ConfigProvider} from 'antd';
 import type {ComponentProps} from 'react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import BusinessChatPanel from '@/features/ai/BusinessChatPanel';
+import {readConversationConfiguration, saveConversationConfiguration} from '@/features/ai/conversationConfiguration';
+import {storageKey, writeValue} from '@/features/ai/storage';
 import {ChatAttachmentMenu} from '@/features/ai/ChatImageUploads';
 import {
   type ChatMediaOption,
   type ChatModelOption,
+  type ConversationListItem,
   type ConversationResponse,
   discoverChatOptions,
   getConversation
@@ -18,7 +21,9 @@ import ArticleAiSidebar from './ArticleAiSidebar';
 import ArticleImageGeneration from './ArticleImageGeneration';
 
 vi.mock('@umijs/max', () => ({getLocale: () => 'zh-CN', history: {push: vi.fn()}, request: vi.fn()}));
-vi.mock('@/features/ai/BusinessChatPanel', () => ({default: vi.fn(() => <div>已打开文章聊天</div>)}));
+vi.mock('@/features/ai/BusinessChatPanel', () => ({
+  default: vi.fn(() => <div>已打开文章聊天<input aria-label="消息草稿"/></div>),
+}));
 vi.mock('@/services/arte-ai', async original => ({
   ...await original<typeof import('@/services/arte-ai')>(), discoverChatOptions: vi.fn(), getConversation: vi.fn(),
 }));
@@ -62,6 +67,35 @@ const props: ComponentProps<typeof ArticleAiSidebar> = {
   base: {articleVersion: 1, revisionNo: 1}, instance: 'editor', clean: true, editable: true, chapters: [], documentBytes: 0,
   capture: vi.fn(), onAdopt: vi.fn(), onNavigate: vi.fn(),
 };
+const context = {userId: props.subjectId, scope};
+const configurationKey = storageKey(context, 'configuration', conversation.conversationId);
+const legacyKey = storageKey(context, 'article-sidebar-chat-config', target.articleId);
+const initialConfiguration = {
+  ...scope, bindingId: model.binding.id, bindingVersion: model.binding.version,
+  capabilityId: model.capability.id, capabilityVersion: model.capability.version,
+  budgetRef: 'budget', ...model.defaults, temperature: null, topP: null,
+};
+
+function listConversations(...items: ConversationResponse[]) {
+  const records: ConversationListItem[] = items.map(item => ({
+    conversationId: item.conversationId, title: item.title, metadataVersion: 1,
+    pinned: false, previewText: null, userMessageCount: 0, lastMessageGeneratedAt: null,
+    sortActivityAt: timestamp, createdAt: timestamp, statisticsReady: true,
+    titleManuallyEdited: true, autoTitleResolved: false,
+  }));
+  vi.mocked(articleChatWindow).mockResolvedValue(reply({
+    pinned: emptyPage, normal: {...emptyPage, records, total: records.length},
+    anchorConversationId: null, anchorFallback: false,
+  }));
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(finish => {
+    resolve = finish;
+  });
+  return {resolve, promise};
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -73,6 +107,167 @@ beforeEach(() => {
   vi.mocked(getConversation).mockResolvedValue(reply(conversation));
 });
 afterEach(cleanup);
+
+it('立即打开配置页，核对期间显示等待，首次进入消息页才挂载聊天并保留草稿', async () => {
+  listConversations(conversation);
+  const origin = deferred<Awaited<ReturnType<typeof articleConversationOrigin>>>();
+  const detail = deferred<Awaited<ReturnType<typeof getConversation>>>();
+  vi.mocked(articleConversationOrigin).mockReturnValue(origin.promise);
+  vi.mocked(getConversation).mockReturnValue(detail.promise);
+  render(<ArticleAiSidebar {...props} initialConversationId={undefined}/>);
+
+  const settingsTab = screen.getByRole('tab', {name: '会话配置'});
+  const directoryTab = screen.getByRole('tab', {name: '会话列表'});
+  fireEvent.click(directoryTab);
+  fireEvent.click(await screen.findByRole('button', {name: `配置会话：${conversation.title}`}));
+  expect(settingsTab).toHaveAttribute('aria-selected', 'true');
+  const settings = within(screen.getByRole('tabpanel', {name: '会话配置'}));
+  expect(settings.getByRole('status')).toHaveTextContent('正在打开会话…');
+  expect(settings.getByText(`会话：${conversation.title}`)).toBeVisible();
+  expect(settings.queryByRole('button', {name: '在完整聊天中打开'})).not.toBeInTheDocument();
+  expect(getConversation).not.toHaveBeenCalled();
+
+  await act(async () => origin.resolve(reply({link})));
+  expect(settings.getByRole('status')).toHaveTextContent('正在打开会话…');
+  await act(async () => detail.resolve(reply(conversation)));
+  expect(settings.getByRole('button', {name: '查看侧栏消息'})).toBeVisible();
+  expect(BusinessChatPanel).not.toHaveBeenCalled();
+
+  fireEvent.click(settings.getByRole('button', {name: '查看侧栏消息'}));
+  const draft = await screen.findByRole('textbox', {name: '消息草稿'});
+  fireEvent.change(draft, {target: {value: '切页前的草稿'}});
+  fireEvent.click(settingsTab);
+  fireEvent.click(directoryTab);
+  fireEvent.click(screen.getByRole('button', {name: `配置会话：${conversation.title}`}));
+  expect(settingsTab).toHaveAttribute('aria-selected', 'true');
+  expect(settings.queryByText('正在打开会话…')).not.toBeInTheDocument();
+  fireEvent.click(settings.getByRole('button', {name: '查看侧栏消息'}));
+  expect(screen.getByRole('textbox', {name: '消息草稿'})).toBe(draft);
+  expect(draft).toHaveValue('切页前的草稿');
+  expect(articleConversationOrigin).toHaveBeenCalledTimes(1);
+  expect(getConversation).toHaveBeenCalledTimes(1);
+});
+
+it('双击立即打开消息页，隐藏旧消息，失败可重试且忽略过期响应', async () => {
+  const first = {...conversation, conversationId: 'first', title: '待打开 A'};
+  const latest = {...conversation, conversationId: 'latest', title: '待打开 B'};
+  listConversations(conversation, first, latest);
+  const previousDetail = deferred<Awaited<ReturnType<typeof getConversation>>>();
+  let latestAttempts = 0;
+  vi.mocked(articleConversationOrigin).mockImplementation(async (_scope, id) => {
+    if (id === latest.conversationId && ++latestAttempts === 1) throw new Error('暂时无法核对会话关联。');
+    return reply({link: {...link, conversationId: id}});
+  });
+  vi.mocked(getConversation).mockImplementation(async ({conversationId}) => {
+    if (conversationId === first.conversationId) return previousDetail.promise;
+    return reply(conversationId === latest.conversationId ? latest : conversation);
+  });
+  render(<ArticleAiSidebar {...props}/>);
+  const oldDraft = await screen.findByRole('textbox', {name: '消息草稿'});
+  const directoryTab = screen.getByRole('tab', {name: '会话列表'});
+  const messagesTab = screen.getByRole('tab', {name: '消息列表'});
+  fireEvent.click(directoryTab);
+  const firstRow = (await screen.findByRole('button', {name: `打开会话：${first.title}`})).closest('li')!;
+  fireEvent.doubleClick(firstRow, {detail: 2});
+  expect(messagesTab).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('正在打开会话…')).toBeVisible();
+  expect(oldDraft).not.toBeVisible();
+  await waitFor(() => expect(getConversation).toHaveBeenCalledWith({
+    scope,
+    conversationId: first.conversationId
+  }, expect.anything()));
+
+  fireEvent.click(directoryTab);
+  const secondRow = screen.getByRole('button', {name: `打开会话：${latest.title}`}).closest('li')!;
+  fireEvent.doubleClick(secondRow, {detail: 2});
+  const messages = within(screen.getByRole('tabpanel', {name: '消息列表'}));
+  expect(await messages.findByText('暂时无法核对会话关联。')).toBeVisible();
+  expect(oldDraft).not.toBeVisible();
+  fireEvent.click(messages.getByRole('button', {name: /重\s*试/}));
+  expect(await messages.findByRole('textbox', {name: '消息草稿'})).not.toBe(oldDraft);
+  await act(async () => previousDetail.resolve(reply(first)));
+  expect(vi.mocked(BusinessChatPanel).mock.lastCall?.[0].conversation.conversationId).toBe(latest.conversationId);
+  expect(vi.mocked(BusinessChatPanel).mock.calls.some(([value]) => value.conversation.conversationId === first.conversationId)).toBe(false);
+});
+
+async function openChatParameters() {
+  await screen.findByText('已打开文章聊天');
+  fireEvent.click(screen.getByRole('tab', {name: '会话配置'}));
+  fireEvent.click(screen.getByText('发送参数', {selector: 'summary'}));
+  await waitFor(() => expect(screen.getByLabelText('最大输入 Token')).toBeVisible());
+}
+
+it('校验实际值域并撤销修改，只应用当前会话的参数', async () => {
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  writeValue(legacyKey, initialConfiguration);
+  const onQuickModel = vi.fn();
+  render(<ArticleAiSidebar {...props} onQuickModel={onQuickModel}/>);
+  await openChatParameters();
+  const input = screen.getByLabelText('最大输入 Token');
+  expect(input).toHaveValue(2048);
+  expect(input).toHaveAttribute('placeholder', '1～4,096');
+  expect(screen.queryByRole('button', {name: '应用参数'})).not.toBeInTheDocument();
+  fireEvent.change(input, {target: {value: ''}});
+  expect(screen.getByText('请填写此项。')).toBeVisible();
+  expect(screen.getByRole('button', {name: '应用参数'})).toBeDisabled();
+  fireEvent.change(input, {target: {value: '4100'}});
+  expect(screen.getByText('请输入 1～4,096 范围内的整数。')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '取消修改'}));
+  expect(input).toHaveValue(2048);
+  expect(readConversationConfiguration(configurationKey).value).toBeNull();
+  fireEvent.change(input, {target: {value: '1900'}});
+  fireEvent.click(screen.getByRole('button', {name: '应用参数'}));
+  expect(readConversationConfiguration(configurationKey).value).toEqual({
+    ...initialConfiguration,
+    maxInputTokens: 1900
+  });
+  expect(vi.mocked(BusinessChatPanel).mock.lastCall?.[0].config?.maxInputTokens).toBe(1900);
+  expect(onQuickModel).toHaveBeenLastCalledWith(initialConfiguration, model.displayName);
+});
+
+it('恢复完整聊天的配置，保护侧栏的参数草稿，并识别清除状态', async () => {
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  writeValue(legacyKey, initialConfiguration);
+  saveConversationConfiguration(configurationKey, {...initialConfiguration, maxInputTokens: 1700}, 'chat');
+  render(<ArticleAiSidebar {...props}/>);
+  await openChatParameters();
+  const input = screen.getByLabelText('最大输入 Token');
+  expect(input).toHaveValue(1700);
+  fireEvent.change(input, {target: {value: '1600'}});
+  act(() => {
+    saveConversationConfiguration(configurationKey, {...initialConfiguration, maxInputTokens: 1500}, 'chat');
+  });
+  expect(input).toHaveValue(1600);
+  expect(screen.getByText('已应用配置有更新，请取消修改后再编辑。')).toBeVisible();
+  expect(screen.getByRole('button', {name: '应用参数'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', {name: '取消修改'}));
+  expect(input).toHaveValue(1500);
+  act(() => {
+    saveConversationConfiguration(configurationKey, 'cleared', 'chat');
+  });
+  expect(screen.queryByLabelText('最大输入 Token')).not.toBeInTheDocument();
+  expect(screen.getByText('请先在上方选择可用模型和兼容预算。')).toBeVisible();
+});
+
+it('切换会话模型时保留兼容参数并指出具体的调整', async () => {
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  const small = {
+    ...model,
+    displayName: '小容量模型',
+    binding: {...model.binding, id: 'small'},
+    contextWindowTokens: 2200
+  };
+  vi.mocked(discoverChatOptions).mockResolvedValue(reply({modelOptions: [model, small]}));
+  saveConversationConfiguration(configurationKey, initialConfiguration, 'chat');
+  render(<ArticleAiSidebar {...props}/>);
+  await openChatParameters();
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '会话模型'}));
+  fireEvent.click(await screen.findByText('小容量模型 · 1', {selector: '.ant-select-item-option-content'}));
+  expect(await screen.findByText('已按当前模型调整 最大输出 Token 256 → 152。')).toBeVisible();
+  expect(screen.getByLabelText('最大输入 Token')).toHaveValue(2048);
+  expect(screen.getByLabelText('最大输出 Token')).toHaveValue(152);
+  expect(screen.getByLabelText('超时（秒）')).toHaveValue(30);
+});
 
 it('核实关联后将视觉和生图选项交给同一文章聊天入口', async () => {
   vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));

@@ -141,6 +141,15 @@
   flex: 1 0 auto;
 }
 
+.article-ai-conversation-title {
+  overflow-wrap: anywhere;
+}
+
+.article-ai-parameter {
+  display: grid;
+  gap: 4px;
+}
+
 .article-ai-settings-details,
 .article-ai-settings .ai-chat-defaults-scope {
   margin-top: 8px;

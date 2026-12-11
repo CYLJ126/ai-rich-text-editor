@@ -1,6 +1,6 @@
 import {useConfigurationDiscovery} from '@/features/ai/useConfigurationSelection';
 import type {ModelUsageRequest} from '@/services/platform/modelUsage';
-import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {history, useIntl, useModel} from '@umijs/max';
 import {
   Alert,
@@ -54,6 +54,11 @@ import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
 import {getWorkspaceAi} from '@/services/platform/ai';
 import {type ArticleAiLink, articleConversationOrigin} from '@/services/arte-article/ai';
 import ChatConfigurationForm, {type ConfigurationDraft} from '@/features/ai/ChatConfigurationForm';
+import {
+  readConversationConfiguration,
+  saveConversationConfiguration,
+  subscribeConversationConfiguration
+} from '@/features/ai/conversationConfiguration';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
@@ -125,6 +130,15 @@ function WorkspaceChat({
   const {saved: preparedModel} = useModelChatHandoff(context);
   const conversations = useConversationDirectory(workspace.scope, context);
   const selectedId = conversations.selectedId ?? '';
+  const configurationKey = storageKey(context, 'configuration', selectedId);
+  const [articleOrigin, setArticleOrigin] = useState<ArticleAiLink | null>(null);
+  const linkedConversation = !!selectedId && (articleConversation === selectedId || articleOrigin?.conversationId === selectedId);
+  const [configurationChange, setConfigurationChange] = useState<{ key: string; revision: number }>();
+  const [configurationRestore, setConfigurationRestore] = useState<typeof configurationChange>();
+  const restoreRevision = configurationRestore?.key === configurationKey ? configurationRestore.revision : 0;
+  const reloadConversationConfiguration = useCallback(() => setConfigurationChange(previous => ({
+    key: configurationKey, revision: (previous?.revision ?? 0) + 1,
+  })), [configurationKey]);
   const [newImageFiles, setNewImageFiles] = useState<{conversationId?: string; files: File[]}>({files: []});
   const [newImageNotice, setNewImageNotice] = useState('');
   const imageCreate = useRef(false);
@@ -181,12 +195,21 @@ function WorkspaceChat({
   const [modelMode, setModelMode] = useState('catalog');
   const [modelManagementVisited, setModelManagementVisited] = useState(false);
   useEffect(() => {
+    if (!selectedId) return;
+    const unsubscribe = subscribeConversationConfiguration(configurationKey, 'chat', reloadConversationConfiguration);
     const changed = (event: StorageEvent) => {
-      if ([storageKey(context, 'configuration', selectedId), storageKey(context, 'recentConfiguration')].includes(event.key ?? '')) setWarning('另一标签页更新了配置偏好，请刷新目录并重新校验；当前选择和原操作保持不变。');
+      if (linkedConversation) {
+        if (event.key === configurationKey) reloadConversationConfiguration();
+      } else if (event.key === configurationKey || event.key === storageKey(context, 'recentConfiguration')) {
+        setWarning('另一标签页更新了配置偏好，请刷新目录并重新校验；当前选择和原操作保持不变。');
+      }
     };
     window.addEventListener('storage', changed);
-    return () => window.removeEventListener('storage', changed);
-  }, [context, selectedId]);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('storage', changed);
+    };
+  }, [context, configurationKey, linkedConversation, selectedId, reloadConversationConfiguration]);
   const [invalidation, setInvalidation] = useState(0);
   const [externalModel, setExternalModel] = useState<{
     key: string;
@@ -238,14 +261,15 @@ function WorkspaceChat({
   const [location, setLocation] = useState<LocatedHistory | null>(null);
   const afterApply = useRef<(() => void) | null>(null);
   const cache = useMemo(() => {
-    const saved = readValue<ChatTestConfig>(storageKey(context, 'configuration', selectedId), true);
-    const recent = saved.value ? saved : readValue<ChatTestConfig>(storageKey(context, 'recentConfiguration'), true);
+    const saved = readConversationConfiguration(configurationKey);
+    if (saved.value === 'cleared') return {value: null, warning: null, cleared: true};
+    const recent = saved.value || saved.warning ? saved : readValue<ChatTestConfig>(storageKey(context, 'recentConfiguration'), true);
     const parsed = chatConfigSchema.safeParse(recent.value);
     return {
       value: parsed.success && sameScope(parsed.data, workspace.scope) ? parsed.data : null,
       warning: recent.warning ?? (recent.value && !parsed.success ? '已保存配置失效，请重新选择。' : null)
     };
-  }, [selectedId, context]);
+  }, [configurationKey, context, restoreRevision]);
   const discovery = useConfigurationDiscovery(true);
   const mediaOptions = sameScope(discovery.scope, context.scope) ? discovery.mediaOptions : [];
   const configuredModel = config ?? cache.value;
@@ -268,9 +292,14 @@ function WorkspaceChat({
     setDiscoveryRefresh(value => ({id: selectedId, revision: value.id === selectedId ? value.revision + 1 : 1}));
   }
 
-  function activate(value: ChatTestConfig, option: ChatModelOption) {
+  function activate(value: ChatTestConfig, option: ChatModelOption, requireStorage = false) {
     if (interaction.unsafeToLeave) {
       setWarning('未确认操作未能保存，请先确认原操作后再应用其他配置。');
+      return false;
+    }
+    const saved = saveConversationConfiguration(configurationKey, value, 'chat');
+    if (!saved && (requireStorage || linkedConversation)) {
+      setWarning('会话配置未应用。请检查浏览器存储后重试。');
       return false;
     }
     setFormDraft(null);
@@ -280,8 +309,8 @@ function WorkspaceChat({
       options: previous?.id === selectedId && previous.options.length ? previous.options : [option]
     }));
     setDirtyState({id: selectedId, dirty: false});
-    if (!writeValue(storageKey(context, 'configuration', selectedId), value, true)
-      || !writeValue(storageKey(context, 'recentConfiguration'), value, true)) setWarning('已应用，本地保存失败，刷新后可能需要重设。');
+    if (!saved) setWarning('已应用，本地保存失败，刷新后可能需要重设。');
+    else writeValue(storageKey(context, 'recentConfiguration'), value, true);
     const next = afterApply.current;
     afterApply.current = null;
     cancelSwitch.current = null;
@@ -289,21 +318,38 @@ function WorkspaceChat({
     return true;
   }
 
+  function restoreConfiguration(value: ChatTestConfig, option: ChatModelOption) {
+    const current = selectedId ? readConversationConfiguration(configurationKey).value : null;
+    const parsed = chatConfigSchema.safeParse(current).data;
+    if (current === 'cleared' || (parsed && sameScope(parsed, workspace.scope) && JSON.stringify(parsed) !== JSON.stringify(value))) {
+      reloadConversationConfiguration();
+      return;
+    }
+    activate(value, option);
+  }
+
   const unsafeOperation = assistantUnsafe || modelManagementUnsafe || aiSettingsUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave;
+  useEffect(() => {
+    if (configurationChange?.key !== configurationKey || configurationChange.revision === restoreRevision) return;
+    if (dirty || unsafeOperation) {
+      setWarning('另一入口已更新会话配置。请先处理当前修改或待确认操作。');
+      return;
+    }
+    setWarning(previous => previous === '另一入口已更新会话配置。请先处理当前修改或待确认操作。' ? null : previous);
+    setConfigState(null);
+    setFormDraft(null);
+    setExternalModel(undefined);
+    setAutomaticBudgetTarget(undefined);
+    setDiscoveryRefresh({id: '', revision: 0});
+    setConfigurationRestore(configurationChange);
+  }, [configurationChange, configurationKey, restoreRevision, dirty, unsafeOperation]);
   const draftValidation = draftModel && draftValues ? selectedChatConfigSchema(draftModel).safeParse(draftValues) : null;
   const canApplyDraft = !!draftModel && !!draftValidation?.success && !discovery.loading && !discovery.error && !!discovery.scope &&
     discovery.options.some(item => modelOptionKey(item) === modelOptionKey(draftModel)) &&
     sameScope(draftValidation.data, discovery.scope) && !unsafeOperation;
   useConfigurationDraft({
     group: 'legacy-ai', label: '会话模型配置', status: dirty ? 'dirty' : 'clean',
-    save: canApplyDraft ? async () => {
-      if (!writeValue(storageKey(context, 'configuration', selectedId), draftValidation.data, true)
-        || !writeValue(storageKey(context, 'recentConfiguration'), draftValidation.data, true)) {
-        setWarning('配置无法保存，请检查浏览器存储后重试。');
-        return false;
-      }
-      return applyConfiguration(draftValidation.data, draftModel);
-    } : undefined,
+    save: canApplyDraft ? async () => applyConfiguration(draftValidation.data, draftModel, true) : undefined,
     discard: () => {
       cancel();
       return true;
@@ -369,7 +415,8 @@ function WorkspaceChat({
       setConfigState(null);
       setDirtyState({id: selectedId, dirty: true});
       setInvalidation(value => value + 1);
-      removeValue(storageKey(context, 'configuration', selectedId), true);
+      if (selectedId) saveConversationConfiguration(configurationKey, 'cleared', 'chat');
+      else removeValue(configurationKey, true);
       removeValue(storageKey(context, 'recentConfiguration'), true);
       setWarning('原配置已失效，请刷新目录并明确应用配置。');
     }
@@ -442,8 +489,8 @@ function WorkspaceChat({
     });
   }
 
-  function applyConfiguration(value: ChatTestConfig, option: ChatModelOption) {
-    if (!activate(value, option)) return false;
+  function applyConfiguration(value: ChatTestConfig, option: ChatModelOption, requireStorage = false) {
+    if (!activate(value, option, requireStorage)) return false;
     setExternalModel(undefined);
     setAutomaticBudgetTarget(undefined);
     const pending = readModelChatHandoff(context).handoff;
@@ -495,7 +542,8 @@ function WorkspaceChat({
       && options.some(item => item.resourceId === change.resourceId && item.binding.id === config.bindingId)) {
       setDirtyState({id: selectedId, dirty: true});
       setInvalidation(value => value + 1);
-      removeValue(storageKey(context, 'configuration', selectedId), true);
+      if (selectedId) saveConversationConfiguration(configurationKey, 'cleared', 'chat');
+      else removeValue(configurationKey, true);
       removeValue(storageKey(context, 'recentConfiguration'), true);
       setWarning('当前模型的凭据或发布状态已变化，请重新检查可用目录并明确应用配置。');
     }
@@ -639,7 +687,6 @@ function WorkspaceChat({
     });
   }, [articleConversation, conversations.select, layout]);
 
-  const [articleOrigin, setArticleOrigin] = useState<ArticleAiLink | null>(null);
   useEffect(() => {
     setArticleOrigin(null);
     if (!selectedId) return;
@@ -726,7 +773,9 @@ function WorkspaceChat({
             {dirty && <Tag color="orange">有未应用更改</Tag>}
             {cache.warning && <Alert type="warning" title={cache.warning}/>}
             <ChatConfigurationForm
-              sharedDiscovery={discovery} key={selectedId}
+              sharedDiscovery={discovery} key={JSON.stringify([selectedId, restoreRevision])}
+              refreshOnMount={!!restoreRevision}
+              autoRestoreEmpty={!cache.cleared}
               autoApplyModelSelection
               onModelNeedsConfiguration={() => {
                 setTab('settings');
@@ -754,13 +803,14 @@ function WorkspaceChat({
                 loading
               })}
               onDirty={() => setDirtyState({id: selectedId, dirty: true})} onApply={applyConfiguration}
-              onRestore={activate}
+              onRestore={restoreConfiguration}
               onCancel={cancel} onReset={() => {
               setAutomaticBudgetTarget(undefined);
               setFormDraft(null);
               setConfigState(null);
               setDirtyState({id: selectedId, dirty: false});
-              removeValue(storageKey(context, 'configuration', selectedId), true);
+              if (selectedId) saveConversationConfiguration(configurationKey, 'cleared', 'chat');
+              else removeValue(configurationKey, true);
             }}
               t={t} translate={translate}/>
           </Flex>

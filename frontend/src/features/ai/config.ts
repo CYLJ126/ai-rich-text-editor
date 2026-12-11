@@ -50,6 +50,8 @@ export function selectedChatConfigSchema(option: ChatModelOption) {
   });
 }
 
+export const CHAT_PARAMETER_CEILINGS = {maxInputTokens: 10_000_000, maxOutputTokens: 1_000_000, timeoutSeconds: 3600};
+
 export const chatConfigSchema = z.object({
   tenantId: identifier,
   workspaceId: identifier,
@@ -58,9 +60,9 @@ export const chatConfigSchema = z.object({
   bindingId: identifier,
   bindingVersion: version,
   budgetRef: identifier,
-  maxInputTokens: integer(10_000_000),
-  maxOutputTokens: integer(1_000_000),
-  timeoutSeconds: integer(3600),
+  maxInputTokens: integer(CHAT_PARAMETER_CEILINGS.maxInputTokens),
+  maxOutputTokens: integer(CHAT_PARAMETER_CEILINGS.maxOutputTokens),
+  timeoutSeconds: integer(CHAT_PARAMETER_CEILINGS.timeoutSeconds),
   temperature: z
     .number('app.aiChat.validation.number')
     .min(0, 'app.aiChat.validation.range')
@@ -77,6 +79,31 @@ export const chatConfigSchema = z.object({
 
 export type ChatTestConfig = z.output<typeof chatConfigSchema>;
 export type ChatConfigValues = z.input<typeof chatConfigSchema>;
+export type ChatLimits = Pick<ChatTestConfig, 'maxInputTokens' | 'maxOutputTokens' | 'timeoutSeconds'>;
+
+export function recommendedChatLimits(option: ChatModelOption, current?: Partial<ChatLimits>): ChatLimits {
+  const inputLimit = Math.min(100_000, option.limits.maxInputTokens);
+  const inputReservation = current?.maxInputTokens ?? Math.min(inputLimit, Math.ceil(option.contextWindowTokens / 2));
+  const maxOutputTokens = current?.maxOutputTokens ?? Math.min(100_000, option.limits.maxOutputTokens,
+    Math.max(1, option.contextWindowTokens - inputReservation));
+  const maxInputTokens = current?.maxInputTokens ?? Math.min(inputLimit,
+    Math.max(1, option.contextWindowTokens - maxOutputTokens));
+  return {maxInputTokens, maxOutputTokens, timeoutSeconds: current?.timeoutSeconds ?? option.defaults.timeoutSeconds};
+}
+
+export function adjustChatLimits(option: ChatModelOption, previous: Partial<ChatLimits>): ChatLimits {
+  const recommended = recommendedChatLimits(option);
+  const maxInputTokens = Math.min(previous.maxInputTokens ?? recommended.maxInputTokens, option.limits.maxInputTokens);
+  let maxOutputTokens = Math.min(previous.maxOutputTokens ?? recommended.maxOutputTokens, option.limits.maxOutputTokens);
+  // Leave impossible combinations visible for correction when no positive output fits.
+  if (maxInputTokens >= 1 && maxOutputTokens >= 1 && maxInputTokens < option.contextWindowTokens) {
+    maxOutputTokens = Math.min(maxOutputTokens, option.contextWindowTokens - maxInputTokens);
+  }
+  return {
+    maxInputTokens, maxOutputTokens,
+    timeoutSeconds: Math.min(previous.timeoutSeconds ?? recommended.timeoutSeconds, option.limits.maxTimeoutSeconds),
+  };
+}
 
 /** 引用必须填写真实发布值；多轮联调默认输入 32768、输出 512，需匹配后端绑定容量与预算。 */
 export const DEFAULT_CHAT_CONFIG: ChatConfigValues = {
