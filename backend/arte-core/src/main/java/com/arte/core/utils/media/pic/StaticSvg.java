@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 public final class StaticSvg {
     public static final String MEDIA_TYPE = "image/svg+xml";
     public static final int MAX_BYTES = 1024 * 1024;
-    private static final String NAMESPACE = "http://www.w3.org/2000/svg";
+    static final String NAMESPACE = "http://www.w3.org/2000/svg";
     private static final int MAX_EDGE = 8192;
     private static final long MAX_PIXELS = 16_000_000L;
     private static final Set<String> ELEMENTS = Set.of("svg", "g", "path", "rect", "circle", "ellipse", "line",
@@ -39,6 +39,14 @@ public final class StaticSvg {
     }
 
     public static void validate(InputStream source) throws XMLStreamException {
+        validate(source, false);
+    }
+
+    public static void validateForDisplay(InputStream source) throws XMLStreamException {
+        validate(source, true);
+    }
+
+    private static void validate(InputStream source, boolean forDisplay) throws XMLStreamException {
         XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -55,7 +63,11 @@ public final class StaticSvg {
                         if (++depth > 32 || ++elements > 2048 || xml.getAttributeCount() > 40) {
                             throw new LimitExceeded();
                         }
-                        validateElement(xml, depth);
+                        validateElement(xml, depth, forDisplay);
+                        if (forDisplay && NAMESPACE.equals(xml.getNamespaceURI()) && "style".equals(xml.getLocalName())) {
+                            SvgPresentation.validateStylesheet(xml);
+                            depth--;
+                        }
                     }
                     default -> {
                     }
@@ -67,16 +79,22 @@ public final class StaticSvg {
         }
     }
 
-    private static void validateElement(XMLStreamReader xml, int depth) throws XMLStreamException {
+    private static void validateElement(XMLStreamReader xml, int depth, boolean forDisplay) throws XMLStreamException {
         String kind = xml.getLocalName();
-        if (!NAMESPACE.equals(xml.getNamespaceURI()) || !ELEMENTS.contains(kind) || ("svg".equals(kind) != (depth == 1))) {
+        String elementNamespace = xml.getNamespaceURI();
+        boolean standard = NAMESPACE.equals(elementNamespace) && ELEMENTS.contains(kind);
+        boolean root = NAMESPACE.equals(elementNamespace) && "svg".equals(kind);
+        if ((depth == 1 && !root) || (!standard && !(forDisplay && SvgPresentation.supportsElement(elementNamespace, kind)))
+                || (root && depth != 1 && !forDisplay)) {
             throw invalid();
         }
-        if (depth == 1) validateDimensions(xml);
+        if (depth == 1) validateDimensions(xml, forDisplay);
         for (int index = 0; index < xml.getAttributeCount(); index++) {
             String namespace = xml.getAttributeNamespace(index);
             String name = xml.getAttributeLocalName(index);
             String value = xml.getAttributeValue(index);
+            if (forDisplay && SvgPresentation.validateAttribute(elementNamespace, kind, namespace, name, value))
+                continue;
             if ((namespace != null && !namespace.isEmpty()) || !ATTRIBUTES.contains(name)
                     || value.indexOf('\\') >= 0 || value.length() > 32_768) {
                 throw invalid();
@@ -88,7 +106,7 @@ public final class StaticSvg {
         }
     }
 
-    private static void validateDimensions(XMLStreamReader xml) throws XMLStreamException {
+    private static void validateDimensions(XMLStreamReader xml, boolean forDisplay) throws XMLStreamException {
         String width = xml.getAttributeValue(null, "width");
         String height = xml.getAttributeValue(null, "height");
         String viewBox = xml.getAttributeValue(null, "viewBox");
@@ -103,32 +121,41 @@ public final class StaticSvg {
                 boxWidth = dimension(values[2]);
                 boxHeight = dimension(values[3]);
             }
-            double imageWidth = viewportDimension(width, boxWidth);
-            double imageHeight = viewportDimension(height, boxHeight);
-            if (imageWidth > MAX_EDGE || imageHeight > MAX_EDGE
-                    || Math.ceil(imageWidth) * Math.ceil(imageHeight) > MAX_PIXELS) throw new LimitExceeded();
+            double imageWidth = viewportDimension(width, boxWidth, forDisplay);
+            double imageHeight = viewportDimension(height, boxHeight, forDisplay);
+            checkImageSize(imageWidth, imageHeight);
         } catch (NumberFormatException failure) {
             throw invalid();
         }
     }
 
-    private static double viewportDimension(String value, double viewBoxSize) throws XMLStreamException {
+    private static double viewportDimension(String value, double viewBoxSize, boolean forDisplay) throws XMLStreamException {
         if (value == null) return viewBoxSize;
         String length = value.strip();
         if (length.endsWith("%")) {
             if (viewBoxSize == 0) throw invalid();
             return dimension(length.substring(0, length.length() - 1)) * viewBoxSize / 100;
         }
-        return dimension(length.replaceFirst("px$", ""));
+        return forDisplay ? SvgPresentation.pixels(length) : dimension(length.replaceFirst("px$", ""));
     }
 
     private static double dimension(String value) {
-        double number = Double.parseDouble(value);
+        return dimension(Double.parseDouble(value));
+    }
+
+    static double dimension(double number) {
         if (!Double.isFinite(number) || number <= 0 || number > MAX_EDGE) throw new LimitExceeded();
         return number;
     }
 
-    private static XMLStreamException invalid() {
+    static void checkImageSize(double width, double height) {
+        if (width <= 0 || height <= 0 || width > MAX_EDGE || height > MAX_EDGE
+                || Math.ceil(width) * Math.ceil(height) > MAX_PIXELS) {
+            throw new LimitExceeded();
+        }
+    }
+
+    static XMLStreamException invalid() {
         return new XMLStreamException("Invalid static SVG");
     }
 

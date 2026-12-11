@@ -43,7 +43,7 @@ public enum ArticleErrorCode implements MyEnum<String> {
     ATTACHMENT_UPLOAD_MISMATCH(422, "服务器收到的内容与所选文件不一致，请重新选择文件后上传"),
     ATTACHMENT_IMAGE_INVALID(422, "图片无法解码或实际格式与文件类型不符，请重新导出为 PNG、JPEG 或 GIF 后上传"),
     ATTACHMENT_IMAGE_TOO_LARGE(422, "图片超过 1600 万像素，请缩小宽高后上传"),
-    ATTACHMENT_SVG_INVALID(422, "无法读取此 SVG，请上传不含脚本、样式表或外部资源的静态 SVG，或导出为 PNG"),
+    ATTACHMENT_SVG_INVALID(422, "此 SVG 格式无效或包含不支持的内容，请使用不含脚本或外部资源的静态 SVG，或导出为 PNG"),
     ATTACHMENT_SVG_LIMIT(422, "SVG 必须在 1 MiB 以内，且画布尺寸和图形复杂度须在支持范围内"),
     // 原选区或正文节点已失效
     STALE_ANCHOR(409, "编辑锚点已失效"),

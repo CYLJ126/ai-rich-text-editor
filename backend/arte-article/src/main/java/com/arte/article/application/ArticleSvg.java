@@ -29,7 +29,7 @@ final class ArticleSvg {
     static void validate(InputStream bytes, long size) {
         if (size > StaticSvg.MAX_BYTES) throw new ArticleFailure(ATTACHMENT_SVG_LIMIT);
         try {
-            StaticSvg.validate(bytes);
+            StaticSvg.validateForDisplay(bytes);
         } catch (StaticSvg.LimitExceeded limit) {
             throw new ArticleFailure(ATTACHMENT_SVG_LIMIT);
         } catch (XMLStreamException invalid) {
@@ -47,12 +47,13 @@ final class ArticleSvg {
             if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux")) {
                 command.addAll(List.of("prlimit", "--as=671088640", "--cpu=8", "--fsize=" + limit, "--"));
             }
-            command.addAll(List.of("rsvg-convert", "--format=png", "--output=" + png.path(), source.path().toString()));
+            // Use stdin so the renderer has no source path to resolve relative file references against.
+            command.addAll(List.of("rsvg-convert", "--format=png", "--output=" + png.path()));
             Process process = new ProcessBuilder(command)
+                    .redirectInput(source.path().toFile())
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
             try {
-                process.getOutputStream().close();
                 if (!process.waitFor(12, TimeUnit.SECONDS)) throw new ArticleFailure(LIMIT_EXCEEDED);
                 int exit = process.exitValue();
                 if (exit == 152 || exit == 153) throw new ArticleFailure(LIMIT_EXCEEDED);

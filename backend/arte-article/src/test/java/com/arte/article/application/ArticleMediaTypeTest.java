@@ -1,11 +1,15 @@
 package com.arte.article.application;
 
+import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.core.pojo.platform.Scope;
 import com.arte.core.utils.media.pic.StaticSvg;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Map;
 
@@ -49,10 +53,51 @@ class ArticleMediaTypeTest {
     }
 
     @Test
+    void acceptsStylesAndLocalResourcesInBothAttachmentUploadPaths() throws Exception {
+        byte[] exported = """
+                <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+                     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" width="40mm" height="20mm"
+                     viewBox="0 0 160 80" class="h-full w-auto max-w-none">
+                  <metadata><rdf:RDF/></metadata>
+                  <style type="text/css"><![CDATA[
+                    .logo { fill: url("#gradient"); }
+                    .label { letter-spacing: 2px; fill: rgb(50, 80, 120); }
+                  ]]></style>
+                  <defs>
+                    <linearGradient id="gradient"><stop offset="0" stop-color="#456"/></linearGradient>
+                    <path id="mark" d="M2 2H26V26Z"/>
+                  </defs>
+                  <use class="logo" xlink:href="#mark" style="opacity: .9"/>
+                  <text class="label" letter-spacing="2" x="30" y="20" xml:space="preserve">ARTE</text>
+                  <image width="1" height="1"
+                         href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDQ0AAAAASUVORK5CYII="/>
+                </svg>
+                """.getBytes(StandardCharsets.UTF_8);
+        var attachment = new Attachment(new Scope("tenant", "workspace"), "logo", "logo.svg", StaticSvg.MEDIA_TYPE,
+                exported.length, ArticleAnchors.digest(exported), "UPLOADING", 0, Instant.EPOCH);
+        assertDoesNotThrow(() -> ArticleAttachmentService.validateInlineUpload(attachment, exported));
+        try (var staged = ArticleUploadFile.create()) {
+            staged.receive(new ByteArrayInputStream(exported), exported.length, StaticSvg.MAX_BYTES);
+            assertDoesNotThrow(() -> ArticleAttachmentService.validateStagedUpload(attachment, staged));
+        }
+    }
+
+    @Test
     void rejectsSvgWithActiveContentOrUnsupportedXml() {
-        String root = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 80 40\">%s</svg>";
+        String root = """
+                <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 80 40">%s</svg>
+                """;
         for (String invalid : new String[]{root.formatted("<script/>"), root.formatted("<rect onload=\"noop\"/>"),
                 root.formatted("<rect fill=\"url(https://example.test/gradient)\"/>"), root.formatted("<foreignObject/>"),
+                root.formatted("<style>@import 'external.css';</style>"),
+                root.formatted("<style>.x { fill: ur\\6c(https://example.test/gradient); }</style>"),
+                root.formatted("<style>.x { background: 0/**/url(https://example.test/image); }</style>"),
+                root.formatted("<style>.x { background: image-set('https://example.test/image' 1x); }</style>"),
+                root.formatted("<use xlink:href=\"other.svg#mark\"/>"),
+                root.formatted("<image href=\"https://example.test/logo.png\"/>"),
+                root.formatted("<image href=\"data:image/svg+xml;base64,PHN2Zy8+\"/>"),
+                root.formatted("<image href=\"data:image/png;base64,PHN2Zy8+\"/>"),
+                root.formatted("<g xml:base=\"https://example.test/\"/>"),
                 "<?xml-stylesheet type=\"text/css\" href=\"external.css\"?>" + root.formatted(""),
                 "<!DOCTYPE svg>" + root.formatted(""), "<svg"}) {
             assertEquals(ArticleErrorCode.ATTACHMENT_SVG_INVALID, assertThrows(ArticleFailure.class,
