@@ -1,5 +1,6 @@
 import {Alert, Button, Flex, Input, Modal, Select, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
+import {sidebarConfirmButton} from '@/components/Article/components/sidebar/sidebarDialogShortcut';
 import type {ChatResultEvidence} from '@/services/arte-ai/chatCommands';
 import {AiApiError} from '@/services/arte-ai/request';
 import {
@@ -203,7 +204,7 @@ export default function ArticleChatProposal({
       {restored.warning && <Alert type="warning" title="采纳记录无法读取，请检查浏览器存储。"/>}
       {restored.value ? <>
         <Alert type="info" title="原采纳结果待确认" description={actionLabels[restored.value.action]}/>
-        <Button type="primary" loading={busy} onClick={adopt}>核对原采纳操作</Button>
+        <Button {...sidebarConfirmButton} type="primary" loading={busy} onClick={adopt}>核对原采纳操作</Button>
       </> : !preview ? <>
         {!availability && !failure && <Typography.Text role="status">正在核对可用操作…</Typography.Text>}
         {!!choices.length &&
@@ -214,7 +215,8 @@ export default function ArticleChatProposal({
         }/>}
         {action === 'REPLACE' && <Typography.Text>请先在正文选中文字，预览会固定当前选区。</Typography.Text>}
         {!!choices.length &&
-          <Button type="primary" disabled={!canPrepare} loading={busy} onClick={prepare}>预览提案</Button>}
+          <Button {...sidebarConfirmButton} type="primary" disabled={!canPrepare} loading={busy}
+                  onClick={prepare}>预览提案</Button>}
       </> : <>
         <Typography.Text strong>{actionLabels[preview.fixed.selection.action]}</Typography.Text>
         <Typography.Text>目标 {articleTitle}{preview.fixed.selection.base
@@ -245,7 +247,8 @@ export default function ArticleChatProposal({
         <Flex gap={6} wrap>
           <Button onClick={() => setPreview(undefined)} disabled={busy}>返回</Button>
           {edited === undefined && <Button disabled={busy} onClick={() => setEdited(text)}>编辑建议</Button>}
-          <Button type="primary" loading={busy} disabled={stale || expired || !text.trim() || text.length > maxLength}
+          <Button {...sidebarConfirmButton} type="primary" loading={busy}
+                  disabled={stale || expired || !text.trim() || text.length > maxLength}
                   onClick={adopt}>
             {action === 'SUMMARY' ? '采纳为文章摘要' : edited === undefined ? '直接采纳' : '采纳编辑后的内容'}
           </Button>

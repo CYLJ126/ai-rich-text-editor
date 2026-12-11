@@ -568,7 +568,7 @@ describe('原版文章内容页', () => {
     await waitFor(() => expect(confirmSubmission).toBeEnabled());
     fireEvent.click(confirmSubmission);
     const dialog = within(await screen.findByRole('dialog', {name: '提交私有草稿为正式版？'}));
-    fireEvent.click(dialog.getByRole('button', {name: '提交为正式版'}));
+    fireEvent.keyDown(dialog.getByRole('button', {name: '提交为正式版'}), {key: 'Enter', ctrlKey: true});
     await panel.findByText('草稿已提交为正式版 R4');
     await drafts.findByText('没有已同步的私有草稿');
     expect(panel.getByText('当前公开版 R3')).toBeInTheDocument();
@@ -3493,6 +3493,15 @@ describe('原版文章内容页', () => {
     expect(highlight).toHaveTextContent('原来');
     fireEvent.click(highlight);
     expect(await panel.findByRole('button', {name: '收起线程'})).toBeVisible();
+    fireEvent.click(panel.getByRole('button', {name: '删除评论'}));
+    const confirmation = await screen.findByRole('dialog', {name: /删除这条评论/});
+    vi.mocked(collaborationWrite).mockImplementationOnce(async () => {
+      items = [];
+      return {value: {id: 'first'}} as never;
+    });
+    fireEvent.keyDown(confirmation, {key: 'Enter', ctrlKey: true});
+    await waitFor(() => expect(collaborationWrite).toHaveBeenCalledWith('comments/delete',
+      expect.objectContaining({threadId: 'thread', commentId: 'first'}), expect.any(String)));
   });
 
   it.each([false, true])('跨段批注共用一个线程，并保留仍有效的高亮（部分失效=%s）', async partial => {

@@ -20,7 +20,6 @@ import {
   useRef,
   useState
 } from 'react';
-import {createPortal} from 'react-dom';
 import {
   type Attachment,
   collaborationWrite,
@@ -123,6 +122,12 @@ import {
   useArticleVersionsSlot,
   useSetCatalogTitle
 } from './ArticleSidebarLayout';
+import {
+  createArticleSidebarPortal,
+  sidebarCancelButton,
+  sidebarConfirmButton,
+  sidebarModalConfig
+} from './components/sidebar/sidebarDialogShortcut';
 import {ArticlePropertiesPanel} from './ArticlePropertiesPanel';
 import {type ArticleVersionSelection, ArticleVersionView} from './ArticleVersionView';
 import {type ArticleVersionAction, ArticleVersionActions} from './ArticleVersionActions';
@@ -698,7 +703,11 @@ function EditorSession({
   const publicTagWrites = useRef<ArticleTagWrites>(null);
   const leave = (proceed: () => void, dialogTitle: string) => {
     if (publicTagWrites.current?.locked()) {
-      confirm.warning({title: dialogTitle, content: '标签正在更新或结果待确认，请先在标签页核对原操作。'});
+      confirm.warning({
+        title: dialogTitle,
+        okButtonProps: sidebarConfirmButton,
+        content: '标签正在更新或结果待确认，请先在标签页核对原操作。'
+      });
       return;
     }
     if (!model.dirty && !model.pending && !markdownDirty) {
@@ -707,7 +716,7 @@ function EditorSession({
     }
     if (classicLayout && editable && !markdownDirty && status !== 'conflict' && status !== 'saving') {
       const dialog = confirm.confirm({
-        title: dialogTitle,
+        title: dialogTitle, ...sidebarModalConfig,
         content: writing.storageFailure ? '浏览器无法记录修改，请先保存或导出恢复副本。' : '未完成的修改已记录在本地。',
         footer: (_, {CancelBtn, OkBtn}) => <Space wrap>
           <CancelBtn/>
@@ -728,7 +737,8 @@ function EditorSession({
     confirm.confirm({
       title: dialogTitle,
       content: writing.storageFailure ? '浏览器无法记录修改，请先导出恢复副本。' : '未完成的修改已记录在本地，可重新打开文章恢复。',
-      okButtonProps: {disabled: writing.storageFailure},
+      cancelButtonProps: sidebarCancelButton,
+      okButtonProps: {...sidebarConfirmButton, disabled: writing.storageFailure},
       onOk: proceed,
     });
   };
@@ -1396,7 +1406,10 @@ function EditorSession({
     const active = model.draft?.draftId === draft.draftId;
     confirm.confirm({
       title: draftMessage('discardTitle'), content: draftMessage('discardDescription'),
-      okText: draftMessage('discard'), okButtonProps: {danger: true}, cancelText: versionMessage('cancelAction'),
+      okText: draftMessage('discard'),
+      okButtonProps: {...sidebarConfirmButton, danger: true},
+      cancelText: versionMessage('cancelAction'),
+      cancelButtonProps: sidebarCancelButton,
       onOk: async () => {
         setDraftError(undefined);
         if (!active && articleRecoveryEntries(subjectId, target).some(({value}) =>
@@ -2052,10 +2065,12 @@ function EditorSession({
       {commitConfirmation && draftSubmission && <Modal open title={draftMessage('commitTitle')}
                                                        okText={draftMessage('commit')}
                                                        cancelText={versionMessage('cancelAction')}
+                                                       cancelButtonProps={sidebarCancelButton}
                                                        mask={{closable: false}}
                                                        onCancel={() => setCommitConfirmation(false)}
                                                        onOk={() => void submitDraftCommit()}
                                                        okButtonProps={{
+                                                         ...sidebarConfirmButton,
                                                          'aria-label': draftMessage('commit'),
                                                          disabled: draftCommitBlocked || !canSubmitDraft || !!submissionConflict
                                                        }}>
@@ -2082,14 +2097,14 @@ function EditorSession({
                                                    void queryClient.invalidateQueries({queryKey: ['article-home', chatUserId ?? subjectId]});
                                                  }}/>}
       {sharingOpen && <ArticleSharingPanel target={shareTarget} editorSharing onClose={() => setSharingOpen(false)}/>}
-      {discussionSlot?.target && createPortal(collaboration
+      {discussionSlot?.target && createArticleSidebarPortal(collaboration
           ? <ArticleDiscussionPanel {...discussionProps} active={discussionSlot.active}/>
           : <div className="p-3"><Typography.Text type="secondary">当前未启用文章批注。</Typography.Text></div>,
         discussionSlot.target)}
       {!discussionSlot && collaboration && <ArticleDiscussionDrawer {...discussionProps}
                                                                     active={panel === 'discussion'}
                                                                     close={() => setPanel(undefined)}/>}
-      {tagsSlot?.target && createPortal(publicTags
+      {tagsSlot?.target && createArticleSidebarPortal(publicTags
           ? <ArticlePublicTagsPanel target={target} active={tagsSlot.active} editable={currentDetail.editable}
                                     version={model.articleVersion} accountId={chatUserId ?? subjectId}
                                     writeRef={publicTagWrites}
@@ -2115,7 +2130,7 @@ function EditorSession({
       <ArticleExportPanel key={model.revisionNo} target={target} articleTitle={model.title}
                           revisionNo={model.revisionNo}
                           open={panel === 'export'} close={() => setPanel(undefined)} fixedFormat="MARKDOWN"/>
-      {propertiesSlot?.target && (propertiesSlot.active || propertiesVisited) && createPortal(
+      {propertiesSlot?.target && (propertiesSlot.active || propertiesVisited) && createArticleSidebarPortal(
         <ArticlePropertiesPanel detail={currentDetail} active={propertiesSlot.active} organization={organization}
                                 aiWriting={aiWriting} characterCount={editor?.storage.characterCount.characters() ?? 0}
                                 ready={clean && !model.draft && status !== 'conflict'}
@@ -2137,7 +2152,7 @@ function EditorSession({
                                   } else if (modelKey) setEditorAction({task: 'SUMMARIZE', modelKey});
                                 }} sharedAi={sharedArticleAi}/>,
         propertiesSlot.target)}
-      {versionsSlot?.active && versionsSlot.target && createPortal(
+      {versionsSlot?.active && versionsSlot.target && createArticleSidebarPortal(
         <ArticleVersionsPanel versionHistory={versionHistory}
                               onPreview={revision => showVersion({kind: 'preview', revision})}
                               onCompare={(left, right) => showVersion({
@@ -2412,7 +2427,7 @@ function EditorSession({
       {media?.error && <div role="alert" className="mt-2 text-red-600">{media.error}</div>}
     </Modal>
     </>}
-    {sharedArticleAi && aiSlot?.target && sharedAiVisited && createPortal(
+    {sharedArticleAi && aiSlot?.target && sharedAiVisited && createArticleSidebarPortal(
       <ArticleAiSidebar active={aiSlot.active} focusRequest={quickSidebarFocus}
                         target={target} subjectId={subjectId} chatUserId={chatUserId}
                         title={model.title} initialConversationId={quickSidebar?.conversationId ?? aiConversationId}

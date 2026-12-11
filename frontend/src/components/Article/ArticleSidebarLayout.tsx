@@ -25,6 +25,7 @@ import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import type {TagSelection} from '@/services/platform/resourceTags';
 import type {ArticleTarget} from '@/services/arte-article/writing';
+import {handleSidebarDialogShortcut, sidebarModalConfig} from './components/sidebar/sidebarDialogShortcut';
 import EmptySidebar from './components/sidebar/EmptySidebar';
 
 const sidebarTabs = [
@@ -121,6 +122,10 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
   const {token: {colorBorder}} = theme.useToken();
   const height = useComponentHeight(0, viewingArticle ? 300 : 500);
   const [sidebarWidth, setSidebarWidth] = useState(20);
+  useEffect(() => {
+    document.addEventListener('keydown', handleSidebarDialogShortcut, true);
+    return () => document.removeEventListener('keydown', handleSidebarDialogShortcut, true);
+  }, []);
   const [catalogTitle, setCatalogTitle] = useState<CatalogTitle>();
   const expandedWidth = useRef(20);
   const sidebarCollapsed = sidebarWidth === 0;
@@ -248,7 +253,8 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
     <Splitter.Panel size={`${sidebarWidth}%`} min="10%" max="70%" style={{overflow: 'hidden', minWidth: 0}}
                     collapsible={{start: true, showCollapsibleIcon: true}}>
       <aside className="article-sidebar h-full" inert={sidebarHidden} aria-hidden={sidebarHidden}>
-        <ConfigProvider theme={{token: {colorBorderSecondary: colorBorder, colorSplit: colorBorder}}}>
+        <ConfigProvider modal={sidebarModalConfig}
+                        theme={{token: {colorBorderSecondary: colorBorder, colorSplit: colorBorder}}}>
           <RightSidebar panels={sidebarPanels} activeId={activeTab} onActiveIdChange={id => {
             if (id === 'aiChat') openAi();
             else setActiveTab(id);

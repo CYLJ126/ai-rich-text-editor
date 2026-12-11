@@ -1,5 +1,6 @@
 import {Button, Input, Modal} from 'antd';
 import {i18nText} from '@/utils/i18n';
+import {sidebarCancelButton, sidebarConfirmButton} from './components/sidebar/sidebarDialogShortcut';
 import type {ArticleVersionSelection} from './ArticleVersionView';
 import type {useArticleWritingSession} from './useArticleWritingSession';
 
@@ -41,8 +42,9 @@ export function ArticleVersionActions({
                 okText={submitLabel}
                 cancelText={i18nText(messages + (pending ? 'closeAction' : 'cancelAction'))}
                 keyboard={!busy} mask={{closable: false}} closable={!busy}
-                confirmLoading={busy} cancelButtonProps={{disabled: busy}}
+                confirmLoading={busy} cancelButtonProps={{...sidebarCancelButton, disabled: busy}}
                 okButtonProps={{
+                  ...sidebarConfirmButton,
                   'aria-label': submitLabel,
                   disabled: busy || !pending && (blocked || (restoring ? conflict : !action.name.trim()))
                 }}

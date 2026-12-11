@@ -4,7 +4,7 @@ import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing
 import {request} from '@umijs/max';
 import {ConfigProvider} from 'antd';
 import {useEffect, useImperativeHandle, useState, useSyncExternalStore} from 'react';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {toast} from 'sonner';
 import LegacyArticleRedirect from '@/pages/Writing/BasicWriting';
 import ArticlePage from '@/pages/Article';
@@ -426,9 +426,24 @@ describe('Article home', () => {
   });
 
   it.each([
-    {target: 'AI 评测', title: '新建目录 · AI 评测', hint: '将在目录「AI 评测」中新建目录。', parentId: 'evaluation'},
-    {target: '空间 A', title: '新建目录', hint: '将在当前空间根目录中新建目录。', parentId: null},
-  ])('focuses the folder name and creates a folder in $target', async ({target, title, hint, parentId}) => {
+    {
+      target: 'AI 评测', title: '新建目录 · AI 评测', hint: '将在目录「AI 评测」中新建目录。', parentId: 'evaluation',
+      platform: 'MacIntel', shortcut: '(⌘ + Enter)'
+    },
+    {
+      target: '空间 A', title: '新建目录', hint: '将在当前空间根目录中新建目录。', parentId: null,
+      platform: 'Win32', shortcut: '(Ctrl + Enter)'
+    },
+  ])('focuses the folder name and creates a folder in $target', async ({
+                                                                         target,
+                                                                         title,
+                                                                         hint,
+                                                                         parentId,
+                                                                         platform,
+                                                                         shortcut
+                                                                       }) => {
+    const platformSpy = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+    onTestFinished(() => platformSpy.mockRestore());
     currentWorkspace = workspaces[0];
     list.mockResolvedValue({items: [article], nextCursor: null});
     const folder = {scope: article.scope, id: 'evaluation', parentId: null, name: 'AI 评测', rank: 0, version: 1};
@@ -452,9 +467,16 @@ describe('Article home', () => {
     await waitFor(() => expect(input).toHaveFocus());
     expect(dialog.getByText(hint)).toBeVisible();
     const confirm = dialog.getByRole('button', {name: /^确\s*认$/});
+    expect(within(confirm).getByText(shortcut)).toBeVisible();
+    expect(dialog.getByText('(Esc)').closest('button')).toHaveAttribute('aria-keyshortcuts', 'Escape');
     expect(confirm).toBeDisabled();
+    fireEvent.keyDown(input, {key: 'Enter', ctrlKey: true});
+    expect(write).not.toHaveBeenCalled();
     fireEvent.change(input, {target: {value: '回归测试'}});
-    fireEvent.click(confirm);
+    fireEvent.keyDown(input, {key: 'Enter', ctrlKey: true, isComposing: true, keyCode: 229});
+    fireEvent.keyDown(input, {key: 'Enter', ctrlKey: true, repeat: true});
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, {key: 'Enter', ctrlKey: true});
     await waitFor(() => expect(write).toHaveBeenCalledWith('folders/create', {
       scope: article.scope, parentId, name: '回归测试',
     }, expect.any(String)));
@@ -467,7 +489,7 @@ describe('Article home', () => {
     vi.mocked(listFolders).mockImplementation(async (scope, parent) => ({
       folders: !parent && scope.workspaceId === article.scope.workspaceId ? [folder] : [], articles: [],
     }));
-    vi.mocked(getJoinPreview).mockResolvedValue({recipients: [], confirmation: 'confirmation'} as never);
+    vi.mocked(getJoinPreview).mockResolvedValue({recipients: [{kind: 'SPACE'}], confirmation: 'confirmation'});
     const write = vi.mocked(organizationWrite);
     write.mockResolvedValue(creationReceipt as never);
     render(<ConfigProvider theme={{token: {motion: false}}}>
@@ -483,7 +505,12 @@ describe('Article home', () => {
     const input = dialog.getByRole('textbox', {name: '文章标题'});
     await waitFor(() => expect(input).toHaveFocus());
     fireEvent.change(input, {target: {value: '  项目计划  '}});
-    fireEvent.click(dialog.getByRole('button', {name: /^确\s*认$/}));
+    fireEvent.keyDown(input, {key: 'Enter', ctrlKey: true});
+    const share = await screen.findByRole('button', {name: '确认新建'});
+    await waitFor(() => expect(within(share).getByText(/Enter\)$/)).toBeVisible());
+    fireEvent.keyDown(share, {key: 'Enter', ctrlKey: true, repeat: true});
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.keyDown(share, {key: 'Enter', metaKey: true});
     await waitFor(() => expect(write).toHaveBeenCalledWith('articles/create', expect.objectContaining({
       scope: article.scope,
       folderId: folder.id,
@@ -491,6 +518,7 @@ describe('Article home', () => {
       document: expect.objectContaining({json: expect.any(Object)}),
     }), expect.any(String)));
     expect(await screen.findByText('article-02 / tenant / space-a')).toBeInTheDocument();
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it('distinguishes personal spaces, action permissions and unavailable versus empty contents', async () => {
