@@ -1,3 +1,4 @@
+import {formatModShortcut} from '@/utils/formatModShortcut';
 import {i18nText} from '@/utils/i18n';
 import {
   AlignCenterOutlined,
@@ -33,6 +34,10 @@ import {toggleLink} from '@/components/Article/extension/MyLink';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
 import {FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, LINE_HEIGHT_OPTIONS, type ToolbarButtonItem,} from '@/types/rt.type';
 import {formatSelection} from './formatSelection';
+
+function shortcutLabel(messageId: string, ...keys: string[]) {
+  return `${i18nText(messageId)} (${formatModShortcut(...keys)})`;
+}
 
 // ─── useContext 属性 ───
 export interface RichTextContextType {
@@ -103,32 +108,32 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
     () => [
       {
         key: 'text-bold',
-        label: i18nText("app.article.editor.richtextcontext.c9c3dc07"),
+        label: shortcutLabel('app.article.editor.richtextcontext.c9c3dc07', 'B'),
         icon: <BoldOutlined />,
         onClick: () => editorRef.current?.chain().focus().toggleBold().run(),
       },
       {
         key: 'text-italic',
-        label: i18nText("app.article.editor.richtextcontext.6334cde6"),
+        label: shortcutLabel('app.article.editor.richtextcontext.6334cde6', 'I'),
         icon: <ItalicOutlined />,
         onClick: () => editorRef.current?.chain().focus().toggleItalic().run(),
       },
       {
         key: 'text-underline',
-        label: i18nText("app.article.editor.richtextcontext.b060e21d"),
+        label: shortcutLabel('app.article.editor.richtextcontext.b060e21d', 'U'),
         icon: <UnderlineOutlined />,
         onClick: () =>
           editorRef.current?.chain().focus().toggleUnderline().run(),
       },
       {
         key: 'text-strike-through',
-        label: i18nText("app.article.editor.richtextcontext.89920612"),
+        label: shortcutLabel('app.article.editor.richtextcontext.89920612', 'Shift', 'S'),
         icon: <StrikethroughOutlined />,
         onClick: () => editorRef.current?.chain().focus().toggleStrike().run(),
       },
       {
         key: 'text-color',
-        label: i18nText("app.article.editor.richtextcontext.d7355ca6"),
+        label: shortcutLabel('app.article.editor.richtextcontext.d7355ca6', 'Shift', 'X'),
         icon: <FontColorsOutlined />,
         children: (
           // 使用 setFontColor 替换 ref 赋值
@@ -170,9 +175,9 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
             icon={<AlignCenterOutlined />}
             ariaLabel={i18nText('app.article.editor.richtextcontext.0a5f9390')}
             options={[
-              { label: i18nText("app.article.editor.richtextcontext.d0891109"), value: 'left' },
-              { label: i18nText("app.article.editor.richtextcontext.e9a097b6"), value: 'center' },
-              { label: i18nText("app.article.editor.richtextcontext.e2f3554d"), value: 'right' },
+              {label: shortcutLabel('app.article.editor.richtextcontext.d0891109', 'Shift', 'L'), value: 'left'},
+              {label: shortcutLabel('app.article.editor.richtextcontext.e9a097b6', 'Shift', 'E'), value: 'center'},
+              {label: shortcutLabel('app.article.editor.richtextcontext.e2f3554d', 'Shift', 'R'), value: 'right'},
             ]}
             onSelect={(val) => editorRef.current?.chain().focus().setTextAlign(val).run()}
           />
@@ -185,9 +190,12 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
           <DropdownToolbarButton
             icon={<UnorderedListOutlined />}
             options={[
-              { label: i18nText("app.article.editor.richtextcontext.ec9f8eb3"), value: 'ordered' },
-              { label: i18nText("app.article.editor.richtextcontext.5463c81d"), value: 'unordered' },
-              { label: i18nText("app.article.editor.richtextcontext.e2579ac7"), value: 'toggleTaskList' },
+              {label: shortcutLabel('app.article.editor.richtextcontext.ec9f8eb3', 'Shift', '7'), value: 'ordered'},
+              {label: shortcutLabel('app.article.editor.richtextcontext.5463c81d', 'Shift', '8'), value: 'unordered'},
+              {
+                label: shortcutLabel('app.article.editor.richtextcontext.e2579ac7', 'Shift', '9'),
+                value: 'toggleTaskList'
+              },
             ]}
             onSelect={(val) => {
               switch (val) {
@@ -209,7 +217,7 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
       },
       {
         key: 'text-format',
-        label: i18nText("app.article.editor.richtextcontext.7049b9d2"),
+        label: shortcutLabel('app.article.editor.richtextcontext.7049b9d2', 'Shift', 'F'),
         icon: <FormatPainterOutlined />,
         onClick: () => {
           if (editorRef.current) formatSelection(editorRef.current);
@@ -222,12 +230,12 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
           <DropdownToolbarButton
             icon={<NodeExpandOutlined />}
             options={[
-              { label: i18nText("app.article.editor.richtextcontext.bf7c3465"), value: 'text-code' },
-              { label: i18nText("app.article.editor.richtextcontext.f37c2f04"), value: 'text-link' },
-              { label: i18nText("app.article.editor.richtextcontext.6d52f7d4"), value: 'text-superscript' },
-              { label: i18nText("app.article.editor.richtextcontext.61000ae1"), value: 'text-subscript' },
-              { label: i18nText("app.article.editor.richtextcontext.971e0f7b"), value: 'text-math' },
-              { label: i18nText("app.article.editor.richtextcontext.f5375a63"), value: 'quote' },
+              {label: shortcutLabel('app.article.editor.richtextcontext.bf7c3465', 'E'), value: 'text-code'},
+              {label: shortcutLabel('app.article.editor.richtextcontext.f37c2f04', 'K'), value: 'text-link'},
+              {label: shortcutLabel('app.article.editor.richtextcontext.6d52f7d4', '.'), value: 'text-superscript'},
+              {label: shortcutLabel('app.article.editor.richtextcontext.61000ae1', ','), value: 'text-subscript'},
+              {label: shortcutLabel('app.article.editor.richtextcontext.971e0f7b', 'M'), value: 'text-math'},
+              {label: shortcutLabel('app.article.editor.richtextcontext.f5375a63', 'Shift', 'B'), value: 'quote'},
             ]}
             onSelect={(val) => {
               if (!editorRef.current) return;

@@ -1,11 +1,11 @@
 import {ConfigProvider} from 'antd';
 import type {ReactNode} from 'react';
 import {createPortal} from 'react-dom';
+import {formatModShortcut} from '@/utils/formatModShortcut';
 
 function ShortcutHint({confirm = false}: { confirm?: boolean }) {
-  const modifier = /Mac|iPhone|iPad|iPod/.test(globalThis.navigator?.platform ?? '') ? '⌘' : 'Ctrl';
   return <kbd aria-hidden="true" className="font-sans text-xs font-normal whitespace-nowrap">
-    ({confirm ? `${modifier} + Enter` : 'Esc'})
+    ({confirm ? formatModShortcut('Enter') : 'Esc'})
   </kbd>;
 }
 

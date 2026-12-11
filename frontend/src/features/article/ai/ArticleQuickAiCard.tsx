@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {Button, Input, message, Segmented, theme} from 'antd';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import {formatModShortcut} from '@/utils/formatModShortcut';
 import ClipboardUtil from '@/utils/ClipboardUtil';
 import {type QuickTask, quickTaskLabels} from './articleQuickAi';
 import type {useArticleQuickAi} from './useArticleQuickAi';
@@ -254,13 +255,13 @@ export default function ArticleQuickAiCard({
       {afterParagraph && !question && !rangeTask && <div className="text-xs opacity-75">生成内容将插入到本段之后</div>}
       <div className="article-quick-ai-submit-actions grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-2">
         <Button size="small" htmlType="button" aria-keyshortcuts="Control+Escape Meta+Escape" onClick={onExit}>
-          退出（Mod + Esc）
+          {`退出 (${formatModShortcut('Esc')})`}
         </Button>
         <Button size="small" type="primary" htmlType="submit"
                 disabled={!canSubmit || !instruction.trim() && !translating || busy}
                 aria-keyshortcuts={slash ? 'Control+Enter Meta+Enter' : undefined}>
           {question ? (result ? '继续提问' : '提交问题') : slash && result ? '重新生成' : '生成'}
-          {slash && '（Mod + Enter）'}
+          {slash && ` (${formatModShortcut('Enter')})`}
         </Button>
       </div>
     </form>}
@@ -287,7 +288,7 @@ export default function ArticleQuickAiCard({
                 aria-keyshortcuts={canInsertShortcut ? 'Control+Shift+Enter Meta+Shift+Enter' : undefined}
                 onClick={() => void ai.apply(edited)}>
           {afterParagraph && result.proposal?.task === 'WRITE_AT_CURSOR' ? '插入到本段之后' : inserts ? '插入正文' : '替换选区'}
-          {canInsertShortcut && '（Mod + Shift + Enter）'}
+          {canInsertShortcut && ` (${formatModShortcut('Shift', 'Enter')})`}
         </Button>
       </>}
       {!slash && <Button size="small" onClick={openSidebar}>{ai.handoff ? '在侧栏查看' : '打开 AI 侧栏'}</Button>}

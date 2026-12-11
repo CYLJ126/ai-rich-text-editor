@@ -1,10 +1,12 @@
 import {fireEvent, render, screen} from '@testing-library/react';
-import {expect, it, vi} from 'vitest';
+import {expect, it, onTestFinished, vi} from 'vitest';
 import ClipboardUtil from '@/utils/ClipboardUtil';
 import ArticleQuickAiCard from './ArticleQuickAiCard';
 import type {useArticleQuickAi} from './useArticleQuickAi';
 
-it('正文写作默认附前文，也可以取消', () => {
+it.each([['MacIntel', '⌘'], ['Win32', 'Ctrl']])('正文写作在 %s 上显示快捷键，默认附前文且可取消', (platform, modifier) => {
+  const platformSpy = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+  onTestFinished(() => platformSpy.mockRestore());
   const execute = vi.fn();
   const ai = {
     entry: {task: 'WRITE_AT_CURSOR', rect: {top: 30, left: 30},
@@ -16,10 +18,10 @@ it('正文写作默认附前文，也可以取消', () => {
   const before = screen.getByRole('checkbox', {name: '附前文'});
   expect(before).toBeChecked();
   fireEvent.change(screen.getByRole('textbox', {name: '本次要求'}), {target: {value: '续写'}});
-  fireEvent.click(screen.getByRole('button', {name: '生成（Mod + Enter）'}));
+  fireEvent.click(screen.getByRole('button', {name: `生成 (${modifier} + Enter)`}));
   expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({selection: expect.objectContaining({before: true})}), '续写', true);
   fireEvent.click(before);
-  fireEvent.click(screen.getByRole('button', {name: '生成（Mod + Enter）'}));
+  fireEvent.click(screen.getByRole('button', {name: `生成 (${modifier} + Enter)`}));
   expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({selection: expect.objectContaining({before: false})}), '续写', true);
 });
 
@@ -142,7 +144,7 @@ it('逐次渲染 Markdown，保留失败预览和可采纳结果的原始文本'
   } finally {
     copy.mockRestore();
   }
-  fireEvent.click(screen.getByRole('button', {name: '插入到本段之后（Mod + Shift + Enter）'}));
+  fireEvent.click(screen.getByRole('button', {name: /^插入到本段之后 \((?:Ctrl|⌘) \+ Shift \+ Enter\)$/}));
   expect(apply).toHaveBeenCalledExactlyOnceWith(edited);
   articlePage.remove();
 });

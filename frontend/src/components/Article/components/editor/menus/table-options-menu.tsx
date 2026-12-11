@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 // See LICENSES/tiptap-block-editor-MIT.txt in the repository root.
 
+import {formatModShortcut} from '@/utils/formatModShortcut';
 import {i18nText} from '@/utils/i18n';
 import {
   DropdownMenu,
@@ -134,7 +135,7 @@ const RowMenuPopover = ({ editor }: { editor: Editor }) => {
             }}
           >
             {i18nText('app.article.table.addRowBefore')}
-            <DropdownMenuShortcut>Mod+Shift+Enter</DropdownMenuShortcut>
+            <DropdownMenuShortcut>{formatModShortcut('Shift', 'Enter')}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => {
@@ -142,7 +143,7 @@ const RowMenuPopover = ({ editor }: { editor: Editor }) => {
             }}
           >
             {i18nText('app.article.table.addRowAfter')}
-            <DropdownMenuShortcut>Mod+Enter</DropdownMenuShortcut>
+            <DropdownMenuShortcut>{formatModShortcut('Enter')}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
@@ -152,7 +153,7 @@ const RowMenuPopover = ({ editor }: { editor: Editor }) => {
             variant="destructive"
           >
             {i18nText('app.article.table.deleteRow')}
-            <DropdownMenuShortcut>Mod+⌫</DropdownMenuShortcut>
+            <DropdownMenuShortcut>{formatModShortcut('Backspace')}</DropdownMenuShortcut>
           </DropdownMenuItem>
         </DropdownMenuGroup>
       </DropdownMenuContent>

@@ -2426,7 +2426,7 @@ describe('原版文章内容页', () => {
     expect(card).toHaveClass('w-full');
     expect(dialog.getByRole('button', {name: '打开 AI 侧栏'}).closest('header')).toBeInTheDocument();
     expect(dialog.getByRole('textbox', {name: '本次要求'})).toBeVisible();
-    expect(dialog.getByRole('button', {name: '生成（Mod + Enter）'})).toBeDisabled();
+    expect(dialog.getByRole('button', {name: /^生成 \((?:Ctrl|⌘) \+ Enter\)$/})).toBeDisabled();
     expect(editor.state.doc.child(1).textContent).toBe('');
     fireEvent.change(dialog.getByRole('textbox', {name: '本次要求'}), {target: {value: '写一段总结'}});
     expect(editor.state.doc.textContent).not.toContain('写一段总结');
@@ -2455,7 +2455,7 @@ describe('原版文章内容页', () => {
     fireEvent.keyDown(input, {key: 'Enter', ctrlKey: true});
     expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.click(modes.getByRole('radio', {name: '提问'}));
-    expect(dialog.getByRole('button', {name: '提交问题（Mod + Enter）'})).toBeDisabled();
+    expect(dialog.getByRole('button', {name: /^提交问题 \((?:Ctrl|⌘) \+ Enter\)$/})).toBeDisabled();
     fireEvent.change(input, {target: {value: '解释这段'}});
     expect(fireEvent.keyDown(input, {key: 'Enter'})).toBe(true);
     expect(fireEvent.keyDown(input, {key: 'Enter', metaKey: true, isComposing: true})).toBe(true);
@@ -2489,7 +2489,7 @@ describe('原版文章内容页', () => {
       const dialog = within(await screen.findByRole('dialog', {name: 'AI 任务'}));
       expect(dialog.getByText('生成内容将插入到本段之后')).toBeVisible();
       fireEvent.change(dialog.getByRole('textbox', {name: '本次要求'}), {target: {value: '临时生成要求'}});
-      fireEvent.click(dialog.getByRole('button', {name: '退出（Mod + Esc）'}));
+      fireEvent.click(dialog.getByRole('button', {name: /^退出 \((?:Ctrl|⌘) \+ Esc\)$/}));
       await waitFor(() => expect(area).toHaveFocus());
       expect(screen.queryByRole('dialog', {name: 'AI 任务'})).not.toBeInTheDocument();
       expect(editor.getText()).toBe(text + whitespace);
