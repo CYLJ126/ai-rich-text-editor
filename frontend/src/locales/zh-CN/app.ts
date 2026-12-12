@@ -732,6 +732,9 @@ export default {
   'app.article.image.imagepreview.a4eef18f': '下一张',
   'app.article.image.imagepreview.e068a8ee': '图片转换失败',
   'app.article.image.imagepreview.fd0a862b': '上一张',
+  'app.article.image.imagepreview.loading': '正在打开第 {number} 张图…',
+  'app.article.image.imagepreview.loadFailed': '第 {number} 张图未能打开',
+  'app.article.image.imagepreview.retry': '重试',
 
   // components/Article/extension/image/image-view.tsx
   'app.article.image.imageview.0c3aba3a': '拖动左下角调整图片大小',

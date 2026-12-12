@@ -53,7 +53,7 @@ import {
 } from './ArticleDiscussionPanel';
 import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
 import {ArticleExportPanel} from './ArticleExportPanel';
-import {ArticleAttachmentContext} from './extension/articleAttachmentMedia';
+import {ArticleAttachmentContext, createArticleImageSources} from './extension/articleAttachmentMedia';
 import {
   ArticleAttachmentClipboard,
   hasArticleAttachmentClipboard,
@@ -1211,11 +1211,15 @@ function EditorSession({
   const attachmentAddress = useCallback((id: string) =>
       new URL(independentAttachmentAddress({tenantId, workspaceId}, id), window.location.origin).href,
     [tenantId, workspaceId]);
+  const imageScope = JSON.stringify([subjectId, tenantId, workspaceId, articleId, draftId]);
+  const imageSources = useMemo(() => collaboration ? createArticleImageSources(attachmentLoader, imageScope) : undefined,
+    [collaboration, attachmentLoader, imageScope]);
   const mediaAccess = useMemo(() => ({
     load: collaboration ? attachmentLoader : undefined,
+    imageSources,
     editable: canInsertImage,
     address: attachmentAddress,
-  }), [collaboration, attachmentLoader, canInsertImage, attachmentAddress]);
+  }), [collaboration, attachmentLoader, imageSources, canInsertImage, attachmentAddress]);
   const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, commentBase, selectedThreadId);
   const [remoteRevision, setRemoteRevision] = useState<number>();
   const [noticeError, setNoticeError] = useState('');

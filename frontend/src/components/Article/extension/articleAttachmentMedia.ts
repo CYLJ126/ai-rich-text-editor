@@ -1,36 +1,96 @@
 import {createContext, useEffect, useState} from 'react';
 
 type LoadAttachment = (id: string, signal: AbortSignal) => Promise<Blob>;
+type AttachmentUrl = { url: string; name?: string };
+
+function loadAttachmentUrl(load: LoadAttachment, id: string) {
+  const controller = new AbortController();
+  let url: string | undefined;
+  const ready = Promise.resolve().then(async () => {
+    controller.signal.throwIfAborted();
+    const blob = await load(id, controller.signal);
+    controller.signal.throwIfAborted();
+    url = URL.createObjectURL(blob);
+    return {url, name: blob instanceof File ? blob.name : undefined};
+  });
+  return {
+    ready,
+    release() {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    },
+  };
+}
+
+export function createArticleImageSources(load: LoadAttachment, scope: string) {
+  const sources = new Map<string, ReturnType<typeof loadAttachmentUrl> & { users: number }>();
+  return {
+    scope,
+    acquire(id: string) {
+      let source = sources.get(id);
+      if (!source) {
+        const added = {...loadAttachmentUrl(load, id), users: 0};
+        sources.set(id, added);
+        void added.ready.catch(() => {
+          if (sources.get(id) === added) sources.delete(id);
+        });
+        source = added;
+      }
+      const acquired = source;
+      acquired.users++;
+      return {
+        ready: acquired.ready,
+        release() {
+          acquired.users--;
+          if (acquired.users !== 0) return;
+          // A preview can hand an image off between consumers in the same commit.
+          queueMicrotask(() => {
+            if (acquired.users !== 0) return;
+            if (sources.get(id) === acquired) sources.delete(id);
+            acquired.release();
+          });
+        },
+      };
+    },
+  };
+}
+
+type ArticleImageSources = ReturnType<typeof createArticleImageSources>;
 
 export const ArticleAttachmentContext = createContext<{
   load?: LoadAttachment;
+  imageSources?: ArticleImageSources;
   editable?: boolean;
   address?: (id: string) => string;
 } | null>(null);
 
-export function useAttachmentUrl(load: LoadAttachment | undefined, id: string | null | undefined) {
-  const [result, setResult] = useState<{ id: string; load: LoadAttachment; url?: string; name?: string }>();
+export function useAttachmentUrl(load: LoadAttachment | undefined, id: string | null | undefined,
+                                 sources?: ArticleImageSources) {
+  const [result, setResult] = useState<{
+    id: string;
+    load: LoadAttachment;
+    sources?: ArticleImageSources;
+    data?: AttachmentUrl
+  }>();
   useEffect(() => {
     setResult(undefined);
     if (!load || !id) return;
-    const controller = new AbortController();
-    let url: string | undefined;
-    void load(id, controller.signal).then(blob => {
-      if (controller.signal.aborted) return;
-      url = URL.createObjectURL(blob);
-      setResult({id, load, url, name: blob instanceof File ? blob.name : undefined});
-    }).catch(() => {
-      if (!controller.signal.aborted) setResult({id, load});
+    const source = sources?.acquire(id) ?? loadAttachmentUrl(load, id);
+    let subscribed = true;
+    void source.ready.then(data => {
+      if (subscribed) setResult({id, load, sources, data});
+    }, () => {
+      if (subscribed) setResult({id, load, sources});
     });
     return () => {
-      controller.abort();
-      if (url) URL.revokeObjectURL(url);
+      subscribed = false;
+      source.release();
     };
-  }, [id, load]);
-  const current = result && result.id === id && result.load === load ? result : undefined;
+  }, [id, load, sources]);
+  const current = result?.id === id && result?.load === load && result?.sources === sources ? result : undefined;
   return {
-    url: current?.url,
-    name: current?.name,
+    url: current?.data?.url,
+    name: current?.data?.name,
     loading: !!(id && load && !current),
   };
 }

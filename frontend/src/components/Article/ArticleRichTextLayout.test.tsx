@@ -2224,20 +2224,23 @@ describe('原版文章内容页', () => {
 
   it('单击附件图片可预览，与外链图片前后切换并定位到正文', async () => {
     vi.stubGlobal('URL', class extends URL {
-      static createObjectURL() {
-        return 'blob:saved-image';
+      static createObjectURL(file: File) {
+        return `blob:${file.name}`;
       }
 
       static revokeObjectURL() {
       }
     });
-    vi.mocked(readAttachment).mockResolvedValue(new Blob(['image'], {type: 'image/png'}));
+    const second = Promise.withResolvers<Blob>();
+    vi.mocked(readAttachment).mockImplementation(async (_target, id) => id === 'pending-image' ? second.promise
+      : new File(['image'], id, {type: 'image/png'}));
     const external = 'https://images.example.test/other.png';
     openArticle({
       document: {
         ...detail.document, canonicalJson: JSON.stringify({
           type: 'doc', content: [
             {type: 'image', attrs: {nodeId: 'private-img', attachmentId: 'saved-image', alt: '私有图片'}},
+            {type: 'image', attrs: {nodeId: 'pending-img', attachmentId: 'pending-image', alt: '加载中的私有图片'}},
             {type: 'image', attrs: {nodeId: 'external-img', src: external, alt: '外链图片'}},
           ]
         })
@@ -2250,11 +2253,22 @@ describe('原版文章内容页', () => {
     try {
       fireEvent.click(first);
       const preview = within(await screen.findByRole('dialog'));
-      expect(await preview.findByRole('img', {name: '私有图片'})).toHaveAttribute('src', 'blob:saved-image');
+      const shown = await preview.findByRole('img', {name: '私有图片'});
+      expect(shown).toHaveAttribute('src', 'blob:saved-image');
+      expect(readAttachment).toHaveBeenCalledTimes(2);
+      fireEvent.click(preview.getByRole('button', {name: '下一张'}));
+      expect(preview.getByRole('img', {name: '私有图片'})).toBe(shown);
+      expect(preview.getByText('1 / 3')).toBeInTheDocument();
+      expect(readAttachment).toHaveBeenCalledTimes(2);
+      await act(async () => second.resolve(new File(['image'], 'pending-image', {type: 'image/png'})));
+      expect(await preview.findByRole('img', {name: '加载中的私有图片'})).toHaveAttribute('src', 'blob:pending-image');
       fireEvent.click(preview.getByRole('button', {name: '下一张'}));
       expect(await preview.findByRole('img', {name: '外链图片'})).toHaveAttribute('src', external);
       fireEvent.click(preview.getByRole('button', {name: '上一张'}));
+      await preview.findByRole('img', {name: '加载中的私有图片'});
+      fireEvent.click(preview.getByRole('button', {name: '上一张'}));
       await preview.findByRole('img', {name: '私有图片'});
+      expect(readAttachment).toHaveBeenCalledTimes(2);
       fireEvent.click(preview.getByRole('button', {name: '定位到正文'}));
       await waitFor(() => expect(scroll).toHaveBeenCalledWith({behavior: 'smooth', block: 'center'}));
     } finally {

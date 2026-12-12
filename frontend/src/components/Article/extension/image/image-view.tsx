@@ -80,7 +80,7 @@ export function ImageView({
   const previewTimerRef = useRef<number | undefined>(undefined);
   const attributes = node.attrs as ImageAttributes & { attachmentId?: string | null };
   const attachmentId = attributes.attachmentId;
-  const attachment = useAttachmentUrl(media?.load, attachmentId);
+  const attachment = useAttachmentUrl(media?.load, attachmentId, media?.imageSources);
   const src = attachmentId ? attachment.url : attributes.src;
   const address = attachmentId ? media?.address?.(attachmentId) : undefined;
   const dialogValue = useMemo(() => ({...attributes, src: address ?? attributes.src}), [attributes, address]);

@@ -755,6 +755,9 @@ export default {
   'app.article.image.imagepreview.a4eef18f': 'Next Image',
   'app.article.image.imagepreview.e068a8ee': 'Image Conversion Failed',
   'app.article.image.imagepreview.fd0a862b': 'Previous Image',
+  'app.article.image.imagepreview.loading': 'Opening image {number}…',
+  'app.article.image.imagepreview.loadFailed': 'Could not open image {number}',
+  'app.article.image.imagepreview.retry': 'Retry',
 
   // components/Article/extension/image/image-view.tsx
   'app.article.image.imageview.0c3aba3a':
