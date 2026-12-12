@@ -1,12 +1,13 @@
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {JSONContent} from '@tiptap/core';
 import {isEqual} from 'lodash';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import sha from 'sha.js';
 import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
 import type {CanvasCommit, CanvasPosition} from '@/services/arte-article/canvas';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {
+  ARTICLE_MAX_ATTACHMENT_REFERENCES,
   articleRecoveryKey,
   documentSchema,
   sameArticleBase,
@@ -26,6 +27,7 @@ import {
   submitArticleWrite,
 } from '@/services/arte-article/writing';
 import {i18nText} from '@/utils/i18n';
+import {countArticleJsonAttachments} from './extension/articleAttachmentReference';
 
 const operations = {
   save: ['articles/save', 'article:save'],
@@ -72,6 +74,12 @@ export interface RecoveryEntry {
 
 type WritingContent = Pick<Journal, 'title' | 'json'>;
 type SavedWriting = WritingContent & Pick<Journal, 'articleVersion' | 'revisionNo'>;
+export type ComparedArticleVersion = Pick<Journal, 'instance' | 'generation' | 'articleVersion' | 'revisionNo'> & {
+  draft?: Pick<DraftReceipt, 'draftId' | 'draftRevision'>;
+  markdownText?: string;
+};
+
+const tooManyAttachments = (json: JSONContent) => countArticleJsonAttachments(json) > ARTICLE_MAX_ATTACHMENT_REFERENCES;
 
 const supersededWritingKey = (key: string) => `arte-article-superseded:v1:${key}`;
 
@@ -272,8 +280,10 @@ export function useArticleWritingSession(
   const [draftCommitConflict, setDraftCommitConflict] = useState<string>();
   const [error, setError] = useState(() => draftRecoveryConflict && !state.pending ? i18nText('app.article.drafts.localConflict') : '');
   const [documentIssue, setDocumentIssue] = useState<{ generation: number; path: number[] }>();
+  const [attachmentLimitRejected, setAttachmentLimitRejected] = useState(false);
   const [storageFailure, setStorageFailure] = useState(false);
   const [model, setModel] = useState({...state});
+  const attachmentOverflow = useMemo(() => tooManyAttachments(model.json), [model.json]);
   const inFlight = useRef(false);
   const writeSettled = useRef<Promise<boolean> | undefined>(undefined);
   const tagWriteInFlight = useRef(false);
@@ -306,13 +316,19 @@ export function useArticleWritingSession(
 
   const edit = (json: JSONContent, title = state.title) => {
     if (!isCurrent() || frozenTransition(state.pending)) return;
+    const attachmentRecovery = status === 'failed' && attachmentLimitRejected
+      && !tooManyAttachments(json) && countArticleJsonAttachments(json) < countArticleJsonAttachments(state.json);
     state.json = json;
     state.title = title;
     state.generation++;
     state.dirty = true;
     lastEdit.current = Date.now();
     if (!firstDirty.current) firstDirty.current = lastEdit.current;
-    if (status === 'saved' || status === 'dirty' || status === 'offline')
+    if (attachmentRecovery) {
+      setAttachmentLimitRejected(false);
+      setError('');
+      setStatus(navigator.onLine ? 'dirty' : 'offline');
+    } else if (status === 'saved' || status === 'dirty' || status === 'offline')
       setStatus(navigator.onLine ? 'dirty' : 'offline');
     publish();
   };
@@ -416,6 +432,7 @@ export function useArticleWritingSession(
     setStatus('saving');
     setError('');
     setDocumentIssue(undefined);
+    setAttachmentLimitRejected(false);
     publish();
     let accepted = false;
     try {
@@ -445,6 +462,16 @@ export function useArticleWritingSession(
       setStatus(conflict ? 'conflict' : business ? 'failed' : navigator.onLine ? 'uncertain' : 'offline');
       setError(failure instanceof Error ? failure.message : '保存请求未完成');
       if (pending.kind === 'save' || pending.kind === 'draftSave' || pending.kind === 'draftCreate') {
+        if (business && failure.code === 'ATTACHMENT_REFERENCE_LIMIT') {
+          setAttachmentLimitRejected(true);
+          const sent = (pending.body as { document?: { json?: JSONContent } }).document?.json;
+          if (sent && pending.generation !== state.generation && !tooManyAttachments(state.json)
+            && countArticleJsonAttachments(state.json) < countArticleJsonAttachments(sent)) {
+            setAttachmentLimitRejected(false);
+            setError('');
+            setStatus(navigator.onLine ? 'dirty' : 'offline');
+          }
+        }
         const path = documentIssuePath(failure);
         if (path && pending.generation === state.generation) setDocumentIssue({generation: state.generation, path});
       }
@@ -458,6 +485,10 @@ export function useArticleWritingSession(
   };
 
   const command = (kind: Kind, body: object) => {
+    if ((kind === 'save' || kind === 'draftSave' || kind === 'draftCreate')
+      && (tooManyAttachments(state.json) || status === 'failed' && attachmentLimitRejected)) {
+      return Promise.resolve(false);
+    }
     const [path, type] = operations[kind];
     return send({kind, path, type, body, key: articleRandomId(), generation: state.generation}, false);
   };
@@ -482,7 +513,7 @@ export function useArticleWritingSession(
 
   /** 用户确认使用当前内容后，以刚核对的正式版本提交；并发变化仍由服务端 CAS 拒绝。 */
   const saveCurrentContent = (fresh: ArticleDetail) => {
-    if (!isCurrent() || !detail.editable || state.draft || state.pending || state.markdown
+    if (!isCurrent() || !detail.editable || state.draft || state.pending || state.markdown || tooManyAttachments(state.json)
       || inFlight.current || tagWriteInFlight.current || composition.current) return Promise.resolve(false);
     if (!isCurrentArticle(fresh) || !fresh.editable || fresh.article.articleVersion < state.articleVersion) {
       setError('无法使用此版本保存当前内容，请重新核对文章版本和编辑权限。');
@@ -506,7 +537,7 @@ export function useArticleWritingSession(
 
   const tick = useRef<() => void>(() => undefined);
   tick.current = () => {
-    if (inFlight.current || composition.current || !state.dirty || status !== 'dirty') return;
+    if (inFlight.current || composition.current || !state.dirty || status !== 'dirty' || attachmentOverflow) return;
     const now = Date.now();
     if (now - lastAttempt.current >= 5000 && (now - lastEdit.current >= 2000 || now - firstDirty.current >= 10000))
       void save(false);
@@ -664,12 +695,16 @@ export function useArticleWritingSession(
     return resume.current();
   };
 
-  const canReplaceDocument = () => isCurrent() && !state.pending && !inFlight.current && !tagWriteInFlight.current
-    && !state.dirty && !state.markdown && !composition.current;
+  const canReplaceDocument = (compared?: ComparedArticleVersion) => isCurrent() && !state.pending && !inFlight.current
+    && !tagWriteInFlight.current && !composition.current && (compared
+      ? compared.generation === state.generation && compared.instance === state.instance
+      && compared.draft?.draftId === state.draft?.draftId && compared.markdownText === state.markdown?.text
+      : !state.dirty && !state.markdown);
 
-  const refreshArticle = async (signal: AbortSignal, minimumRevision?: number) => {
-    const unavailable = '当前有未同步的修改或操作，请先处理后再刷新。';
-    if (!canReplaceDocument()) throw new Error(unavailable);
+  const refreshArticle = async (signal: AbortSignal, minimumRevision?: number, compared?: ComparedArticleVersion) => {
+    const unavailable = compared ? '当前编辑内容或保存状态已变化，请重新对比后再加载。'
+      : '当前有未同步的修改或操作，请先处理后再刷新。';
+    if (!canReplaceDocument(compared)) throw new Error(unavailable);
     const {generation, articleVersion, revisionNo, draft: currentDraft, instance} = state;
     const [fresh, draft] = await Promise.all([
       getWritingArticle(target, signal),
@@ -679,7 +714,7 @@ export function useArticleWritingSession(
       }),
     ]);
     signal.throwIfAborted();
-    if (!canReplaceDocument() || state.generation !== generation || state.instance !== instance
+    if (!canReplaceDocument(compared) || state.generation !== generation || state.instance !== instance
       || state.draft !== currentDraft || state.articleVersion !== articleVersion || state.revisionNo !== revisionNo) {
       throw new Error(unavailable);
     }
@@ -687,8 +722,13 @@ export function useArticleWritingSession(
       fresh.article.revisionNo < Math.max(remoteDetail.current.article.revisionNo, minimumRevision ?? 0)) {
       throw new Error('暂未读到最新文章版本，请重试。');
     }
-    if (currentDraft && draft?.draft.state === 'EDITING' &&
-      draft.draft.baseArticleVersion === fresh.article.articleVersion && draft.draft.baseRevision === fresh.article.revisionNo) {
+    if (compared && (compared.articleVersion !== fresh.article.articleVersion || compared.revisionNo !== fresh.article.revisionNo
+      || compared.draft && (draft?.draft.state !== 'EDITING' || compared.draft.draftId !== draft.draft.draftId
+        || compared.draft.draftRevision !== draft.draft.draftRevision))) {
+      throw new Error('服务端版本已变化，请重新对比后再加载。');
+    }
+    if (currentDraft && draft?.draft.state === 'EDITING' && (compared ||
+      draft.draft.baseArticleVersion === fresh.article.articleVersion && draft.draft.baseRevision === fresh.article.revisionNo)) {
       const head = draft.draft;
       if (!isCurrentArticle(fresh) || head.articleId !== target.articleId || head.draftId !== currentDraft.draftId ||
         head.draftRevision < currentDraft.draftRevision || !supportsArticleSchema(draft.document.schemaVersion)) {
@@ -711,9 +751,17 @@ export function useArticleWritingSession(
       }
     }
     state.generation++;
+    if (compared) {
+      state.dirty = false;
+      state.markdown = undefined;
+      firstDirty.current = 0;
+      setSavedChanges(false);
+    }
     setRestoreConflictKey(undefined);
     setDraftCommitConflict(undefined);
     setError('');
+    setDocumentIssue(undefined);
+    setAttachmentLimitRejected(false);
     setStatus('saved');
     publish();
   };
@@ -865,6 +913,7 @@ export function useArticleWritingSession(
     status,
     savedChanges,
     error,
+    attachmentLimitRejected: status === 'failed' && attachmentLimitRejected,
     storageFailure,
     blocked: !!frozenTransition(model.pending),
     edit,

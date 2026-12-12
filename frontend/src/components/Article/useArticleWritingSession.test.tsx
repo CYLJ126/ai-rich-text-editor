@@ -93,6 +93,28 @@ describe('AC1 save and recovery', () => {
     expect(result.current.status).toBe('saved');
   });
 
+  it('附件引用超限时停住自动保存，减少引用后自动恢复保存', async () => {
+    vi.useFakeTimers();
+    try {
+      const attachments = Array.from({length: 257}, (_, index) => ({
+        type: 'fileAttachment', attrs: {nodeId: `attachment-${index}`, attachmentId: 'file', name: '资料.pdf'},
+      }));
+      send.mockResolvedValueOnce(receipt(2));
+      const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+      act(() => result.current.edit({type: 'doc', content: attachments}));
+      await act(async () => vi.advanceTimersByTimeAsync(6000));
+      expect(send).not.toHaveBeenCalled();
+      expect(result.current.model.dirty).toBe(true);
+
+      act(() => result.current.edit({type: 'doc', content: attachments.slice(0, 256)}));
+      await act(async () => vi.advanceTimersByTimeAsync(6000));
+      expect(send).toHaveBeenCalledOnce();
+      expect(result.current.status).toBe('saved');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refreshes the formal document and metadata in the current editor session', async () => {
     const latest = doc('新版本正文');
     const fresh = {
@@ -165,6 +187,36 @@ describe('AC1 save and recovery', () => {
     expect(loadDocument).toHaveBeenLastCalledWith(currentBase ? latestDraft : latestFormal);
     expect(result.current.model.draft?.draftRevision).toBe(currentBase ? 2 : undefined);
     expect(result.current.model.revisionNo).toBe(currentBase ? 1 : 2);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('确认加载对比过的服务端草稿时，正式版前进也保留草稿分支', async () => {
+    const draft: DraftReceipt = {
+      articleId: target.articleId, draftId: 'draft', draftRevision: 1,
+      baseArticleVersion: 1, baseRevision: 1, state: 'EDITING',
+    };
+    const serverDraft = {...draft, draftRevision: 2};
+    const latestDraft = doc('对比过的服务端草稿');
+    vi.mocked(getWritingArticle).mockResolvedValueOnce({
+      ...detail,
+      article: {...detail.article, articleVersion: 3, revisionNo: 3},
+    });
+    vi.mocked(getWritingDraft).mockResolvedValueOnce({
+      draft: serverDraft, editorInstance: 'draft-editor',
+      document: {...detail.document, canonicalJson: JSON.stringify(latestDraft)},
+    });
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    act(() => result.current.openDraft({draft, editorInstance: 'draft-editor', document: detail.document}));
+    act(() => result.current.edit(doc('草稿中未保存的改动')));
+    const {instance, generation} = result.current.model;
+
+    await act(async () => result.current.refreshArticle(new AbortController().signal, 3, {
+      instance, generation, articleVersion: 3, revisionNo: 3, draft: serverDraft,
+    }));
+
+    expect(loadDocument).toHaveBeenLastCalledWith(latestDraft);
+    expect(result.current.model).toMatchObject({draft: serverDraft, revisionNo: 1, dirty: false});
+    expect(result.current.status).toBe('saved');
     expect(send).not.toHaveBeenCalled();
   });
 

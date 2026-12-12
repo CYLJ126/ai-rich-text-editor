@@ -61,11 +61,12 @@ function reference(node: Node): ClipboardReference | undefined {
   return data;
 }
 
-function restoreFragment(content: Fragment, mapping: PastedAttachments): Fragment {
+function restoreFragment(content: Fragment, mapping: PastedAttachments, include: () => boolean): Fragment {
   const restored: Node[] = [];
   content.forEach(node => {
     const item = reference(node);
     if (item) {
+      if (!include()) return;
       const attachment = Object.hasOwn(mapping, item.id) ? mapping[item.id] : undefined;
       if (!isAttachmentId(attachment?.id)) throw new Error('有文章附件无法粘贴。');
       const type = attachment.mediaType === 'application/octet-stream' ? 'fileAttachment' : attachment.mediaType.split('/')[0];
@@ -73,8 +74,12 @@ function restoreFragment(content: Fragment, mapping: PastedAttachments): Fragmen
       restored.push(node.type.schema.nodes[item.type].create({
         ...attachmentPresentation(item.type, item.attrs), attachmentId: attachment.id,
       }));
+    } else if (node.isLeaf) {
+      restored.push(node);
     } else {
-      restored.push(node.isLeaf ? node : node.copy(restoreFragment(node.content, mapping)));
+      const children = restoreFragment(node.content, mapping, include);
+      const fill = node.content.size && !children.size ? node.type.contentMatch.fillBefore(children, true) : null;
+      restored.push(node.copy(fill ?? children));
     }
   });
   return Fragment.fromArray(restored);
@@ -95,10 +100,17 @@ export function readArticleAttachmentClipboard(slice: Slice) {
   if (refs.some(item => item.source.tenantId !== source.tenantId
     || item.source.workspaceId !== source.workspaceId)) throw new Error('剪贴板中的文章附件范围无效。');
   return {
-    source,
-    ids: [...new Set(refs.map(item => item.id))],
-    referenceCount: refs.length,
-    restore: (mapping: PastedAttachments) => new Slice(restoreFragment(slice.content, mapping), slice.openStart, slice.openEnd),
+    source, references: refs,
+    restore: (mapping: PastedAttachments, selected?: ReadonlySet<number>) => {
+      let index = 0;
+      const content = restoreFragment(slice.content, mapping, () => {
+        const current = index++;
+        return !selected || selected.has(current);
+      });
+      if (!selected) return new Slice(content, slice.openStart, slice.openEnd);
+      const available = Slice.maxOpen(content);
+      return new Slice(content, Math.min(slice.openStart, available.openStart), Math.min(slice.openEnd, available.openEnd));
+    },
   };
 }
 

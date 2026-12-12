@@ -1,8 +1,9 @@
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {Editor, JSONContent, Range} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
-import type {Slice} from '@tiptap/pm/model';
-import {Selection} from '@tiptap/pm/state';
+import {closeHistory} from '@tiptap/pm/history';
+import type {Node as ProseMirrorNode, Slice} from '@tiptap/pm/model';
+import {type EditorState, Selection} from '@tiptap/pm/state';
 import {isInTable} from '@tiptap/pm/tables';
 import type {EditorView} from '@tiptap/pm/view';
 import {EditorContent, useEditor} from '@tiptap/react';
@@ -58,7 +59,14 @@ import {
   hasArticleAttachmentClipboard,
   readArticleAttachmentClipboard,
 } from './extension/articleAttachmentClipboard';
-import {countArticleAttachmentReferences, requireArticleAttachmentSlots} from './extension/articleAttachmentReference';
+import {
+  articleAttachmentName,
+  countArticleAttachmentReferences,
+  isAttachmentId,
+  remainingArticleAttachmentSlots,
+  requireArticleAttachmentSlots
+} from './extension/articleAttachmentReference';
+import {ArticleAttachmentManager, ArticleAttachmentSelection} from './ArticleAttachmentRecovery';
 import {
   articleMarkdownProjection,
   removedAttachmentReferences,
@@ -110,6 +118,7 @@ import {
   articleOpeningRecovery,
   articleRecoveryEntries,
   clearConfirmedWritingEntries,
+  type ComparedArticleVersion,
   documentEnvelope,
   type RecoveryEntry,
   useArticleWritingSession
@@ -355,9 +364,21 @@ function EditorSession({
   const [drafts, setDrafts] = useState<DraftSummary[]>();
   const [checkpointName, setCheckpointName] = useState<string>();
   const [media, setMedia] = useState<{ type: 'audio' | 'video' | 'link'; url: string; error?: string }>();
-  const [compare, setCompare] = useState<{ title: string; revision?: ArticleRevision; document: JSONContent }>();
+  const [compare, setCompare] = useState<{
+    title: string; revision?: ArticleRevision; document: JSONContent; remote?: ComparedArticleVersion;
+  }>();
+  const [compareError, setCompareError] = useState('');
+  const [confirmReload, setConfirmReload] = useState(false);
   const [compareFormat, setCompareFormat] = useState<'text' | 'structure'>('text');
   const [uiError, setUiError] = useState('');
+  const [attachmentBatch, setAttachmentBatch] = useState<{
+    names: string[]; slots: number; insert: (selected: ReadonlySet<number>) => Promise<void>;
+  }>();
+  const [choosingAttachments, setChoosingAttachments] = useState(false);
+  const [attachmentManagerDoc, setAttachmentManagerDoc] = useState<ProseMirrorNode>();
+  const recentAttachmentInsertion = useRef<{
+    before: EditorState; after: ProseMirrorNode; nodeIds: ReadonlySet<string>;
+  }>(undefined);
   const [outline, setOutline] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
   const [metadata, setMetadata] = useState<ArticleDetail['metadata']>();
@@ -603,11 +624,22 @@ function EditorSession({
   };
 
   const compareRemote = async () => {
+    setCompareError('');
+    setConfirmReload(false);
     try {
-      const latest = await getWritingArticle(target);
+      const [latest, draft] = await Promise.all([
+        getWritingArticle(target), model.draft && getWritingDraft(target, model.draft.draftId),
+      ]);
+      const document = draft?.document ?? latest.document;
+      if (!supportsArticleSchema(document.schemaVersion)) throw new Error();
       setCompare({
-        title: `服务端修订 ${latest.article.revisionNo}`,
-        document: JSON.parse(latest.document.canonicalJson)
+        title: draft ? `服务端草稿 · 修订 ${draft.draft.draftRevision}` : `服务端修订 ${latest.article.revisionNo}`,
+        document: JSON.parse(document.canonicalJson),
+        remote: {
+          instance: model.instance, generation: model.generation, markdownText: model.markdown?.text,
+          articleVersion: latest.article.articleVersion, revisionNo: latest.article.revisionNo,
+          draft: draft ? {draftId: draft.draft.draftId, draftRevision: draft.draft.draftRevision} : undefined,
+        },
       });
     } catch {
       setUiError('无法读取远端版本，本地内容已保留');
@@ -1190,21 +1222,31 @@ function EditorSession({
   const remoteLoad = useRef<AbortController | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(false);
   useEffect(() => () => remoteLoad.current?.abort(), []);
-  const refreshArticle = async (signal: AbortSignal, minimumRevision?: number) => {
-    await writing.refreshArticle(signal, minimumRevision);
+  const refreshArticle = async (signal: AbortSignal, minimumRevision?: number, compared?: ComparedArticleVersion) => {
+    await writing.refreshArticle(signal, minimumRevision, compared);
     setUiError('');
     const refreshedRevision = writing.remoteDetail.current.article.revisionNo;
     setRemoteRevision(previous => previous !== undefined && previous > refreshedRevision ? previous : undefined);
   };
-  const loadRemoteRevision = async (revision: number) => {
+  const loadRemoteRevision = async (revision: number, compared?: ComparedArticleVersion) => {
     if (remoteLoad.current || !editor || uploadInFlight.current) return;
     const controller = new AbortController();
     remoteLoad.current = controller;
     setLoadingRemote(true);
     try {
-      await refreshArticle(controller.signal, revision);
+      await refreshArticle(controller.signal, revision, compared);
+      if (compared) {
+        setCompare(undefined);
+        setAttachmentBatch(undefined);
+        setChoosingAttachments(false);
+        recentAttachmentInsertion.current = undefined;
+      }
     } catch (failure) {
-      if (!controller.signal.aborted) setUiError(`无法加载远端版本。${errorText(failure)}`);
+      if (!controller.signal.aborted) {
+        const message = `无法加载远端版本。${errorText(failure)}`;
+        if (compared) setCompareError(message);
+        else setUiError(message);
+      }
     } finally {
       remoteLoad.current = null;
       if (!controller.signal.aborted) setLoadingRemote(false);
@@ -1574,6 +1616,19 @@ function EditorSession({
       window.clearTimeout(timer);
     };
   }, [keywordSearch, tenantId, workspaceId, articleId]);
+  const rememberAttachmentInsertion = (before: EditorState, after: ProseMirrorNode) => {
+    const previous = new Set<string>();
+    const added = new Set<string>();
+    before.doc.descendants(node => {
+      if (isAttachmentId(node.attrs.attachmentId) && typeof node.attrs.nodeId === 'string') previous.add(node.attrs.nodeId);
+    });
+    after.descendants(node => {
+      if (isAttachmentId(node.attrs.attachmentId) && typeof node.attrs.nodeId === 'string'
+        && !previous.has(node.attrs.nodeId)) added.add(node.attrs.nodeId);
+    });
+    if (added.size) recentAttachmentInsertion.current = {before, after, nodeIds: added};
+  };
+
   const upload = async (files: File[], position?: number) => {
     if (!editor || !canWrite || uploadInFlight.current) return false;
     const requireSlots = () => requireArticleAttachmentSlots(editor.state.doc, files.length,
@@ -1601,10 +1656,12 @@ function EditorSession({
       }
       requireSlots();
       const insertion = anchor?.position();
+      const before = editor.state;
       const inserted = anchor
         ? insertion !== undefined && editor.commands.insertContentAt(insertion, nodes, {updateSelection: false})
         : editor.chain().focus().insertContent(nodes).run();
       if (!inserted) throw new Error('无法在当前位置插入附件。');
+      rememberAttachmentInsertion(before, editor.state.doc);
       setUiError('');
       return true;
     } finally {
@@ -1614,6 +1671,25 @@ function EditorSession({
     }
   };
   pasteFiles.current = (files, position) => {
+    if (!editor?.isEditable || !canWrite || uploadInFlight.current || !files.length) return;
+    const {doc, selection} = editor.state;
+    const replaced = position === undefined ? selection.content().content : undefined;
+    const slots = remainingArticleAttachmentSlots(doc, replaced);
+    if (files.length > slots) {
+      setAttachmentBatch({
+        names: files.map(file => file.name), slots, insert: async selected => {
+          if (editor.isDestroyed || !editor.isEditable || editor.state.doc !== doc) {
+            throw new Error('正文已变化，请在目标位置重新选择文件。');
+          }
+          if (position === undefined) editor.view.dispatch(editor.state.tr.setSelection(selection));
+          if (!await upload(files.filter((_, index) => selected.has(index)), position)) {
+            throw new Error('当前无法上传附件，请稍后重试。');
+          }
+        }
+      });
+      return;
+    }
+    setAttachmentBatch(undefined);
     void upload(files, position).catch(failure => setUiError(errorText(failure)));
   };
   pasteReferences.current = (view, slice, selection) => {
@@ -1622,11 +1698,21 @@ function EditorSession({
       if (!clip) return false;
       if (!collaboration || !canWrite || !editor?.isEditable) return true;
       const original = view.state.doc;
-      requireArticleAttachmentSlots(original, clip.referenceCount, selection.content().content);
-      void copyAttachmentsForPaste(clip.source, target, clip.ids).then(mapping => {
-        if (view.isDestroyed || editor.isDestroyed || !editor.isEditable) return;
-        if (view.state.doc !== original) throw new Error('正文已变化，请在目标位置重新粘贴。');
-        const transaction = view.state.tr.setSelection(selection).replaceSelection(clip.restore(mapping));
+      const replaced = selection.content().content;
+      const slots = remainingArticleAttachmentSlots(original, replaced);
+      const insert = async (selected?: ReadonlySet<number>) => {
+        const requireOriginal = () => {
+          if (view.isDestroyed || editor.isDestroyed || !editor.isEditable || view.state.doc !== original) {
+            throw new Error('正文已变化，请在目标位置重新粘贴。');
+          }
+        };
+        requireOriginal();
+        const refs = selected ? clip.references.filter((_, index) => selected.has(index)) : clip.references;
+        requireArticleAttachmentSlots(original, refs.length, replaced);
+        const mapping = await copyAttachmentsForPaste(clip.source, target, [...new Set(refs.map(item => item.id))]);
+        requireOriginal();
+        const before = view.state;
+        const transaction = before.tr.setSelection(selection).replaceSelection(clip.restore(mapping, selected));
         transaction.doc.check();
         if (!transaction.docChanged) throw new Error('无法在当前位置粘贴文章附件。');
         const references = countArticleAttachmentReferences(transaction.doc);
@@ -1634,8 +1720,19 @@ function EditorSession({
           throw new Error(`粘贴后将引用 ${references} 个附件，每版正文最多引用 ${ARTICLE_MAX_ATTACHMENT_REFERENCES} 个。`);
         }
         view.dispatch(transaction.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView());
+        rememberAttachmentInsertion(before, view.state.doc);
         setUiError('');
-      }).catch(failure => {
+      };
+      if (clip.references.length > slots) {
+        setAttachmentBatch({
+          names: clip.references.map(item => articleAttachmentName(item.type, item.attrs)),
+          slots,
+          insert
+        });
+        return true;
+      }
+      setAttachmentBatch(undefined);
+      void insert().catch(failure => {
         if (!view.isDestroyed) setUiError(`无法粘贴文章附件。${errorText(failure)}`);
       });
     } catch (failure) {
@@ -1679,6 +1776,7 @@ function EditorSession({
       requireArticleAttachmentSlots(editor.state.doc, 1);
       localFiles.current.set(imported.id, {file: imported.file, revision: readRevision, draftId});
     }
+    const before = editor.state;
     const inserted = editor.chain().focus().insertContentAt(imageInsert.range, {
       type: 'image',
       attrs: {...attributes, nodeId: articleRandomId(), ...(imported ? {attachmentId: imported.id} : {})},
@@ -1687,6 +1785,7 @@ function EditorSession({
       if (imported) localFiles.current.delete(imported.id);
       throw new Error('无法在当前位置插入图片。');
     }
+    if (imported) rememberAttachmentInsertion(before, editor.state.doc);
     setImageInsert(undefined);
   };
   async function insertGeneratedImage({conversationId, invocationId, artifact}: ArticleImageResult) {
@@ -1723,11 +1822,13 @@ function EditorSession({
         throw new Error('原插图位置已失效，请在正文重新选择位置后重试。');
       }
       requireArticleAttachmentSlots(editor.state.doc, 1);
+      const before = editor.state;
       if (attachment.mediaType !== 'image/png' || !editor.commands.insertContentAt(position, {
         type: 'image', attrs: {nodeId: artifact.artifactId, attachmentId: attachment.id, alt: 'AI 生成插图'},
       }, {updateSelection: false})) {
         throw new Error('无法在当前位置插入图片。');
       }
+      rememberAttachmentInsertion(before, editor.state.doc);
       setUiError('');
     } catch (failure) {
       if (failure instanceof AiApiError && failure.httpStatus === 403) {
@@ -1914,13 +2015,64 @@ function EditorSession({
       {editor && <TableHandle editor={editor} editable={canWrite}/>}
     </div>
   </div>;
-  const warning = uiError || writing.error;
-  const attachmentDoc = collaboration && canWrite ? editor?.state.doc : undefined;
-  const attachmentSlotsHint = useMemo(() => {
-    if (!attachmentDoc) return undefined;
-    const remaining = Math.max(0, ARTICLE_MAX_ATTACHMENT_REFERENCES - countArticleAttachmentReferences(attachmentDoc));
-    return `正文附件剩余名额 ${remaining} / ${ARTICLE_MAX_ATTACHMENT_REFERENCES}`;
-  }, [attachmentDoc]);
+  const warning = uiError || (!writing.attachmentLimitRejected && writing.error);
+  const attachmentDoc = collaboration ? editor?.state.doc : undefined;
+  const attachmentCount = useMemo(() => attachmentDoc ? countArticleAttachmentReferences(attachmentDoc) : 0, [attachmentDoc]);
+  const excessAttachments = attachmentCount - ARTICLE_MAX_ATTACHMENT_REFERENCES;
+  const attachmentWarning = excessAttachments > 0 || writing.attachmentLimitRejected;
+  const canManageAttachments = !!editor?.isEditable && canWrite && !uploading && !versionOpen;
+  const attachmentSlotsHint = attachmentDoc && canWrite
+    ? `正文附件剩余名额 ${Math.max(0, -excessAttachments)} / ${ARTICLE_MAX_ATTACHMENT_REFERENCES}` : undefined;
+  const latestInsertion = recentAttachmentInsertion.current;
+  const previousAttachmentCount = latestInsertion && latestInsertion.after === attachmentDoc
+    ? countArticleAttachmentReferences(latestInsertion.before.doc) : undefined;
+  const canUndoAttachmentInsertion = canManageAttachments && previousAttachmentCount !== undefined
+    && previousAttachmentCount < attachmentCount && previousAttachmentCount <= ARTICLE_MAX_ATTACHMENT_REFERENCES;
+  const undoAttachmentInsertion = () => {
+    if (!editor?.isEditable || uploadInFlight.current || !latestInsertion || editor.state.doc !== latestInsertion.after) return;
+    const transaction = closeHistory(editor.state.tr.replaceWith(0, editor.state.doc.content.size, latestInsertion.before.doc.content));
+    const selection = latestInsertion.before.selection.getBookmark().resolve(transaction.doc);
+    editor.view.dispatch(transaction.setSelection(selection).scrollIntoView());
+    recentAttachmentInsertion.current = undefined;
+    setUiError('');
+  };
+  const removeAttachmentReferences = (references: { position: number; node: ProseMirrorNode }[]) => {
+    if (!editor?.isEditable || uploadInFlight.current || editor.state.doc !== attachmentManagerDoc) {
+      throw new Error('正文已变化，请重新打开附件列表后选择。');
+    }
+    const transaction = closeHistory(editor.state.tr);
+    for (const {position, node} of references.toSorted((left, right) => right.position - left.position)) {
+      if (transaction.doc.nodeAt(position) !== node) throw new Error('所选附件的位置已变化，请重新选择。');
+      transaction.delete(position, position + node.nodeSize);
+    }
+    transaction.doc.check();
+    if (countArticleAttachmentReferences(transaction.doc) !== attachmentCount - references.length) {
+      throw new Error('无法单独移除这些引用，请定位附件后在正文中编辑。');
+    }
+    editor.view.dispatch(transaction);
+    setAttachmentManagerDoc(undefined);
+    setAttachmentBatch(undefined);
+    setUiError('');
+  };
+  const highlightArticlePosition = (position: number) => {
+    if (!editor || editor.isDestroyed) return;
+    const dom = editor.view.nodeDOM(position);
+    const element = dom instanceof HTMLElement ? dom : dom?.parentElement;
+    element?.scrollIntoView({behavior: 'smooth', block: 'center'});
+    element?.animate?.([{backgroundColor: 'var(--ant-color-warning-bg)'}, {backgroundColor: 'transparent'}], 1600);
+  };
+  const locateAttachment = (position: number) => {
+    if (!editor || editor.isDestroyed) return;
+    if (editor.state.doc !== attachmentManagerDoc) {
+      setUiError('正文已变化，请重新打开附件列表后定位。');
+    } else {
+      if (format === 'markdown') selectFormat('split');
+      requestAnimationFrame(() => {
+        if (!editor.isDestroyed && editor.state.doc === attachmentManagerDoc) highlightArticlePosition(position);
+      });
+    }
+    setAttachmentManagerDoc(undefined);
+  };
   const canLocateIssue = !uiError && !!writing.documentIssuePath && !!editor && format !== 'markdown' && !versionOpen;
   const locateDocumentIssue = () => {
     if (!editor || editor.isDestroyed || !writing.documentIssuePath) return;
@@ -1932,10 +2084,7 @@ function EditorSession({
       for (let sibling = 0; sibling < index - 1; sibling++) position += node.child(sibling).nodeSize;
       node = node.child(index - 1);
     }
-    const dom = editor.view.nodeDOM(position);
-    const element = dom instanceof HTMLElement ? dom : dom?.parentElement;
-    element?.scrollIntoView({behavior: 'smooth', block: 'center'});
-    element?.animate?.([{backgroundColor: 'var(--ant-color-warning-bg)'}, {backgroundColor: 'transparent'}], 1600);
+    highlightArticlePosition(position);
   };
   const feedback = <>
     {attachmentSlotsHint && <Typography.Text type="secondary" className="block px-3 py-1 text-xs">
@@ -1959,17 +2108,39 @@ function EditorSession({
              closable={closeNotice}
              action={<Space size={8} wrap>
                <Button size="small" onClick={() => void compareRemote()}>查看远端版本</Button>
-               <Button size="small" type="primary" loading={loadingRemote} disabled={!editor || uploading}
-                       onClick={() => void loadRemoteRevision(remoteRevision)}>直接加载</Button>
+               {clean && <Button size="small" type="primary" loading={loadingRemote} disabled={!editor || uploading}
+                                 onClick={() => void loadRemoteRevision(remoteRevision)}>直接加载</Button>}
              </Space>}/>}
+    {attachmentWarning && <Alert type="warning" title="正文附件超限" showIcon
+                                 description={excessAttachments > 0
+                                   ? `当前引用 ${attachmentCount} 个附件，上限为 ${ARTICLE_MAX_ATTACHMENT_REFERENCES} 个。请至少移除 ${excessAttachments} 个，其他编辑已保留。`
+                                   : writing.error}
+                                 action={canManageAttachments && <Space wrap>
+                                   <Button size="small" type="primary"
+                                           onClick={() => setAttachmentManagerDoc(attachmentDoc)}>管理正文附件</Button>
+                                   {canUndoAttachmentInsertion &&
+                                     <Button size="small" onClick={undoAttachmentInsertion}>撤销本次插入</Button>}
+                                 </Space>}/>}
+    {attachmentBatch && <Alert type="warning" showIcon title="本次插入超过附件名额"
+                               description={`本次要插入 ${attachmentBatch.names.length} 个，还能插入 ${attachmentBatch.slots} 个。`}
+                               closable={{...closeNotice, onClose: () => setAttachmentBatch(undefined)}}
+                               action={canManageAttachments && <Space wrap>
+                                 {attachmentBatch.slots > 0
+                                   ? <Button size="small" type="primary"
+                                             onClick={() => setChoosingAttachments(true)}>选择要插入的附件</Button>
+                                   : !attachmentWarning && <Button size="small"
+                                                                   onClick={() => setAttachmentManagerDoc(attachmentDoc)}>管理正文附件</Button>}
+                               </Space>}/>}
     {warning && <Alert key={`warning-${warning}`} type="warning" title={warning} showIcon
                        closable={{...closeNotice, onClose: () => setUiError('')}} action={canLocateIssue &&
       <Button size="small" onClick={locateDocumentIssue}>定位问题内容</Button>}/>}
     {writing.storageFailure &&
       <Alert type="warning" title="浏览器无法保存本地恢复记录，请导出副本。" showIcon closable={closeNotice}/>}
-    {(showRecovery || writing.storageFailure) && <Space wrap>
-      {status !== 'conflict' && <Button onClick={writing.retry}>重试或核对原操作</Button>}
-      {status === 'conflict' && !model.draft && !model.pending && <Button type="primary" loading={currentSaveBusy}
+    {(showRecovery || attachmentWarning || writing.storageFailure) && <Space wrap>
+      {status !== 'conflict' && (!attachmentWarning || model.pending) &&
+        <Button onClick={writing.retry}>重试或核对原操作</Button>}
+      {status === 'conflict' && !attachmentWarning && !model.draft && !model.pending &&
+        <Button type="primary" loading={currentSaveBusy}
                                                                           disabled={!canWrite || versionOpen}
                                                                           onClick={() => void requestSave()}>按当前内容保存</Button>}
       <Button onClick={() => void compareRemote()}>对比服务端版本</Button>
@@ -2459,8 +2630,40 @@ function EditorSession({
                         onRefreshArticle={refreshArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
                         onAdopt={applyAiAdoption} canInsertImage={canInsertImage && !!collaboration}
                         onInsertImage={collaboration ? insertGeneratedImage : undefined}/>, aiSlot.target)}
-    <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}
-           footer={compare?.revision && detail.editable ? <Button type="primary" disabled={!clean || !!model.draft}
+    {attachmentManagerDoc && <ArticleAttachmentManager doc={attachmentManagerDoc}
+                                                       recentNodeIds={latestInsertion?.nodeIds ?? new Set()}
+                                                       onClose={() => setAttachmentManagerDoc(undefined)}
+                                                       onLocate={locateAttachment}
+                                                       onRemove={removeAttachmentReferences}/>}
+    {choosingAttachments && attachmentBatch && <ArticleAttachmentSelection names={attachmentBatch.names}
+                                                                           slots={attachmentBatch.slots}
+                                                                           onClose={() => setChoosingAttachments(false)}
+                                                                           onInsert={async selected => {
+                                                                             await attachmentBatch.insert(selected);
+                                                                             setChoosingAttachments(false);
+                                                                             setAttachmentBatch(undefined);
+                                                                           }}/>}
+    <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => {
+      if (loadingRemote) return;
+      setCompare(undefined);
+      setCompareError('');
+      setConfirmReload(false);
+    }} footer={compare?.remote ? <Space wrap>
+      {!clean && <Button onClick={backup}>导出恢复副本</Button>}
+      {confirmReload && <Button disabled={loadingRemote} onClick={() => setConfirmReload(false)}>继续编辑</Button>}
+      <Button type={confirmReload ? 'primary' : 'default'} danger={confirmReload} loading={loadingRemote}
+              disabled={!editor || uploading || !!model.pending || status === 'saving'} onClick={async () => {
+        const remote = compare.remote;
+        if (!remote) return;
+        if (!clean && !confirmReload) {
+          setConfirmReload(true);
+          return;
+        }
+        setCompareError('');
+        await loadRemoteRevision(remote.revisionNo, remote);
+        setConfirmReload(false);
+      }}>{confirmReload ? '放弃修改并加载' : '重新加载服务端版本'}</Button>
+    </Space> : compare?.revision && detail.editable ? <Button type="primary" disabled={!clean || !!model.draft}
                                                                   onClick={() => {
                                                                     const rev = compare.revision?.summary.revisionNo;
                                                                     if (!rev) return;
@@ -2474,11 +2677,17 @@ function EditorSession({
                                                                       }
                                                                     });
                                                                   }}>恢复为新修订</Button> : null}>
+      {compare?.remote && confirmReload && <Alert type="warning" showIcon title="放弃本地修改并重新加载？"
+                                                  description="当前未保存的标题、正文和 Markdown 修改将被服务端版本替换。"/>}
+      {compare?.remote && compareError && <Alert type="warning" showIcon title={compareError}
+                                                 action={<Button size="small"
+                                                                 onClick={() => void compareRemote()}>重新对比</Button>}/>}
       <Segmented value={compareFormat} onChange={setCompareFormat}
                  options={[{label: '文字', value: 'text'}, {label: '正文结构', value: 'structure'}]}/>
       <div className="mt-3 grid max-h-[55vh] grid-cols-2 gap-3 overflow-auto">
         <div><Typography.Text strong>当前编辑内容 · {model.title || '未命名文章'}</Typography.Text>
-          <pre className="whitespace-pre-wrap break-words">{comparisonText(model.json, compareFormat)}</pre>
+          <pre
+            className="whitespace-pre-wrap break-words">{model.markdown?.text ?? comparisonText(model.json, compareFormat)}</pre>
         </div>
         <div><Typography.Text strong>对比版本 {compare?.revision?.summary.title}</Typography.Text>
           <pre
