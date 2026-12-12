@@ -94,16 +94,21 @@ public final class ArticleAttachmentStore {
     }
 
     public boolean ready(Scope scope, String id, byte[] payload, Instant retentionDeadline, boolean external) {
-        return ready(scope, id, payload, retentionDeadline, external ? "PENDING" : "LOCAL");
+        return ready(scope, id, payload, null, null, retentionDeadline, external ? "PENDING" : "LOCAL");
+    }
+
+    public boolean ready(Scope scope, String id, byte[] payload, String digest, Instant retentionDeadline, boolean external) {
+        return ready(scope, id, payload, (long) payload.length, digest, retentionDeadline, external ? "PENDING" : "LOCAL");
     }
 
     public boolean readyParts(Scope scope, String id, Instant retentionDeadline, boolean external) {
-        return ready(scope, id, null, retentionDeadline, external ? "PENDING_PARTS" : "LOCAL_PARTS");
+        return ready(scope, id, null, null, null, retentionDeadline, external ? "PENDING_PARTS" : "LOCAL_PARTS");
     }
 
-    private boolean ready(Scope scope, String id, byte[] payload, Instant retentionDeadline, String storage) {
-        return database.update("UPDATE arte_article_attachment SET state='READY',version=version+1,payload=?,expires_at=?,storage_state=? WHERE "
-                        + SCOPE + "id=? AND state='UPLOADING' AND version=0", payload, timestamp(retentionDeadline), storage,
+    private boolean ready(Scope scope, String id, byte[] payload, Long size, String digest, Instant retentionDeadline, String storage) {
+        return database.update("UPDATE arte_article_attachment SET state='READY',version=version+1,payload=?,"
+                        + "byte_size=COALESCE(?,byte_size),digest=COALESCE(?,digest),expires_at=?,storage_state=? WHERE "
+                        + SCOPE + "id=? AND state='UPLOADING' AND version=0", payload, size, digest, timestamp(retentionDeadline), storage,
                 scope.tenantId(), scope.workspaceId(), id) == 1;
     }
 

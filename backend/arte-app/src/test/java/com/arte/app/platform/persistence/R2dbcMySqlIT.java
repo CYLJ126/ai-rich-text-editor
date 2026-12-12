@@ -86,9 +86,9 @@ import com.arte.app.platform.ai.tool.*;
 import com.arte.app.platform.article.*;
 import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
+import com.arte.app.platform.identity.AccountSecurityEvents;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
-import com.arte.app.platform.identity.AccountSecurityEvents;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.workspace.*;
 import com.arte.app.platform.workspace.WorkspaceDirectoryBrowser.Page;
@@ -169,12 +169,12 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.redisson.Redisson;
-import org.redisson.client.codec.ByteArrayCodec;
-import org.redisson.config.Config;
 import org.mockito.AdditionalAnswers;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.redisson.Redisson;
+import org.redisson.client.codec.ByteArrayCodec;
+import org.redisson.config.Config;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcTransactionManagerAutoConfiguration;
@@ -205,25 +205,20 @@ import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.charset.StandardCharsets;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -8199,6 +8194,33 @@ class R2dbcMySqlIT {
                     .bind("id", uploadTicket.id()).mapValue(byte[].class).one().block(DEADLINE));
             assertEquals(CommandDeliveryEnum.REPLAYED, service.completeAttachment(auth, completeMeta, scope, uploadTicket.id(),
                     new java.io.ByteArrayInputStream(inline), -1).block(DEADLINE).delivery());
+            byte[] svg = """
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40">
+                      <a href="https://example.test/" target="_blank" transform="translate(1 2)">
+                        <rect width="60" height="30" fill="#345"/>
+                      </a>
+                    </svg>
+                    """.getBytes(StandardCharsets.UTF_8);
+            String svgDigest = ContentDigests.sha256(svg);
+            var svgTicket = service.createAttachmentTicket(auth, new CommandMeta(RUN + "-svg-ticket", RUN), scope, "linked.svg",
+                    "image/svg+xml", svg.length, svgDigest).block(DEADLINE).value();
+            var svgMeta = new CommandMeta(RUN + "-svg-complete", RUN);
+            var svgReady = service.completeAttachment(auth, svgMeta, scope, svgTicket.id(),
+                    new java.io.ByteArrayInputStream(svg), svg.length).block(DEADLINE).value();
+            var svgDownload = queries.attachmentDownload(auth, scope, svgTicket.id(), null, null, null).block(DEADLINE);
+            byte[] sanitized = svgDownload.bytes().apply(0L, svgDownload.size()).blockLast(DEADLINE);
+            assertEquals("image/svg+xml", svgDownload.mediaType());
+            assertEquals(sanitized.length, svgReady.size());
+            assertEquals(ContentDigests.sha256(sanitized), svgReady.digest());
+            assertNotEquals(svgDigest, svgReady.digest());
+            ArticleAttachmentService.inspect(svgDownload.mediaType(), sanitized);
+            var svgReplay = service.completeAttachment(auth, svgMeta, scope, svgTicket.id(),
+                    new java.io.ByteArrayInputStream(svg), svg.length).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, svgReplay.delivery());
+            assertEquals(svgReady, svgReplay.value());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> service.completeAttachment(auth, svgMeta, scope, svgTicket.id(),
+                            new java.io.ByteArrayInputStream(sanitized), sanitized.length).block(DEADLINE)).getCode());
             byte[] chunked = new byte[com.arte.article.application.ArticleAttachmentService.INLINE_BYTES + 1];
             chunked[chunked.length - 1] = 4;
             var chunkTicket = service.createAttachmentTicket(auth, new CommandMeta(RUN + "-chunked-ticket", RUN), scope, "chunked.bin",

@@ -25,7 +25,7 @@ final class SvgPresentation {
             "http://www.w3.org/1999/02/22-rdf-syntax-ns#", "http://creativecommons.org/ns#",
             "http://purl.org/dc/elements/1.1/", "http://www.inkscape.org/namespaces/inkscape",
             "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd");
-    private static final Set<String> ELEMENTS = Set.of("metadata", "style", "symbol", "use", "textPath", "pattern", "marker", "image",
+    private static final Set<String> ELEMENTS = Set.of("metadata", "style", "symbol", "use", "textPath", "pattern", "marker", "image", "a",
             "filter", "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix",
             "feDiffuseLighting", "feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB",
             "feFuncG", "feFuncR", "feGaussianBlur", "feMerge", "feMergeNode", "feMorphology", "feOffset", "fePointLight",
@@ -48,6 +48,8 @@ final class SvgPresentation {
             "marker", "marker-start", "marker-mid", "marker-end");
     private static final Set<String> LINK_ELEMENTS = Set.of("use", "textPath", "linearGradient", "radialGradient", "pattern",
             "filter");
+    private static final Set<String> NAVIGATION = Set.of("href", "target", "rel", "ping", "download", "hreflang", "referrerpolicy", "type");
+    private static final Set<String> XLINK_NAVIGATION = Set.of("href", "show", "actuate", "type", "role", "arcrole");
     private static final Set<String> CSS_FUNCTIONS = Set.of("rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab",
             "oklch", "color", "color-mix", "var", "calc", "min", "max", "clamp", "matrix", "matrix3d", "translate",
             "translatex", "translatey", "translatez", "translate3d", "scale", "scalex", "scaley", "scalez", "scale3d",
@@ -68,6 +70,11 @@ final class SvgPresentation {
 
     static boolean supportsElement(String namespace, String name) {
         return StaticSvg.NAMESPACE.equals(namespace) && ELEMENTS.contains(name) || metadataNamespace(namespace);
+    }
+
+    static boolean navigationAttribute(String namespace, String name) {
+        return (namespace == null || namespace.isEmpty()) ? NAVIGATION.contains(name)
+                : XLINK.equals(namespace) && XLINK_NAVIGATION.contains(name);
     }
 
     static boolean validateAttribute(String elementNamespace, String element, String namespace, String name, String value)

@@ -1,9 +1,22 @@
 package com.arte.core.utils.media.pic;
 
+import org.xml.sax.SAXException;
+
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
+import javax.xml.transform.OutputKeys;
+import javax.xml.transform.TransformerException;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 import java.util.Set;
@@ -22,6 +35,7 @@ public final class StaticSvg {
     static final String NAMESPACE = "http://www.w3.org/2000/svg";
     private static final int MAX_EDGE = 8192;
     private static final long MAX_PIXELS = 16_000_000L;
+    private static final int MAX_ATTRIBUTES = 40;
     private static final Set<String> ELEMENTS = Set.of("svg", "g", "path", "rect", "circle", "ellipse", "line",
             "polyline", "polygon", "text", "tspan", "title", "desc", "defs", "linearGradient", "radialGradient",
             "stop", "clipPath", "mask");
@@ -39,31 +53,73 @@ public final class StaticSvg {
     }
 
     public static void validate(InputStream source) throws XMLStreamException {
-        validate(source, false);
+        validate(source, false, false);
     }
 
     public static void validateForDisplay(InputStream source) throws XMLStreamException {
-        validate(source, true);
+        validate(source, true, false);
     }
 
-    private static void validate(InputStream source, boolean forDisplay) throws XMLStreamException {
+    public static byte[] removeNavigationForDisplay(byte[] source) throws XMLStreamException {
+        if (source.length > MAX_BYTES) throw new LimitExceeded();
+        if (!validate(new ByteArrayInputStream(source), true, true)) return source;
+        try {
+            var parser = DocumentBuilderFactory.newDefaultNSInstance();
+            parser.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            parser.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            parser.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+            var document = parser.newDocumentBuilder().parse(new ByteArrayInputStream(source));
+            var anchors = document.getElementsByTagNameNS(NAMESPACE, "a");
+            for (int index = 0; index < anchors.getLength(); index++) {
+                var attributes = anchors.item(index).getAttributes();
+                for (int attribute = attributes.getLength() - 1; attribute >= 0; attribute--) {
+                    var node = attributes.item(attribute);
+                    if (SvgPresentation.navigationAttribute(node.getNamespaceURI(), node.getLocalName())) {
+                        attributes.removeNamedItemNS(node.getNamespaceURI(), node.getLocalName());
+                    }
+                }
+            }
+            var serializers = TransformerFactory.newDefaultInstance();
+            serializers.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            serializers.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            serializers.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+            var serializer = serializers.newTransformer();
+            serializer.setOutputProperty(OutputKeys.ENCODING, "UTF-8");
+            serializer.setOutputProperty(OutputKeys.VERSION, document.getXmlVersion());
+            var output = new ByteArrayOutputStream(source.length);
+            serializer.transform(new DOMSource(document), new StreamResult(output));
+            byte[] cleaned = output.toByteArray();
+            if (cleaned.length > MAX_BYTES) throw new LimitExceeded();
+            validateForDisplay(new ByteArrayInputStream(cleaned));
+            return cleaned;
+        } catch (ParserConfigurationException | SAXException | IOException | TransformerException failure) {
+            throw new XMLStreamException("Could not remove SVG navigation", failure);
+        }
+    }
+
+    private static XMLInputFactory inputFactory() {
         XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-        XMLStreamReader xml = factory.createXMLStreamReader(source);
+        return factory;
+    }
+
+    private static boolean validate(InputStream source, boolean forDisplay, boolean allowNavigation) throws XMLStreamException {
+        XMLStreamReader xml = inputFactory().createXMLStreamReader(source);
         try {
             int depth = 0;
             int elements = 0;
+            boolean hasNavigation = false;
             while (xml.hasNext()) {
                 switch (xml.next()) {
                     case XMLStreamConstants.DTD, XMLStreamConstants.ENTITY_REFERENCE,
                          XMLStreamConstants.PROCESSING_INSTRUCTION -> throw invalid();
                     case XMLStreamConstants.END_ELEMENT -> depth--;
                     case XMLStreamConstants.START_ELEMENT -> {
-                        if (++depth > 32 || ++elements > 2048 || xml.getAttributeCount() > 40) {
+                        if (++depth > 32 || ++elements > 2048 || xml.getAttributeCount() > MAX_ATTRIBUTES) {
                             throw new LimitExceeded();
                         }
-                        validateElement(xml, depth, forDisplay);
+                        hasNavigation |= validateElement(xml, depth, forDisplay, allowNavigation);
                         if (forDisplay && NAMESPACE.equals(xml.getNamespaceURI()) && "style".equals(xml.getLocalName())) {
                             SvgPresentation.validateStylesheet(xml);
                             depth--;
@@ -74,12 +130,13 @@ public final class StaticSvg {
                 }
             }
             if (elements == 0) throw invalid();
+            return hasNavigation;
         } finally {
             xml.close();
         }
     }
 
-    private static void validateElement(XMLStreamReader xml, int depth, boolean forDisplay) throws XMLStreamException {
+    private static boolean validateElement(XMLStreamReader xml, int depth, boolean forDisplay, boolean allowNavigation) throws XMLStreamException {
         String kind = xml.getLocalName();
         String elementNamespace = xml.getNamespaceURI();
         boolean standard = NAMESPACE.equals(elementNamespace) && ELEMENTS.contains(kind);
@@ -89,10 +146,17 @@ public final class StaticSvg {
             throw invalid();
         }
         if (depth == 1) validateDimensions(xml, forDisplay);
+        boolean anchor = forDisplay && NAMESPACE.equals(elementNamespace) && "a".equals(kind);
+        boolean hasNavigation = false;
         for (int index = 0; index < xml.getAttributeCount(); index++) {
             String namespace = xml.getAttributeNamespace(index);
             String name = xml.getAttributeLocalName(index);
             String value = xml.getAttributeValue(index);
+            if (anchor && SvgPresentation.navigationAttribute(namespace, name)) {
+                if (!allowNavigation) throw invalid();
+                hasNavigation = true;
+                continue;
+            }
             if (forDisplay && SvgPresentation.validateAttribute(elementNamespace, kind, namespace, name, value))
                 continue;
             if ((namespace != null && !namespace.isEmpty()) || !ATTRIBUTES.contains(name)
@@ -104,6 +168,7 @@ public final class StaticSvg {
                 throw invalid();
             }
         }
+        return hasNavigation;
     }
 
     private static void validateDimensions(XMLStreamReader xml, boolean forDisplay) throws XMLStreamException {

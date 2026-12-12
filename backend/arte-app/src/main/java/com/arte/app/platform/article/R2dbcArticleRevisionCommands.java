@@ -79,6 +79,7 @@ import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
+import com.arte.core.utils.media.pic.StaticSvg;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -116,26 +117,6 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.DELIVERY_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.EXPORT_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.IMPORT_BATCH_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.POLICY_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.THREAD_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.TRASH_BATCH_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.TRASH_RESULT;
-import static com.arte.article.contract.ArticleOrganization.COLLECTION_RESULT;
-import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
-import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
-import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
-import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
-import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
-import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
-import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
-import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
-import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
-import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.article.application.ArticleCollectionService.COLLECTION_VIEW_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.article.contract.ArticleSearch.REBUILD_RESULT;
@@ -677,14 +658,24 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .then(ownedAttachment(principal, target));
         }));
         return Mono.usingWhen(Mono.just(body), input -> snapshot.flatMap(attachment -> {
+            if (StaticSvg.MEDIA_TYPE.equals(attachment.mediaType()) && !"UPLOADING".equals(attachment.state())) {
+                // READY describes the cleaned SVG. Replays still match the original upload digest.
+                return Mono.fromCallable(() -> {
+                            byte[] original = input.readNBytes(StaticSvg.MAX_BYTES + 1);
+                            if (original.length > StaticSvg.MAX_BYTES) throw new ArticleFailure(ATTACHMENT_SVG_LIMIT);
+                            if (declaredSize >= 0 && declaredSize != original.length)
+                                throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
+                            return ContentDigests.sha256(original);
+                        }).subscribeOn(Schedulers.boundedElastic()).onErrorMap(IOException.class, failure -> new ArticleFailure(INVALID_DOCUMENT))
+                        .flatMap(digest -> completeAttachmentReady(authentication, meta, target, attachment, digest, null, Mono.empty()));
+            }
             if (declaredSize >= 0 && attachment.size() != declaredSize) {
                 return Mono.error(new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH));
             }
             if (attachment.size() <= ArticleAttachmentService.INLINE_BYTES) {
                 return Mono.fromCallable(() -> {
                     byte[] bytes = input.readNBytes(Math.toIntExact(attachment.size()) + 1);
-                    ArticleAttachmentService.validateInlineUpload(attachment, bytes);
-                    return bytes;
+                            return ArticleAttachmentService.prepareInlineUpload(attachment, bytes);
                 }).subscribeOn(Schedulers.boundedElastic()).onErrorMap(IOException.class, failure -> new ArticleFailure(INVALID_DOCUMENT))
                         .flatMap(bytes -> completeAttachmentReady(authentication, meta, target, attachment, bytes, Mono.empty()));
             }
@@ -737,8 +728,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<CommandReceipt<Attachment>> completeAttachmentReady(Authentication authentication, CommandMeta meta, Target target,
                                                                    Attachment prepared, byte[] payload, Mono<Void> parts) {
+        return completeAttachmentReady(authentication, meta, target, prepared, prepared.digest(), payload, parts);
+    }
+
+    private Mono<CommandReceipt<Attachment>> completeAttachmentReady(Authentication authentication, CommandMeta meta, Target target,
+                                                                     Attachment prepared, String originalDigest, byte[] payload, Mono<Void> parts) {
         var scope = target.scope();
-        String request = DefaultCommandExecutor.digest(List.of(target.articleId(), prepared.digest()));
+        String request = DefaultCommandExecutor.digest(List.of(target.articleId(), originalDigest));
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
             var principal = actor.actor().principal();
             var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
@@ -752,7 +748,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                         }
                         String operation = ids.nextId();
-                        return parts.then(Mono.defer(() -> attachmentRows.markReady(target, payload, accepted, attachmentObjects.getIfAvailable() != null)))
+                        return parts.then(Mono.defer(() -> attachmentRows.markReady(target, prepared, payload, accepted,
+                                        attachmentObjects.getIfAvailable() != null)))
                                 .then(ownedAttachment(principal, target)).flatMap(ready ->
                                         saveAttachmentCommand(target, identity, request, meta, operation, accepted, ready, "article:attachment:ready"));
                     })));

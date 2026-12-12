@@ -189,10 +189,13 @@ public final class ArticleAttachmentService implements AutoCloseable {
             }
             return owned(actor, scope, id, false).view();
         });
-        if (declaredSize >= 0 && snapshot.size() != declaredSize) throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
+        boolean svgReplay = StaticSvg.MEDIA_TYPE.equals(snapshot.mediaType()) && !"UPLOADING".equals(snapshot.state());
+        if (!svgReplay && declaredSize >= 0 && snapshot.size() != declaredSize) throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
         if (snapshot.size() <= INLINE_BYTES) {
             try {
-                byte[] bytes = body.readNBytes((int) snapshot.size() + 1);
+                int limit = svgReplay ? StaticSvg.MAX_BYTES : (int) snapshot.size();
+                byte[] bytes = body.readNBytes(limit + 1);
+                if (svgReplay && declaredSize >= 0 && bytes.length != declaredSize) throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
                 return transactions.required(() -> complete(currentActor.get(), scope, meta, id, bytes, INLINE_BYTES));
             } catch (IOException failure) {
                 throw new ArticleFailure(INVALID_DOCUMENT);
@@ -319,16 +322,25 @@ public final class ArticleAttachmentService implements AutoCloseable {
         }
         Row snapshot = transactions.isTransactionActive() ? owned(actor, scope, id, false)
                 : transactions.readOnly(() -> owned(actor, scope, id, false));
-        validateInlineUpload(snapshot.view(), bytes);
+        Attachment attachment = snapshot.view();
+        if (StaticSvg.MEDIA_TYPE.equals(attachment.mediaType()) && !"UPLOADING".equals(attachment.state())) {
+            if (bytes.length > StaticSvg.MAX_BYTES) throw new ArticleFailure(ATTACHMENT_SVG_LIMIT);
+            // READY describes the cleaned SVG. The receipt still identifies the original upload.
+            return completeReady(actor, scope, meta, id, ArticleAnchors.digest(bytes), until -> false);
+        }
+        byte[] payload = prepareInlineUpload(attachment, bytes);
+        String storedDigest = payload == bytes ? attachment.digest() : ArticleAnchors.digest(payload);
         return completeReady(actor, scope, meta, id, snapshot.view().digest(),
-                until -> store.ready(scope, id, bytes, until, objectStore != null));
+                until -> store.ready(scope, id, payload, storedDigest, until, objectStore != null));
     }
 
-    public static void validateInlineUpload(Attachment attachment, byte[] bytes) {
+    public static byte[] prepareInlineUpload(Attachment attachment, byte[] bytes) {
         if (attachment.size() != bytes.length || !attachment.digest().equals(ArticleAnchors.digest(bytes))) {
             throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
         }
+        if (StaticSvg.MEDIA_TYPE.equals(attachment.mediaType())) return ArticleSvg.prepareUpload(bytes);
         inspect(attachment.mediaType(), bytes);
+        return bytes;
     }
 
     private CommandReceipt<Attachment> completeReady(TrustedActor actor, Scope scope, CommandMeta meta, String id, String digest,

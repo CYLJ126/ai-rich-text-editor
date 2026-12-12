@@ -26,6 +26,16 @@ final class ArticleSvg {
     private ArticleSvg() {
     }
 
+    static byte[] prepareUpload(byte[] bytes) {
+        try {
+            return StaticSvg.removeNavigationForDisplay(bytes);
+        } catch (StaticSvg.LimitExceeded limit) {
+            throw new ArticleFailure(ATTACHMENT_SVG_LIMIT);
+        } catch (XMLStreamException invalid) {
+            throw new ArticleFailure(ATTACHMENT_SVG_INVALID);
+        }
+    }
+
     static void validate(InputStream bytes, long size) {
         if (size > StaticSvg.MAX_BYTES) throw new ArticleFailure(ATTACHMENT_SVG_LIMIT);
         try {

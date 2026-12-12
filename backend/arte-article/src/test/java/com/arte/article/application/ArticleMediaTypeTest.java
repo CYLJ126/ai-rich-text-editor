@@ -75,11 +75,42 @@ class ArticleMediaTypeTest {
                 """.getBytes(StandardCharsets.UTF_8);
         var attachment = new Attachment(new Scope("tenant", "workspace"), "logo", "logo.svg", StaticSvg.MEDIA_TYPE,
                 exported.length, ArticleAnchors.digest(exported), "UPLOADING", 0, Instant.EPOCH);
-        assertDoesNotThrow(() -> ArticleAttachmentService.validateInlineUpload(attachment, exported));
+        assertSame(exported, ArticleAttachmentService.prepareInlineUpload(attachment, exported));
         try (var staged = ArticleUploadFile.create()) {
             staged.receive(new ByteArrayInputStream(exported), exported.length, StaticSvg.MAX_BYTES);
             assertDoesNotThrow(() -> ArticleAttachmentService.validateStagedUpload(attachment, staged));
         }
+    }
+
+    @Test
+    void removesOnlyNavigationAttributesFromSvgAnchors() {
+        byte[] original = """
+                <s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:l="http://www.w3.org/1999/xlink" viewBox="0 0 80 40">
+                  <s:style>a.mark > path { opacity: .9; }</s:style>
+                  <s:defs><s:path id="mark" d="M0 0H16V16Z"/></s:defs>
+                  <s:a href="https://example.test/" l:href="https://example.test/" target="_blank" rel="noopener"
+                       ping="https://example.test/ping" l:show="new" transform="translate(4 6)" class="mark&#10;icon">
+                    <s:path d="M2 2H10V10Z"/>
+                    <s:use l:href="#mark"/>
+                  </s:a>
+                </s:svg>
+                """.getBytes(StandardCharsets.UTF_8);
+        var ticket = svgTicket(original);
+        byte[] cleaned = ArticleAttachmentService.prepareInlineUpload(ticket, original);
+        String xml = new String(cleaned, StandardCharsets.UTF_8);
+        assertTrue(xml.contains("<s:a"));
+        assertTrue(xml.contains("class=\"mark&#10;icon\""));
+        assertTrue(xml.contains("transform=\"translate(4 6)\""));
+        assertTrue(xml.contains("a.mark &gt; path") || xml.contains("a.mark > path"));
+        assertTrue(xml.contains("l:href=\"#mark\""));
+        assertFalse(xml.contains("https:"));
+        assertFalse(xml.contains("target="));
+        assertFalse(xml.contains("rel="));
+        assertFalse(xml.contains("ping="));
+        assertFalse(xml.contains("l:show="));
+        assertSame(cleaned, ArticleAttachmentService.prepareInlineUpload(svgTicket(cleaned), cleaned));
+        assertEquals(ArticleErrorCode.ATTACHMENT_UPLOAD_MISMATCH, assertThrows(ArticleFailure.class,
+                () -> ArticleAttachmentService.prepareInlineUpload(ticket, cleaned)).code());
     }
 
     @Test
@@ -97,11 +128,21 @@ class ArticleMediaTypeTest {
                 root.formatted("<image href=\"https://example.test/logo.png\"/>"),
                 root.formatted("<image href=\"data:image/svg+xml;base64,PHN2Zy8+\"/>"),
                 root.formatted("<image href=\"data:image/png;base64,PHN2Zy8+\"/>"),
+                root.formatted("<a href=\"https://example.test/\" onload=\"noop\"><path/></a>"),
+                root.formatted("<a href=\"https://example.test/\"><script/></a>"),
+                root.formatted("<a href=\"https://example.test/\" style=\"fill:url(https://example.test/pattern)\"/>"),
+                root.formatted("<a xmlns=\"http://www.w3.org/1999/xhtml\" href=\"https://example.test/\"/>"),
                 root.formatted("<g xml:base=\"https://example.test/\"/>"),
                 "<?xml-stylesheet type=\"text/css\" href=\"external.css\"?>" + root.formatted(""),
                 "<!DOCTYPE svg>" + root.formatted(""), "<svg"}) {
+            byte[] bytes = invalid.getBytes(StandardCharsets.UTF_8);
             assertEquals(ArticleErrorCode.ATTACHMENT_SVG_INVALID, assertThrows(ArticleFailure.class,
-                    () -> ArticleAttachmentService.inspect(StaticSvg.MEDIA_TYPE, invalid.getBytes(StandardCharsets.UTF_8))).code());
+                    () -> ArticleAttachmentService.prepareInlineUpload(svgTicket(bytes), bytes)).code());
         }
+    }
+
+    private static Attachment svgTicket(byte[] bytes) {
+        return new Attachment(new Scope("tenant", "workspace"), "logo", "logo.svg", StaticSvg.MEDIA_TYPE,
+                bytes.length, ArticleAnchors.digest(bytes), "UPLOADING", 0, Instant.EPOCH);
     }
 }

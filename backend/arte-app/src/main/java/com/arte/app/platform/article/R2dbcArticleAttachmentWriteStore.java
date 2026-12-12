@@ -6,6 +6,7 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.utils.ContentDigests;
+import com.arte.core.utils.media.pic.StaticSvg;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -47,13 +48,16 @@ final class R2dbcArticleAttachmentWriteStore {
                 .bind("payload", ByteBuffer.wrap(bytes)), meta);
     }
 
-    Mono<Void> markReady(Target target, byte[] payload, Instant now, boolean external) {
+    Mono<Void> markReady(Target target, Attachment ticket, byte[] payload, Instant now, boolean external) {
         String storage = external ? "PENDING" : "LOCAL";
+        long size = payload == null ? ticket.size() : payload.length;
+        String digest = payload != null && StaticSvg.MEDIA_TYPE.equals(ticket.mediaType()) ? ContentDigests.sha256(payload) : ticket.digest();
         DatabaseClient.GenericExecuteSpec update = scoped(target, """
                         UPDATE arte_article_attachment SET state = 'READY', version = version + 1, payload = :payload,
-                            expires_at = :expires, storage_state = :storage
+                            byte_size = :size, digest = :digest, expires_at = :expires, storage_state = :storage
                         WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'UPLOADING' AND version = 0
-                        """).bind("expires", now.plus(1, ChronoUnit.DAYS)).bind("storage", payload == null ? storage + "_PARTS" : storage);
+                        """).bind("size", size).bind("digest", digest)
+                .bind("expires", now.plus(1, ChronoUnit.DAYS)).bind("storage", payload == null ? storage + "_PARTS" : storage);
         update = payload == null ? update.bindNull("payload", ByteBuffer.class) : update.bind("payload", ByteBuffer.wrap(payload));
         return update.fetch().rowsUpdated().filter(updated -> updated == 1)
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
