@@ -37,21 +37,30 @@ final class R2dbcWorkspaceAiConfigurationStore {
             }
             return value;
         }).one();
-        Mono<BudgetRules> rules = database.sql("""
+        return settings.singleOptional().flatMap(configuration -> budgetRules(scope, lock).singleOptional().map(budget -> {
+            if (configuration.isPresent() != budget.isPresent()) {
+                throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+            }
+            return new ConfigurationState(configuration.orElse(null), budget.orElse(null));
+        }));
+    }
+
+    Mono<ConfigurationState> completeLockedConfiguration(WorkspaceConfiguration configuration) {
+        return budgetRules(configuration.scope(), true)
+                .map(rules -> new ConfigurationState(configuration, rules))
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
+    }
+
+    private Mono<BudgetRules> budgetRules(Scope scope, boolean lock) {
+        return database.sql("""
                         SELECT payload, version FROM arte_ai_workspace_budget_rule WHERE tenant_id = :tenant AND workspace_id = :space
-                        """ + suffix).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
+                        """ + (lock ? " FOR UPDATE" : "")).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
             BudgetRules value = json.read(row.get("payload", String.class), BudgetRules.class);
             if (!scope.equals(value.scope()) || value.version() != row.get("version", Long.class)) {
                 throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
             }
             return value;
         }).one();
-        return settings.singleOptional().flatMap(configuration -> rules.singleOptional().map(budget -> {
-            if (configuration.isPresent() != budget.isPresent()) {
-                throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-            }
-            return new ConfigurationState(configuration.orElse(null), budget.orElse(null));
-        }));
     }
 
     Mono<Void> insert(Scope scope, WorkspaceConfiguration configuration, BudgetRules rules) {

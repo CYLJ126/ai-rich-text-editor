@@ -76,6 +76,10 @@ public final class R2dbcModelDispatchControl {
     }
 
     Mono<ExecutionAuthorization> resolveAuthorization(String authenticatedName, Scope scope, Set<String> requested) {
+        return resolveAuthorizedWorkspace(authenticatedName, scope, requested).map(AuthorizedWorkspace::authorization);
+    }
+
+    Mono<AuthorizedWorkspace> resolveAuthorizedWorkspace(String authenticatedName, Scope scope, Set<String> requested) {
         Set<String> actions = Set.copyOf(requested);
         boolean reconcile = actions.contains(RECONCILIATION);
         boolean invoke = actions.contains(INVOKE);
@@ -90,11 +94,16 @@ public final class R2dbcModelDispatchControl {
                         var action = reconcile ? WORKSPACE_RECONCILE : invoke ? WORKSPACE_AI_USE : WORKSPACE_READ;
                         if (DefaultRolePermissions.workspace(action, snapshot) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
                         return requireBudgetAdmin(actor.accountName(), actions).then(workspaceConfiguration(scope, invoke, true))
-                                .map(settings -> new ExecutionAuthorization(ExecutionPrincipal.from(principal, actor.accountName()),
-                                        scope.tenantId(), scope.workspaceId(), actions, "workspace-ai:" + settings.version()));
+                                .map(settings -> new AuthorizedWorkspace(
+                                        new ExecutionAuthorization(ExecutionPrincipal.from(principal, actor.accountName()),
+                                                scope.tenantId(), scope.workspaceId(), actions, "workspace-ai:" + settings.version()),
+                                        settings));
                     });
                 })).onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
                         ? failure : new AccessDeniedException("Workspace AI access denied", failure));
+    }
+
+    record AuthorizedWorkspace(ExecutionAuthorization authorization, AiControlData.WorkspaceConfiguration settings) {
     }
 
     Mono<Void> requireCurrentAuthorization(ExecutionContext context) {

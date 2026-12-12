@@ -150,10 +150,15 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
     }
 
     private Mono<Preparation> prepare(String account, Scope scope, Set<String> requested, ExecutionPrincipal expected) {
-        return transactions.required(() -> control.resolveAuthorization(account, scope, requested)
-                .filter(authorization -> expected == null || expected.equals(authorization.principal()))
+        return transactions.required(() -> control.resolveAuthorizedWorkspace(account, scope, requested)
+                .filter(workspace -> expected == null || expected.equals(workspace.authorization().principal()))
                 .switchIfEmpty(Mono.error(R2dbcAiAdmissionPreparation::denied))
-                .flatMap(authorization -> configuration(authorization, scope, authorization.scopes(), true)));
+                .flatMap(workspace -> {
+                    // 授权已在当前写事务锁定配置行，只需再锁定配套预算规则。
+                    var authorization = workspace.authorization();
+                    return governance.completeLockedConfiguration(workspace.settings())
+                            .flatMap(state -> configuration(authorization, scope, authorization.scopes(), state, true));
+                }));
     }
 
     Mono<Snapshot> readSnapshot(String account, Scope scope, Set<String> requested, boolean includeConfiguration) {
@@ -211,28 +216,29 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
                             grantScopes.add(INVOKE);
                         }
                         if (canAdmin) grantScopes.add(BUDGET_ADMIN);
-                        return configuration(authorization, scope, grantScopes, false).map(prepared -> new Snapshot(authorization, prepared.configuration()));
+                        return governance.configurationState(scope, false)
+                                .flatMap(state -> configuration(authorization, scope, grantScopes, state, false))
+                                .map(prepared -> new Snapshot(authorization, prepared.configuration()));
                     });
                 });
             });
         });
     }
 
-    private Mono<Preparation> configuration(ExecutionAuthorization authorization, Scope scope, Set<String> grantScopes, boolean lock) {
+    private Mono<Preparation> configuration(ExecutionAuthorization authorization, Scope scope, Set<String> grantScopes,
+                                            ConfigurationState state, boolean lock) {
         var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), authorization.principal().subjectId());
-        return governance.configurationState(scope, lock).flatMap(state -> {
-            if (state.configuration() == null || !authorization.grantRef().equals("workspace-ai:" + state.configuration().version())) {
-                return Mono.error(unavailable());
-            }
-            return control.budgetDefinitions(scope, owner, lock).flatMap(budgets ->
-                    R2dbcModelDispatchControl.catalog(database, json, lock).flatMap(current -> {
-                        long revision = current.getT1();
-                        if (revision == 0) return Mono.error(unavailable());
-                        return publications(scope, state.configuration().models(), authorization.scopes().contains(RECONCILIATION), lock)
-                                .map(published -> new Preparation(authorization,
-                                        configuration(authorization, grantScopes, current.getT2(), state, budgets, published), revision));
-                    }));
-        });
+        if (state.configuration() == null || !authorization.grantRef().equals("workspace-ai:" + state.configuration().version())) {
+            return Mono.error(unavailable());
+        }
+        return control.budgetDefinitions(scope, owner, lock).flatMap(budgets ->
+                R2dbcModelDispatchControl.catalog(database, json, lock).flatMap(current -> {
+                    long revision = current.getT1();
+                    if (revision == 0) return Mono.error(unavailable());
+                    return publications(scope, state.configuration().models(), authorization.scopes().contains(RECONCILIATION), lock)
+                            .map(published -> new Preparation(authorization,
+                                    configuration(authorization, grantScopes, current.getT2(), state, budgets, published), revision));
+                }));
     }
 
     private Mono<List<ModelPublication>> publications(Scope scope, List<ModelSelection> selections, boolean reconciliation, boolean lock) {

@@ -464,6 +464,10 @@ public final class R2dbcWorkspaceAiGovernance {
         return settings.read(scope, lock);
     }
 
+    Mono<ConfigurationState> completeLockedConfiguration(WorkspaceConfiguration configuration) {
+        return settings.completeLockedConfiguration(configuration);
+    }
+
     private Mono<PolicyRules> currentCeiling(Principal principal, String tenantId, Scope scope) {
         if (scope == null) {
             return workspaces.currentTenantSnapshot(principal, tenantId).map(snapshot -> {
