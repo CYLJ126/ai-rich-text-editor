@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {chatConfigSchema, type ChatTestConfig} from '@/features/ai/config';
+import {recoveryRead} from '@/features/ai/recoveryRead';
 import {type BrowserContext, readValue, sameScope, storageKey} from '@/features/ai/storage';
 import {cancelInvocation, type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
 import {getChatCommandStatus} from '@/services/arte-ai/chatCommands';
@@ -328,13 +329,24 @@ export function useArticleQuickAi(options: Options) {
     adoption.current = operation;
     setBusy(true);
     setError('');
+    const readReceipt = () => recoveryRead(signal => {
+      if (!active(controller, value)) throw new DOMException('Aborted', 'AbortError');
+      return articleAdoptionReceipt(operation.input.target, operation.key, {signal});
+    }, controller.signal, {continueInBackground: true}).catch(failure => {
+      if (!(failure instanceof AiApiError) || failure.httpStatus !== 404) throw failure;
+      return undefined;
+    });
     try {
-      const response = recovering
-        ? await articleAdoptionReceipt(options.target, operation.key, {signal: controller.signal}).catch(failure => {
-          if (!(failure instanceof AiApiError) || failure.httpStatus !== 404) throw failure;
-          return undefined;
-        }) : undefined;
-      const receipt = response ?? await adoptArticleAi(operation.input, operation.key, {signal: controller.signal});
+      const response = recovering ? await readReceipt() : undefined;
+      if (!active(controller, value)) return;
+      const receipt = response ?? await adoptArticleAi(operation.input, operation.key, {signal: controller.signal})
+        .catch(async failure => {
+          if (!automatic || recovering || !active(controller, value)
+            || failure instanceof AiApiError && failure.httpStatus < 500) throw failure;
+          const committed = await readReceipt().catch(() => undefined);
+          if (!committed) throw failure;
+          return committed;
+        });
       if (!active(controller, value)) return;
       await options.onAdopt(receipt.body.data.value, base);
       applying.current = false;

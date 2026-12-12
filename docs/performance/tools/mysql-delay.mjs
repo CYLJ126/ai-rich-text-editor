@@ -1,38 +1,79 @@
 import {connect, createServer} from 'node:net';
-import {Transform} from 'node:stream';
+import {pathToFileURL} from 'node:url';
 
-const delay = Number(process.argv[2]);
-if (!Number.isSafeInteger(delay) || delay < 1 || delay > 100) {
-  throw new Error('Set one-way TCP delay between 1 and 100 ms');
-}
+export function forward(source, destination, delayForChunk) {
+  const queue = [];
+  const highWaterMark = 512 * 1024;
+  let queuedBytes = 0;
+  let writable = true;
+  let ended = false;
+  let timer;
 
-let enabled = process.env.ARTE_PERF_DEFER_DELAY !== 'true';
-process.on('SIGUSR1', () => {
-  enabled = true;
-  console.info(`Enabled ${delay} ms one-way database delay`);
-});
-
-function delayedStream() {
-  return new Transform({transform(chunk, _encoding, done) {
-    if (enabled) setTimeout(() => done(null, chunk), delay);
-    else done(null, chunk);
-  }});
-}
-
-createServer(client => {
-  const mysql = connect({host: 'perf-mysql', port: 3306});
-  const request = delayedStream();
-  const response = delayedStream();
-  const close = () => {
-    client.destroy();
-    mysql.destroy();
-    request.destroy();
-    response.destroy();
-  };
-  for (const socket of [client, mysql]) {
-    socket.setNoDelay(true);
-    socket.on('error', close).on('close', close);
+  function flush() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (destination.destroyed) return;
+    while (writable && queue.length && queue[0].readyAt <= performance.now()) {
+      const {chunk} = queue.shift();
+      queuedBytes -= chunk.length;
+      writable = destination.write(chunk);
+    }
+    if (writable && queue.length) {
+      timer = setTimeout(flush, Math.max(1, queue[0].readyAt - performance.now()));
+    } else if (!queue.length && ended && !destination.writableEnded) {
+      destination.end();
+    }
+    if (!ended && writable && queuedBytes < highWaterMark) source.resume();
+    else if (!ended) source.pause();
   }
-  client.pipe(request).pipe(mysql);
-  mysql.pipe(response).pipe(client);
-}).listen(3306);
+
+  source.on('data', chunk => {
+    // Delay from arrival time, so fragments of a single MySQL/TLS response can overlap in transit.
+    queue.push({chunk, readyAt: performance.now() + delayForChunk()});
+    queuedBytes += chunk.length;
+    flush();
+  }).on('end', () => {
+    ended = true;
+    flush();
+  });
+  destination.on('drain', () => {
+    writable = true;
+    flush();
+  });
+  return () => clearTimeout(timer);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const delay = Number(process.argv[2]);
+  if (!Number.isSafeInteger(delay) || delay < 1 || delay > 100) {
+    throw new Error('Set one-way TCP delay between 1 and 100 ms');
+  }
+  let enabled = process.env.ARTE_PERF_DEFER_DELAY !== 'true';
+  process.on('SIGUSR1', () => {
+    enabled = true;
+    console.info(`Enabled ${delay} ms one-way database delay`);
+  });
+
+  const delayForChunk = () => enabled ? delay : 0;
+  createServer({allowHalfOpen: true}, client => {
+    const mysql = connect({host: 'perf-mysql', port: 3306, allowHalfOpen: true});
+    const stopRequest = forward(client, mysql, delayForChunk);
+    const stopResponse = forward(mysql, client, delayForChunk);
+    const abort = () => {
+      stopRequest();
+      stopResponse();
+      client.destroy();
+      mysql.destroy();
+    };
+    let closed = 0;
+    for (const socket of [client, mysql]) {
+      socket.setNoDelay(true);
+      socket.on('error', abort).on('close', () => {
+        if (++closed === 2) {
+          stopRequest();
+          stopResponse();
+        }
+      });
+    }
+  }).listen(3306);
+}

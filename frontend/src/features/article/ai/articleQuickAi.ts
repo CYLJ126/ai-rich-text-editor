@@ -1,4 +1,5 @@
 import type {ChatTestConfig} from '@/features/ai/config';
+import {recoveryRead} from '@/features/ai/recoveryRead';
 import {isActive} from '@/features/ai/useChatSession';
 import {getConversation, getInvocationSnapshot, watchInvocation} from '@/services/arte-ai';
 import {getChatCommandStatus, getChatDefaults, preflightChat, sendChatCommand} from '@/services/arte-ai/chatCommands';
@@ -106,7 +107,8 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
     for (; ;) {
       signal.throwIfAborted();
       refreshPending = false;
-      const snapshot = await getInvocationSnapshot({scope, invocationId}, {signal});
+      const snapshot = await recoveryRead(attempt => getInvocationSnapshot({scope, invocationId}, {signal: attempt}),
+        signal, {continueInBackground: true});
       signal.throwIfAborted();
       if (snapshot.missing) throw new Error('当前结果不可读。');
       const status = snapshot.status;
@@ -152,7 +154,8 @@ export async function quickTaskReceipt(target: ArticleAiSubmit['target'], key: s
 }
 
 export async function quickTaskProposal(target: ArticleAiSubmit['target'], invocationId: string, signal: AbortSignal) {
-  const proposal = (await articleAiProposal(target, invocationId, {signal})).body.data;
+  const proposal = (await recoveryRead(attempt => articleAiProposal(target, invocationId, {signal: attempt}),
+    signal, {continueInBackground: true})).body.data;
   if (proposal.resultStatus === 'INVALID_OUTPUT' && proposal.invalidReason) {
     const reason = articleAiResultProblems[proposal.invalidReason];
     if (reason) throw new Error(`${reason}请在侧栏核对本次调用。`);

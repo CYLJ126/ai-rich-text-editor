@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpMethod;
@@ -114,6 +115,7 @@ public class ReactiveWebSecurityConfig {
         }
         String token = tokens.getToken(request.getHeaders());
         if (token.isEmpty() || !tokens.verifyToken(token)) return chain.filter(exchange);
+        long lookupStarted = System.nanoTime();
         return tokens.getUserDetailsByToken(token)
                 .timeout(AUTHORITY_LOOKUP_TIMEOUT)
                 .filter(user -> user.isEnabled() && user.userOnlineInfo().getId() != null)
@@ -125,8 +127,13 @@ public class ReactiveWebSecurityConfig {
                     if (result.isOnError()) {
                         Throwable error = result.getThrowable();
                         if (error instanceof DataAccessException || error instanceof RedisException
-                                || error instanceof CannotCreateTransactionException || error instanceof TimeoutException)
+                                || error instanceof CannotCreateTransactionException || error instanceof TimeoutException) {
+                            log.warn("Session authority unavailable, requestId={}, traceId={}, method={}, path={}, elapsedMs={}, type={}, rootType={}",
+                                    request.getId(), exchange.getResponse().getHeaders().getFirst("X-Arte-Trace-Id"),
+                                    request.getMethod(), path, (System.nanoTime() - lookupStarted) / 1_000_000,
+                                    error.getClass().getName(), NestedExceptionUtils.getMostSpecificCause(error).getClass().getName());
                             return failure(exchange, HttpStatus.SERVICE_UNAVAILABLE, AUTHORITY_UNAVAILABLE);
+                        }
                         return Mono.error(error);
                     }
                     if (!result.hasValue()) return chain.filter(exchange);

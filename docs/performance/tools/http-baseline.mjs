@@ -40,7 +40,7 @@ function expand(value, vars) {
 }
 
 let token;
-async function request(step, body) {
+async function request(step, body, timeoutMs = 30_000) {
   const path = step.path;
   if ((!/^(?:article|ai|workspace|auth)\/[A-Za-z0-9/-]+$/.test(path) && path !== 'resource/access/batchCheckResourceAccess')
       || /dailywork/i.test(path)) throw new Error('Unexpected scenario path');
@@ -49,7 +49,7 @@ async function request(step, body) {
   if (step.write) headers['Idempotency-Key'] = randomUUID();
   const started = performance.now();
   const response = await fetch(new URL(path, endpoint), {
-    method: step.method ?? 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(30000),
+    method: step.method ?? 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
     body: step.method === 'GET' ? undefined : JSON.stringify(body),
   });
   const ttfb = performance.now() - started;
@@ -62,7 +62,8 @@ async function request(step, body) {
       ok: response.ok && String(result.code) === '100000',
       status: response.status,
       code: String(result.code),
-      traceId: response.headers.get('x-arte-trace-id') ?? response.headers.get('x-trace-id'),
+      traceId: response.headers.get('x-arte-trace-id') ?? response.headers.get('x-trace-id')
+        ?? (typeof result.data?.traceId === 'string' ? result.data.traceId : null),
       ttfb, ms,
     },
   };
@@ -91,20 +92,22 @@ async function sampleStep(step, body) {
   const deadline = started + (step.until.timeoutMs ?? 20000);
   let polls = 0;
   while (true) {
-    const result = await request(step, body);
+    const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
+    const result = await request(step, body, Math.min(30_000, remaining));
     polls++;
     const value = field(result.data, step.until.field);
     const reached = value === step.until.equals;
     const terminal = step.until.stop?.includes(value);
     if (!result.sample.ok || reached || terminal || performance.now() >= deadline) {
-      return {...result, sample: {...result.sample, traceId: null, polls, ms: performance.now() - started,
+      return {...result, sample: {...result.sample, traceId: result.sample.ok ? null : result.sample.traceId,
+        polls, ms: performance.now() - started,
         ok: result.sample.ok && reached, ...(reached ? {} : {
           observed: value ?? null,
           ...(terminal && {terminalCode: result.data?.error?.code ?? null,
             hasAttempt: Boolean(result.data?.activeAttemptId), resultAvailable: result.data?.resultAvailable ?? null}),
         })}};
     }
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, Math.min(200, deadline - performance.now()))));
   }
 }
 
@@ -115,6 +118,7 @@ function documentText(node) {
 async function execute(steps, vars, warmup) {
   const samples = [];
   for (const step of steps) {
+    const started = performance.now();
     try {
       const {data, sample} = await sampleStep(step, expand(step.body ?? {}, vars));
       if (sample.ok && step.expect !== undefined && field(data, step.expect) === undefined) sample.ok = false;
@@ -141,7 +145,8 @@ async function execute(steps, vars, warmup) {
       samples.push({step: step.name ?? step.path, warmup, ...sample});
       if (!sample.ok) break;
     } catch (error) {
-      samples.push({step: step.name ?? step.path, warmup, ok: false, error: error.name});
+      samples.push({step: step.name ?? step.path, warmup, ok: false, error: error.name,
+        ms: performance.now() - started});
       break;
     }
   }

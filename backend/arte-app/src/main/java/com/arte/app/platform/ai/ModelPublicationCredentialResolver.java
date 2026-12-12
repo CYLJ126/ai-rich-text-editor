@@ -10,6 +10,9 @@ import com.arte.ai.spi.model.ModelCredentialCipher;
 import com.arte.ai.spi.persistence.ExecutionReadStore;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
@@ -60,8 +63,20 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
                         return authority.requireCredential(secret, context, invocation);
                     })).map(credential -> new BearerCredential(
                             cipher.decrypt(credential, ModelDraftChecks.associatedData(credential))));
-                }).onErrorMap(RuntimeException.class, failure -> failure instanceof GenerationException ? failure
-                        : GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE"));
+                }).onErrorMap(RuntimeException.class, ModelPublicationCredentialResolver::credentialFailure);
+    }
+
+    private static RuntimeException credentialFailure(RuntimeException failure) {
+        if (failure instanceof GenerationException) return failure;
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 16; depth++, cause = cause.getCause()) {
+            if (cause instanceof DataAccessResourceFailureException
+                    || cause instanceof TransientDataAccessResourceException
+                    || cause instanceof CannotCreateTransactionException) {
+                return GenerationException.transientBeforeSend("CREDENTIAL_AUTHORITY_UNAVAILABLE");
+            }
+        }
+        return GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE");
     }
 
     private void requireRunning(ExecutionContext context, Invocation invocation) {

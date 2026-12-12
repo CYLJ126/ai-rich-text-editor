@@ -2,6 +2,7 @@ import {act, renderHook, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {ChatTestConfig} from '@/features/ai/config';
 import {removeValue, storageKey, writeValue} from '@/features/ai/storage';
+import {AiApiError} from '@/services/arte-ai/request';
 import type {ArticleAiBase, ArticleAiProposal, ArticleAiSelection} from '@/services/arte-article/ai';
 import {type QuickAiEntry, useArticleQuickAi} from './useArticleQuickAi';
 import {observeQuickInvocation, quickResultText} from './articleQuickAi';
@@ -152,6 +153,7 @@ describe('文章正文 AI 快捷执行', () => {
     const observed = observeQuickInvocation(scope, 'invocation', 'text', controller.signal, vi.fn());
     const settled = observed.catch(() => undefined);
     try {
+      await vi.advanceTimersByTimeAsync(0);
       terminal();
       finishSnapshot();
       await vi.advanceTimersByTimeAsync(0);
@@ -239,17 +241,43 @@ describe('文章正文 AI 快捷执行', () => {
   it('快捷翻译应用响应丢失后核对原回执，不重复生成或写入', async () => {
     const {result, onAdopt} = mount();
     mocks.adopt.mockRejectedValueOnce(new Error('应用响应丢失'));
-    mocks.adoptionReceipt.mockResolvedValue(value({value: {invocationId: 'invocation'}}));
+    mocks.adoptionReceipt.mockRejectedValueOnce(new AiApiError(404, {}))
+      .mockResolvedValue(value({value: {invocationId: 'invocation'}}));
     await act(async () => result.current.execute({...entry, translationMode: 'APPEND_INLINE'}, '目标语言：英语'));
     expect(result.current.recovery).toBe(true);
     expect(onAdopt).not.toHaveBeenCalled();
     const key = mocks.adopt.mock.calls[0][1];
     await act(async () => result.current.recover());
-    expect(mocks.adoptionReceipt).toHaveBeenCalledExactlyOnceWith(target, key, expect.any(Object));
+    expect(mocks.adoptionReceipt).toHaveBeenCalledTimes(2);
+    expect(mocks.adoptionReceipt).toHaveBeenNthCalledWith(1, target, key, expect.any(Object));
+    expect(mocks.adoptionReceipt).toHaveBeenNthCalledWith(2, target, key, expect.any(Object));
     expect(mocks.submit).toHaveBeenCalledOnce();
     expect(mocks.adopt).toHaveBeenCalledOnce();
     expect(onAdopt).toHaveBeenCalledOnce();
     expect(result.current.entry).toBeUndefined();
+  });
+
+  it('状态读取短暂 503 且写回响应丢失时，自动用原回执完成引用插入', async () => {
+    vi.useFakeTimers();
+    try {
+      const {result, onAdopt} = mount();
+      mocks.snapshot.mockRejectedValueOnce(new AiApiError(503, {code: 'PLATFORM_AUTHORITY_UNAVAILABLE'}));
+      mocks.adopt.mockRejectedValueOnce(new Error('应用响应丢失'));
+      mocks.adoptionReceipt.mockResolvedValue(value({value: {invocationId: 'invocation'}}));
+      await act(async () => {
+        const execution = result.current.execute({...entry, translationMode: 'INSERT_QUOTE'}, '目标语言：英语');
+        await vi.advanceTimersByTimeAsync(1000);
+        await execution;
+      });
+      expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+      expect(mocks.submit).toHaveBeenCalledOnce();
+      expect(mocks.adopt).toHaveBeenCalledOnce();
+      expect(mocks.adoptionReceipt).toHaveBeenCalledExactlyOnceWith(target, mocks.adopt.mock.calls[0][1], expect.any(Object));
+      expect(onAdopt).toHaveBeenCalledOnce();
+      expect(result.current.entry).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('把空段写作和行内补全提交为插入点，正文变化后不会采纳旧结果', async () => {

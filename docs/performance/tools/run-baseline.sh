@@ -18,6 +18,7 @@ if test -f "$repo/$2"; then
   archive="$repo/${2%.json}.logs"
   mkdir -m 700 "$archive"
   for source in "$repo"/docs/performance/.local/logs/AIRichTextEditor/sql-*.log.gz \
+                "$repo"/docs/performance/.local/logs/AIRichTextEditor/*-INFO-*.log.gz \
                 "$repo"/docs/performance/.local/logs/sql.log \
                 "$repo"/docs/performance/.local/logs/info.log; do
     if test -f "$source"; then cp "$source" "$archive/"; fi

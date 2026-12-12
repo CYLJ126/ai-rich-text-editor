@@ -1,14 +1,18 @@
 package com.arte.performance;
 
 import com.arte.ai.api.control.ConnectionManager;
+import com.arte.ai.api.execution.InvocationCoordinator;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.execution.OutboxMessage;
 import com.arte.ai.spi.adapter.GenerationProviderAdapter;
 import com.arte.ai.spi.adapter.GenerationRoute;
 import com.arte.ai.spi.model.ModelCredentialCipher;
 import com.arte.app.AIRichTextEditorApplication;
+import com.arte.core.diagnostics.RequestObservation;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.sun.net.httpserver.HttpServer;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ApplicationContextInitializer;
@@ -56,6 +60,7 @@ public final class LocalHttpModel implements ApplicationContextInitializer<Confi
             @Override
             public Object postProcessAfterInitialization(Object bean, String name) {
                 if (bean instanceof ConnectionManager connections) return redirect(connections, originalConnections);
+                if (bean instanceof InvocationCoordinator coordinator) return observeDispatch(coordinator);
                 if ("aiQwenGenerationRoute".equals(name) && bean instanceof GenerationRoute<?, ?, ?> route) {
                     return preserveQwenEndpointCheck(route, originalConnections);
                 }
@@ -69,6 +74,23 @@ public final class LocalHttpModel implements ApplicationContextInitializer<Confi
                 return bean;
             }
         }));
+    }
+
+    private static Object observeDispatch(InvocationCoordinator coordinator) {
+        return Proxy.newProxyInstance(InvocationCoordinator.class.getClassLoader(), new Class<?>[]{InvocationCoordinator.class},
+                (proxy, method, args) -> {
+                    var result = invoke(coordinator, method, args);
+                    if ("dispatch".equals(method.getName()) && args[0] instanceof OutboxMessage message
+                            && message.workClass() == OutboxMessage.WorkClass.GENERATION) {
+                        return Mono.defer(() -> {
+                            var observation = new RequestObservation("WORKER", "generation-dispatch", null);
+                            LoggerFactory.getLogger(LocalHttpModel.class).info("ARTE_PERF_GENERATION_SQL invocationId={} sqlTraceId={}",
+                                    message.invocationId(), observation.traceId);
+                            return observation.inContext((Mono<?>) result);
+                        });
+                    }
+                    return result;
+                });
     }
 
     private static Object redirect(ConnectionManager connections, Map<DefinitionRef, ConnectionDefinition> originalConnections) {
