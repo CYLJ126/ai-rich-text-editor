@@ -46,15 +46,17 @@ public final class ResourceContexts {
     }
 
     public Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef ref, ContextBudget budget, ExecutionContext context) {
-        return Mono.defer(() -> adapter(ref.resourceType()).resolve(ref, budget, context)
-                .switchIfEmpty(Mono.error(unavailable()))
-                .map(fragment -> {
-                    if (!fragment.source().resource().equals(ref) || fragment.truncated()
-                            || !fragment.source().excerptDigest().equals(CanonicalJson.sha256(fragment.text()))) {
-                        throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
-                    }
-                    return fragment;
-                }));
+        return Mono.defer(() -> verifyResolved(ref, adapter(ref.resourceType()).resolve(ref, budget, context)));
+    }
+
+    private static Mono<ContextSnapshot.Fragment> verifyResolved(ResourceVersionRef ref, Mono<ContextSnapshot.Fragment> resolved) {
+        return resolved.switchIfEmpty(Mono.error(unavailable())).map(fragment -> {
+            if (!fragment.source().resource().equals(ref) || fragment.truncated()
+                    || !fragment.source().excerptDigest().equals(CanonicalJson.sha256(fragment.text()))) {
+                throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
+            }
+            return fragment;
+        });
     }
 
     public Mono<Void> authorize(List<SourceRef> sources, Purpose purpose, ExecutionContext context) {
@@ -70,15 +72,26 @@ public final class ResourceContexts {
      * 校验受理的实际摘录来自已授权的固定范围。准备动作的前文从靠近目标的末端保留，其余裁剪保留开头。
      */
     public Mono<Void> verifyForAdmission(ContextSnapshot snapshot, ExecutionContext context) {
+        if (snapshot.preparedAction() != null && snapshot.sources().size() == 1 && snapshot.fragments().size() == 1) {
+            var fragment = snapshot.fragments().getFirst();
+            var ref = fragment.source().resource();
+            if (ref.equals(snapshot.sources().getFirst().resource())) {
+                return Mono.defer(() -> verifyResolved(ref, adapter(ref.resourceType()).resolveForAdmission(ref, snapshot.budget(), context))
+                        .doOnNext(resolved -> requireExcerpt(snapshot, fragment, resolved)).then());
+            }
+        }
         return authorize(snapshot.sources(), Purpose.ADMISSION, context)
                 .thenMany(Flux.fromIterable(snapshot.fragments()).concatMap(fragment ->
-                        resolve(fragment.source().resource(), snapshot.budget(), context).doOnNext(resolved -> {
-                            boolean matches = snapshot.preparedAction() != null && fragment.origin() == ContextSnapshot.Origin.BEFORE
-                                    ? resolved.text().endsWith(fragment.text()) : resolved.text().startsWith(fragment.text());
-                            if (fragment.originalCharacters() != resolved.text().length() || !matches) {
-                                throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
-                            }
-                        }))).then();
+                        resolve(fragment.source().resource(), snapshot.budget(), context)
+                                .doOnNext(resolved -> requireExcerpt(snapshot, fragment, resolved)))).then();
+    }
+
+    private static void requireExcerpt(ContextSnapshot snapshot, ContextSnapshot.Fragment fragment, ContextSnapshot.Fragment resolved) {
+        boolean matches = snapshot.preparedAction() != null && fragment.origin() == ContextSnapshot.Origin.BEFORE
+                ? resolved.text().endsWith(fragment.text()) : resolved.text().startsWith(fragment.text());
+        if (fragment.originalCharacters() != resolved.text().length() || !matches) {
+            throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
+        }
     }
 
     public void requireInCurrentTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {

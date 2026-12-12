@@ -63,6 +63,17 @@ public interface PreparedActionService {
 
     Mono<AcceptedExecution> submitPreparedReactive(String prepareId, ExecutionContext context, Supplier<Mono<Void>> requireCurrentTarget);
 
+    default boolean supportsLinkedAcceptance() {
+        return false;
+    }
+
+    /** 在受理提交前关联业务记录，已提交的历史回执可由业务方补齐关联。 */
+    default Mono<AcceptedExecution> submitLinkedPrepared(String prepareId, ExecutionContext context,
+            Supplier<Mono<Void>> requireCurrentTarget, java.util.function.Function<AcceptedExecution, Mono<Void>> link,
+            java.util.function.Function<AcceptedExecution, Mono<Void>> recoverLink) {
+        return Mono.error(new UnsupportedOperationException("Linked prepared action admission unavailable"));
+    }
+
     Mono<AcceptedExecution> receipt(String prepareId, ExecutionContext context);
 
     Mono<Result> result(String invocationId, ExecutionContext context);

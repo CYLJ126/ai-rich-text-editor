@@ -31,6 +31,12 @@ public interface ResourceContextAdapter {
      */
     Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef resource, ContextBudget budget, ExecutionContext context);
 
+    /** 在受理预检时复核并读取一个固定来源。实现可在同一只读快照完成两项操作。 */
+    default Mono<ContextSnapshot.Fragment> resolveForAdmission(ResourceVersionRef resource, ContextBudget budget, ExecutionContext context) {
+        return authorize(List.of(resource), Purpose.ADMISSION, context)
+                .then(Mono.defer(() -> resolve(resource, budget, context)));
+    }
+
     /**
      * Pin a selection to the authoritative resource version and content digest after authorization.
      */

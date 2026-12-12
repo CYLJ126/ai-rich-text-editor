@@ -120,31 +120,48 @@ public final class ModelControlService implements CapabilityCatalog, BindingMana
     }
 
     private Mono<ResolvedBinding> validatedBinding(InvocationRequest<?> request) {
-        return Mono.deferContextual(values -> published.inSnapshot(request.context(), configuration ->
-                entitlements.resolve(request.binding(), request.capability(), request.context())
-                .map(AiEntitlement::binding).flatMap(binding -> {
-                    if (!(request.input() instanceof GenerationRequest generation)
-                            || request.kind() != CapabilityDescriptor.Kind.GENERATION
-                            || !(generation.outputFormat() instanceof GenerationRequest.TextOutput)
-                            || !generation.tools().isEmpty() && !binding.capability().features().contains(CapabilityDescriptor.Feature.TOOL_CALLS)) {
-                        return Mono.error(new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY));
-                    }
-                    ExecutionContext current = request.context();
-                    if (!configuration.releaseRef().equals(current.releaseRef()) || current.budgetRef() == null) {
-                        return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
-                    }
-                    return budgets.resolve(current.budgetRef(), current, BudgetDefinitionProvider.Operation.EXECUTE)
-                            .onErrorMap(AdmissionException.class, error -> error.getResultCode() == ResultCodeEnum.AI_BUDGET_NOT_AVAILABLE
-                                    ? new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE) : error)
-                            .flatMap(budget -> {
-                                if (!budget.rate().equals(binding.rate())) {
-                                    return Mono.error(new AdmissionException(ResultCodeEnum.AI_RATE_MISMATCH));
-                                }
-                                return policies.current(current).doOnNext(policy -> ExecutionPolicyChecks.require(
-                                        new AiAdmissionAuthorizationGuard.Check(request, binding,
-                                                values.getOrDefault(com.arte.ai.pojo.context.ContextSnapshot.class, null), null,
-                                                AiAdmissionAuthorizationGuard.Boundary.EXTERNAL_SEND), policy.intersect(ceiling), clock)).thenReturn(binding);
-                            });
-                })));
+        return validatedBinding(request, false, Mono::just);
+    }
+
+    /** 让已准备正文任务在同一次受理预检中复用精确模型资格。 */
+    public static <T> Mono<T> withValidatedBinding(CapabilityCatalog capabilities, BindingManager bindings,
+                                                   InvocationRequest<?> request, Function<ResolvedBinding, Mono<T>> work) {
+        if (capabilities == bindings && capabilities instanceof ModelControlService models) {
+            return models.validatedBinding(request, true, work);
+        }
+        return validateAndResolve(capabilities, bindings, request).flatMap(work);
+    }
+
+    private <T> Mono<T> validatedBinding(InvocationRequest<?> request, boolean reuse, Function<ResolvedBinding, Mono<T>> work) {
+        return Mono.deferContextual(values -> published.inSnapshot(request.context(), configuration -> {
+            Function<AiEntitlement, Mono<T>> validate = entitlement -> {
+                var binding = entitlement.binding();
+                if (!(request.input() instanceof GenerationRequest generation)
+                        || request.kind() != CapabilityDescriptor.Kind.GENERATION
+                        || !(generation.outputFormat() instanceof GenerationRequest.TextOutput)
+                        || !generation.tools().isEmpty() && !binding.capability().features().contains(CapabilityDescriptor.Feature.TOOL_CALLS)) {
+                    return Mono.error(new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY));
+                }
+                ExecutionContext current = request.context();
+                if (!configuration.releaseRef().equals(current.releaseRef()) || current.budgetRef() == null) {
+                    return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
+                }
+                return budgets.resolve(current.budgetRef(), current, BudgetDefinitionProvider.Operation.EXECUTE)
+                        .onErrorMap(AdmissionException.class, error -> error.getResultCode() == ResultCodeEnum.AI_BUDGET_NOT_AVAILABLE
+                                ? new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE) : error)
+                        .flatMap(budget -> {
+                            if (!budget.rate().equals(binding.rate())) {
+                                return Mono.error(new AdmissionException(ResultCodeEnum.AI_RATE_MISMATCH));
+                            }
+                            return policies.current(current).doOnNext(policy -> ExecutionPolicyChecks.require(
+                                    new AiAdmissionAuthorizationGuard.Check(request, binding,
+                                            values.getOrDefault(com.arte.ai.pojo.context.ContextSnapshot.class, null), null,
+                                            AiAdmissionAuthorizationGuard.Boundary.EXTERNAL_SEND), policy.intersect(ceiling), clock))
+                                    .then(Mono.defer(() -> work.apply(binding)));
+                        });
+            };
+            return reuse ? entitlements.withResolved(request.binding(), request.capability(), request.context(), validate)
+                    : entitlements.resolve(request.binding(), request.capability(), request.context()).flatMap(validate);
+        }));
     }
 }

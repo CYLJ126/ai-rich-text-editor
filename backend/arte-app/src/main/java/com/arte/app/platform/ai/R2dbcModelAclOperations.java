@@ -450,16 +450,25 @@ public final class R2dbcModelAclOperations {
                 .collect(LinkedHashMap<DefinitionRef, ModelPublications.Release>::new, (unique, release) -> {
                     var old = unique.putIfAbsent(release.binding(), release);
                     if (old != null && !old.equals(release)) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-                }).flatMapMany(releases -> Flux.fromIterable(releases.values())).concatMap(release ->
-                        model(database, json, release.resource(), lock).flatMap(model -> {
+                }).flatMap(releases -> {
+                    boolean batch = lock && releases.size() <= 256;
+                    var locked = batch ? lockModels(database, json, releases.values().stream().map(ModelPublications.Release::resource).toList())
+                            : Mono.<Map<ResourceRef, ModelResource>>just(Map.of());
+                    return locked.flatMapMany(resources -> Flux.fromIterable(releases.values()).concatMap(release -> {
+                        var modelRead = batch ? Mono.justOrEmpty(resources.get(release.resource()))
+                                : model(database, json, release.resource(), lock);
+                        return modelRead.flatMap(model -> {
                             if (model.ownership().workspaceId() != null) {
-                                return scope.equals(release.scope()) ? Mono.just(release) : Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                                return scope.equals(release.scope()) ? Mono.just(release)
+                                        : Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
                             }
                             return sharingPolicy(model.resource(), lock)
                                     .filter(policy -> model.managementScope().equals(release.scope()) && policy.managementScope().equals(release.scope())
                                             && (scope.equals(release.scope()) || policy.workspaceIds().contains(scope.workspaceId())))
                                     .map(policy -> release);
-                        }).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE))), 1).collectList();
+                        }).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
+                    }, 1)).collectList();
+                });
     }
 
     Mono<ModelResourceVersion> lockedPublicationVersion(ModelPublications.Release release) {
@@ -472,12 +481,13 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<List<ModelPublication>> publicationDefinitions(List<ModelPublications.Release> releases, boolean lock) {
+        return publicationVersions(database, json, releases, lock)
+                .map(versions -> versions.stream().map(ModelResourceVersion::publication).toList());
+    }
+
+    static Mono<List<ModelResourceVersion>> publicationVersions(DatabaseClient database, PlatformJson json,
+            List<ModelPublications.Release> releases, boolean lock) {
         if (releases.isEmpty()) return Mono.just(List.of());
-        if (releases.size() == 1) {
-            var release = releases.getFirst();
-            return publicationVersion(release, lock)
-                    .map(version -> List.of(ModelPublicationRules.requireVersion(release, version).publication()));
-        }
         var byKey = new LinkedHashMap<String, ModelPublications.Release>();
         for (var release : releases) {
             var key = R2dbcModelDispatchEligibility.bindingKey(release.scope().tenantId(), release.binding());
@@ -496,8 +506,8 @@ public final class R2dbcModelAclOperations {
                     if (!resourceKey.equals(row.get("resource_key", String.class))) {
                         throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
                     }
-                    var checked = ModelPublicationRules.requireVersion(release, version(resource, resourceKey, row));
-                    return Tuples.of(key, checked.publication());
+                    var checked = ModelPublicationRules.requireVersion(release, version(json, resource, resourceKey, row));
+                    return Tuples.of(key, checked);
                 }).all().collectMap(Tuple2::getT1, Tuple2::getT2)
                 .map(found -> {
                     if (found.size() != byKey.size()) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
@@ -1271,6 +1281,10 @@ public final class R2dbcModelAclOperations {
     }
 
     private ModelResourceVersion version(ResourceRef ref, String key, Row row) {
+        return version(json, ref, key, row);
+    }
+
+    private static ModelResourceVersion version(PlatformJson json, ResourceRef ref, String key, Row row) {
         var version = json.read(row.get("payload", String.class), ModelResourceVersion.class);
         var binding = new DefinitionRef("binding", row.get("binding_id", String.class), row.get("binding_version", String.class));
         String bindingKey = DefaultCommandExecutor.digest(List.of(ref.tenantId(), binding.type(), binding.id(), binding.version()));

@@ -42,6 +42,12 @@ public final class R2dbcRbacIdentityService {
             SELECT subject_id, provider, external_user_id, external_created_at, created_at, retired_at, version
             FROM arte_platform_principal_identity WHERE provider = :provider
             """;
+    private static final String ACTOR_SELECT = """
+            SELECT a.id, a.user_name, a.status, a.create_time,
+                   i.subject_id, i.provider, i.external_user_id, i.external_created_at, i.created_at, i.retired_at, i.version
+            FROM arte_platform_principal_identity i
+            JOIN arte_rbac_user a ON a.id = CAST(i.external_user_id AS SIGNED)
+            """;
 
     public R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions) {
         this.database = database;
@@ -76,11 +82,22 @@ public final class R2dbcRbacIdentityService {
     }
 
     public Mono<CurrentActor> findAuthenticatedActorInSnapshot(String name) {
-        return transactions.requireActive().then(account(name, false)).flatMap(account ->
-                accountBinding(account.id(), false).map(binding -> {
+        return transactions.requireActive().then(database.sql("""
+                        SELECT a.id, a.user_name, a.status, a.create_time,
+                               i.subject_id, i.provider, i.external_user_id, i.external_created_at, i.created_at, i.retired_at, i.version
+                        FROM arte_rbac_user a JOIN arte_platform_principal_identity i
+                          ON i.provider = :provider
+                         AND i.external_user_id = CAST(a.id AS CHAR CHARACTER SET ascii) COLLATE ascii_bin
+                        WHERE a.user_name = :name
+                        """).bind("provider", RbacIdentityRules.PROVIDER).bind("name", name)
+                .map((row, metadata) -> {
+                    var account = account(row);
+                    if (!account.active() || !account.name().equals(name)) return Optional.<CurrentActor>empty();
+                    var binding = accountBinding(row);
                     RbacIdentityRules.validateBinding(binding, account);
-                    return actor(binding.identity(), account);
-                })).filter(current -> current.actor().principal().status() == PrincipalStatusEnum.ACTIVE);
+                    return Optional.of(actor(binding.identity(), account));
+                }).one()).flatMap(Mono::justOrEmpty)
+                .filter(current -> current.actor().principal().status() == PrincipalStatusEnum.ACTIVE);
     }
 
     private Mono<RbacIdentityRules.Account> account(String name, boolean lock) {
@@ -171,12 +188,16 @@ public final class R2dbcRbacIdentityService {
         return database.sql(BINDING_SELECT + " AND external_user_id = :accountId" + (lock ? " FOR UPDATE" : ""))
                 .bind("provider", RbacIdentityRules.PROVIDER)
                 .bind("accountId", Long.toString(id))
-                .map((row, metadata) -> new RbacIdentityRules.AccountBinding(
-                        new PrincipalIdentity(row.get("subject_id", String.class), row.get("provider", String.class),
-                                row.get("external_user_id", String.class), row.get("created_at", Instant.class),
-                                row.get("retired_at", Instant.class), row.get("version", Long.class)),
-                        row.get("external_created_at", LocalDateTime.class)))
+                .map((row, metadata) -> accountBinding(row))
                 .one();
+    }
+
+    private static RbacIdentityRules.AccountBinding accountBinding(Row row) {
+        return new RbacIdentityRules.AccountBinding(
+                new PrincipalIdentity(row.get("subject_id", String.class), row.get("provider", String.class),
+                        row.get("external_user_id", String.class), row.get("created_at", Instant.class),
+                        row.get("retired_at", Instant.class), row.get("version", Long.class)),
+                row.get("external_created_at", LocalDateTime.class));
     }
 
     private Mono<CurrentActor> resolveLocked(RbacIdentityRules.Account account, String expectedSubject) {
@@ -230,12 +251,28 @@ public final class R2dbcRbacIdentityService {
 
     private <T> Mono<T> boundAccount(String subject, String accountName, boolean lock,
                                      java.util.function.BiFunction<RbacIdentityRules.AccountBinding, RbacIdentityRules.Account, T> map) {
+        if (!lock) {
+            return database.sql(ACTOR_SELECT + " WHERE i.subject_id = :subject AND i.provider = :provider")
+                    .bind("subject", subject).bind("provider", RbacIdentityRules.PROVIDER)
+                    .map((row, metadata) -> {
+                        var account = account(row);
+                        var binding = accountBinding(row);
+                        RbacIdentityRules.validateBinding(binding, account);
+                        if (!subject.equals(binding.identity().subjectId())) throw RbacIdentityRules.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
+                        return map.apply(binding, account);
+                    }).one();
+        }
+        // 通过稳定主体定位账户，只按主键锁账户，之后仍按原有顺序锁定并核对稳定绑定。
         return database.sql("""
-                        SELECT external_user_id FROM arte_platform_principal_identity WHERE subject_id = :subject AND provider = :provider
+                        SELECT a.id, a.user_name, a.status, a.create_time
+                        FROM arte_platform_principal_identity i
+                        JOIN arte_rbac_user a FORCE INDEX (PRIMARY) ON a.id = CAST(i.external_user_id AS SIGNED)
+                        WHERE i.subject_id = :subject AND i.provider = :provider
+                        FOR UPDATE OF a
                         """).bind("subject", subject).bind("provider", RbacIdentityRules.PROVIDER)
-                .mapValue(String.class).one().flatMap(external -> account(Long.parseLong(external), lock))
+                .map((row, metadata) -> account(row)).one()
                 .filter(account -> accountName == null || accountName.equals(account.name()))
-                .flatMap(account -> accountBinding(account.id(), lock).map(binding -> {
+                .flatMap(account -> accountBinding(account.id(), true).map(binding -> {
                     RbacIdentityRules.validateBinding(binding, account);
                     if (!subject.equals(binding.identity().subjectId())) {
                         throw RbacIdentityRules.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);

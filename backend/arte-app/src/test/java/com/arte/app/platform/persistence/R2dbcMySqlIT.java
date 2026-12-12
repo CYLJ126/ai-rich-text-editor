@@ -6902,7 +6902,13 @@ class R2dbcMySqlIT {
                     null, plan.prepared());
             assertEquals(ArticleErrorCode.STALE_ANCHOR, assertThrows(ArticleFailure.class,
                     () -> operations.requirePreparationBase(actor, changedPlan).block(DEADLINE)).code());
-            var row = operations.registerPrepared(actor, submit, key, digest).block(DEADLINE);
+            var peer = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, articles, sectionReceipts,
+                    () -> UUID.randomUUID().toString(), clock, true, beans.getBeanProvider(R2dbcArticleWritingSettingsCommands.class));
+            var registrations = Mono.zip(operations.registerPreparedForDispatch(actor, submit, key, digest),
+                    peer.registerPreparedForDispatch(actor, submit, key, digest)).block(DEADLINE);
+            assertNotEquals(registrations.getT1().created(), registrations.getT2().created());
+            var row = registrations.getT1().row();
+            assertEquals(row, registrations.getT2().row());
             assertEquals(plan, row.plan());
             assertEquals(row, operations.registerPrepared(actor, submit, key, digest).block(DEADLINE));
             assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT, assertThrows(ArticleFailure.class, () ->
@@ -6910,7 +6916,13 @@ class R2dbcMySqlIT {
 
             String invocation = RUN + "-article-ai-invocation";
             var accepted = new AcceptedExecution(invocation, AcceptedExecution.Kind.INVOCATION, now);
-            assertEquals(invocation, operations.associate(actor, row, accepted).block(DEADLINE).invocationId());
+            var linkFailure = new IllegalStateException("rollback article acceptance link");
+            assertSame(linkFailure, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    operations.associateInAdmission(actor, row, accepted).then(Mono.error(linkFailure))).block(DEADLINE)));
+            assertNull(operations.find(actor, target, key).block(DEADLINE).invocationId());
+            transactions.required(() -> operations.associateInAdmission(actor, row, accepted)).block(DEADLINE);
+            assertEquals(invocation, operations.find(actor, target, key).block(DEADLINE).invocationId());
+            transactions.required(() -> peer.associateInAdmission(actor, row, accepted)).block(DEADLINE);
             var replay = new AcceptedExecution(invocation, AcceptedExecution.Kind.INVOCATION, now.plusSeconds(1));
             assertEquals(now, operations.associate(actor, row, replay).block(DEADLINE).acceptedAt());
             var other = new AcceptedExecution(RUN + "-wrong-invocation", AcceptedExecution.Kind.INVOCATION, now);
@@ -12453,7 +12465,13 @@ class R2dbcMySqlIT {
             Mono<Void> enabled = ReflectionTestUtils.invokeMethod(actionConfig, "requireEnabledInReactiveTransaction", owner, action.id());
             return enabled.then(tickets.claim(owner, snapshot.snapshotId(), context.idempotencyKey()));
         };
-        var accept = admission.acceptPrepared(command, snapshot, transactions::requireWritable, claim);
+        var links = new java.util.concurrent.atomic.AtomicInteger();
+        var accept = admission.acceptLinkedPrepared(command, snapshot, transactions::requireWritable, claim, stored ->
+                transactions.requireWritable().then(admission.findAccepted(owner, capability.id(), context.idempotencyKey()))
+                        .doOnNext(current -> {
+                            assertEquals(current, stored);
+                            links.incrementAndGet();
+                        }).then());
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 tickets.save(owner, context.deadline(), List.of(pending))
                         .then(configurations.lock(configurationId).doOnNext(state -> assertTrue(state.enabled())))
@@ -12479,6 +12497,7 @@ class R2dbcMySqlIT {
                         .then(Mono.error(new IllegalStateException("template trial action admission fixture rollback")))).block(FIXTURE_DEADLINE));
         assertEquals("template trial action admission fixture rollback", rollback.getMessage());
         assertEquals(2, attempts.get());
+        assertEquals(2, links.get());
         assertNull(admission.findAccepted(owner, capability.id(), context.idempotencyKey()).block(DEADLINE));
         assertNull(tickets.find(owner, snapshot.snapshotId()).block(DEADLINE));
     }

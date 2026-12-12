@@ -153,13 +153,17 @@ public final class R2dbcModelDispatchControl {
                 ? failure : new AccessDeniedException("Workspace AI access denied", failure));
     }
 
+    Mono<Void> shareAdmissionWorkspace(ExecutionContext context, LockedControl control) {
+        return R2dbcLockedAdmissionWorkspace.remember(transactions, context, control.workspace());
+    }
+
     private Mono<LockedControl> lock(ExecutionContext context, Principal principal, WorkspaceSnapshot snapshot, Scope scope) {
         if (DefaultRolePermissions.workspace(WORKSPACE_AI_USE, snapshot) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
         return requireBudgetAdmin(context.authorization().principal().subjectName(), context.authorization().scopes())
-                .then(workspaceConfiguration(scope, true, true))
+                .then(lockedWorkspaceConfiguration(scope))
                 .flatMap(settings -> budgetDefinitions(scope, ExecutionOwners.from(context), true)
-                        .flatMap(definitions -> catalog().flatMap(catalog -> budgetRules(scope)
-                                .map(rules -> new LockedControl(principal, snapshot, settings, rules, catalog, definitions)))))
+                        .flatMap(definitions -> catalog().map(catalog ->
+                                new LockedControl(principal, snapshot, settings.getT1(), settings.getT2(), catalog, definitions))))
                 .doOnNext(ignored -> {
                     if (!clock.instant().isBefore(context.deadline())) throw new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED);
                 });
@@ -174,12 +178,16 @@ public final class R2dbcModelDispatchControl {
         return scope(scope, """
                 SELECT payload, version FROM arte_ai_workspace_configuration
                 WHERE tenant_id = :tenant AND workspace_id = :workspace
-                """ + (lock ? " FOR UPDATE" : "")).map((row, metadata) -> {
-            var settings = json.read(row.get("payload", String.class), AiControlData.WorkspaceConfiguration.class);
-            if (!scope.equals(settings.scope()) || settings.version() != row.get("version", Long.class)) throw unavailable();
-            if (requireEnabled && !settings.enabled()) throw denied();
-            return settings;
-        }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied));
+                """ + (lock ? " FOR UPDATE" : "")).map((row, metadata) ->
+                workspaceConfiguration(scope, requireEnabled, row.get("payload", String.class), row.get("version", Long.class)))
+                .one().switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied));
+    }
+
+    private AiControlData.WorkspaceConfiguration workspaceConfiguration(Scope scope, boolean requireEnabled, String payload, Long version) {
+        var settings = json.read(payload, AiControlData.WorkspaceConfiguration.class);
+        if (!scope.equals(settings.scope()) || settings.version() != version) throw unavailable();
+        if (requireEnabled && !settings.enabled()) throw denied();
+        return settings;
     }
 
     Mono<List<ControlConfiguration.Budget>> budgetDefinitions(Scope scope, ExecutionOwner owner, boolean lock) {
@@ -193,15 +201,20 @@ public final class R2dbcModelDispatchControl {
         }).all().collectList().map(List::copyOf);
     }
 
-    private Mono<AiControlData.BudgetRules> budgetRules(Scope scope) {
+    private Mono<Tuple2<AiControlData.WorkspaceConfiguration, AiControlData.BudgetRules>> lockedWorkspaceConfiguration(Scope scope) {
         return scope(scope, """
-                SELECT payload, version FROM arte_ai_workspace_budget_rule
-                WHERE tenant_id = :tenant AND workspace_id = :workspace FOR UPDATE
+                SELECT c.payload, c.version, b.payload AS budget_payload, b.version AS budget_version
+                FROM arte_ai_workspace_configuration c LEFT JOIN arte_ai_workspace_budget_rule b
+                  ON b.tenant_id = c.tenant_id AND b.workspace_id = c.workspace_id
+                WHERE c.tenant_id = :tenant AND c.workspace_id = :workspace FOR UPDATE
                 """).map((row, metadata) -> {
-            var rules = json.read(row.get("payload", String.class), AiControlData.BudgetRules.class);
-            if (!scope.equals(rules.scope()) || rules.version() != row.get("version", Long.class)) throw unavailable();
-            return rules;
-        }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchControl::unavailable));
+            var settings = workspaceConfiguration(scope, true, row.get("payload", String.class), row.get("version", Long.class));
+            String payload = row.get("budget_payload", String.class);
+            if (payload == null) throw unavailable();
+            var rules = json.read(payload, AiControlData.BudgetRules.class);
+            if (!scope.equals(rules.scope()) || rules.version() != row.get("budget_version", Long.class)) throw unavailable();
+            return Tuples.of(settings, rules);
+        }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied));
     }
 
     private Mono<AiControlData.Catalog> catalog() {
@@ -214,13 +227,18 @@ public final class R2dbcModelDispatchControl {
     }
 
     static Mono<Tuple2<Long, AiControlData.Catalog>> catalog(DatabaseClient database, PlatformJson json, boolean lock) {
-        return database.sql("SELECT version FROM arte_ai_control_head WHERE id = 1" + (lock ? " FOR SHARE" : "")).mapValue(Long.class).one()
-                .flatMap(revision -> {
-                    if (revision == 0) return Mono.just(Tuples.of(revision, AiControlData.Catalog.empty()));
-                    return database.sql("SELECT payload FROM arte_ai_control_revision WHERE version = :revision")
-                            .bind("revision", revision).mapValue(String.class).one()
-                            .map(payload -> Tuples.of(revision, json.read(payload, AiControlData.Catalog.class)));
-                })
+        return database.sql("""
+                        SELECT h.version, r.payload
+                        FROM arte_ai_control_head h LEFT JOIN arte_ai_control_revision r ON r.version = h.version
+                        WHERE h.id = 1
+                        """ + (lock ? " FOR SHARE OF h" : ""))
+                .map((row, metadata) -> {
+                    long revision = row.get("version", Long.class);
+                    if (revision == 0) return Tuples.of(revision, AiControlData.Catalog.empty());
+                    String payload = row.get("payload", String.class);
+                    if (payload == null) throw unavailable();
+                    return Tuples.of(revision, json.read(payload, AiControlData.Catalog.class));
+                }).one()
                 .switchIfEmpty(Mono.error(R2dbcModelDispatchControl::unavailable));
     }
 

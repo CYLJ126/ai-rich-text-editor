@@ -5,11 +5,13 @@ import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.context.ControlPreparation;
 import com.arte.ai.pojo.control.*;
 import com.arte.ai.pojo.model.ModelAccessCandidate;
 import com.arte.ai.pojo.model.ModelAccessProof;
 import com.arte.ai.pojo.model.ModelPublications;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
+import com.arte.ai.spi.auth.AiControlConfigurationSource.PreparedConfiguration;
 import com.arte.ai.spi.model.ModelAclAccess;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.access.Action;
@@ -37,6 +39,10 @@ public abstract class ConfigurationAiResourceEntitlementService implements AiRes
     private final AdmissionAuthorization authorization;
     private final AiEntitlement.Source source = AiEntitlement.Source.DATABASE;
     private final ModelAclAccess modelAcl;
+    private final Object entitlementKey = new Object();
+
+    private record ExactEntitlement(ExecutionContext context, PreparedConfiguration preparation, AiEntitlement entitlement) {
+    }
 
     protected ConfigurationAiResourceEntitlementService(ControlConfigurationReader reader, AdmissionAuthorization authorization) {
         this(reader, authorization, null);
@@ -55,25 +61,64 @@ public abstract class ConfigurationAiResourceEntitlementService implements AiRes
 
     @Override
     public Mono<AiEntitlement> resolve(DefinitionRef binding, DefinitionRef capability, Action action, ExecutionContext context) {
-        return Mono.defer(() -> {
+        return Mono.deferContextual(values -> {
             binding.requireType("binding");
             capability.requireType("capability");
             if (!MODEL_USE.equals(action)) {
                 return Mono.error(unavailable());
             }
             return inSnapshot(context, configuration -> {
-                // 模型候选
+                ExactEntitlement previous = values.getOrDefault(entitlementKey, null);
+                if (previous != null && previous.context().equals(context)
+                        && previous.entitlement().binding().definition().equals(binding)
+                        && previous.entitlement().binding().capability().definition().equals(capability)
+                        && ControlPreparation.findPrepared(values, context).orElse(null) == previous.preparation()) {
+                    return Mono.just(previous.entitlement());
+                }
                 CapabilityDescriptor.Kind kind = configuration.capabilities().stream().filter(value -> value.definition().equals(capability))
                         .map(CapabilityDescriptor::kind).findFirst().orElseThrow(ConfigurationAiResourceEntitlementService::unavailable);
-                List<ModelAccessCandidate> values = candidates(configuration, kind, true);
-                return decision(context, values).map(checked -> {
-                    // 确定模型
-                    ModelAccessCandidate candidate = values.stream().filter(value -> value.binding().definition().equals(binding)
-                                    && value.binding().capability().definition().equals(capability) && allowed(configuration, value, context, checked))
-                            .findFirst().orElseThrow(ConfigurationAiResourceEntitlementService::unavailable);
-                    // 将确定的候选模型组装成本次模型使用资格视图并返回
+                var candidate = candidates(configuration, kind, true).stream()
+                        .filter(value -> value.binding().definition().equals(binding)
+                                && value.binding().capability().definition().equals(capability))
+                        .findFirst().orElseThrow(ConfigurationAiResourceEntitlementService::unavailable);
+                return decision(context, List.of(candidate)).map(checked -> {
+                    if (!allowed(configuration, candidate, context, checked)) throw unavailable();
                     return entitlement(configuration, candidate, context, checked);
                 });
+            });
+        });
+    }
+
+    @Override
+    public <T> Mono<T> withResolved(DefinitionRef binding, DefinitionRef capability, ExecutionContext context,
+                                    Function<AiEntitlement, Mono<T>> work) {
+        return Mono.deferContextual(values -> {
+            var prepared = ControlPreparation.findPrepared(values, context).orElse(null);
+            return resolve(binding, capability, context).flatMap(entitlement -> {
+                var result = Mono.defer(() -> work.apply(entitlement));
+                return prepared == null ? result : result.contextWrite(inside ->
+                        inside.put(entitlementKey, new ExactEntitlement(context, prepared, entitlement)));
+            });
+        });
+    }
+
+    @Override
+    public Mono<ConnectionDefinition> resolveConnection(DefinitionRef connection, ExecutionContext context) {
+        return Mono.defer(() -> {
+            connection.requireType("connection");
+            return inSnapshot(context, configuration -> {
+                var generation = candidates(configuration, CapabilityDescriptor.Kind.GENERATION);
+                // 保留旧发现接口使用的 256 条上限及其排序语义。
+                var candidates = generation.size() > 256 ? generation : generation.stream()
+                        .filter(candidate -> candidate.connection().definition().equals(connection)).toList();
+                if (candidates.isEmpty()) return Mono.error(unavailable());
+                return decision(context, candidates).map(checked -> candidates.stream()
+                        .filter(candidate -> allowed(configuration, candidate, context, checked))
+                        .limit(256)
+                        .filter(candidate -> candidate.connection().definition().equals(connection))
+                        .findFirst()
+                        .map(candidate -> entitlement(configuration, candidate, context, checked).connection())
+                        .orElseThrow(ConfigurationAiResourceEntitlementService::unavailable));
             });
         });
     }

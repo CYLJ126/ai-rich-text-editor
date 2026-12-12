@@ -12,6 +12,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.function.Function;
 
 import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 
@@ -62,6 +63,12 @@ public interface AiResourceEntitlementService {
 
     default Mono<AiEntitlement> resolve(DefinitionRef binding, DefinitionRef capability, ExecutionContext context) {
         return resolve(binding, capability, MODEL_USE, context);
+    }
+
+    /** 供同次可信准备内的后续前置校验复用精确绑定资格。 */
+    default <T> Mono<T> withResolved(DefinitionRef binding, DefinitionRef capability, ExecutionContext context,
+                                    Function<AiEntitlement, Mono<T>> work) {
+        return resolve(binding, capability, context).flatMap(work);
     }
 
     /**

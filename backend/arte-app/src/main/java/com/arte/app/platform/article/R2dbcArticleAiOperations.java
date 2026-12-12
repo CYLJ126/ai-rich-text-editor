@@ -14,6 +14,7 @@ import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiService.Evidence;
+import com.arte.article.application.ArticleAiService.PreparedRegistration;
 import com.arte.article.application.ArticleAiService.Proposal;
 import com.arte.article.application.ArticleAiService.ReactiveOperations;
 import com.arte.article.application.ArticleAiService.SelectionInputs;
@@ -158,6 +159,11 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
 
     @Override
     public Mono<Row> registerPrepared(TrustedActor actor, Submit request, String key, String digest) {
+        return registerPreparedForDispatch(actor, request, key, digest).map(PreparedRegistration::row);
+    }
+
+    @Override
+    public Mono<PreparedRegistration> registerPreparedForDispatch(TrustedActor actor, Submit request, String key, String digest) {
         Target target = request.target();
         String subject = actor.principal().subjectId();
         return register(actor, target, key, digest, request.task().insertsAtCursor(), () -> preparations.prepared(ArticleAiStore.preparationKey(subject, target, request.prepareId()))
@@ -172,16 +178,22 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
 
     @Override
     public Mono<Row> register(TrustedActor actor, String key, String digest, Plan plan) {
-        return register(actor, plan.request().target(), key, digest, false, () -> Mono.just(plan));
+        return register(actor, plan.request().target(), key, digest, false, () -> Mono.just(plan))
+                .map(PreparedRegistration::row);
     }
 
-    private Mono<Row> register(TrustedActor actor, Target target, String key, String digest, boolean edit, Supplier<Mono<Plan>> preparation) {
+    private Mono<PreparedRegistration> register(TrustedActor actor, Target target, String key, String digest,
+                                                 boolean edit, Supplier<Mono<Plan>> preparation) {
         return write(actor, principal -> {
             String subject = principal.subjectId();
             var actions = edit ? List.of(ARTICLE_READ, ARTICLE_EDIT) : List.of(ARTICLE_READ);
             return access.requireActions(principal, target, actions)
-                    .then(operation(subject, target.scope(), key, true).doOnNext(row -> requireDigest(row.digest(), digest)))
-                    .switchIfEmpty(Mono.defer(preparation).flatMap(plan -> insert(subject, key, digest, plan)));
+                    .then(operation(subject, target.scope(), key, true).map(row -> {
+                        requireDigest(row.digest(), digest);
+                        return new PreparedRegistration(row, false);
+                    }))
+                    .switchIfEmpty(Mono.defer(preparation).flatMap(plan -> insert(subject, key, digest, plan))
+                            .map(row -> new PreparedRegistration(row, true)));
         });
     }
 
@@ -206,6 +218,32 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                             .fetch().rowsUpdated().filter(updated -> updated == 1)
                             .switchIfEmpty(Mono.error(R2dbcArticleAiOperations::acceptanceMismatch))
                             .thenReturn(new Row(stored.key(), stored.digest(), stored.plan(), accepted.executionId(), accepted.acceptedAt()).view());
+                }));
+    }
+
+    @Override
+    public boolean supportsLinkedAcceptance() {
+        return true;
+    }
+
+    @Override
+    public Mono<Void> associateInAdmission(TrustedActor actor, Row row, AcceptedExecution accepted) {
+        var target = row.plan().request().target();
+        String subject = actor.principal().subjectId();
+        // 调用方已在同一事务核验模型、来源和固定目标，关联只允许更新匹配的登记记录。
+        return transactions.requireWritable().then(scoped(subject, target.scope(), """
+                UPDATE arte_article_ai_operation SET invocation_id = :invocation, accepted_at = :accepted
+                WHERE tenant_id = :tenant AND workspace_id = :space AND subject_id = :subject
+                  AND id = :id AND article_id = :article AND request_digest = :digest AND invocation_id IS NULL
+                """).bind("id", ArticleAiStore.scopedId(subject, target.scope(), row.key()))
+                .bind("article", target.articleId()).bind("digest", row.digest())
+                .bind("invocation", accepted.executionId()).bind("accepted", accepted.acceptedAt())
+                .fetch().rowsUpdated().flatMap(updated -> {
+                    if (updated == 1) return Mono.empty();
+                    return operation(subject, target.scope(), row.key(), true)
+                            .filter(stored -> stored.digest().equals(row.digest()) && stored.plan().request().target().equals(target)
+                                    && accepted.executionId().equals(stored.invocationId()))
+                            .switchIfEmpty(Mono.error(R2dbcArticleAiOperations::acceptanceMismatch)).then();
                 }));
     }
 

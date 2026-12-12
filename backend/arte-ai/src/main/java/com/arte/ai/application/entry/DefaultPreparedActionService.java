@@ -381,9 +381,29 @@ public final class DefaultPreparedActionService implements PreparedActionService
     }
 
     private Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Supplier<Mono<Void>> reactiveTarget) {
-        return withTicket(prepareId, context, false, (current, ticket) -> accepted(prepareId, current, ticket)
-                .switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket, reactiveTarget))
-                        .onErrorResume(AdmissionException.class, error -> accepted(prepareId, current, ticket).switchIfEmpty(Mono.error(error)))));
+        return submitPrepared(prepareId, context, reactiveTarget, null, ignored -> Mono.empty());
+    }
+
+    @Override
+    public boolean supportsLinkedAcceptance() {
+        return true;
+    }
+
+    @Override
+    public Mono<AcceptedExecution> submitLinkedPrepared(String prepareId, ExecutionContext context,
+            Supplier<Mono<Void>> requireCurrentTarget, java.util.function.Function<AcceptedExecution, Mono<Void>> link,
+            java.util.function.Function<AcceptedExecution, Mono<Void>> recoverLink) {
+        return submitPrepared(prepareId, context, Objects.requireNonNull(requireCurrentTarget), Objects.requireNonNull(link), Objects.requireNonNull(recoverLink));
+    }
+
+    private Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Supplier<Mono<Void>> reactiveTarget,
+            java.util.function.Function<AcceptedExecution, Mono<Void>> link,
+            java.util.function.Function<AcceptedExecution, Mono<Void>> recoverLink) {
+        return withTicket(prepareId, context, false, (current, ticket) -> {
+            var original = accepted(prepareId, current, ticket).flatMap(receipt -> recoverLink.apply(receipt).thenReturn(receipt));
+            return original.switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket, reactiveTarget, link))
+                    .onErrorResume(AdmissionException.class, error -> original.switchIfEmpty(Mono.error(error))));
+        });
     }
 
     @Override
@@ -448,6 +468,11 @@ public final class DefaultPreparedActionService implements PreparedActionService
 
     private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket,
                                              Supplier<Mono<Void>> reactiveTarget) {
+        return submitNew(prepareId, current, ticket, reactiveTarget, null);
+    }
+
+    private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket,
+            Supplier<Mono<Void>> reactiveTarget, java.util.function.Function<AcceptedExecution, Mono<Void>> link) {
         var plan = ticket.plan();
         WritingActionDefinition currentDefinition = definitions.get(plan.action().definitionRef());
         if (currentDefinition == null || currentDefinition.structuredOutput() != null && !currentDefinition.structuredOutput().enabledForNew()) {
@@ -467,13 +492,15 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 || !plan.action().definitionRef().equals(snapshot.preparedAction()))
             return Mono.error(new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT));
         var submission = submission(plan, snapshot, fixed);
-        return coordinator.submitPreparedActionReactive(submission, () -> {
+        Supplier<Mono<Void>> claim = () -> {
             Mono<Void> target = Mono.defer(reactiveTarget);
             Mono<Void> configuration = plan.repeat() || plan.trial()
                     ? configurations.requireEnabledInReactiveTransaction(owner, plan.action().definitionRef().id())
                     : configurations.requireActiveInReactiveTransaction(owner, plan.action());
             return target.then(configuration).then(reactiveTickets.claim(owner, prepareId, fixed.idempotencyKey()));
-        });
+        };
+        return link == null ? coordinator.submitPreparedActionReactive(submission, claim)
+                : coordinator.submitLinkedPreparedAction(submission, claim, link);
     }
 
     private static InvocationSubmission<GenerationRequest> submission(Plan plan, ContextSnapshot snapshot, ExecutionContext current) {

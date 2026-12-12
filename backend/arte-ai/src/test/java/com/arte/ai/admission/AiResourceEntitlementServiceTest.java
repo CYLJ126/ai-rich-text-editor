@@ -288,6 +288,36 @@ public class AiResourceEntitlementServiceTest {
     }
 
     @Test
+    public void exactEntitlementIsReusedOnlyWithinItsPreparationAndBinding() {
+        var first = properties.bindings().getFirst();
+        var second = new ResolvedBinding(new DefinitionRef("binding", first.definition().id(), "v2"),
+                first.capability(), first.target(), first.contextWindowTokens(), first.rate());
+        var configuration = copy(properties.grants(), properties.capabilities(), List.of(first, second), properties.connections());
+        var offered = new java.util.ArrayList<List<DefinitionRef>>();
+        var acl = new ModelAclAccess() {
+            @Override
+            public Mono<Decision> check(ExecutionContext context, AiEntitlement.Source source, List<ModelAccessCandidate> candidates) {
+                offered.add(candidates.stream().map(candidate -> candidate.binding().definition()).toList());
+                return Mono.just(new Decision(false, Map.of()));
+            }
+            @Override
+            public Decision checkCurrent(ExecutionContext context, AiEntitlement.Source source, List<ModelAccessCandidate> candidates) {
+                throw new AssertionError("Preflight cannot grant transactional authority");
+            }
+        };
+        var service = new SourceAiResourceEntitlementService(configuration.source(), Schedulers.immediate(), authorization, acl);
+        var context = context();
+        ControlPreparation.use(context, configuration.snapshot(), current ->
+                service.withResolved(first.definition(), AdmissionFixture.CAP, current, accepted ->
+                        service.resolve(first.definition(), AdmissionFixture.CAP, current)
+                                .doOnNext(found -> assertSame(accepted, found))
+                                .then(service.resolve(second.definition(), AdmissionFixture.CAP, current))
+                                .then(ControlPreparation.use(current, configuration.snapshot(),
+                                        fresh -> service.resolve(first.definition(), AdmissionFixture.CAP, fresh))))).block(WAIT);
+        assertEquals(List.of(List.of(first.definition()), List.of(second.definition()), List.of(first.definition())), offered);
+    }
+
+    @Test
     public void injectedProviderControlsBothDiscoveryAndTheExecutionFacade() {
         AiResourceEntitlementService denied = new AiResourceEntitlementService() {
             public Flux<AiEntitlement> discover(CapabilityDescriptor.Kind kind, int limit, ExecutionContext context) {

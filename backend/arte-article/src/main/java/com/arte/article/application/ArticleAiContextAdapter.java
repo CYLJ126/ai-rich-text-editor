@@ -69,6 +69,10 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
         Mono<String> content(ResourceVersionRef ref, ExecutionContext context);
 
+        default Mono<String> admissionContent(ResourceVersionRef ref, ExecutionContext context) {
+            return check(List.of(ref), Purpose.ADMISSION, context).then(Mono.defer(() -> content(ref, context)));
+        }
+
         Mono<Void> check(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
 
         Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
@@ -179,6 +183,11 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     @Override
     public Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef ref, ContextBudget budget, ExecutionContext context) {
         return reactiveSources.content(ref, context).map(excerpt -> fragment(ref, excerpt));
+    }
+
+    @Override
+    public Mono<ContextSnapshot.Fragment> resolveForAdmission(ResourceVersionRef ref, ContextBudget budget, ExecutionContext context) {
+        return reactiveSources.admissionContent(ref, context).map(excerpt -> fragment(ref, excerpt));
     }
 
     private static ContextSnapshot.Fragment fragment(ResourceVersionRef ref, String excerpt) {

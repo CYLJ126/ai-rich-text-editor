@@ -98,21 +98,27 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
 
     @Override
     public Mono<StoreOutcome<Invocation>> accept(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization) {
-        return accept(command, snapshot, authorization, null);
+        return accept(command, snapshot, authorization, null, null);
     }
 
     Mono<StoreOutcome<Invocation>> acceptMedia(Accept command, Supplier<Mono<Void>> authorization) {
-        return accept(command, null, authorization, null);
+        return accept(command, null, authorization, null, null);
     }
 
     @Override
     public Mono<StoreOutcome<Invocation>> acceptPrepared(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization,
                                                          Supplier<Mono<Void>> claim) {
-        return accept(command, snapshot, authorization, Objects.requireNonNull(claim, "claim"));
+        return accept(command, snapshot, authorization, Objects.requireNonNull(claim, "claim"), null);
+    }
+
+    @Override
+    public Mono<StoreOutcome<Invocation>> acceptLinkedPrepared(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization,
+            Supplier<Mono<Void>> claim, java.util.function.Function<Invocation, Mono<Void>> link) {
+        return accept(command, snapshot, authorization, Objects.requireNonNull(claim, "claim"), Objects.requireNonNull(link, "link"));
     }
 
     private Mono<StoreOutcome<Invocation>> accept(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization,
-                                                   Supplier<Mono<Void>> claim) {
+            Supplier<Mono<Void>> claim, java.util.function.Function<Invocation, Mono<Void>> link) {
         Objects.requireNonNull(authorization, "authorization");
         var candidate = command.invocation();
         var request = candidate.request();
@@ -148,13 +154,14 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
                 require(candidate.conversation() == null && claim == null && generation.action() == null
                         && generation.sources().isEmpty(), INVALID_STATE);
             }
-            return Mono.defer(authorization).then(outbox.lockKey(key("acceptance", scope, idempotency)))
+            var accepted = Mono.defer(authorization).then(outbox.lockKey(key("acceptance", scope, idempotency)))
                     .then(accepted(owner, request.capability().id(), context.idempotencyKey(), true)
                             .map(found -> {
                                 require(candidate.requestDigest().equals(found.requestDigest()), IDEMPOTENCY_CONFLICT);
                                 return StoreOutcome.replayed(found);
                             }).switchIfEmpty(Mono.defer(() -> (claim == null ? Mono.<Void>empty() : Mono.defer(claim))
                                     .then(insert(command, snapshot, owner, scope, idempotency)))));
+            return link == null ? accepted : accepted.flatMap(result -> link.apply(result.value()).thenReturn(result));
         })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 

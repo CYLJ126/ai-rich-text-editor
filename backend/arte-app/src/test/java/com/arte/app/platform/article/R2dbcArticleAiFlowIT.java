@@ -855,11 +855,16 @@ class R2dbcArticleAiFlowIT {
                 interfaceMock(BindingManager.class), interfaceMock(ExecutionReceiptService.class), status, events, snapshots,
                 new AiProperties(true, "release", null), clock)
                 .preparedActions(prepared).templateTrials(adapter);
-        when(prepared.activeTask(anyString(), any())).thenAnswer(call -> {
-            var definition = new DefinitionRef("action", call.getArgument(0), "2");
-            var activeTask = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, definition, null, true);
+        when(prepared.activeTasks(anyList(), any())).thenAnswer(call -> {
+            List<String> entries = call.getArgument(0);
+            var tasks = new LinkedHashMap<String, PreparedActionService.ActiveTask>();
             var include = tools.jackson.databind.node.BooleanNode.FALSE;
-            return Mono.just(new PreparedActionService.ActiveTask(activeTask, Map.of("includeBefore", include, "includeAfter", include)));
+            for (var entry : entries) {
+                var definition = new DefinitionRef("action", entry, "2");
+                var activeTask = new ActionConfigurations.Active(ActionConfigurations.Selection.SYSTEM_DEFAULT, definition, null, true);
+                tasks.put(entry, new PreparedActionService.ActiveTask(activeTask, Map.of("includeBefore", include, "includeAfter", include)));
+            }
+            return Mono.just(tasks);
         });
         var available = ai.tasks(actor, auth, article).block(WAIT);
         assertEquals(ArticleAi.Task.values().length, available.size());
@@ -908,7 +913,7 @@ class R2dbcArticleAiFlowIT {
         }
         String prepareDigest = "a".repeat(64);
         var targetRef = new AtomicReference<ResourceVersionRef>();
-        when(prepared.prepare(any(), any())).thenAnswer(call -> {
+        when(prepared.prepareInEntryContext(any(), any())).thenAnswer(call -> {
             PreparedActionService.Intent input = call.getArgument(0);
             targetRef.set(input.target());
             assertEquals(task.action().id(), input.entryId());

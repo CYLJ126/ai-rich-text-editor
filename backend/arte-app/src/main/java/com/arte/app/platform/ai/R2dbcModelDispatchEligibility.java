@@ -1,6 +1,5 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ai.application.model.ModelPublicationRules;
 import com.arte.ai.application.model.ReviewedModelPlanChecks;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -159,7 +158,9 @@ public final class R2dbcModelDispatchEligibility {
                             if (publication.binding().capability().availability() != com.arte.ai.pojo.control.CapabilityDescriptor.Availability.EXECUTABLE
                                     || publication.connection().state() != ConnectionDefinition.State.ENABLED) return Mono.error(rejected());
                             var selectedVersions = publications.values().stream().map(value -> value.version().publication()).toList();
-                            return workspaces.lockGovernanceScope(control.principal(), release.scope())
+                            var managementLock = scope.equals(release.scope()) ? Mono.<Void>empty()
+                                    : workspaces.lockGovernanceScope(control.principal(), release.scope());
+                            return managementLock
                                     .then(Mono.defer(() -> selected.resource() == null ? model(release.resource()) : Mono.just(selected.resource())))
                                     .flatMap(resource -> requireCurrent(control, resource, release, publication, shares.get(resource.resource()), selectedVersions));
                         })));
@@ -204,20 +205,30 @@ public final class R2dbcModelDispatchEligibility {
         return Flux.concat(local, shared).collect(LinkedHashMap<DefinitionRef, ModelPublications.Release>::new, (unique, release) -> {
             var previous = unique.putIfAbsent(release.binding(), release);
             if (previous != null && !previous.equals(release) || unique.size() > MAX_PUBLICATIONS) throw unavailable();
-        }).flatMapMany(releases -> {
+        }).flatMap(releases -> {
             Mono<Map<ResourceRef, ModelResource>> resources = sharingEnabled
                     ? R2dbcModelAclOperations.lockModels(database, json, releases.values().stream()
                             .map(ModelPublications.Release::resource).toList())
                             .onErrorMap(PlatformException.class, failure -> unavailable())
                     : Mono.just(Map.of());
-            return resources.flatMapMany(locked -> Flux.fromIterable(releases.values()).concatMap(release -> {
-                var resource = locked.get(release.resource());
-                requirePublicationScope(scope, release, resource, sharing);
-                boolean enabled = control.settings().models().stream().anyMatch(model ->
-                        model.resourceId().equals(release.resource().resourceId()) && model.binding().equals(release.binding()));
-                return enabled ? version(release).map(version -> new SelectedPublication(release, version, resource)) : Mono.empty();
-            }));
-        }).collectMap(selected -> selected.release().binding(), selected -> selected, LinkedHashMap::new);
+            return resources.flatMap(locked -> {
+                var enabled = releases.values().stream().filter(release -> {
+                    requirePublicationScope(scope, release, locked.get(release.resource()), sharing);
+                    return control.settings().models().stream().anyMatch(model ->
+                            model.resourceId().equals(release.resource().resourceId()) && model.binding().equals(release.binding()));
+                }).toList();
+                return R2dbcModelAclOperations.publicationVersions(database, json, enabled, true)
+                        .onErrorMap(PlatformException.class, failure -> unavailable())
+                        .map(versions -> {
+                            Map<DefinitionRef, SelectedPublication> selected = new LinkedHashMap<>();
+                            for (var version : versions) {
+                                var binding = version.publication().binding().definition();
+                                selected.put(binding, new SelectedPublication(releases.get(binding), version, locked.get(version.resource())));
+                            }
+                            return selected;
+                        });
+            });
+        });
     }
 
     private static void requirePublicationScope(Scope scope, ModelPublications.Release release, ModelResource resource,
@@ -239,22 +250,6 @@ public final class R2dbcModelDispatchEligibility {
                 || !resourceKey(release.resource()).equals(row.get("resource_key", String.class))
                 || !CanonicalJson.digest(release).equals(row.get("digest", String.class))) throw unavailable();
         return release;
-    }
-
-    private Mono<ModelResourceVersion> version(ModelPublications.Release release) {
-        String key = bindingKey(release.scope().tenantId(), release.binding());
-        return database.sql("""
-                SELECT binding_key, resource_key, tenant_id, binding_id, binding_version, snapshot_digest, payload
-                FROM arte_ai_model_version WHERE binding_key = :key FOR UPDATE
-                """).bind("key", key).map((row, metadata) -> {
-            var version = json.read(row.get("payload", String.class), ModelResourceVersion.class);
-            if (!key.equals(row.get("binding_key", String.class)) || !row.get("resource_key", String.class).equals(resourceKey(version.resource()))
-                    || !release.scope().tenantId().equals(row.get("tenant_id", String.class))
-                    || !release.binding().id().equals(row.get("binding_id", String.class))
-                    || !release.binding().version().equals(row.get("binding_version", String.class))
-                    || !PlatformJson.modelVersionDigest(version).equals(row.get("snapshot_digest", String.class))) throw unavailable();
-            return ModelPublicationRules.requireVersion(release, version);
-        }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable));
     }
 
     private Mono<ModelResource> model(ResourceRef ref) {

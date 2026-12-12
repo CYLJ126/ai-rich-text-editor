@@ -36,7 +36,8 @@ public final class FixedModel implements ApplicationContextInitializer<Configura
     public void initialize(ConfigurableApplicationContext context) {
         var url = System.getenv("ARTE_DB_R2DBC_URL");
         if (!"true".equals(System.getenv("ARTE_PERF_FIXED_MODEL")) || url == null
-                || !url.startsWith("r2dbc:mysql://perf-mysql:3306/arte_test_performance?")) {
+                || !(url.startsWith("r2dbc:mysql://perf-mysql:3306/arte_test_performance?")
+                || url.startsWith("r2dbc:mysql://arte-performance-mysql-delay:3306/arte_test_performance?"))) {
             throw new IllegalStateException("Fixed model requires the isolated performance database");
         }
         System.out.println("ARTE performance model fixture enabled");

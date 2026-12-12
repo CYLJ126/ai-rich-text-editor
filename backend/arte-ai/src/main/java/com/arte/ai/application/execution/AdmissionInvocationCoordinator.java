@@ -88,12 +88,18 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
 
     @Override
     public Mono<AcceptedExecution> submitPreparedAction(InvocationSubmission<?> submission, Runnable claim) {
-        return submit(submission, new PreparedClaim(java.util.Objects.requireNonNull(claim), null));
+        return submit(submission, new PreparedClaim(java.util.Objects.requireNonNull(claim), null, null));
     }
 
     @Override
     public Mono<AcceptedExecution> submitPreparedActionReactive(InvocationSubmission<?> submission, java.util.function.Supplier<Mono<Void>> claim) {
-        return submit(submission, new PreparedClaim(null, java.util.Objects.requireNonNull(claim)));
+        return submit(submission, new PreparedClaim(null, java.util.Objects.requireNonNull(claim), null));
+    }
+
+    @Override
+    public Mono<AcceptedExecution> submitLinkedPreparedAction(InvocationSubmission<?> submission, java.util.function.Supplier<Mono<Void>> claim,
+            java.util.function.Function<AcceptedExecution, Mono<Void>> link) {
+        return submit(submission, new PreparedClaim(null, java.util.Objects.requireNonNull(claim), java.util.Objects.requireNonNull(link)));
     }
 
     private Mono<AcceptedExecution> submit(InvocationSubmission<?> submission, PreparedClaim claim) {
@@ -119,11 +125,15 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                             var request = new InvocationRequest<>(original.capability(), original.binding(), original.kind(), generation, options, current);
                             var refreshed = new InvocationSubmission<>(request, submission.snapshot(), submission.conversation(),
                                     submission.newTurn(), submission.replacesInvocationId());
-                            var validation = ModelControlService.validateAndResolve(capabilityCatalog, bindingManager, request);
+                            var validation = claim == null
+                                    ? ModelControlService.validateAndResolve(capabilityCatalog, bindingManager, request)
+                                            .flatMap(binding -> admit(refreshed, binding, null))
+                                    : ModelControlService.withValidatedBinding(capabilityCatalog, bindingManager, request,
+                                            binding -> admit(refreshed, binding, claim));
                             if (submission.snapshot().hasSystemMessage()) {
                                 validation = validation.contextWrite(values -> values.put(ContextSnapshot.class, submission.snapshot()));
                             }
-                            return validation.flatMap(binding -> admit(refreshed, binding, claim));
+                            return validation;
                         })
                 .doOnError(error -> log.warn("AI admission failed, invocationId={}, traceId={}, capabilityId={}, code={}, type={}",
                         submission.request().context().executionId(), submission.request().context().traceId(), submission.request().capability().id(),
@@ -181,7 +191,7 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         }
         var digest = AdmissionDigests.submission(submission);
         var owner = ExecutionOwners.from(request.context());
-        var accepted = reactiveAdmission == null
+        var accepted = claim != null && claim.link() != null ? Mono.<Invocation>empty() : reactiveAdmission == null
                 ? executionStore.findAccepted(owner, request.capability().id(), request.context().idempotencyKey())
                 : reactiveAdmission.findAccepted(owner, request.capability().id(), request.context().idempotencyKey());
         return accepted
@@ -248,8 +258,10 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         if (reactiveAdmission != null && permit.supportsReactiveAdmission() && (claim == null || claim.reactive() != null)) {
             java.util.function.Supplier<Mono<Void>> authority = () -> permit.requireInReactiveTransaction(request)
                     .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(refs, Purpose.ADMISSION, context));
-            return claim == null ? reactiveAdmission.accept(command, snapshot, authority)
-                    : reactiveAdmission.acceptPrepared(command, snapshot, authority, claim.reactive());
+            if (claim == null) return reactiveAdmission.accept(command, snapshot, authority);
+            if (claim.link() == null) return reactiveAdmission.acceptPrepared(command, snapshot, authority, claim.reactive());
+            return reactiveAdmission.acceptLinkedPrepared(command, snapshot, authority, claim.reactive(),
+                    invocationRecord -> claim.link().apply(receipt(invocationRecord)));
         }
         if (executionStore == null || (reactiveAdmission != null && context.parentExecutionId() != null)
                 || (claim != null && claim.reactive() != null)) {
@@ -277,7 +289,8 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 02:58 ✾
      */
-    private record PreparedClaim(Runnable legacy, java.util.function.Supplier<Mono<Void>> reactive) {
+    private record PreparedClaim(Runnable legacy, java.util.function.Supplier<Mono<Void>> reactive,
+                                 java.util.function.Function<AcceptedExecution, Mono<Void>> link) {
     }
 
     private static AcceptedExecution receipt(Invocation value) {

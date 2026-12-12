@@ -27,6 +27,7 @@ public final class ArticleAiExecutionContext {
     public enum Operation {
         // 发起单次写作动作
         ACTION(Set.of(AdmissionAuthorization.INVOKE)),
+        PREPARED_ACTION_SUBMIT(Set.of(AdmissionAuthorization.INVOKE)),
         CANVAS_ACTION(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ)),
         CANVAS_RECOVERY(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ)),
         CANVAS_READ(Set.of(AdmissionAuthorization.READ)),
@@ -72,6 +73,7 @@ public final class ArticleAiExecutionContext {
         return switch (operation) {
             case CANVAS_CONTROL -> factory.create(authentication, request).flatMap(work).timeout(timeout);
             case ACTION, CANVAS_ACTION, CHAT, AUTOMATION -> factory.prepare(authentication, request, deadline, work);
+            case PREPARED_ACTION_SUBMIT -> factory.create(authentication, request, deadline).flatMap(work).timeout(timeout);
             case ACTION_RECEIPT, CANVAS_READ, CANVAS_RECOVERY, CHAT_RECEIPT, PREPARED_ACTION_RECEIPT ->
                     factory.read(authentication, request, false, work);
         };

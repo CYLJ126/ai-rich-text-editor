@@ -129,7 +129,8 @@ public final class ExecutionContextFactory {
         return create(authentication, request, null);
     }
 
-    private Mono<ExecutionContext> create(Authentication authentication, ExecutionContextRequest request, Instant fixedDeadline) {
+    /** 只核验入口身份与执行范围，供下游负责完整准备的已登记命令使用。 */
+    public Mono<ExecutionContext> create(Authentication authentication, ExecutionContextRequest request, Instant fixedDeadline) {
         Objects.requireNonNull(request, "request");
         if (authentication == null || !authentication.isAuthenticated() || authentication instanceof AnonymousAuthenticationToken) {
             return Mono.error(new AuthenticationCredentialsNotFoundException("Authenticated identity is required"));

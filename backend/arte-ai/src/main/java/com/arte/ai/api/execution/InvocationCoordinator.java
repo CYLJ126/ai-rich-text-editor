@@ -41,6 +41,11 @@ public interface InvocationCoordinator {
         return Mono.error(new UnsupportedOperationException("Reactive prepared action admission unavailable"));
     }
 
+    default Mono<AcceptedExecution> submitLinkedPreparedAction(InvocationSubmission<?> submission, Supplier<Mono<Void>> claim,
+            java.util.function.Function<AcceptedExecution, Mono<Void>> link) {
+        return Mono.error(new UnsupportedOperationException("Linked prepared action admission unavailable"));
+    }
+
     /**
      * 仅供内部 Worker 处理已领取的 DISPATCH Outbox 消息。
      * 检查消息仍属于当前 Worker，且领取有效期未过，再取得 Attempt 执行资格并预留预算。

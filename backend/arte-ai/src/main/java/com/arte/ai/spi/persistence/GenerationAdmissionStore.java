@@ -24,4 +24,9 @@ public interface GenerationAdmissionStore {
                                                           Supplier<Mono<Void>> claim) {
         return Mono.error(new UnsupportedOperationException("Reactive prepared action admission unavailable"));
     }
+
+    default Mono<StoreOutcome<Invocation>> acceptLinkedPrepared(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization,
+            Supplier<Mono<Void>> claim, java.util.function.Function<Invocation, Mono<Void>> link) {
+        return Mono.error(new UnsupportedOperationException("Linked prepared action admission unavailable"));
+    }
 }

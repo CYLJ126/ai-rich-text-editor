@@ -99,9 +99,21 @@ public final class ArticleAiService {
 
         Mono<Row> registerPrepared(TrustedActor actor, Submit request, String key, String digest);
 
+        default Mono<PreparedRegistration> registerPreparedForDispatch(TrustedActor actor, Submit request, String key, String digest) {
+            return registerPrepared(actor, request, key, digest).map(row -> new PreparedRegistration(row, false));
+        }
+
         Mono<Row> register(TrustedActor actor, String key, String digest, Plan plan);
 
         Mono<Operation> associate(TrustedActor actor, Row row, AcceptedExecution accepted);
+
+        default boolean supportsLinkedAcceptance() {
+            return false;
+        }
+
+        default Mono<Void> associateInAdmission(TrustedActor actor, Row row, AcceptedExecution accepted) {
+            return Mono.error(new UnsupportedOperationException("Linked article admission unavailable"));
+        }
 
         Mono<Void> savePreparation(TrustedActor actor, Plan plan, boolean requireEdit);
 
@@ -444,6 +456,14 @@ public final class ArticleAiService {
             throw new IllegalArgumentException("Invalid timeout");
         }
         String digest = CanonicalJson.digest(retrieved == null ? request : List.of(request, retrieved));
+        if (request.task() == Task.TRANSLATE && request.prepareId() != null) {
+            requireNewPreparation(request.task());
+            return reactiveOperations.registerPreparedForDispatch(actor, request, key, digest).flatMap(registration -> {
+                var row = registration.row();
+                return registration.created() ? dispatch(actor, auth, row)
+                        : recover(actor, auth, request.target(), row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row)));
+            });
+        }
         return findOperation(actor, request.target(), key).singleOptional().flatMap(existing -> {
             if (existing.isPresent()) {
                 Row row = existing.get();
@@ -546,7 +566,17 @@ public final class ArticleAiService {
         if (!row.plan().deadline().isAfter(clock.instant())) {
             return Mono.error(new ArticleFailure(AI_OPERATION_EXPIRED));
         }
-        return executionContext(auth, row.plan().request(), row.key(), row.plan().deadline(), current -> execute(actor, row, current));
+        var request = row.plan().request();
+        if (row.plan().prepared() != null && request.task() == Task.TRANSLATE) {
+            // 受理协调器将在票据校验后读取完整当前配置。
+            return contexts.prepare(auth, request.target(), ArticleAiExecutionContext.Operation.PREPARED_ACTION_SUBMIT,
+                    Duration.ofSeconds(request.timeoutSeconds()), request.budgetRef(), properties.releaseRef(),
+                    aiKey(row.key()), row.plan().deadline(), current -> execute(actor, row, current));
+        }
+        return executionContext(auth, request, row.key(), row.plan().deadline(), current -> execute(actor, row, current));
+    }
+
+    public record PreparedRegistration(Row row, boolean created) {
     }
 
     private Mono<Operation> execute(TrustedActor actor, Row row, ExecutionContext current) {
@@ -558,6 +588,14 @@ public final class ArticleAiService {
         if (plan.prepared() != null) {
             requirePreparedActions();
             if (templateSources == null) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+            if (plan.request().task() == Task.TRANSLATE && preparedActions.supportsLinkedAcceptance()
+                    && reactiveOperations.supportsLinkedAcceptance()) {
+                return preparedActions.submitLinkedPrepared(plan.prepared().prepareId(), current,
+                                () -> templateSources.requireCurrentTarget(plan.request(), plan.target(), current),
+                                accepted -> reactiveOperations.associateInAdmission(actor, row, accepted),
+                                accepted -> associate(actor, row, accepted).then())
+                        .map(accepted -> new Row(row.key(), row.digest(), plan, accepted.executionId(), accepted.acceptedAt()).view());
+            }
             return preparedActions.submitPreparedReactive(plan.prepared().prepareId(), current,
                             () -> templateSources.requireCurrentTarget(plan.request(), plan.target(), current))
                     .flatMap(accepted -> associate(actor, row, accepted));

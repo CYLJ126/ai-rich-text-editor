@@ -76,7 +76,7 @@ public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispa
             return controls.lock(context).flatMap(control -> models.requireUse(control, check.binding(), expected.connection())
                     .flatMap(model -> {
                         requireModel(expected, model);
-                        return requireAssistant(check, control).then(Mono.fromRunnable(() -> {
+                        Mono<Void> qualified = requireAssistant(check, control).then(Mono.fromRunnable(() -> {
                             var configuration = configuration(context, control, model.selectedPublications());
                             authorization.requireConfigurationScope(configuration, context, AdmissionAuthorization.INVOKE);
                             ControlDefinitionChecks.validate(configuration);
@@ -89,6 +89,9 @@ public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispa
                             var limits = ExecutionPolicies.from(configuration.limits()).intersect(ExecutionPolicies.from(properties.limits()));
                             ConfigurationAiAdmissionAuthorizationGuard.requireDispatchPolicy(check, expected, configuration, limits, clock);
                         }));
+                        var action = check.snapshot().preparedAction();
+                        return check.boundary() == Boundary.ADMISSION && action != null && "translate".equals(action.id())
+                                ? qualified.then(controls.shareAdmissionWorkspace(context, control)) : qualified;
                     }));
         });
     }

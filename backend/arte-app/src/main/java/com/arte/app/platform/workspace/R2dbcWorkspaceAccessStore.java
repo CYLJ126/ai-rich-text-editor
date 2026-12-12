@@ -62,9 +62,20 @@ public final class R2dbcWorkspaceAccessStore {
 
     /** 在调用方写事务中核验当前成员资格、工作区生命周期与策略。调用方先锁定可信主体。 */
     public Mono<WorkspaceSnapshot> currentSnapshot(Principal principal, Scope scope) {
-        return lock(principal, scope).flatMap(locked -> snapshot(principal, scope, locked))
+        // 先按治理顺序单独锁定租户，再在同一事务读取其下授权行。
+        return transactions.requireWritable().then(lockTenant(scope.tenantId()))
+                .flatMap(tenant -> lockedWorkspaceSnapshot(principal, scope, tenant))
                 .onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.SPACE_CLOSING
                         ? new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "authorization-check") : failure);
+    }
+
+    private Mono<WorkspaceSnapshot> lockedWorkspaceSnapshot(Principal principal, Scope scope, Tenant tenant) {
+        return workspaceRows(principal, List.of(scope), true, row -> {
+                    var verifiedTenant = readTenantSnapshot(principal, row, tenant, false);
+                    return readWorkspaceSnapshot(verifiedTenant, row, false);
+                }).singleOrEmpty()
+                .switchIfEmpty(Mono.defer(() -> lock(principal, scope).flatMap(locked -> snapshot(principal, scope, locked))))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcWorkspaceAccessStore::unavailable);
     }
 
     public Mono<TenantSnapshot> currentTenantSnapshot(Principal principal, String tenantId) {
@@ -180,7 +191,10 @@ public final class R2dbcWorkspaceAccessStore {
     }
 
     private TenantSnapshot readTenantSnapshot(Principal principal, Row row, boolean formalOnly) {
-        var tenant = readTenant(row);
+        return readTenantSnapshot(principal, row, readTenant(row), formalOnly);
+    }
+
+    private TenantSnapshot readTenantSnapshot(Principal principal, Row row, Tenant tenant, boolean formalOnly) {
         var member = new TenantMembership(row.get("member_id", String.class), tenant.id(), principal.subjectId(),
                 value(TenantRoleEnum.values(), TenantRoleEnum::getValue, row.get("role", Integer.class)),
                 value(MembershipStateEnum.values(), MembershipStateEnum::getValue, row.get("member_state", Integer.class)),
@@ -220,6 +234,10 @@ public final class R2dbcWorkspaceAccessStore {
     }
 
     private <T> Flux<T> workspaceRows(Principal principal, List<Scope> candidates, Function<Row, T> mapper) {
+        return workspaceRows(principal, candidates, false, mapper);
+    }
+
+    private <T> Flux<T> workspaceRows(Principal principal, List<Scope> candidates, boolean lock, Function<Row, T> mapper) {
         var scopes = candidates.stream().map(key -> new Object[]{key.tenantId(), key.workspaceId()}).toList();
         return database.sql("""
                         SELECT t.id, t.name, t.type, t.personal_subject_id, t.state, t.created_by, t.version, t.auth_epoch,
@@ -240,7 +258,7 @@ public final class R2dbcWorkspaceAccessStore {
                         LEFT JOIN arte_platform_tenant_policy p ON p.tenant_id = t.id
                         LEFT JOIN arte_platform_workspace_policy wp ON wp.tenant_id = w.tenant_id AND wp.workspace_id = w.id
                         WHERE (w.tenant_id, w.id) IN (:scopes)
-                        """).bind("subject", principal.subjectId()).bind("scopes", scopes)
+                        """ + (lock ? " FOR UPDATE" : "")).bind("subject", principal.subjectId()).bind("scopes", scopes)
                 .map((row, metadata) -> mapper.apply(row)).all();
     }
 

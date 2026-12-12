@@ -4,6 +4,7 @@ import com.arte.ai.application.context.ResourceContexts;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
+import com.arte.app.platform.ai.R2dbcLockedAdmissionWorkspace;
 import com.arte.app.platform.article.R2dbcArticleCanvasWriteStore.CanvasDraft;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -24,6 +25,7 @@ import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.ResourceVersionRef;
@@ -50,6 +52,7 @@ import java.util.function.Supplier;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /**
  * 使用当前成员、策略和资源授权读取并复核固定文章资料。
@@ -177,6 +180,29 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
         return inExecutionSnapshot(context, (principal, snapshot) -> sourceSnapshot(principal, snapshot, sourceScope(snapshot, ref), false)
                 .flatMap(source -> requireAccess(principal, source, List.of(ref), Purpose.PREPARE, false, false)
                         .then(Mono.defer(() -> readContent(principal, source, ref, formalText(source.workspace().scope(), ref))))));
+    }
+
+    @Override
+    public Mono<String> admissionContent(ResourceVersionRef ref, ExecutionContext context) {
+        if (ref.draftId() != null || ref.version() == null || ref.contentDigest() == null || isCanvasMaterial(ref)
+                || ArticleAiContextAdapter.searchScope(ref) != null) {
+            return ArticleAiContextAdapter.ReactiveSources.super.admissionContent(ref, context);
+        }
+        return inExecutionSnapshot(context, (principal, snapshot) -> {
+            var scope = snapshot.workspace().scope();
+            if (ArticleAiContextAdapter.requests(scope, List.of(ref), Purpose.ADMISSION).size() != 2) {
+                return ArticleAiContextAdapter.ReactiveSources.super.admissionContent(ref, context);
+            }
+            // 同一正式版本读取同时验证固定摘要及正文，外发授权仍在当前快照内核对。
+            var fixed = article(scope, ref, """
+                    SELECT canonical_json FROM arte_article_revision
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                      AND revision_no = :version AND content_digest = :digest
+                    """).bind("version", ArticleAiContextAdapter.fixedVersion(ref.version())).bind("digest", ref.contentDigest())
+                    .mapValue(String.class).one().switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable));
+            return requireAccess(principal, snapshot, List.of(ref), Purpose.ADMISSION, false, false)
+                    .then(readContent(principal, snapshot, ref, fixed));
+        });
     }
 
     /**
@@ -320,10 +346,12 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
                 return Mono.error(new ArticleFailure(ACCESS_DENIED));
             }
             var actions = request.task().insertsAtCursor() ? List.of(ARTICLE_READ, ARTICLE_EDIT) : List.of(ARTICLE_READ);
-            return identities.requireCurrentExecutionPrincipal(context.authorization().principal())
-                    .flatMap(principal -> workspaces.currentSnapshot(principal, scope)
-                            .flatMap(snapshot -> access.requireActions(principal, target, snapshot, actions, true)
-                                    .then(Mono.defer(() -> requireCurrentBase(scope, ref, request.selection().base(), principal.subjectId())))));
+            return lockedWorkspace(context, request.task() == ArticleAi.Task.TRANSLATE)
+                    .flatMap(snapshot -> {
+                        var principal = snapshot.tenant().principal();
+                        return access.requireActions(principal, target, snapshot, actions, true)
+                                .then(Mono.defer(() -> requireCurrentBase(scope, ref, request.selection().base(), principal.subjectId())));
+                    });
         }));
     }
 
@@ -336,23 +364,34 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
 
     Mono<String> selectionBase(Target target, ArticleAi.Base base, String subject, boolean lock) {
         if (base == null) return Mono.error(new ArticleFailure(STALE_ANCHOR));
+        if (base.draftId() == null) {
+            return article(target.scope(), target.articleId(), """
+                    SELECT d.version, d.current_revision, r.canonical_json
+                    FROM arte_article_document d LEFT JOIN arte_article_revision r
+                      ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id AND r.article_id = d.id
+                      AND r.revision_no = :revision
+                    WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article
+                    """ + (lock ? " FOR UPDATE OF d" : "")).bind("revision", base.revisionNo())
+                    .map((row, metadata) -> {
+                        if (row.get("version", Long.class) != base.articleVersion()
+                                || row.get("current_revision", Long.class) != base.revisionNo()) {
+                            throw new ArticleFailure(VERSION_CONFLICT);
+                        }
+                        var canonical = row.get("canonical_json", String.class);
+                        if (canonical == null) throw new ArticleFailure(NOT_FOUND);
+                        return canonical;
+                    }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+        }
         return article(target.scope(), target.articleId(), """
                 SELECT version, current_revision FROM arte_article_document
                 WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
-                """ + (lock ? " FOR UPDATE" : "")).map((row, metadata) -> !lock && base.draftId() != null
+                """ + (lock ? " FOR UPDATE" : "")).map((row, metadata) -> !lock
                         || row.get("version", Long.class) == base.articleVersion() && row.get("current_revision", Long.class) == base.revisionNo()).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
                 .flatMap(matches -> matches ? targetContent(target, base, subject, lock) : Mono.error(new ArticleFailure(VERSION_CONFLICT)));
     }
 
     private Mono<String> targetContent(Target target, ArticleAi.Base base, String subject, boolean lock) {
-        if (base.draftId() == null) {
-            return article(target.scope(), target.articleId(), """
-                    SELECT canonical_json FROM arte_article_revision
-                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
-                    """).bind("revision", base.revisionNo()).mapValue(String.class).one()
-                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
-        }
         return article(target.scope(), target.articleId(), """
                 SELECT canonical_json FROM arte_article_draft
                 WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
@@ -446,13 +485,18 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     }
 
     private Mono<Void> checkLocked(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context, boolean finalCheck) {
-        return transactions.requireWritable().then(Mono.defer(() -> {
-            var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
-            return identities.requireCurrentExecutionPrincipal(context.authorization().principal())
-                    .flatMap(principal -> workspaces.currentSnapshot(principal, scope).flatMap(snapshot ->
-                            requireReferences(principal, snapshot, refs, purpose, finalCheck, true, Set.of())));
-        })).onErrorMap(PlatformException.class, cause -> new AccessDeniedException("AI source unavailable", cause))
+        return transactions.requireWritable()
+                .then(lockedWorkspace(context, purpose == Purpose.ADMISSION))
+                .flatMap(snapshot -> requireReferences(snapshot.tenant().principal(), snapshot, refs, purpose, finalCheck, true, Set.of()))
+                .onErrorMap(PlatformException.class, cause -> new AccessDeniedException("AI source unavailable", cause))
                 .onErrorMap(IllegalArgumentException.class, cause -> new AccessDeniedException("AI source unavailable", cause));
+    }
+
+    private Mono<WorkspaceSnapshot> lockedWorkspace(ExecutionContext context, boolean reuseAdmission) {
+        var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
+        var current = Mono.defer(() -> identities.requireCurrentExecutionPrincipal(context.authorization().principal())
+                .flatMap(principal -> workspaces.currentSnapshot(principal, scope)));
+        return reuseAdmission ? R2dbcLockedAdmissionWorkspace.find(transactions, context).switchIfEmpty(current) : current;
     }
 
     private Mono<Void> requireReferences(Principal principal, WorkspaceSnapshot snapshot, List<ResourceVersionRef> refs,
@@ -477,6 +521,13 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
         var requests = ArticleAiContextAdapter.requests(scope, refs, purpose);
         // 保持现有最终写门控的单批请求容量。
         if (finalCheck && requests.size() > 100) return Mono.error(unavailable());
+        if (!requests.isEmpty()) {
+            var resource = requests.getFirst().resource();
+            if (resource.type().equals(ARTICLE) && requests.stream().allMatch(request -> resource.equals(request.resource()))) {
+                return access.requireActions(principal, new Target(scope, resource.resourceId()), snapshot,
+                        requests.stream().map(AccessRequest::action).toList(), lock);
+            }
+        }
         return Flux.fromIterable(requests).concatMap(request -> lock ? access.require(principal, snapshot, request)
                 : access.requireInSnapshot(principal, snapshot, request)).then();
     }
