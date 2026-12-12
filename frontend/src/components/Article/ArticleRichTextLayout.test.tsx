@@ -1156,6 +1156,7 @@ describe('原版文章内容页', () => {
     expect(screen.queryByRole('button', {name: '导入远程图片'})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: '插入图片'}));
     const dialog = within(await screen.findByRole('dialog', {name: '插入图片'}));
+    expect(dialog.queryByText(/正文附件剩余名额/)).not.toBeInTheDocument();
     const address = dialog.getByRole('textbox', {name: '图片地址'});
     const run = dialog.getByRole('button', {name: '导入为文章附件'});
     fireEvent.mouseEnter(run);
@@ -1303,7 +1304,7 @@ describe('原版文章内容页', () => {
     }
   });
 
-  it('上传前显示剩余名额并拦住超量文件，单个文件可占用最后一个名额', async () => {
+  it('只在上传超限时显示附件名额提示，选定可插入文件后关闭提示', async () => {
     const document = JSON.parse(detail.document.canonicalJson);
     document.content.push(...Array.from({length: 255}, (_, index) => ({
       type: 'fileAttachment',
@@ -1315,7 +1316,7 @@ describe('原版文章内容页', () => {
     });
     openArticle({document: {...detail.document, canonicalJson: JSON.stringify(document)}}, true);
     const area = (await screen.findByText('原来的正文')).closest('.tiptap')!;
-    expect(screen.getByText('正文附件剩余名额 1 / 256')).toBeVisible();
+    expect(screen.queryByText(/正文附件剩余名额|本次插入超过附件名额/)).not.toBeInTheDocument();
 
     const skipped = new File(['other document'], '不插入.pdf', {type: 'application/pdf'});
     fireEvent.paste(area, {clipboardData: {files: [file, skipped], getData: () => ''}});
@@ -1327,7 +1328,8 @@ describe('原版文章内容页', () => {
     fireEvent.click(chooser.getByRole('checkbox', {name: file.name}));
     expect(chooser.getByRole('checkbox', {name: skipped.name})).toBeDisabled();
     fireEvent.click(chooser.getByRole('button', {name: '插入所选附件'}));
-    expect(await screen.findByText('正文附件剩余名额 0 / 256')).toBeVisible();
+    expect(await screen.findByRole('button', {name: '下载 新资料.pdf'})).toBeVisible();
+    await waitFor(() => expect(screen.queryByText(/正文附件剩余名额|正文附件超限|本次插入超过附件名额/)).not.toBeInTheDocument());
     expect(uploadAttachment).toHaveBeenCalledExactlyOnceWith(detail.article.scope, file);
   });
 
@@ -1950,7 +1952,8 @@ describe('原版文章内容页', () => {
     const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
 
     fireEvent.paste(area, {clipboardData});
-    expect(await screen.findByText('正文附件剩余名额 0 / 256')).toBeVisible();
+    expect(await screen.findByRole('button', {name: '下载 pasted-file-255.pdf'})).toBeVisible();
+    expect(screen.queryByText(/正文附件剩余名额|正文附件超限/)).not.toBeInTheDocument();
     expect(copyAttachmentsForPaste).toHaveBeenCalledExactlyOnceWith(source, {scope: source, articleId: 'doc'}, ids);
 
     fireEvent.paste(area, {clipboardData});

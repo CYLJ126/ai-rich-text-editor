@@ -2021,8 +2021,6 @@ function EditorSession({
   const excessAttachments = attachmentCount - ARTICLE_MAX_ATTACHMENT_REFERENCES;
   const attachmentWarning = excessAttachments > 0 || writing.attachmentLimitRejected;
   const canManageAttachments = !!editor?.isEditable && canWrite && !uploading && !versionOpen;
-  const attachmentSlotsHint = attachmentDoc && canWrite
-    ? `正文附件剩余名额 ${Math.max(0, -excessAttachments)} / ${ARTICLE_MAX_ATTACHMENT_REFERENCES}` : undefined;
   const latestInsertion = recentAttachmentInsertion.current;
   const previousAttachmentCount = latestInsertion && latestInsertion.after === attachmentDoc
     ? countArticleAttachmentReferences(latestInsertion.before.doc) : undefined;
@@ -2087,9 +2085,6 @@ function EditorSession({
     highlightArticlePosition(position);
   };
   const feedback = <>
-    {attachmentSlotsHint && <Typography.Text type="secondary" className="block px-3 py-1 text-xs">
-      {attachmentSlotsHint}
-    </Typography.Text>}
     {noticeError && <Alert type="warning" title={noticeError} showIcon
                            closable={{...closeNotice, onClose: () => setNoticeError('')}}/>}
     {classicLayout && model.draft &&
@@ -2696,7 +2691,6 @@ function EditorSession({
       </div>
     </Modal>
     {imageInsert && canInsertImage && <ImageInputDialog isOpen httpsOnly
-                                                        uploadHint={attachmentSlotsHint}
                                                         onOpenChange={open => !open && setImageInsert(undefined)}
                                                         onSubmit={insertImage}
                                                         onUpload={collaboration ? async file => {
