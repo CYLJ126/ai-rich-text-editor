@@ -517,7 +517,11 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                 });
             }
             return adoptionMetadata(target, base.revisionNo()).flatMap(current -> revisions.save(auth, new Save(meta, target.scope(), target.articleId(),
-                            base.articleVersion(), SaveReason.MANUAL_SAVE, current.title(), document)).map(written -> applied(target, written.value())));
+                            base.articleVersion(), SaveReason.MANUAL_SAVE, current.title(), document)).map(written -> {
+                        var receipt = written.value();
+                        String digest = input.translationPlacement() == TranslationPlacement.INSERT_QUOTE ? receipt.contentDigest() : null;
+                        return new Applied(target, receipt.articleVersion(), receipt.revisionNo(), null, null, digest);
+                    }));
         });
     }
 
@@ -534,6 +538,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     }
 
     private Mono<String> adoptedDigest(Applied written, String subject) {
+        if (written.contentDigest() != null) return Mono.just(written.contentDigest());
         var target = written.target();
         var digest = written.draftId() == null ? targetSql(target, """
                 SELECT content_digest FROM arte_article_revision

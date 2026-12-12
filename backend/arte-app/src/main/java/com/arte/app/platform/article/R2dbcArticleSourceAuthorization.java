@@ -4,7 +4,7 @@ import com.arte.ai.application.context.ResourceContexts;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
-import com.arte.app.platform.ai.R2dbcLockedAdmissionWorkspace;
+import com.arte.app.platform.ai.R2dbcLockedExecutionWorkspace;
 import com.arte.app.platform.article.R2dbcArticleCanvasWriteStore.CanvasDraft;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -485,18 +485,19 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     }
 
     private Mono<Void> checkLocked(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context, boolean finalCheck) {
+        boolean reuseLockedWorkspace = purpose == Purpose.ADMISSION || finalCheck && purpose == Purpose.DISPATCH;
         return transactions.requireWritable()
-                .then(lockedWorkspace(context, purpose == Purpose.ADMISSION))
+                .then(lockedWorkspace(context, reuseLockedWorkspace))
                 .flatMap(snapshot -> requireReferences(snapshot.tenant().principal(), snapshot, refs, purpose, finalCheck, true, Set.of()))
                 .onErrorMap(PlatformException.class, cause -> new AccessDeniedException("AI source unavailable", cause))
                 .onErrorMap(IllegalArgumentException.class, cause -> new AccessDeniedException("AI source unavailable", cause));
     }
 
-    private Mono<WorkspaceSnapshot> lockedWorkspace(ExecutionContext context, boolean reuseAdmission) {
+    private Mono<WorkspaceSnapshot> lockedWorkspace(ExecutionContext context, boolean reuseLockedWorkspace) {
         var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
         var current = Mono.defer(() -> identities.requireCurrentExecutionPrincipal(context.authorization().principal())
                 .flatMap(principal -> workspaces.currentSnapshot(principal, scope)));
-        return reuseAdmission ? R2dbcLockedAdmissionWorkspace.find(transactions, context).switchIfEmpty(current) : current;
+        return reuseLockedWorkspace ? R2dbcLockedExecutionWorkspace.find(transactions, context).switchIfEmpty(current) : current;
     }
 
     private Mono<Void> requireReferences(Principal principal, WorkspaceSnapshot snapshot, List<ResourceVersionRef> refs,

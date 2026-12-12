@@ -83,17 +83,14 @@ public final class R2dbcBudgetSettlementService implements BudgetService, ToolBi
         require(context.parentExecutionId() == null, INVALID_STATE);
         require(context.budgetRef() != null, NOT_FOUND);
         return lockAccount(guard.invocation().owner(), context.budgetRef(), NOT_FOUND)
-                .flatMap(account -> database.sql("SELECT workspace_snapshot, purpose FROM arte_ai_attempt WHERE id_key = :id FOR UPDATE")
-                        .bind("id", key(guard.attemptId()))
-                        .map((row, metadata) -> new ReservationAttempt(
-                                codec.decode(row.get("workspace_snapshot", String.class), Attempt.class), row.get("purpose", String.class)))
-                        .one().switchIfEmpty(Mono.defer(() -> Mono.error(rejected(
+                .flatMap(account -> lockAttemptWithPurpose(guard.attemptId())
+                        .switchIfEmpty(Mono.defer(() -> Mono.error(rejected(
                                 fact.invocation().version() == guard.invocation().expectedVersion() ? NOT_FOUND : VERSION_CONFLICT))))
                         .flatMap(locked -> reserve(command, fact, account, locked)));
     }
 
     private Mono<StoreOutcome<BudgetReservation>> reserve(BudgetCommands.Reserve command, ExecutionFact fact,
-                                                          BudgetCommands.Account account, ReservationAttempt locked) {
+                                                          BudgetCommands.Account account, LockedAttempt locked) {
         var guard = command.guard();
         var attempt = locked.attempt();
         // 已关联的历史预留仍可重放，包括失去租约或后续进入终态的 Attempt。
@@ -247,6 +244,14 @@ public final class R2dbcBudgetSettlementService implements BudgetService, ToolBi
 
     Mono<Attempt> lockAttempt(String attemptId) {
         return snapshot("SELECT workspace_snapshot FROM arte_ai_attempt WHERE id_key = :id FOR UPDATE", key(attemptId), Attempt.class);
+    }
+
+    Mono<LockedAttempt> lockAttemptWithPurpose(String attemptId) {
+        return database.sql("SELECT workspace_snapshot, purpose FROM arte_ai_attempt WHERE id_key = :id FOR UPDATE")
+                .bind("id", key(attemptId))
+                .map((row, metadata) -> new LockedAttempt(
+                        codec.decode(row.get("workspace_snapshot", String.class), Attempt.class), row.get("purpose", String.class)))
+                .one();
     }
 
     Mono<Void> saveAttempt(Attempt attempt) {
@@ -685,7 +690,7 @@ public final class R2dbcBudgetSettlementService implements BudgetService, ToolBi
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 18:18 ✾
      */
-    private record ReservationAttempt(Attempt attempt, String purpose) {
+    record LockedAttempt(Attempt attempt, String purpose) {
     }
 
     /**

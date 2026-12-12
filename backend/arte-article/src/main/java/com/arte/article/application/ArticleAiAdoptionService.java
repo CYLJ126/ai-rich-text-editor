@@ -329,8 +329,12 @@ public final class ArticleAiAdoptionService {
      * @param revision       本次读取或操作的修订
      * @param draftId        私有草稿标识
      * @param draftRevision  私有草稿修订号
+     * @param contentDigest  保存回执已提供的正式修订正文摘要，可以为空
      */
-    public record Applied(Target target, long articleVersion, long revision, String draftId, Long draftRevision) {
+    public record Applied(Target target, long articleVersion, long revision, String draftId, Long draftRevision, String contentDigest) {
+        public Applied(Target target, long articleVersion, long revision, String draftId, Long draftRevision) {
+            this(target, articleVersion, revision, draftId, draftRevision, null);
+        }
     }
 
     public static DocumentInput adoptionDocument(Apply input, ArticleAiService.Proposal proposal, String canonical, String text) {

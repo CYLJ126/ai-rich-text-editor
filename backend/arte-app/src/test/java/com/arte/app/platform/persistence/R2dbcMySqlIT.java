@@ -9049,6 +9049,8 @@ class R2dbcMySqlIT {
                                 .bind("key", PlatformJson.resourceKey(tenantRef)).mapValue(Long.class).one().doOnNext(saved -> assertEquals(2L, saved)))
                         .then(Mono.error(new IllegalStateException("rollback model publication fixture")))).block(FIXTURE_DEADLINE));
         assertEquals("rollback model publication fixture", rollback.getMessage());
+        assertFalse(transactions.required(() -> R2dbcLockedExecutionWorkspace.find(transactions, actor).hasElement())
+                .block(DEADLINE), "A new transaction must reload current workspace authority");
         assertEquals(0L, countOrganizationRows("arte_ai_model_resource", "resource_key", resourceKey));
         assertEquals(0L, countOrganizationRows("arte_ai_attempt", "invocation_key", CanonicalJson.key(actor.executionId())));
     }
@@ -11331,6 +11333,23 @@ class R2dbcMySqlIT {
         var request = new InvocationRequest<>(binding.capability().definition(), binding.definition(), CapabilityDescriptor.Kind.GENERATION, input,
                 new ExecutionOptions(actor.deadline(), 1, 4096, 0, 0), actor);
         var check = new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null, AiAdmissionAuthorizationGuard.Boundary.DISPATCH);
+        var translation = new DefinitionRef("action", "translate", "v1");
+        String articleText = "派发事务验收";
+        String articleDigest = ContentDigests.sha256(articleText);
+        var source = new com.arte.ai.common.reference.SourceRef("translation-source",
+                new ResourceVersionRef("article", RUN + "-dispatch-source", "1", null, null, articleDigest), articleDigest);
+        var fragments = List.of(new ContextSnapshot.Fragment(ContextSnapshot.Origin.TARGET, source, articleText, articleText.length()));
+        String translationBody = com.arte.ai.application.support.ActionMessageInputs.userText(fragments, "", "English");
+        var translationMessages = List.of(new ChatMessage("system", ChatMessage.Role.SYSTEM,
+                        List.of(new ChatMessage.Text("Translate the article.")), List.of(), null),
+                new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text(translationBody)), List.of(), null));
+        var translationSnapshot = new ContextSnapshot(snapshot.snapshotId(), null, binding.definition(), translationMessages,
+                fragments, snapshot.budget(), TextInputs.estimatedTokens(translationMessages), true, TextInputs.TOKENIZER, List.of(),
+                TextInputs.preparedDigest(translationMessages, fragments, List.of(), translation), now, actor.deadline(), null, List.of(), null, translation);
+        var translationInput = new GenerationRequest(translationMessages, input.options(), List.of(), input.outputFormat(), List.of(source), translation);
+        var translationRequest = new InvocationRequest<>(request.capability(), request.binding(), request.kind(), translationInput, request.options(), actor);
+        var translationCheck = new AiAdmissionAuthorizationGuard.Check(translationRequest, binding, translationSnapshot, null,
+                AiAdmissionAuthorizationGuard.Boundary.DISPATCH);
         var runActor = new ExecutionContext(actor.executionId() + "-root", actor.traceId(), actor.authorization(), actor.deadline(),
                 null, null, actor.releaseRef(), actor.idempotencyKey());
         var runRequest = new InvocationRequest<>(request.capability(), request.binding(), request.kind(), input, request.options(), runActor);
@@ -11371,6 +11390,12 @@ class R2dbcMySqlIT {
                 .then(nativeGuard.require(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null,
                         AiAdmissionAuthorizationGuard.Boundary.ADMISSION), entitlement))
                 .then(nativeGuard.require(runCheck, entitlement))
+                .then(nativeGuard.require(translationCheck, entitlement)
+                        .then(R2dbcLockedExecutionWorkspace.find(transactions, actor).hasElement())
+                        .doOnNext(found -> assertTrue(found, "The translation dispatch must expose its locked workspace"))
+                        .then(R2dbcLockedExecutionWorkspace.find(transactions, runActor).hasElement())
+                        .doOnNext(found -> assertFalse(found, "A different execution must reload current workspace authority"))
+                        .then())
                 .then(nativeGuard.require(invalidRunBudget, entitlement)
                         .then(Mono.<Void>error(new AssertionError("Missing Run model budget was accepted")))
                         .onErrorResume(AdmissionException.class, denied -> {
@@ -14955,6 +14980,9 @@ class R2dbcMySqlIT {
         assertThrows(AccessDeniedException.class, () -> attempts.markGenerationDispatch(command, () -> transactions.requireWritable()
                 .then(Mono.error(new AccessDeniedException("revoked before dispatch")))).block(DEADLINE));
         assertEquals(held, reads.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
+        var wrongPurpose = db.sql("UPDATE arte_ai_attempt SET purpose = 'RECONCILE' WHERE id_key = :attempt")
+                .bind("attempt", CanonicalJson.key(held.attemptId())).then();
+        assertEquals(StoreOutcome.Code.INVALID_STATE, attempts.markGenerationDispatch(command, () -> wrongPurpose).block(DEADLINE).code());
         String cancel = CanonicalJson.key("control-cancel-requested", "v1");
         var cancellation = db.sql("""
                 INSERT INTO arte_ai_operation (invocation_key, operation_key, digest, first_sequence, event_count)

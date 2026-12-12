@@ -1048,6 +1048,7 @@ class R2dbcArticleAiFlowIT {
                             assertTrue(plainText(savedWriting).startsWith("开始🙂结束"));
                             assertTrue(plainText(savedWriting).endsWith("正式结果"));
                             assertTrue(savedWriting.document().canonicalJson().contains("\"type\":\"blockquote\""));
+                            assertEquals(storedRevisionDigest(2), acceptedWriting.value().appliedDocumentDigest());
                         }
                     }
                 }

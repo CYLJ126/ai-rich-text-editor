@@ -85,30 +85,32 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
                             var request = fact.invocation().request();
                             require((request.kind() == CapabilityDescriptor.Kind.GENERATION || request.kind() == CapabilityDescriptor.Kind.MEDIA)
                                     && request.context().parentExecutionId() == null, INVALID_STATE);
-                            return guardedAttempt(fact, guard).flatMap(attempt ->
-                                    markGenerationDispatchLocked(command, fact, attempt));
+                            require(fact.invocation().version() == target.expectedVersion(), VERSION_CONFLICT);
+                            return budgets.lockAttemptWithPurpose(guard.attemptId())
+                                    .switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                                    .doOnNext(locked -> requireGuardedAttempt(fact, guard, locked.attempt()))
+                                    .flatMap(locked -> markGenerationDispatchLocked(command, fact, locked));
                         }))).map(StoreOutcome::applied)
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
-    private Mono<Attempt> markGenerationDispatchLocked(Dispatch command, ExecutionFact fact, Attempt attempt) {
+    private Mono<Attempt> markGenerationDispatchLocked(Dispatch command, ExecutionFact fact, LockedAttempt locked) {
+        var attempt = locked.attempt();
         var request = fact.invocation().request();
         var cancelled = database.sql("""
                 SELECT operation_key FROM arte_ai_operation
                 WHERE invocation_key = :id AND operation_key = :cancel FOR UPDATE
                 """).bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY).mapValue(String.class).one().hasElement();
-        var purpose = database.sql("SELECT purpose FROM arte_ai_attempt WHERE id_key = :attempt FOR UPDATE")
-                .bind("attempt", key(attempt.attemptId())).mapValue(String.class).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)));
         var reservation = request.context().budgetRef() == null || attempt.budgetReservationId() == null
                 ? Mono.<BudgetReservation>empty() : database.sql("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id FOR UPDATE")
                         .bind("id", key(attempt.budgetReservationId())).mapValue(String.class).one()
                         .map(data -> codec.decode(data, BudgetReservation.class));
         Mono<Void> queueCheck = request.kind() == CapabilityDescriptor.Kind.MEDIA ? requireMediaQueueDeadline(fact) : Mono.empty();
-        return queueCheck.then(cancelled.flatMap(cancelRequested -> purpose.flatMap(leasePurpose ->
+        return queueCheck.then(cancelled.flatMap(cancelRequested ->
                 reservation.singleOptional().flatMap(held -> budgets.databaseTime().flatMap(now -> {
                     require(attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
                     require(!cancelRequested && !fact.invocation().state().terminal() && request.options().deadline().isAfter(now), INVALID_STATE);
-                    require("EXECUTE".equals(leasePurpose) && attempt.dispatch() == Attempt.Dispatch.NOT_STARTED && running(attempt), INVALID_STATE);
+                    require("EXECUTE".equals(locked.purpose()) && attempt.dispatch() == Attempt.Dispatch.NOT_STARTED && running(attempt), INVALID_STATE);
                     if (request.context().budgetRef() != null) {
                         var value = held.orElseThrow(() -> rejected(INSUFFICIENT_BUDGET));
                         require(value.reservationId().equals(attempt.budgetReservationId())
@@ -121,7 +123,7 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
                             Attempt.Dispatch.MAY_HAVE_EXECUTED, command.remoteRequestId(), attempt.budgetReservationId(),
                             attempt.usage(), null, attempt.createdAt(), now);
                     return budgets.saveAttempt(dispatched).thenReturn(dispatched);
-                })))));
+                }))));
     }
 
     @Override
@@ -222,13 +224,15 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
 
     Mono<Attempt> guardedAttempt(ExecutionFact fact, Guard guard) {
         require(fact.invocation().version() == guard.invocation().expectedVersion(), VERSION_CONFLICT);
-        return budgets.lockAttempt(guard.attemptId()).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))).map(attempt -> {
-            require(attempt.invocationId().equals(fact.executionId()), NOT_FOUND);
-            require(guard.attemptId().equals(attempt.attemptId()) && attempt.attemptId().equals(fact.invocation().activeAttemptId()), LEASE_LOST);
-            require(attempt.version() == guard.expectedAttemptVersion(), VERSION_CONFLICT);
-            require(attempt.workerId().equals(guard.workerId()) && attempt.fencingToken() == guard.fencingToken(), LEASE_LOST);
-            return attempt;
-        });
+        return budgets.lockAttempt(guard.attemptId()).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                .doOnNext(attempt -> requireGuardedAttempt(fact, guard, attempt));
+    }
+
+    private static void requireGuardedAttempt(ExecutionFact fact, Guard guard, Attempt attempt) {
+        require(attempt.invocationId().equals(fact.executionId()), NOT_FOUND);
+        require(guard.attemptId().equals(attempt.attemptId()) && attempt.attemptId().equals(fact.invocation().activeAttemptId()), LEASE_LOST);
+        require(attempt.version() == guard.expectedAttemptVersion(), VERSION_CONFLICT);
+        require(attempt.workerId().equals(guard.workerId()) && attempt.fencingToken() == guard.fencingToken(), LEASE_LOST);
     }
 
     private Mono<Void> retryAllowed(ExecutionFact fact, Attempt attempt, Instant now) {

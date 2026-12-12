@@ -36,6 +36,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+
 /**
  * 模型派发标记的当前资格门控，复核执行范围、精确模型、预算规则、助手与确认费用。
  *
@@ -89,11 +91,22 @@ public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispa
                             var limits = ExecutionPolicies.from(configuration.limits()).intersect(ExecutionPolicies.from(properties.limits()));
                             ConfigurationAiAdmissionAuthorizationGuard.requireDispatchPolicy(check, expected, configuration, limits, clock);
                         }));
-                        var action = check.snapshot().preparedAction();
-                        return check.boundary() == Boundary.ADMISSION && action != null && "translate".equals(action.id())
-                                ? qualified.then(controls.shareAdmissionWorkspace(context, control)) : qualified;
+                        return sharesLockedWorkspace(check)
+                                ? qualified.then(controls.shareLockedWorkspace(context, control)) : qualified;
                     }));
         });
+    }
+
+    private static boolean sharesLockedWorkspace(Check check) {
+        var snapshot = check.snapshot();
+        var action = snapshot.preparedAction();
+        if (action == null || !"translate".equals(action.id())) return false;
+        if (check.boundary() == Boundary.ADMISSION) return true;
+        if (check.boundary() != Boundary.DISPATCH || check.request().context().parentExecutionId() != null) return false;
+        var sources = snapshot.sources();
+        if (sources.size() != 1) return false;
+        var reference = sources.getFirst().resource();
+        return ARTICLE.value().equals(reference.resourceType()) && reference.draftId() == null;
     }
 
     Mono<ModelDrafts.Credential> requireCredential(DefinitionRef secret, ExecutionContext context, Invocation invocation) {

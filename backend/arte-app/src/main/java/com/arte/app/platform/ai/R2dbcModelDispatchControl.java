@@ -153,8 +153,8 @@ public final class R2dbcModelDispatchControl {
                 ? failure : new AccessDeniedException("Workspace AI access denied", failure));
     }
 
-    Mono<Void> shareAdmissionWorkspace(ExecutionContext context, LockedControl control) {
-        return R2dbcLockedAdmissionWorkspace.remember(transactions, context, control.workspace());
+    Mono<Void> shareLockedWorkspace(ExecutionContext context, LockedControl control) {
+        return R2dbcLockedExecutionWorkspace.remember(transactions, context, control.workspace());
     }
 
     private Mono<LockedControl> lock(ExecutionContext context, Principal principal, WorkspaceSnapshot snapshot, Scope scope) {
