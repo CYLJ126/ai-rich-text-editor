@@ -1021,7 +1021,7 @@ describe('progressive history and asynchronous notification refresh', () => {
     userMessage: {messageId: 'message', role: 'USER', content: [{text: '先显示问题'}], toolCalls: [], toolCallId: null},
     createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
   };
-  it('pins streamed text and late layout growth to the bottom, then preserves manual reading after completion', async () => {
+  it('preserves manual reading during streaming and follows layout growth after returning to the bottom', async () => {
     const originalObserver = globalThis.ResizeObserver;
     const observations: { callback: ResizeObserverCallback; targets: Set<Element>; disconnected: boolean }[] = [];
     globalThis.ResizeObserver = class {
@@ -1077,22 +1077,47 @@ describe('progressive history and asynchronous notification refresh', () => {
       await waitFor(() => expect(top).toBe(height - viewport));
       node.scrollTop = 100;
       fireEvent.scroll(node);
-      expect(top).toBe(height - viewport);
+      expect(top).toBe(100);
+      expect(screen.getByRole('button', {name: '回到底部'})).toBeVisible();
 
       height += 400;
       const text = vi.mocked(api.watchInvocation).mock.calls[0][2].onText;
       if (!text) throw new Error('Streaming text handler is not attached');
       await act(async () => text({executionId: 'inv', attemptId: 'attempt', offset: 0, text: '最新上屏的内容'}));
       await screen.findByText('最新上屏的内容');
+      expect(top).toBe(100);
+      await act(async () => {
+        resize();
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      });
+      expect(top).toBe(100);
+      fireEvent.click(screen.getByRole('button', {name: '回到底部'}));
       expect(top).toBe(height - viewport);
 
       // 无 React 更新的异步排版，以及输入框增高引起的视口变化，也必须继续跟随。
       height += 300;
+      node.scrollTop += 30;
+      fireEvent.scroll(node);
       await act(async () => resize());
       await waitFor(() => expect(top).toBe(height - viewport));
       viewport = 180;
       await act(async () => resize());
       await waitFor(() => expect(top).toBe(height - viewport));
+
+      const answerText = screen.getByText('最新上屏的内容');
+      const selection = document.getSelection()!;
+      const range = document.createRange();
+      range.selectNodeContents(answerText);
+      selection.addRange(range);
+      fireEvent(document, new Event('selectionchange'));
+      const topBeforeSelectionGrowth = top;
+      height += 150;
+      await act(async () => {
+        resize();
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      });
+      expect(top).toBe(topBeforeSelectionGrowth);
+      selection.removeAllRanges();
 
       vi.mocked(api.getInvocationSnapshot).mockResolvedValue({
         invocationId: 'inv',
@@ -1123,6 +1148,72 @@ describe('progressive history and asynchronous notification refresh', () => {
       view.unmount();
       globalThis.ResizeObserver = originalObserver;
     }
+  });
+
+  it('starts following a new reply when sending from an earlier scroll position', async () => {
+    const nextTurn = {
+      ...historyTurn,
+      turnId: 'next-turn',
+      sequence: 2,
+      selectedInvocationId: 'next',
+      invocationIds: ['next'],
+      userMessage: {...historyTurn.userMessage, messageId: 'next-message', content: [{text: '下一轮提问'}]}
+    };
+    vi.mocked(api.queryTurnsOfConversation).mockResolvedValue(page([historyTurn]));
+    vi.mocked(api.getInvocationSnapshot).mockImplementation(async ({invocationId}) => ({
+      invocationId,
+      status: invocationId === 'next' ? {
+        ...completed, invocationId, state: 'RUNNING', version: 1, budgetState: 'RESERVED', blocksConversation: true,
+      } : completed,
+      result: null,
+      missing: false,
+    }));
+    vi.mocked(api.turnsForChat).mockImplementation(async () => {
+      vi.mocked(api.queryTurnsOfConversation).mockResolvedValue(page([historyTurn, nextTurn]));
+      return {
+        ...result({
+          invocationId: 'next',
+          conversationId: conversation.conversationId,
+          kind: 'INVOCATION',
+          acceptedAt: conversation.createdAt,
+        } as api.ChatAcceptedResponse), httpStatus: 202
+      };
+    });
+    render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]}
+                              dirty={false} t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()}
+                              onChooseModel={vi.fn()} onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
+    const node = screen.getByLabelText('消息历史');
+    const viewport = 240;
+    let height = 1200, top = height - viewport;
+    Object.defineProperties(node, {
+      clientHeight: {configurable: true, get: () => viewport},
+      scrollHeight: {configurable: true, get: () => height},
+      scrollTop: {
+        configurable: true, get: () => top, set: (value: number) => {
+          top = Math.max(0, Math.min(value, height - viewport));
+        }
+      },
+    });
+    await screen.findByText('execution.SUCCEEDED');
+    fireEvent.change(screen.getByRole('textbox', {name: '输入问题'}), {target: {value: '下一轮提问'}});
+    const send = screen.getByRole('button', {name: '发送'});
+    await waitFor(() => expect(send).toBeEnabled());
+    node.scrollTop = 100;
+    fireEvent.scroll(node);
+    expect(screen.getByRole('button', {name: '回到底部'})).toBeVisible();
+
+    fireEvent.click(send);
+    expect(top).toBe(height - viewport);
+    await waitFor(() => expect(api.watchInvocation).toHaveBeenCalledWith(
+      expect.objectContaining({invocationId: 'next'}), expect.any(Function), expect.any(Object),
+    ));
+    const text = vi.mocked(api.watchInvocation).mock.calls.find(([query]) => query.invocationId === 'next')?.[2].onText;
+    expect(text).toBeDefined();
+    height += 180;
+    await act(async () => text?.({executionId: 'next', attemptId: 'attempt', offset: 0, text: '正在生成的新回答'}));
+    await screen.findByText('正在生成的新回答');
+    expect(top).toBe(height - viewport);
+    expect(screen.queryByRole('button', {name: '回到底部'})).not.toBeInTheDocument();
   });
 
   it('shows questions while snapshots are pending and prevents submitting with unverified history', async () => {

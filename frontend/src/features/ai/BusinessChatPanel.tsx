@@ -42,14 +42,8 @@ import {
 import {type ChatTestConfig, DEFAULT_CHAT_CONFIG, matchesModel, modelOptionKey} from './config';
 import {type BrowserContext} from './storage';
 import {type ConfigurationRejected} from './configurationInvalidation';
-import {
-  hasAvailableBudget,
-  HISTORY_PAGE_SIZE,
-  isActive,
-  isUserStoppedGeneration,
-  useChatSession
-} from './useChatSession';
-import MarkdownText from './MarkdownText';
+import {hasAvailableBudget, isActive, isUserStoppedGeneration, useChatSession} from './useChatSession';
+import {StreamingMarkdownText} from './MarkdownText';
 import ChatCopyButton from './ChatCopyButton';
 import {ACTION_SUCCESS_NOTICE_MS, useActionNotice} from './useActionNotice';
 import ReconciliationPanel from './ReconciliationPanel';
@@ -373,6 +367,7 @@ export default function BusinessChatPanel({
       if (mediaBlocked || !selectedMedia || !mediaBudget || !imagePrompt || !chat.executionState || !draftState.persist()) {
         return;
       }
+      followLatest();
       // 点击发送即确认本轮生图，仍使用预检返回的一次性费用票据。
       void command.start({
         mode: 'IMAGE_GENERATION', conversationId, conversationVersion: chat.executionState.version,
@@ -386,6 +381,7 @@ export default function BusinessChatPanel({
     }
     if (publicSend) {
       if (!config || !chat.executionState || thinkingProblem || !draftState.persist()) return;
+      followLatest();
       void command.start({
         conversationId,
         conversationVersion: chat.executionState.version,
@@ -450,11 +446,13 @@ export default function BusinessChatPanel({
       return;
     }
     if (assistantChat || !toolChoice) {
+      followLatest();
       void chat.send();
       return;
     }
     if (!chat.executionState || chat.unresolved || chat.recoveryBlocked || chat.historyLoading || chat.historyError) return;
     if (!config || !chat.budget || toolBlocked || toolChoiceInvalid || toolModelUnsupported) return;
+    followLatest();
     void toolCommand.send({
       scope: context.scope,
       conversationId: conversation.conversationId,
@@ -616,6 +614,7 @@ export default function BusinessChatPanel({
   const [unsafeManagedReconciliation, setUnsafeManagedReconciliation] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const messageContent = useRef<HTMLDivElement>(null);
+  const displayedCurrentReply = useRef<{ id: string; text: string } | null>(null);
   const following = useRef(true);
   const lastScrollTop = useRef(0);
   const anchor = useRef<{ height: number; top: number } | null>(null);
@@ -676,9 +675,12 @@ export default function BusinessChatPanel({
       'modality' in part && part.modality === 'IMAGE' ? [part.reference] : [])}];
   const previewImageIndex = imagePreview ? previewVersions.find(version => version.id === imagePreview.versionId)?.artifacts
     .findIndex(artifact => artifact.artifactId === imagePreview.artifactId && artifact.version === imagePreview.artifactVersion) ?? -1 : -1;
-  const streamFollowing = !located.active && !chat.historyLoading
-    && chat.page === Math.max(1, Math.ceil(chat.total / HISTORY_PAGE_SIZE))
-    && (chat.activeIds.length > 0 || runBusy);
+
+  function replyMode(id: string | undefined, active: boolean) {
+    if (!active || located.active) return 'complete';
+    if (id && (chat.pendingStop === id || chat.stopRequested === id)) return 'paused';
+    return 'streaming';
+  }
   const locatedAnchor = useRef<{ id: string; offset: number } | null>(null);
   const positioned = useRef<string | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -688,9 +690,30 @@ export default function BusinessChatPanel({
     lastScrollTop.current = node.scrollTop;
   }
 
+  function followLatest() {
+    following.current = true;
+    anchor.current = null;
+    if (scroll.current) alignBottom(scroll.current);
+    setShowBottomButton(false);
+  }
+
   function updateBottomButton(node: HTMLDivElement) {
     setShowBottomButton(node.scrollHeight - node.scrollTop - node.clientHeight > 8);
   }
+
+  useEffect(() => {
+    const node = scroll.current;
+    if (!node) return;
+    const owner = node.ownerDocument;
+    const onSelection = () => {
+      const selection = owner.getSelection();
+      if (selection && !selection.isCollapsed && selection.anchorNode && node.contains(selection.anchorNode)) {
+        following.current = false;
+      }
+    };
+    owner.addEventListener('selectionchange', onSelection);
+    return () => owner.removeEventListener('selectionchange', onSelection);
+  }, []);
 
   function captureLocatedAnchor() {
     const node = scroll.current;
@@ -758,12 +781,11 @@ export default function BusinessChatPanel({
       node.scrollTop = anchor.current.top + node.scrollHeight - anchor.current.height;
       lastScrollTop.current = node.scrollTop;
       anchor.current = null;
-    } else if (streamFollowing || following.current) {
-      following.current = true;
+    } else if (following.current) {
       alignBottom(node);
     }
     updateBottomButton(node);
-  }, [chat.turns, chat.invocations, chat.historyLoading, runStates, runContentRevision, located.active, streamFollowing]);
+  }, [chat.turns, chat.invocations, chat.historyLoading, runStates, runContentRevision, located.active]);
 
   // Markdown 后续排版、图片加载及可视区域伸缩也会改变底部，合并到下一帧校准。
   useLayoutEffect(() => {
@@ -775,10 +797,7 @@ export default function BusinessChatPanel({
       frame = requestAnimationFrame(() => {
         frame = null;
         if (node.clientHeight <= 0 || anchor.current) return;
-        if (streamFollowing || following.current) {
-          following.current = true;
-          alignBottom(node);
-        }
+        if (following.current) alignBottom(node);
         updateBottomButton(node);
       });
     });
@@ -788,7 +807,7 @@ export default function BusinessChatPanel({
       observer.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [located.active, streamFollowing]);
+  }, [located.active]);
 
   const error = (failure: unknown, retry?: () => void) => failure ?
     <Alert type="error" title={failure instanceof AiApiError ? failure.message : '读取失败，请重试。'}
@@ -923,7 +942,8 @@ export default function BusinessChatPanel({
     <Flex vertical ref={scroll} className="ai-messages" aria-label="消息历史" onScroll={() => {
       const node = scroll.current!;
       if (node.clientHeight <= 0) return;
-      const movingUp = node.scrollTop < lastScrollTop.current - 1;
+      const bottom = Math.max(0, node.scrollHeight - node.clientHeight);
+      const movement = node.scrollTop - Math.min(lastScrollTop.current, bottom);
       lastScrollTop.current = node.scrollTop;
       if (located.active) {
         following.current = false;
@@ -931,12 +951,10 @@ export default function BusinessChatPanel({
         captureLocatedAnchor();
         return;
       }
-      if (streamFollowing && !anchor.current) {
-        following.current = true;
-        alignBottom(node);
-      } else if (node.scrollHeight - node.scrollTop - node.clientHeight <= 8) {
-        following.current = true;
-      } else if (movingUp) following.current = false;
+      const atBottom = bottom - node.scrollTop <= 8;
+      // 浏览器可能随内容高度变化将滚动位置向下挪动，自动跟随应继续生效。
+      if (movement < -1) following.current = atBottom;
+      else if (movement > 1 && atBottom) following.current = true;
       updateBottomButton(node);
     }}>
       <Flex vertical ref={messageContent} className="ai-message-content">
@@ -1132,11 +1150,16 @@ export default function BusinessChatPanel({
                           ? '排队超时，未发送至供应商' : !mediaTerminal ? '图片生成中' : '图片暂不可用'}
                     </Typography.Text>
                   </Flex>
-                  : result ? result.outputs.map(message => <div key={message.messageId}
+                  : result ? result.outputs.map((message, index) => <div key={index === 0 ? id : message.messageId}
                                                                 data-message-id={message.messageId}
                                                          className={highlight === message.messageId ? 'is-search-target' : undefined}>
-              <MarkdownText text={messageText(message)} invocationId={id}/></div>) : text ?
-              <MarkdownText text={text} streaming invocationId={id}/> :
+                    <StreamingMarkdownText text={messageText(message)} mode="complete" invocationId={id}/>
+                  </div>) : text ?
+                    <div key={id}><StreamingMarkdownText text={text}
+                                                         mode={replyMode(id, !invocation?.status || isActive(invocation.status))}
+                                                         invocationId={id}
+                                                         displayed={id === chat.invocationId ? displayedCurrentReply : undefined}/>
+                    </div> :
               <Flex align="center" gap={8} className="ai-reply-placeholder"
                     role={waitingForReply ? 'status' : undefined}>
                 {waitingForReply && <Spin size="small"/>}
@@ -1172,6 +1195,7 @@ export default function BusinessChatPanel({
                     <Button type="text" size="small" aria-label="重新生成" icon={<ReloadOutlined/>}
                             disabled={regenerationBlocked}
                             onClick={() => {
+                              followLatest();
                 setViewed(previous => {
                   const next = {...previous};
                   delete next[turn.turnId];
@@ -1268,18 +1292,17 @@ export default function BusinessChatPanel({
         <MessageRow role="assistant"><Flex component="article" vertical className="ai-answer"><Typography.Text
           strong>助手 · 生成中</Typography.Text>
           {current.status?.thinkingEnabled && renderThinking(chat.invocationId, isActive(current.status), !!current.streamText)}
-          {current.streamText ? <MarkdownText text={current.streamText} invocationId={chat.invocationId} streaming/> :
+          {current.streamText ? <StreamingMarkdownText key={chat.invocationId} text={current.streamText}
+                                                       mode={replyMode(chat.invocationId, !current.status || isActive(current.status))}
+                                                       displayed={displayedCurrentReply}
+                                                       invocationId={chat.invocationId}/> :
             <Typography.Text role="status" type="secondary">等待模型回复…</Typography.Text>}
         </Flex></MessageRow>}
     </Flex>
     </Flex>
       {!located.active && showBottomButton && <Tooltip title="回到底部">
         <Button className="ai-follow ai-scroll-button" shape="circle" aria-label="回到底部"
-                icon={<ArrowDownOutlined style={{fontSize: 14}}/>} onClick={() => {
-          following.current = true;
-          if (scroll.current) alignBottom(scroll.current);
-          setShowBottomButton(false);
-        }}/>
+                icon={<ArrowDownOutlined style={{fontSize: 14}}/>} onClick={followLatest}/>
       </Tooltip>}
     </Flex>
     <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}

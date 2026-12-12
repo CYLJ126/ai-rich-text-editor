@@ -6,7 +6,7 @@ import ToolApprovalPanel from '@/features/aitool/ToolApprovalPanel';
 import ToolReconciliationPanel from '@/features/aitool/ToolReconciliationPanel';
 import {type BrowserContext} from './storage';
 import {useToolChatRun} from './useToolChatRun';
-import MarkdownText from './MarkdownText';
+import MarkdownText, {StreamingMarkdownText} from './MarkdownText';
 import ChatCopyButton from './ChatCopyButton';
 import {RunThinkingPanel} from './RunThinkingPanel';
 
@@ -249,7 +249,8 @@ export default function ToolChatRunPanel({
         ))
       ) : run.text ? (
         <>
-          <MarkdownText text={run.text} streaming/>
+          <StreamingMarkdownText text={run.text} mode={status && runTerminal(status.state) ? 'complete' :
+            stopPending || status?.cancellationRequested ? 'paused' : 'streaming'}/>
           <Typography.Text type="secondary">
             本轮模型文字预览，最终回答以 Run 完整结果为准。
           </Typography.Text>
