@@ -251,6 +251,7 @@ export function useArticleWritingSession(
   loginName?: string | null,
   draftRecoveryConflict = false,
   skippedRecovery: readonly RecoveryEntry[] = [],
+  repairLinksForSave?: () => JSONContent | undefined,
 ) {
   const target: ArticleTarget = {scope: detail.article.scope, articleId: detail.article.articleId};
   const credential = useRef(currentAiCredential());
@@ -493,10 +494,16 @@ export function useArticleWritingSession(
     return send({kind, path, type, body, key: articleRandomId(), generation: state.generation}, false);
   };
 
+  const repairLinkFormatting = () => {
+    const repaired = repairLinksForSave?.();
+    if (repaired) edit(repaired);
+  };
+
   const save = async (manual = true) => {
-    if (!detail.editable || inFlight.current || composition.current) return;
+    if (!isCurrent() || !detail.editable || inFlight.current || tagWriteInFlight.current || composition.current) return;
     if (state.pending) return send(state.pending, true);
     if (status === 'conflict' || state.markdown) return false;
+    repairLinkFormatting();
     if (!state.dirty) return true;
     if (state.draft) {
       return command('draftSave', {
@@ -529,6 +536,7 @@ export function useArticleWritingSession(
     state.articleVersion = fresh.article.articleVersion;
     state.revisionNo = fresh.article.revisionNo;
     state.dirty = true;
+    repairLinkFormatting();
     return command('save', {
       ...target, expectedVersion: state.articleVersion, reason: 'MANUAL_SAVE',
       title: state.title, document: documentEnvelope(state.json),
@@ -587,10 +595,12 @@ export function useArticleWritingSession(
   }, [state]);
 
   const createDraft = (fresh?: ArticleDetail) => {
+    if (!isCurrent() || tagWriteInFlight.current || composition.current) return undefined;
     if (fresh) {
       if (!canWriteVersion() || !fresh.editable || !navigator.onLine) return undefined;
       loadFormal(fresh);
     } else if (inFlight.current || state.pending || state.draft || state.markdown || status === 'conflict') return undefined;
+    repairLinkFormatting();
     return command('draftCreate', {
       target, editorInstance: state.instance, baseArticleVersion: state.articleVersion,
       baseRevision: state.revisionNo, document: documentEnvelope(state.json),

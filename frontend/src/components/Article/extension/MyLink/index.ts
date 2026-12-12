@@ -1,18 +1,26 @@
-import {type Editor, getMarkRange} from '@tiptap/core';
+import {type Editor, getMarkRange, type Range} from '@tiptap/core';
 import Link from '@tiptap/extension-link';
 import type {Mark} from '@tiptap/pm/model';
-import {cn} from '@/lib/utils';
+import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import {i18nText} from '@/utils/i18n';
 import {showLinkEditDialog} from './LinkEditDialog';
 import {createLinkHoverPlugin} from './LinkHoverPreview';
+
+const linkFormatting = {
+  class: ARTICLE_SCHEMA.marks.link.attrs.class.default,
+  rel: ARTICLE_SCHEMA.marks.link.attrs.rel.default,
+};
 
 const MyLink = Link.extend({
   addProseMirrorPlugins() {
     return [
       ...(this.parent?.() ?? []),
-      createLinkHoverPlugin((from, to) => {
-        this.editor.commands.setTextSelection({from, to});
-        toggleLink(this.editor);
+      createLinkHoverPlugin({
+        onEdit: range => {
+          this.editor.commands.setTextSelection(range);
+          toggleLink(this.editor);
+        },
+        onRemove: range => removeLink(this.editor, range),
       }),
     ];
   },
@@ -31,15 +39,29 @@ export const configureLink = () => {
         // 避免 linkify 将“安装.net”等中文文本误判为裸域名。
         return /^https?:\/\/\S+$/i.test(url);
       },
-      HTMLAttributes: {
-        class: cn(
-          'my-link',
-          'text-foreground! underline underline-offset-[3px] transition-colors cursor-pointer',
-        ),
-      },
+      HTMLAttributes: linkFormatting,
     }),
   ];
 };
+
+export function repairArticleLinkFormatting(editor: Editor | null) {
+  if (!editor || editor.isDestroyed) return undefined;
+  const {doc, schema, tr} = editor.state;
+  const link = schema.marks.link;
+  if (!link) return undefined;
+
+  doc.descendants((node, pos) => {
+    const mark = link.isInSet(node.marks);
+    if (!mark || mark.attrs.class === linkFormatting.class && mark.attrs.rel === linkFormatting.rel) return;
+    tr.removeMark(pos, pos + node.nodeSize, mark);
+    tr.addMark(pos, pos + node.nodeSize, link.create({...mark.attrs, ...linkFormatting}));
+  });
+  if (!tr.docChanged) return undefined;
+
+  // 保存会直接采用修复后的快照，避免再次触发编辑回调或单独产生一条撤销记录。
+  editor.view.dispatch(tr.setMeta('preventUpdate', true).setMeta('addToHistory', false).setMeta('preventAutolink', true));
+  return editor.getJSON();
+}
 
 interface LinkEditTarget {
   from: number;
@@ -82,7 +104,10 @@ function replaceLinkText(
   href?: string,
 ) {
   const marks = toMarkJson(target.marks);
-  if (href) marks.push({type: 'link', attrs: {href}});
+  if (href) {
+    const original = target.isEditing ? target.marks.find(mark => mark.type.name === 'link') : undefined;
+    marks.push({type: 'link', attrs: {...original?.attrs, ...linkFormatting, href}});
+  }
 
   return editor
     .chain()
@@ -93,6 +118,11 @@ function replaceLinkText(
     )
     .setTextSelection(target.from + text.length)
     .run();
+}
+
+function removeLink(editor: Editor, range: Range) {
+  if (editor.isDestroyed || !editor.isEditable) return false;
+  return editor.chain().focus().setTextSelection(range).unsetLink().setTextSelection(range.to).run();
 }
 
 export function toggleLink(editor: Editor) {
@@ -120,7 +150,7 @@ export function toggleLink(editor: Editor) {
           .chain()
           .focus()
           .setTextSelection({from: target.from, to: target.to})
-          .setLink({href: url})
+          .setLink({href: url, ...linkFormatting})
           .setTextSelection(target.to)
           .run();
         return applied ? undefined : i18nText('app.article.mylink.bf9e0257');
@@ -132,13 +162,7 @@ export function toggleLink(editor: Editor) {
     onRemove: () => {
       if (editor.isDestroyed || !editor.isEditable) return '当前正文不可编辑。';
       try {
-        const removed = editor
-          .chain()
-          .focus()
-          .setTextSelection({from: target.from, to: target.to})
-          .unsetLink()
-          .setTextSelection(target.to)
-          .run();
+        const removed = removeLink(editor, target);
         return removed ? undefined : i18nText('app.article.mylink.bf9e0257');
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);

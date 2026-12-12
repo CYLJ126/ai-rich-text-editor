@@ -2793,6 +2793,156 @@ describe('原版文章内容页', () => {
     expect(editor.getText()).toContain('https:/');
   });
 
+  const cookbookUrl = 'https://platform.claude.com/cookbook/capabilities-contextual-embeddings-guide';
+  const oldLinkClass = '!text-foreground underline underline-offset-[3px] transition-colors cursor-pointer';
+
+  function openCookbookArticle(href = cookbookUrl, bold = true) {
+    openArticle({
+      document: {
+        ...detail.document, canonicalJson: JSON.stringify({
+          type: 'doc', content: [{
+            type: 'paragraph', attrs: {nodeId: 'p1'}, content: [{
+              type: 'text', text: 'our cookbook', marks: [
+                ...(bold ? [{type: 'bold'}] : []),
+                {type: 'link', attrs: {href, target: '_self', title: 'Cookbook', class: oldLinkClass, rel: 'noopener'}},
+              ],
+            }]
+          }],
+        })
+      }
+    });
+  }
+
+  it('在链接浮层点击红色删除图标，只移除所指链接并保留加粗', async () => {
+    const cookbook = {type: 'link', attrs: {href: cookbookUrl}};
+    const nextUrl = 'https://example.test/next';
+    openArticle({
+      document: {
+        ...detail.document, canonicalJson: JSON.stringify({
+          type: 'doc', content: [{
+            type: 'paragraph', attrs: {nodeId: 'p1'}, content: [
+              {type: 'text', text: 'our ', marks: [cookbook]},
+              {type: 'text', text: 'cookbook', marks: [{type: 'bold'}, cookbook]},
+              {type: 'text', text: ' and '},
+              {type: 'text', text: 'next', marks: [{type: 'link', attrs: {href: nextUrl}}]},
+            ]
+          }],
+        })
+      }
+    });
+    const label = await screen.findByText('cookbook');
+    const area = label.closest('.tiptap') as HTMLElement & { editor: Editor };
+
+    fireEvent.mouseOver(label);
+    const remove = await screen.findByRole('button', {name: '移除链接'});
+    expect(screen.getByRole('button', {name: '编辑链接'}).nextElementSibling).toBe(remove);
+    expect(remove).toHaveClass('text-[color:var(--ant-color-error,#ff4d4f)]');
+    fireEvent.click(remove);
+
+    expect(area).toHaveTextContent('our cookbook and next');
+    expect(area.querySelector('strong')).toHaveTextContent('cookbook');
+    expect([...area.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual([nextUrl]);
+    expect(screen.queryByRole('button', {name: '移除链接'})).not.toBeInTheDocument();
+    act(() => {
+      area.editor.commands.undo();
+    });
+    expect(area.querySelector(`a[href="${cookbookUrl}"]`)).toBeInTheDocument();
+  });
+
+  it('只读文章的链接浮层没有移除入口', async () => {
+    openArticle({
+      editable: false, document: {
+        ...detail.document, canonicalJson: JSON.stringify({
+          type: 'doc', content: [{
+            type: 'paragraph', attrs: {nodeId: 'p1'}, content: [{
+              type: 'text', text: 'our cookbook', marks: [{type: 'link', attrs: {href: cookbookUrl}}],
+            }]
+          }],
+        })
+      }
+    });
+    fireEvent.mouseOver(await screen.findByRole('link', {name: 'our cookbook'}));
+    expect(await screen.findByRole('button', {name: '复制链接'})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: '移除链接'})).not.toBeInTheDocument();
+  });
+
+  it('直接保存旧链接时修复样式和关系属性，保留正文格式、打开方式和选区', async () => {
+    vi.mocked(submitArticleWrite).mockResolvedValueOnce({
+      operationId: 'op', status: 1, delivery: 0, resultVersion: 6,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
+    });
+    openCookbookArticle();
+    const link = await screen.findByRole('link', {name: 'our cookbook'});
+    const area = link.closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
+    expect(link).toHaveClass('!text-foreground');
+    act(() => {
+      editor.commands.setTextSelection({from: 2, to: 6});
+    });
+
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'articles/save',
+      body: expect.objectContaining({document: expect.objectContaining({json: editor.getJSON()})}),
+    })));
+    const updated = area.querySelector('a')!;
+    expect(updated.textContent).toBe('our cookbook');
+    expect(updated).toHaveAttribute('href', cookbookUrl);
+    expect(updated).toHaveAttribute('target', '_self');
+    expect(updated).toHaveAttribute('title', 'Cookbook');
+    expect(updated).toHaveAttribute('rel', ARTICLE_SCHEMA.marks.link.attrs.rel.default);
+    expect(updated).toHaveAttribute('class', ARTICLE_SCHEMA.marks.link.attrs.class.default);
+    expect(updated.closest('strong') ?? updated.querySelector('strong')).not.toBeNull();
+    expect(editor.state.selection).toMatchObject({from: 2, to: 6});
+  });
+
+  it('保存仍会提交原始无效地址，正文校验可以定位到该链接', async () => {
+    const href = 'https:///cookbook';
+    const reason = '超链接地址无效，请修改或移除该链接。';
+    const desc = `文章正文无效：第 1 个正文块（内部位置 1），${reason}`;
+    vi.mocked(submitArticleWrite).mockRejectedValueOnce(new AiApiError(422, {
+      code: 'INVALID_DOCUMENT', desc, data: {path: [1, 1], reason},
+    }));
+    openCookbookArticle(href, false);
+    await screen.findByRole('link', {name: 'our cookbook'});
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    expect(await screen.findByText(desc)).toBeInTheDocument();
+    const link = screen.getByRole('link', {name: 'our cookbook'});
+    expect(link).toHaveAttribute('href', href);
+    const scroll = vi.spyOn(link, 'scrollIntoView').mockImplementation(() => undefined);
+    try {
+      fireEvent.click(screen.getByRole('button', {name: '定位问题内容'}));
+      expect(scroll).toHaveBeenCalledWith({behavior: 'smooth', block: 'center'});
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
+  it.each(['our cookbook', 'Cookbook 指南'])('从编辑链接弹窗把显示文字保存为「%s」会修复旧属性', async text => {
+    openCookbookArticle();
+    const link = await screen.findByRole('link', {name: 'our cookbook'});
+    const {editor} = link.closest('.tiptap') as HTMLElement & { editor: Editor };
+    act(() => {
+      editor.commands.setTextSelection(3);
+      toggleLink(editor);
+    });
+    const linkDialog = await screen.findByRole('dialog', {name: '编辑链接'});
+    const dialog = within(linkDialog);
+    expect(dialog.getByRole('textbox', {name: '链接地址'})).toHaveValue(cookbookUrl);
+    fireEvent.change(dialog.getByRole('textbox', {name: '显示文本'}), {target: {value: text}});
+    fireEvent.click(dialog.getByRole('button', {name: /^保\s*存$/}));
+    const updated = screen.getByRole('link', {name: text});
+    expect(updated).toHaveAttribute('href', cookbookUrl);
+    expect(updated).toHaveAttribute('target', '_self');
+    expect(updated).toHaveAttribute('title', 'Cookbook');
+    expect(updated).toHaveAttribute('rel', ARTICLE_SCHEMA.marks.link.attrs.rel.default);
+    expect(updated).toHaveAttribute('class', ARTICLE_SCHEMA.marks.link.attrs.class.default);
+    await waitFor(() => expect(linkDialog).toHaveClass('ant-zoom-leave-active'));
+    fireEvent.animationEnd(linkDialog);
+    await waitFor(() => expect(linkDialog).not.toBeInTheDocument());
+  });
+
   it('拒绝缺少主机名的链接，并能原样保存站内文章路径', async () => {
     vi.mocked(submitArticleWrite).mockResolvedValue({
       operationId: 'op', status: 1, delivery: 0, resultVersion: 6,

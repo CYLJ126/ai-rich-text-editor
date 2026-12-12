@@ -111,6 +111,7 @@ import SearchReplaceBar from './components/editor/SearchReplaceBar';
 import {TableHandle} from './components/editor/menus/table-options-menu';
 import {articleV1Extensions} from './extension/articleV1Extensions';
 import {type ImageAttributes, ImageInputDialog, type ImportedImage} from './extension/image/image-input-dialog';
+import {repairArticleLinkFormatting} from './extension/MyLink';
 import {isAbsoluteHttpUrl, isArticleLinkUrl} from './extension/MyLink/linkUrl';
 import {MathFormulaView} from './extension/MathFormula';
 import {ArticleCanvasContext} from './extension/canvas/LazyCanvasBlockView';
@@ -318,7 +319,7 @@ function EditorSession({
       }
       setMarkdown(articleMarkdownProjection(instance).source);
     }
-  }, loginName, recoveryConflict, skippedRecovery);
+  }, loginName, recoveryConflict, skippedRecovery, () => repairArticleLinkFormatting(editorRef.current));
   const {model, status} = writing;
   const target = {scope: detail.article.scope, articleId: detail.article.articleId};
   const setCatalogTitle = useSetCatalogTitle();

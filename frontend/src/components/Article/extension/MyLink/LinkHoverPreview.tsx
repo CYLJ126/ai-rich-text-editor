@@ -1,5 +1,6 @@
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
-import {CheckOutlined, CopyOutlined, EditOutlined, ExportOutlined,} from '@ant-design/icons';
+import {CheckOutlined, CopyOutlined, DeleteOutlined, EditOutlined, ExportOutlined} from '@ant-design/icons';
+import {getMarkRange, type Range} from '@tiptap/core';
 import {Plugin, PluginKey} from '@tiptap/pm/state';
 import type {EditorView} from '@tiptap/pm/view';
 import {useEffect, useRef, useState} from 'react';
@@ -12,9 +13,15 @@ interface PreviewPosition {
   top: number;
 }
 
+interface LinkHoverActions {
+  onEdit: (range: Range) => void;
+  onRemove: (range: Range) => void;
+}
+
 const ANT_THEME_VARIABLES = [
   '--ant-color-bg-container',
   '--ant-color-border',
+  '--ant-color-error',
   '--ant-color-text-secondary',
 ] as const;
 
@@ -22,12 +29,14 @@ function LinkHoverCard({
                          href,
                          position,
                          onEdit,
+                         onRemove,
                          onMouseEnter,
                          onMouseLeave,
                        }: {
   href: string;
   position: PreviewPosition;
   onEdit: () => void;
+  onRemove?: () => void;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
 }) {
@@ -100,6 +109,15 @@ function LinkHoverCard({
           <EditOutlined/>
         </button>
       </ArticleTooltip>
+      {onRemove && <ArticleTooltip label={i18nText('app.article.mylink.f1798d4a')}>
+        <button
+          className={`${iconButtonClass} text-[color:var(--ant-color-error,#ff4d4f)]`}
+          type="button"
+          onClick={onRemove}
+        >
+          <DeleteOutlined/>
+        </button>
+      </ArticleTooltip>}
       <ArticleTooltip label={i18nText('app.article.mylink.dd733b5e')}>
         <button
           className={iconButtonClass}
@@ -126,7 +144,7 @@ class LinkHoverView {
 
   constructor(
     private readonly view: EditorView,
-    private readonly onEdit: (from: number, to: number) => void,
+    private readonly actions: LinkHoverActions,
   ) {
     this.container = document.createElement('div');
     document.body.appendChild(this.container);
@@ -203,6 +221,7 @@ class LinkHoverView {
         href={href}
         position={this.getPosition(this.anchor)}
         onEdit={this.editLink}
+        onRemove={this.getRemovableLinkRange() ? this.removeLink : undefined}
         onMouseEnter={this.clearHideTimer}
         onMouseLeave={this.scheduleHide}
       />,
@@ -227,10 +246,28 @@ class LinkHoverView {
 
   private editLink = () => {
     if (!this.anchor) return;
-    const from = this.view.posAtDOM(this.anchor, 0);
-    const to = this.view.posAtDOM(this.anchor, this.anchor.childNodes.length);
+    const range = this.getAnchorRange(this.anchor);
     this.hide();
-    this.onEdit(from, to);
+    this.actions.onEdit(range);
+  };
+
+  private getAnchorRange(anchor: HTMLAnchorElement): Range {
+    return {from: this.view.posAtDOM(anchor, 0), to: this.view.posAtDOM(anchor, anchor.childNodes.length)};
+  }
+
+  private getRemovableLinkRange() {
+    if (!this.view.editable || !this.anchor || !this.view.dom.contains(this.anchor)) return;
+    const {from, to} = this.getAnchorRange(this.anchor);
+    const {doc, schema} = this.view.state;
+    const range = getMarkRange(doc.resolve(from), schema.marks.link);
+    return range && range.from < to && range.to > from ? range : undefined;
+  }
+
+  private removeLink = () => {
+    const range = this.getRemovableLinkRange();
+    if (!range) return;
+    this.hide();
+    this.actions.onRemove(range);
   };
 
   private handleMouseOver = (event: Event) => {
@@ -282,11 +319,9 @@ class LinkHoverView {
   }
 }
 
-export function createLinkHoverPlugin(
-  onEdit: (from: number, to: number) => void,
-) {
+export function createLinkHoverPlugin(actions: LinkHoverActions) {
   return new Plugin({
     key: new PluginKey('linkHoverPreview'),
-    view: (view) => new LinkHoverView(view, onEdit),
+    view: (view) => new LinkHoverView(view, actions),
   });
 }
