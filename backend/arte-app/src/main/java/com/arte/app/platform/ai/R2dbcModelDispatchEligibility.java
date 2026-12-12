@@ -204,20 +204,31 @@ public final class R2dbcModelDispatchEligibility {
         return Flux.concat(local, shared).collect(LinkedHashMap<DefinitionRef, ModelPublications.Release>::new, (unique, release) -> {
             var previous = unique.putIfAbsent(release.binding(), release);
             if (previous != null && !previous.equals(release) || unique.size() > MAX_PUBLICATIONS) throw unavailable();
-        }).flatMapMany(releases -> Flux.fromIterable(releases.values())).concatMap(release -> {
-            Mono<ModelResource> authoritativeResource = sharingEnabled ? model(release.resource()).doOnNext(resource -> {
-                var policy = sharing.get(resource.resource());
-                if (resource.ownership().workspaceId() == null) {
-                    if (policy == null || !resource.managementScope().equals(release.scope()) || !policy.managementScope().equals(release.scope())
-                            || !scope.equals(release.scope()) && !policy.workspaceIds().contains(scope.workspaceId())) throw unavailable();
-                } else if (!scope.equals(release.scope())) throw unavailable();
-            }) : scope.equals(release.scope()) ? Mono.empty() : Mono.error(unavailable());
-            return authoritativeResource.singleOptional().flatMap(resource -> {
+        }).flatMapMany(releases -> {
+            Mono<Map<ResourceRef, ModelResource>> resources = sharingEnabled
+                    ? R2dbcModelAclOperations.lockModels(database, json, releases.values().stream()
+                            .map(ModelPublications.Release::resource).toList())
+                            .onErrorMap(PlatformException.class, failure -> unavailable())
+                    : Mono.just(Map.of());
+            return resources.flatMapMany(locked -> Flux.fromIterable(releases.values()).concatMap(release -> {
+                var resource = locked.get(release.resource());
+                requirePublicationScope(scope, release, resource, sharing);
                 boolean enabled = control.settings().models().stream().anyMatch(model ->
                         model.resourceId().equals(release.resource().resourceId()) && model.binding().equals(release.binding()));
-                return enabled ? version(release).map(version -> new SelectedPublication(release, version, resource.orElse(null))) : Mono.empty();
-            });
+                return enabled ? version(release).map(version -> new SelectedPublication(release, version, resource)) : Mono.empty();
+            }));
         }).collectMap(selected -> selected.release().binding(), selected -> selected, LinkedHashMap::new);
+    }
+
+    private static void requirePublicationScope(Scope scope, ModelPublications.Release release, ModelResource resource,
+                                                Map<ResourceRef, ModelSharingPolicy> sharing) {
+        if (resource == null || resource.ownership().workspaceId() != null) {
+            if (!scope.equals(release.scope())) throw unavailable();
+            return;
+        }
+        var policy = sharing.get(resource.resource());
+        if (policy == null || !resource.managementScope().equals(release.scope()) || !policy.managementScope().equals(release.scope())
+                || !scope.equals(release.scope()) && !policy.workspaceIds().contains(scope.workspaceId())) throw unavailable();
     }
 
     static ModelPublications.Release release(PlatformJson json, Scope scope, io.r2dbc.spi.Row row) {

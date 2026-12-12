@@ -1677,6 +1677,34 @@ public final class R2dbcModelAclOperations {
         return model(database, json, ref, true);
     }
 
+    static Mono<Map<ResourceRef, ModelResource>> lockModels(DatabaseClient database, PlatformJson json, List<ResourceRef> refs) {
+        if (refs.isEmpty()) return Mono.just(Map.of());
+        var byKey = new LinkedHashMap<String, ResourceRef>();
+        for (var ref : refs) {
+            var previous = byKey.putIfAbsent(resourceKey(ref), ref);
+            if (previous != null && !previous.equals(ref)) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        if (byKey.size() == 1) {
+            var ref = byKey.values().iterator().next();
+            return currentModel(database, json, ref).map(model -> Map.of(ref, model))
+                    .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
+        }
+        return database.sql("""
+                        SELECT resource_key, tenant_id, resource_id, workspace_id, payload, version
+                        FROM arte_ai_model_resource WHERE resource_key IN (:keys)
+                        ORDER BY resource_key FOR UPDATE
+                        """).bind("keys", byKey.keySet())
+                .map((row, metadata) -> {
+                    var ref = byKey.get(row.get("resource_key", String.class));
+                    if (ref == null) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    return decodeModel(json, ref, row);
+                }).all().collectMap(ModelResource::resource)
+                .map(models -> {
+                    if (models.size() != byKey.size()) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    return models;
+                });
+    }
+
     private static Mono<ModelResource> model(DatabaseClient database, PlatformJson json, ResourceRef ref, boolean lock) {
         return database.sql("""
                         SELECT resource_key, tenant_id, resource_id, workspace_id, payload, version
