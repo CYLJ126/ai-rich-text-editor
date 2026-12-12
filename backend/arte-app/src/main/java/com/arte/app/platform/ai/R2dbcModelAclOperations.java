@@ -471,6 +471,40 @@ public final class R2dbcModelAclOperations {
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
     }
 
+    Mono<List<ModelPublication>> publicationDefinitions(List<ModelPublications.Release> releases, boolean lock) {
+        if (releases.isEmpty()) return Mono.just(List.of());
+        if (releases.size() == 1) {
+            var release = releases.getFirst();
+            return publicationVersion(release, lock)
+                    .map(version -> List.of(ModelPublicationRules.requireVersion(release, version).publication()));
+        }
+        var byKey = new LinkedHashMap<String, ModelPublications.Release>();
+        for (var release : releases) {
+            var key = R2dbcModelDispatchEligibility.bindingKey(release.scope().tenantId(), release.binding());
+            if (byKey.putIfAbsent(key, release) != null) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return database.sql("""
+                        SELECT binding_key, resource_key, tenant_id, binding_id, binding_version, snapshot_digest, payload
+                        FROM arte_ai_model_version WHERE binding_key IN (:keys) ORDER BY binding_key
+                        """ + (lock ? " FOR UPDATE" : "")).bind("keys", byKey.keySet())
+                .map((row, metadata) -> {
+                    var key = row.get("binding_key", String.class);
+                    var release = byKey.get(key);
+                    if (release == null) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    var resource = release.resource();
+                    var resourceKey = resourceKey(resource);
+                    if (!resourceKey.equals(row.get("resource_key", String.class))) {
+                        throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    }
+                    var checked = ModelPublicationRules.requireVersion(release, version(resource, resourceKey, row));
+                    return Tuples.of(key, checked.publication());
+                }).all().collectMap(Tuple2::getT1, Tuple2::getT2)
+                .map(found -> {
+                    if (found.size() != byKey.size()) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    return byKey.keySet().stream().map(found::get).toList();
+                });
+    }
+
     Mono<ModelResourceVersion> lockedVersion(ResourceRef ref, DefinitionRef binding) {
         return version(ref, binding, true);
     }

@@ -31,7 +31,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
@@ -245,13 +244,13 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
         if (!publicationEnabled || reconciliation) return Mono.just(List.of());
         var operations = models.getIfAvailable();
         if (operations == null) return Mono.error(unavailable());
-        return operations.scopePublications(scope, lock).flatMapMany(releases -> {
-            if (releases.size() > 256) return Flux.error(unavailable());
-            return Flux.fromIterable(releases);
-        }).filter(release -> selections.contains(new ModelSelection(release.resource().resourceId(), release.binding())))
-                .concatMap(release -> operations.publicationVersion(release, lock).map(version ->
-                        ModelPublicationRules.requireVersion(release, version).publication()), 1)
-                .collectList();
+        return operations.scopePublications(scope, lock).flatMap(releases -> {
+            if (releases.size() > 256) return Mono.error(unavailable());
+            var selected = releases.stream()
+                    .filter(release -> selections.contains(new ModelSelection(release.resource().resourceId(), release.binding())))
+                    .toList();
+            return operations.publicationDefinitions(selected, lock);
+        });
     }
 
     private ControlConfiguration configuration(ExecutionAuthorization authorization, Set<String> grantScopes, AiControlData.Catalog catalog,
