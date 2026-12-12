@@ -35,6 +35,8 @@ export function quickModelInput(config: ChatTestConfig, inline: boolean) {
 }
 
 type QuickOutput = 'text' | 'json' | 'inline';
+const SNAPSHOT_POLL_INTERVAL_MS = 1000;
+const CONNECTED_SNAPSHOT_INTERVAL_MS = 10_000;
 
 function inlinePreviewText(text: string) {
   return /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/.test(text) ? '' : text.replace(/[\uD800-\uDBFF]$/, '');
@@ -66,28 +68,46 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
   const reader = new AbortController();
   const stop = () => reader.abort();
   signal.addEventListener('abort', stop, {once: true});
+  let connected = false;
+  let terminalSeen = false;
+  let refreshPending = false;
   let wake: (() => void) | undefined;
   let attempt: string | undefined;
   let raw = '';
   const seenAttempts = new Set<string>();
-  void watchInvocation({scope, invocationId, afterSequence: 0}, event => {
-    if (event.kind === 'TERMINAL') wake?.();
-  }, {
-    signal: reader.signal, onText: delta => {
-      if (delta.attemptId !== attempt && delta.offset === 0 && !seenAttempts.has(delta.attemptId)) {
-        attempt = delta.attemptId;
-        seenAttempts.add(attempt);
-        raw = '';
-      }
-      if (attempt !== delta.attemptId || delta.offset !== raw.length || raw.length + delta.text.length > 65536) return;
-      raw += delta.text;
-      preview(quickResultText(raw, output));
-    }
-  }).catch(() => undefined);
+  const requestRefresh = () => {
+    refreshPending = true;
+    wake?.();
+  };
+  const streamClosed = () => {
+    if (connected && !terminalSeen && !reader.signal.aborted) requestRefresh();
+    connected = false;
+  };
   try {
+    signal.throwIfAborted();
+    void watchInvocation({scope, invocationId, afterSequence: 0}, event => {
+      if (event.kind !== 'TERMINAL') return;
+      terminalSeen = true;
+      requestRefresh();
+    }, {
+      signal: reader.signal,
+      onConnected: () => { connected = true; },
+      onText: delta => {
+        if (delta.attemptId !== attempt && delta.offset === 0 && !seenAttempts.has(delta.attemptId)) {
+          attempt = delta.attemptId;
+          seenAttempts.add(attempt);
+          raw = '';
+        }
+        if (attempt !== delta.attemptId || delta.offset !== raw.length || raw.length + delta.text.length > 65536) return;
+        raw += delta.text;
+        preview(quickResultText(raw, output));
+      },
+    }).then(streamClosed, streamClosed);
     for (; ;) {
       signal.throwIfAborted();
+      refreshPending = false;
       const snapshot = await getInvocationSnapshot({scope, invocationId}, {signal});
+      signal.throwIfAborted();
       if (snapshot.missing) throw new Error('当前结果不可读。');
       const status = snapshot.status;
       if (status && !isActive(status)) {
@@ -95,8 +115,11 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
         if (status.state !== 'SUCCEEDED') throw new Error(status.state === 'CANCELLED' ? '已停止生成。' : '本次生成未成功。');
         if (snapshot.result) return snapshot.result;
       }
+      // A terminal event received during a snapshot read still requires a fresh read.
+      if (refreshPending) continue;
       await new Promise<void>(resolve => {
-        const timer = window.setTimeout(done, 1000);
+        const interval = connected && !terminalSeen ? CONNECTED_SNAPSHOT_INTERVAL_MS : SNAPSHOT_POLL_INTERVAL_MS;
+        const timer = window.setTimeout(done, interval);
 
         function done() {
           clearTimeout(timer);

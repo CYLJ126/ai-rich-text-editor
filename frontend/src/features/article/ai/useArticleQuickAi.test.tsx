@@ -4,7 +4,7 @@ import type {ChatTestConfig} from '@/features/ai/config';
 import {removeValue, storageKey, writeValue} from '@/features/ai/storage';
 import type {ArticleAiBase, ArticleAiProposal, ArticleAiSelection} from '@/services/arte-article/ai';
 import {type QuickAiEntry, useArticleQuickAi} from './useArticleQuickAi';
-import {quickResultText} from './articleQuickAi';
+import {observeQuickInvocation, quickResultText} from './articleQuickAi';
 
 const mocks = vi.hoisted(() => ({
   discover: vi.fn(), tasks: vi.fn(), prepare: vi.fn(), submit: vi.fn(), proposal: vi.fn(), adopt: vi.fn(),
@@ -39,6 +39,15 @@ const entry: QuickAiEntry = {
   task: 'TRANSLATE', rect: {top: 30, left: 30}, selection: {material: 'RANGE', range: {nodeId: 'p', from: 1, to: 3}},
 };
 const value = (data: unknown) => ({body: {data}});
+const successfulSnapshot = {
+  status: {state: 'SUCCEEDED'}, result: {
+    kind: 'GENERATION', result: {
+      value: {
+        complete: true, outputs: [{content: [{text: '回答'}]}],
+      }
+    }
+  },
+};
 
 function mount(modelConfigured = true) {
   const synchronize = vi.fn(async (next: QuickAiEntry): Promise<ArticleAiSelection> => ({...next.selection, base}));
@@ -69,20 +78,90 @@ describe('文章正文 AI 快捷执行', () => {
     mocks.prepare.mockResolvedValue(value({preparation: {prepareId: 'prepared'}}));
     mocks.submit.mockResolvedValue(value({key: 'operation', invocationId: 'invocation'}));
     mocks.watch.mockResolvedValue(undefined);
-    mocks.snapshot.mockResolvedValue({
-      status: {state: 'SUCCEEDED'}, result: {
-        kind: 'GENERATION', result: {
-          value: {
-            complete: true, outputs: [{content: [{text: '回答'}]}],
-          }
-        }
-      },
-    });
+    mocks.snapshot.mockResolvedValue(successfulSnapshot);
     mocks.proposal.mockImplementation(async (): Promise<ReturnType<typeof value>> => value({
       invocationId: 'invocation', resultDigest: 'result', resultStatus: 'VALID', text: '结果',
       selection: mocks.submit.mock.lastCall?.[0].selection,
     } as ArticleAiProposal));
     mocks.adopt.mockResolvedValue(value({value: {invocationId: 'invocation'}}));
+  });
+
+  it('SSE 建连期间等终态事件，取得权威结果前只读取一次初始快照', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    let terminal!: () => void;
+    mocks.watch.mockImplementation((_query, onEvent, {onConnected}) => {
+      onConnected?.();
+      terminal = () => onEvent({kind: 'TERMINAL'});
+      return new Promise<void>(() => {});
+    });
+    mocks.snapshot.mockResolvedValue({status: {state: 'RUNNING'}});
+    const observed = observeQuickInvocation(scope, 'invocation', 'text', controller.signal, vi.fn());
+    const settled = observed.catch(() => undefined);
+    try {
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(1);
+      mocks.snapshot.mockResolvedValue(successfulSnapshot);
+      terminal();
+      await expect(observed).resolves.toEqual(successfulSnapshot.result);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+    } finally {
+      controller.abort();
+      await settled;
+      vi.useRealTimers();
+    }
+  });
+
+  it('已连接的 SSE 断开后恢复快照查询，不等待下一个巡检周期', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    let disconnect!: () => void;
+    mocks.watch.mockImplementation((_query, _onEvent, {onConnected}) => {
+      onConnected?.();
+      return new Promise<void>(resolve => { disconnect = resolve; });
+    });
+    mocks.snapshot.mockResolvedValueOnce({status: {state: 'RUNNING'}});
+    const observed = observeQuickInvocation(scope, 'invocation', 'text', controller.signal, vi.fn());
+    const settled = observed.catch(() => undefined);
+    try {
+      await vi.advanceTimersByTimeAsync(100);
+      disconnect();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+      await expect(observed).resolves.toEqual(successfulSnapshot.result);
+    } finally {
+      controller.abort();
+      await settled;
+      vi.useRealTimers();
+    }
+  });
+
+  it('初始快照仍在读取时收到终态事件，旧快照返回后立即补读', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    let terminal!: () => void;
+    let finishSnapshot!: () => void;
+    mocks.watch.mockImplementation((_query, onEvent, {onConnected}) => {
+      onConnected?.();
+      terminal = () => onEvent({kind: 'TERMINAL'});
+      return new Promise<void>(() => {});
+    });
+    mocks.snapshot.mockImplementationOnce(() => new Promise(resolve => {
+      finishSnapshot = () => resolve({status: {state: 'RUNNING'}});
+    }));
+    const observed = observeQuickInvocation(scope, 'invocation', 'text', controller.signal, vi.fn());
+    const settled = observed.catch(() => undefined);
+    try {
+      terminal();
+      finishSnapshot();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+      await expect(observed).resolves.toEqual(successfulSnapshot.result);
+    } finally {
+      controller.abort();
+      await settled;
+      vi.useRealTimers();
+    }
   });
 
   it('侧栏未打开时，从已保存配置恢复斜杠任务的模型名称', async () => {
