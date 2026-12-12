@@ -42,7 +42,11 @@ export interface QuickAiEntry {
   translationMode?: 'PREVIEW' | NonNullable<ArticleAiApply['translationPlacement']>;
 }
 
-type Result = { text: string; proposal?: ArticleAiProposal };
+type Result = {
+  text: string;
+  proposal?: ArticleAiProposal;
+  citations?: { scope: ArticleTarget['scope']; sources: ArticleAiProposal['sources'] };
+};
 type Run = {
   key: string; invocationId?: string; operation?: ArticleAiOperation; conversationId?: string;
   entry: QuickAiEntry; instruction: string; structured: boolean; credential: string | null | undefined;
@@ -190,16 +194,21 @@ export function useArticleQuickAi(options: Options) {
         if (active(controller, value)) setPreview(text);
       });
     if (!active(controller, value)) return;
+    const scope = options.target.scope;
     if (value.entry.task === 'QUESTION') {
-      const text = observed.kind === 'GENERATION' && observed.result.value.complete
-        ? observed.result.value.outputs.flatMap(output => output.content)
+      const answer = observed.kind === 'GENERATION' ? observed.result.value : undefined;
+      const text = answer?.complete ? answer.outputs.flatMap(output => output.content)
           .flatMap(part => 'text' in part ? [part.text] : []).join('') : '';
       if (!text.trim()) throw new Error('本次提问没有完整结果，请在侧栏核对。');
-      setResult({text});
+      setResult({text, citations: answer?.sources?.length ? {scope, sources: answer.sources} : undefined});
     } else {
       const proposal = await quickTaskProposal(options.target, invocationId, controller.signal);
       if (active(controller, value)) {
-        setResult({text: proposal.text!, proposal});
+        setResult({
+          text: proposal.text!,
+          proposal,
+          citations: proposal.sources?.length ? {scope, sources: proposal.sources} : undefined
+        });
         if (appliesQuickTranslation(value.entry)) {
           return apply(undefined, {proposal, value, controller});
         }

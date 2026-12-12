@@ -618,6 +618,72 @@
   font-family: ui-monospace, monospace;
 }
 
+:is(.ai-markdown, .article-quick-ai-markdown) pre.ai-highlighted-code {
+  color: #c9d1d9;
+  background: #0d1117;
+}
+
+.ai-highlighted-code > code.hljs {
+  padding: 0;
+  background: transparent;
+}
+
+.ai-code-diagram {
+  margin: 8px 0;
+  padding: 8px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.ai-code-diagram img {
+  display: block;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.ai-code-source > summary {
+  cursor: pointer;
+}
+
+.ai-chat-math-display {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+.ai-chat-citation {
+  appearance: none;
+  padding: 0 0.25em;
+  border: 0;
+  border-radius: 0.25em;
+  background: var(--ant-color-primary-bg, #e6f4ff);
+  color: var(--ant-color-primary-text, #0958d9);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.82em;
+}
+
+.ai-chat-citation-detail {
+  margin: 0.75em 0;
+  padding: 0.5em 0.75em;
+  border: 1px solid var(--ant-color-border-secondary, #eee);
+  border-radius: 8px;
+}
+
+.ai-chat-citation-detail blockquote {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+:is(.ai-markdown, .article-quick-ai-markdown) :is(a[data-footnote-ref], [data-footnotes] li):focus {
+  border-radius: 2px;
+  outline: 2px solid var(--ant-color-primary, #1677ff);
+  outline-offset: 2px;
+}
+
 .ai-markdown table {
   display: block;
   overflow-x: auto;

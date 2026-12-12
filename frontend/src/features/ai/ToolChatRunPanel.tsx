@@ -2,11 +2,13 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Collapse, Descriptions, Flex, Modal, Tag, Typography,} from 'antd';
 import {getRunActions, type RunActions, runTerminal, type ToolChatStatus,} from '@/services/arte-ai/toolChat';
 import {currentAiCredential} from '@/services/arte-ai/request';
+import type {ChatResultCandidate} from '@/services/arte-ai/chatCommands';
 import ToolApprovalPanel from '@/features/aitool/ToolApprovalPanel';
 import ToolReconciliationPanel from '@/features/aitool/ToolReconciliationPanel';
 import {type BrowserContext} from './storage';
 import {useToolChatRun} from './useToolChatRun';
 import MarkdownText, {StreamingMarkdownText} from './MarkdownText';
+import ChatMarkdownCitations from './ChatMarkdownCitations';
 import ChatCopyButton from './ChatCopyButton';
 import {RunThinkingPanel} from './RunThinkingPanel';
 
@@ -39,6 +41,7 @@ export default function ToolChatRunPanel({
                                            onContent,
                                            allowActions = true,
                                            sharedEvidenceActions = false,
+                                           citationCandidate,
                                          }: {
   context: BrowserContext;
   runId: string;
@@ -51,6 +54,7 @@ export default function ToolChatRunPanel({
   onContent?: () => void;
   allowActions?: boolean;
   sharedEvidenceActions?: boolean;
+  citationCandidate?: ChatResultCandidate;
 }) {
   const run = useToolChatRun(context, runId, onStatus);
   const status = run.status;
@@ -236,8 +240,10 @@ export default function ToolChatRunPanel({
       {!!status?.thinkingSteps?.length && <RunThinkingPanel
         key={JSON.stringify([context.userId, context.scope.tenantId, context.scope.workspaceId, runId])}
         scope={context.scope} status={status} answerStarted={!!run.text || !!run.answer} onContent={onContent}/>}
-      {run.answer ? (
-        run.answer.result.value.outputs.map((message) => (
+      {run.answer || run.text ? <ChatMarkdownCitations scope={context.scope} sources={run.answer?.result.value.sources}
+                                                       candidate={run.answer ? citationCandidate : undefined}
+                                                       text={answer}>
+        {run.answer ? run.answer.result.value.outputs.map((message) => (
           <div key={message.messageId} data-message-id={message.messageId}>
             <MarkdownText
               invocationId={run.answer?.finalInvocationId}
@@ -246,8 +252,7 @@ export default function ToolChatRunPanel({
                 .join('\n')}
             />
           </div>
-        ))
-      ) : run.text ? (
+        )) : (
         <>
           <StreamingMarkdownText text={run.text} mode={status && runTerminal(status.state) ? 'complete' :
             stopPending || status?.cancellationRequested ? 'paused' : 'streaming'}/>
@@ -255,7 +260,8 @@ export default function ToolChatRunPanel({
             本轮模型文字预览，最终回答以 Run 完整结果为准。
           </Typography.Text>
         </>
-      ) : null}
+        )}
+      </ChatMarkdownCitations> : null}
       {answer && (
         <Flex wrap gap={8}>
           <ChatCopyButton text={answer} label="复制回答"/>

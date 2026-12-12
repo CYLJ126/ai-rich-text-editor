@@ -7,6 +7,7 @@ import {useConfigurationDiscovery, useSelectedBudget} from './useConfigurationSe
 import {hasAvailableBudget} from './useChatSession';
 import {assistantError, useAssistantRead} from './assistantState';
 import MarkdownText from './MarkdownText';
+import ChatMarkdownCitations from './ChatMarkdownCitations';
 
 const states = {
   ACCEPTED: '已受理',
@@ -207,8 +208,10 @@ export default function AssistantTrialPanel({
       {status?.budgetState &&
         <Typography.Text type="secondary">费用状态 · {budgetStates[status.budgetState]}</Typography.Text>}
       {result && <>
-        <MarkdownText
-          text={result.outputs.flatMap(message => message.content.map(part => 'text' in part ? part.text : '')).join('\n')}/>
+        <ChatMarkdownCitations scope={scope} sources={result.sources}>
+          <MarkdownText
+            text={result.outputs.flatMap(message => message.content.map(part => 'text' in part ? part.text : '')).join('\n')}/>
+        </ChatMarkdownCitations>
         <Descriptions size="small" column={{xs: 1, sm: 3}} items={[
           {key: 'input', label: '输入 Token', children: result.usage.inputTokens ?? '未知'},
           {key: 'output', label: '输出 Token', children: result.usage.outputTokens ?? '未知'},

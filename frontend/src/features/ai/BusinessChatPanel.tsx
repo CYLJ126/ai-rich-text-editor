@@ -44,6 +44,7 @@ import {type BrowserContext} from './storage';
 import {type ConfigurationRejected} from './configurationInvalidation';
 import {hasAvailableBudget, isActive, isUserStoppedGeneration, useChatSession} from './useChatSession';
 import {StreamingMarkdownText} from './MarkdownText';
+import ChatMarkdownCitations from './ChatMarkdownCitations';
 import ChatCopyButton from './ChatCopyButton';
 import {ACTION_SUCCESS_NOTICE_MS, useActionNotice} from './useActionNotice';
 import ReconciliationPanel from './ReconciliationPanel';
@@ -572,8 +573,13 @@ export default function BusinessChatPanel({
                               rewriteDisabled={!writable || located.active || originalPublicSend}/>;
   }
 
-  function renderRun(id: string, allowActions = true) {
+  function renderRun(id: string, allowActions = true, turnId?: string) {
     return <ToolChatRunPanel key={id} context={context} runId={id} allowActions={allowActions}
+                             citationCandidate={turnId ? {
+                               conversationId,
+                               turnId,
+                               candidate: {kind: 'TOOL_CHAT_RUN', executionId: id}
+                             } : undefined}
                              onContent={() => setRunContentRevision(n => n + 1)}
                              onStatus={(status, error) => {
                                if (status) toolCommand.observed(status);
@@ -1098,7 +1104,7 @@ export default function BusinessChatPanel({
               }}/>}
             </Flex>
             {runCandidate ? <>
-              {renderRun(runCandidate.executionId, !located.active && turn.sequence === chat.total)}
+              {renderRun(runCandidate.executionId, !located.active && turn.sequence === chat.total, turn.turnId)}
               <Flex align="center" gap={4}>
                 {preview && <Tooltip title="预检详情"><Button type="text" size="small" aria-label="预检详情"
                                                               aria-expanded={!!expandedPreviews[previewKey]}
@@ -1150,16 +1156,20 @@ export default function BusinessChatPanel({
                           ? '排队超时，未发送至供应商' : !mediaTerminal ? '图片生成中' : '图片暂不可用'}
                     </Typography.Text>
                   </Flex>
-                  : result ? result.outputs.map((message, index) => <div key={index === 0 ? id : message.messageId}
-                                                                data-message-id={message.messageId}
-                                                         className={highlight === message.messageId ? 'is-search-target' : undefined}>
-                    <StreamingMarkdownText text={messageText(message)} mode="complete" invocationId={id}/>
-                  </div>) : text ?
-                    <div key={id}><StreamingMarkdownText text={text}
-                                                         mode={replyMode(id, !invocation?.status || isActive(invocation.status))}
-                                                         invocationId={id}
-                                                         displayed={id === chat.invocationId ? displayedCurrentReply : undefined}/>
-                    </div> :
+                  : result || text ? <ChatMarkdownCitations
+                      scope={context.scope} sources={result?.sources} text={result ? text : ''}
+                      candidate={result && candidate?.kind === 'INVOCATION' && candidate.executionId === id
+                        ? {conversationId, turnId: turn.turnId, candidate} : undefined}>
+                      {result ? result.outputs.map((message, index) => <div key={index === 0 ? id : message.messageId}
+                                                                            data-message-id={message.messageId}
+                                                                            className={highlight === message.messageId ? 'is-search-target' : undefined}>
+                        <StreamingMarkdownText text={messageText(message)} mode="complete" invocationId={id}/>
+                      </div>) : <div key={id}><StreamingMarkdownText text={text}
+                                                                     mode={replyMode(id, !invocation?.status || isActive(invocation.status))}
+                                                                     invocationId={id}
+                                                                     displayed={id === chat.invocationId ? displayedCurrentReply : undefined}/>
+                      </div>}
+                    </ChatMarkdownCitations> :
               <Flex align="center" gap={8} className="ai-reply-placeholder"
                     role={waitingForReply ? 'status' : undefined}>
                 {waitingForReply && <Spin size="small"/>}

@@ -1,8 +1,8 @@
-import {memo, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Button, Input, message, Segmented, theme} from 'antd';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import MarkdownText from '@/features/ai/MarkdownText';
+import ChatMarkdownCitations from '@/features/ai/ChatMarkdownCitations';
 import {formatModShortcut} from '@/utils/formatModShortcut';
 import ClipboardUtil from '@/utils/ClipboardUtil';
 import {type QuickTask, quickTaskLabels} from './articleQuickAi';
@@ -14,12 +14,7 @@ const labels: Record<QuickTask, string> = {
   WRITE_AT_CURSOR: 'AI 任务', INLINE_COMPLETE: '行内补全', QUESTION: '提问',
 };
 
-const markdownPlugins = [remarkGfm];
 const bottomTolerance = 8;
-const ArticleQuickAiMarkdown = memo(function ArticleQuickAiMarkdown({text}: { text: string }) {
-  return <div className="article-quick-ai-markdown"><Markdown skipHtml remarkPlugins={markdownPlugins}>{text}</Markdown>
-  </div>;
-});
 
 export default function ArticleQuickAiCard({
                                              ai,
@@ -43,6 +38,7 @@ export default function ArticleQuickAiCard({
   articlePage?: HTMLElement | null;
 }) {
   const {entry, result, preview, busy, error} = ai;
+  const resultMarkdown = result && <MarkdownText text={result.text} className="article-quick-ai-markdown"/>;
   const inputMode = entry?.task === 'WRITE_AT_CURSOR' || entry?.task === 'QUESTION';
   const compact = appliesQuickTranslation(entry) || !!ai.configuration && !inputMode;
   const [instruction, setInstruction] = useState('');
@@ -297,10 +293,11 @@ export default function ArticleQuickAiCard({
       </div>
     </form>}
     {busy && <span role="status">{preview ? '正在生成建议…' : '正在处理…'}</span>}
-    {!result && preview && <ArticleQuickAiMarkdown text={preview}/>}
+    {!result && preview && <MarkdownText text={preview} streaming className="article-quick-ai-markdown"/>}
     {error && <div role="alert">{error}</div>}
     {result && (edited === undefined
-      ? <ArticleQuickAiMarkdown text={result.text}/>
+      ? result.citations ?
+        <ChatMarkdownCitations {...result.citations}>{resultMarkdown}</ChatMarkdownCitations> : resultMarkdown
       : <Input.TextArea aria-label="编辑 AI 建议" value={edited} disabled={busy} rows={4}
                         onChange={event => setEdited(event.target.value)}/>)}
     {(ai.recovery || busy || result || !slash) && <div className="flex flex-wrap gap-2">

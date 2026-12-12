@@ -22,6 +22,7 @@ import {
   selectedChatConfigSchema,
 } from '@/features/ai/config';
 import MarkdownText from '@/features/ai/MarkdownText';
+import ChatMarkdownCitations from '@/features/ai/ChatMarkdownCitations';
 import ModelUsagePreparationPanel from '@/features/ai/ModelUsagePreparationPanel';
 import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ai/storage';
 import ToolChatRunPanel from '@/features/ai/ToolChatRunPanel';
@@ -2042,12 +2043,15 @@ function ArticleChat({
     );
   }
 
-  function renderRun(id: string) {
+  function renderRun(id: string, turnId?: string) {
     return (
       <ToolChatRunPanel
         key={id}
         context={context}
         runId={id}
+        citationCandidate={turnId ? {
+          conversationId: conversation.conversationId, turnId, candidate: {kind: 'TOOL_CHAT_RUN', executionId: id},
+        } : undefined}
         allowActions={false}
         onStatus={(status) => {
           if (status) tool.observed(status);
@@ -2175,8 +2179,17 @@ function ArticleChat({
                 />
               )}
               {selected?.kind === 'TOOL_CHAT_RUN' &&
-                renderRun(selected.executionId)}
-              {text && <MarkdownText text={text} invocationId={id}/>}
+                renderRun(selected.executionId, turn.turnId)}
+              {text && <ChatMarkdownCitations scope={context.scope}
+                                              sources={result?.kind === 'GENERATION' ? result.result.value.sources : undefined}
+                                              text={result?.kind === 'GENERATION' ? text : ''}
+                                              candidate={result?.kind === 'GENERATION' && selected ? {
+                                                conversationId: conversation.conversationId,
+                                                turnId: turn.turnId,
+                                                candidate: selected,
+                                              } : undefined}>
+                <MarkdownText text={text} invocationId={id} streaming={!!view?.status && isActive(view.status)}/>
+              </ChatMarkdownCitations>}
               {result?.kind === 'GENERATION' && (
                 <ArticleSources
                   scope={context.scope}
@@ -2445,7 +2458,9 @@ function ArticleExecution({context, invocationId, open, execution, onProposal, o
           </Button>
         )}
       </Space>
-      {!prepared && text && <MarkdownText text={text} invocationId={invocationId}/>}
+      {!prepared && text && <ChatMarkdownCitations scope={context.scope} sources={result?.sources} text={text}>
+        <MarkdownText text={text} invocationId={invocationId}/>
+      </ChatMarkdownCitations>}
     </div>
   );
 }
