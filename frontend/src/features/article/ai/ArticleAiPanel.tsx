@@ -158,6 +158,8 @@ export interface ArticleAiPanelProps {
   sharedConfig?: ChatTestConfig | null;
   taskPreset?: { task: ArticleAiTask; range?: CapturedRange; revision: number };
   quickOperation?: ArticleAiOperation;
+  quickConfigurationRequest?: number;
+  onContinueTranslation?: () => void;
   onQuickModel?: (config: ChatTestConfig | null | undefined, label?: string) => void;
   translationLanguage?: string;
   onTranslationLanguage?: (value: string) => void;
@@ -330,6 +332,18 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   );
   const [working, setWorking] = useState(false);
   const [budgetPreparationPending, setBudgetPreparationPending] = useState(false);
+  const quickConfiguration = useRef<HTMLDetailsElement>(null);
+  const lastQuickConfiguration = useRef(0);
+  const focusQuickConfiguration = () => {
+    const request = props.quickConfigurationRequest;
+    const settings = quickConfiguration.current;
+    if (!open || !settings || !request || request === lastQuickConfiguration.current) return;
+    lastQuickConfiguration.current = request;
+    settings.open = true;
+    settings.scrollIntoView?.({block: 'nearest'});
+    settings.querySelector('summary')?.focus({preventScroll: true});
+  };
+  useEffect(focusQuickConfiguration, [open, props.quickConfigurationRequest]);
   const [error, setError] = useState<string | AiApiError>('');
   const [refreshError, setRefreshError] = useState('');
   const canRefreshArticle = !!props.onRefreshArticle && error instanceof AiApiError &&
@@ -1150,7 +1164,7 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
             {' · '}术语 {settings.personal.terminology} · 保留 {settings.personal.preserve}
           </div>}
         </details>}
-        {!props.inlineTasks && <details open={!config || undefined}>
+      {!props.inlineTasks && <details ref={quickConfiguration} open={!config || undefined}>
           <summary>
             执行配置
             {appliedModel && config
@@ -1197,6 +1211,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
               </span>
             )}
           </div>
+        {props.onContinueTranslation && config && !modelsLoading && !budgetPreparationPending &&
+          <Button className="mt-2" size="small" type="primary" onClick={props.onContinueTranslation}>继续翻译</Button>}
           {props.preferredModelKey && !modelsLoading && (!selectedModel || modelNeedsBudget) &&
             <Alert className="mt-2" type="info" title={selectedModel
               ? '正在核对模型和本人预算。' : '请确认模型仍可在文章所属空间使用。'}
@@ -1854,6 +1870,9 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
   return props.inlineTasks ? <ConfigProvider theme={articleAiCompactControlsTheme}>{content}</ConfigProvider> : <Drawer
     title={summaryAction ? 'AI 生成摘要' : actionTask ? tasks[actionTask] : '文章 AI'}
     open={open} onClose={props.close} size="large" mask={false} focusable={{trap: false}}
+    afterOpenChange={opened => {
+      if (opened) focusQuickConfiguration();
+    }}
   >{content}</Drawer>;
 
   function taskRow(className: string, children: React.ReactNode) {

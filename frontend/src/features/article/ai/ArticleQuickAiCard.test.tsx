@@ -60,6 +60,8 @@ it('逐次渲染 Markdown，保留失败预览和可采纳结果的原始文本'
       questionRange: {nodeId: 'paragraph', from: 0, to: 2},
     },
     preview: '### 西晋书法家', result: undefined, busy: true, error: '', recovery: false,
+    writingTranslation: false, configuration: undefined, canContinueTranslation: false,
+    configureInSidebar: vi.fn(), retryTranslation: vi.fn(),
     handoff: undefined, modelName: undefined, unavailableTasks: [],
     open: vi.fn(), close: vi.fn(), execute: vi.fn(), apply, recover, onModel: vi.fn(),
   };

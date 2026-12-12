@@ -6,7 +6,7 @@ import {App, ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {readValue, storageKey, writeValue} from '@/features/ai/storage';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
-import {type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
+import {type ChatModelOption, discoverChatOptions, getInvocationSnapshot} from '@/services/arte-ai';
 import {AiApiError} from '@/services/arte-ai/request';
 import {transferArticleImage} from '@/services/arte-article/ai';
 import {ARTICLE_SCHEMA, articleRecoveryKey} from '@/services/arte-article/contract';
@@ -104,6 +104,7 @@ vi.mock('./extension/canvas/ArticleWhiteboardPrototype', () => ({
 vi.mock('@/services/arte-ai', async original => ({
   ...await original<typeof import('@/services/arte-ai')>(),
   discoverChatOptions: vi.fn(async () => ({body: {data: {modelOptions: []}}})),
+  getInvocationSnapshot: vi.fn(), watchInvocation: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('@/services/arte-article/ai', async original => ({
   ...await original<typeof import('@/services/arte-article/ai')>(), transferArticleImage: vi.fn(),
@@ -2479,9 +2480,12 @@ describe('原版文章内容页', () => {
       '解读', '翻译', '续写', '改写', '润色', '纠错', '扩写', '缩写',
     ]);
     fireEvent.click(menu.getByRole('menuitem', {name: '续写'}));
-    const dialog = within(await screen.findByRole('dialog', {name: '续写'}));
-    expect(await dialog.findByRole('alert')).toHaveTextContent('请在文章 AI 侧栏选择可用模型和兼容预算。');
-    expect(dialog.getByRole('button', {name: '打开 AI 侧栏'})).toBeVisible();
+    const hint = within(area);
+    expect(await hint.findByRole('alert')).toHaveTextContent('请先配置 AI');
+    expect(screen.queryByRole('dialog', {name: '续写'})).not.toBeInTheDocument();
+    fireEvent.click(hint.getByRole('button', {name: '去配置'}));
+    expect(await screen.findByRole('combobox', {name: '固定模型'})).toBeVisible();
+    expect(hint.queryByText('请先配置 AI')).not.toBeInTheDocument();
     expect(submitArticleWrite).not.toHaveBeenCalledWith(expect.objectContaining({
       body: expect.objectContaining({reason: 'MANUAL_SAVE'}),
     }));
@@ -2505,6 +2509,21 @@ describe('原版文章内容页', () => {
     };
     writeValue(configKey, config);
     writeValue(languageKey, '日文');
+    const writesTranslation = label === '翻译并替换选中内容';
+    const base = {articleVersion: detail.article.articleVersion, revisionNo: detail.article.revisionNo};
+    const article = {...detail.article, articleVersion: base.articleVersion + 1, revisionNo: base.revisionNo + 1};
+    const reply = (data: unknown) => ({status: 200, data: {success: true, code: '200', desc: '', data}});
+    let finishTranslation!: (snapshot: Awaited<ReturnType<typeof getInvocationSnapshot>>) => void;
+    if (writesTranslation) {
+      vi.mocked(getInvocationSnapshot).mockReturnValueOnce(new Promise(resolve => {
+        finishTranslation = resolve;
+      }));
+      vi.mocked(getWritingArticle).mockResolvedValueOnce({
+        ...detail, article, document: {
+          ...detail.document, canonicalJson: detail.document.canonicalJson.replace('原来', '翻訳'),
+        }
+      });
+    }
     vi.mocked(discoverChatOptions).mockResolvedValue({
       httpStatus: 200, body: {
         success: true, code: 'OK', desc: '', data: {
@@ -2526,9 +2545,21 @@ describe('原版文章内容页', () => {
       }
     });
     vi.mocked(request).mockImplementation(async url => {
-      if (url === '/arte/article/ai/tasks') return {
-        status: 200, data: {success: true, code: '200', desc: '', data: [{task: 'TRANSLATE', available: true}]},
-      };
+      if (url === '/arte/article/ai/tasks') return reply([{task: 'TRANSLATE', available: true}]);
+      if (writesTranslation) {
+        if (url === '/arte/article/ai/prepare') return reply({preparation: {prepareId: 'prepared'}});
+        if (url === '/arte/article/ai/submit') return reply({invocationId: 'invocation'});
+        if (url === '/arte/article/ai/proposal') return reply({
+          invocationId: 'invocation', resultDigest: 'result', resultStatus: 'VALID', text: '翻訳',
+          selection: {material: 'RANGE', base, range: {nodeId: 'p1', from: 0, to}},
+        });
+        if (url === '/arte/article/ai/adopt') return reply({
+          value: {
+            target: {scope, articleId: 'doc'}, destination: 'EDITOR', articleVersion: article.articleVersion,
+            revisionNo: article.revisionNo, draftId: null, draftRevision: null,
+          }
+        });
+      }
       throw new Error('测试在任务准备处停止');
     });
     try {
@@ -2540,8 +2571,29 @@ describe('原版文章内容页', () => {
       });
       fireEvent.mouseEnter(screen.getAllByRole('button', {name: '快捷翻译'})[0]);
       fireEvent.click(await screen.findByText(label, {selector: 'span'}));
-      const translation = within(await screen.findByRole('dialog', {name: '翻译'}));
-      expect(await translation.findByRole('alert')).toHaveTextContent('测试在任务准备处停止');
+      const preview = label === '翻译选中内容' || label === '翻译本段';
+      const translation = within(preview ? await screen.findByRole('dialog', {name: '翻译'}) : area);
+      if (writesTranslation) {
+        expect(await translation.findByText('正在翻译…')).toBeVisible();
+        expect(translation.getByRole('button', {name: '停止'})).toBeVisible();
+        expect(area.editor.getText()).toBe('原来的正文');
+        await act(async () => finishTranslation({
+          status: {state: 'SUCCEEDED'}, result: {kind: 'GENERATION'},
+        } as Awaited<ReturnType<typeof getInvocationSnapshot>>));
+        await waitFor(() => expect(area.editor.getText()).toBe('翻訳的正文'));
+        expect(translation.queryByRole('button', {name: '停止'})).not.toBeInTheDocument();
+        act(() => {
+          expect(area.editor.commands.undo()).toBe(true);
+        });
+        expect(area.editor.getText()).toBe('原来的正文');
+      } else {
+        expect(await translation.findByRole('alert')).toHaveTextContent('测试在任务准备处停止');
+      }
+      if (!preview) {
+        expect(screen.queryByRole('dialog', {name: '翻译'})).not.toBeInTheDocument();
+        if (!writesTranslation) expect(translation.getByRole('button', {name: '重试'})).toBeVisible();
+        expect(area.editor.getText()).toBe('原来的正文');
+      }
       await waitFor(() => expect(request).toHaveBeenCalledWith('/arte/article/ai/prepare', expect.objectContaining({
         data: expect.objectContaining({
           task: 'TRANSLATE', text: '目标语言：日文', binding: {type: 'binding', id: 'translation-model', version: 'v2'},
@@ -2632,7 +2684,7 @@ describe('原版文章内容页', () => {
     expect(fireEvent.keyDown(input, {key: 'Enter', metaKey: true, isComposing: true})).toBe(true);
     expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
     expect(fireEvent.keyDown(input, {key: 'Enter', metaKey: true})).toBe(false);
-    expect(await dialog.findByRole('alert')).toHaveTextContent('请在文章 AI 侧栏选择可用模型和兼容预算。');
+    expect(await dialog.findByRole('alert')).toHaveTextContent('请先配置 AI');
     expect(fireEvent.keyDown(input, {key: 'Escape', metaKey: true})).toBe(false);
     await waitFor(() => expect(area).toHaveFocus());
     expect(screen.queryByRole('dialog', {name: 'AI 任务'})).not.toBeInTheDocument();
@@ -2779,12 +2831,12 @@ describe('原版文章内容页', () => {
     expect(menu).toHaveStyle({visibility: 'hidden'});
     expect(fireEvent.keyDown(area, {key: '/'})).toBe(false);
     expect(editor.getText()).toBe('原来的正文');
-    const panel = within(await screen.findByRole('dialog', {name: '行内补全'}));
-    expect(panel.getByRole('alert')).toHaveTextContent('请在文章 AI 侧栏选择可用模型和兼容预算。');
+    const panel = within(area);
+    expect(await panel.findByRole('alert')).toHaveTextContent('请先配置 AI');
     await new Promise(resolve => setTimeout(resolve, 250));
     expect(menu).not.toBeInTheDocument();
     fireEvent.keyDown(area, {key: 'Escape'});
-    expect(screen.queryByRole('dialog', {name: '行内补全'})).not.toBeInTheDocument();
+    expect(panel.queryByText('请先配置 AI')).not.toBeInTheDocument();
     act(() => {
       editor.commands.insertContent(' https:/');
     });
@@ -3427,14 +3479,15 @@ describe('原版文章内容页', () => {
         editor.focus();
         editor.editor.commands.setTextSelection({from: 1, to: 6});
       });
-      const [aiTaskButton] = await screen.findAllByRole('button', {name: '选区 AI 任务'});
-      fireEvent.mouseEnter(aiTaskButton);
-      const menu = within(await screen.findByRole('menu', {name: '选区 AI 任务'}));
-      fireEvent.click(menu.getByRole('menuitem', {name: '续写'}));
-      const quickCard = within(await screen.findByRole('dialog', {name: '续写'}));
-      fireEvent.click(quickCard.getByRole('button', {name: '打开 AI 侧栏'}));
-      expect(sidebar.getByLabelText('文章 AI', {selector: '.article-ai-sidebar'})).toHaveFocus();
-      expect(messagesTab).toHaveAttribute('aria-selected', 'true');
+      const [translate] = await screen.findAllByRole('button', {name: '快捷翻译'});
+      fireEvent.mouseEnter(translate);
+      fireEvent.click(await screen.findByText('翻译并替换选中内容', {selector: 'span'}));
+      const hint = within(editor);
+      expect(await hint.findByRole('alert')).toHaveTextContent('请先配置 AI');
+      fireEvent.click(hint.getByRole('button', {name: '去配置'}));
+      expect(hint.queryByText('请先配置 AI')).not.toBeInTheDocument();
+      expect(sidebar.getByLabelText('文章写作模型和预算')).toHaveFocus();
+      expect(sidebar.getByRole('tab', {name: '写作任务'})).toHaveAttribute('aria-selected', 'true');
       expect(writes).toHaveLength(2);
     } finally {
       vi.useRealTimers();

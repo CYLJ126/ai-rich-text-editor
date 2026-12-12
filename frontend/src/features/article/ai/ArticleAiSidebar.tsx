@@ -78,6 +78,8 @@ function defaultConversationTitle(title: string) {
 export default function ArticleAiSidebar(props: Props) {
   const {target, active, focusRequest} = props;
   const sidebar = useRef<HTMLElement>(null);
+  const writingConfiguration = useRef<HTMLDivElement>(null);
+  const lastQuickConfiguration = useRef(0);
   const tabMeasure = useRef<HTMLDivElement>(null);
   const [tabLayout, setTabLayout] = useState({icons: false, gap: 32, iconWidth: 36});
   const hasImageTab = !!props.onInsertImage;
@@ -380,6 +382,14 @@ export default function ArticleAiSidebar(props: Props) {
     else cancelOpening();
     return () => navigation.current?.abort();
   }, [visited, props.initialConversationId, context, directoryId, cancelOpening]);
+  useEffect(() => {
+    const request = props.quickConfigurationRequest;
+    if (!active || !request || request === lastQuickConfiguration.current) return;
+    lastQuickConfiguration.current = request;
+    setTab('tasks');
+    writingConfiguration.current?.scrollIntoView?.({block: 'nearest'});
+    writingConfiguration.current?.focus({preventScroll: true});
+  }, [active, props.quickConfigurationRequest]);
 
   function chooseChatModel(key: string) {
     if (!ready || !writable || edit || interaction.unsafeToLeave) return;
@@ -426,7 +436,8 @@ export default function ArticleAiSidebar(props: Props) {
       {(['tasks', ...(hasImageTab ? ['images'] : []), 'directory', 'settings', 'messages'] as Tab[])
         .map(key => <span key={key}>{tabLabels[key]}</span>)}
     </div>
-    <Flex vertical gap={6} className="article-ai-model">
+    <Flex ref={writingConfiguration} vertical gap={6} className="article-ai-model" tabIndex={-1}
+          aria-label={tab === 'tasks' ? '文章写作模型和预算' : undefined}>
       {showModel &&
         <Select aria-label={tab === 'tasks' ? '文章 AI 可用模型' : '会话模型'}
                 placeholder={tab === 'tasks' ? '选择文章写作模型' : '选择会话模型'} value={model} loading={loading}
@@ -469,6 +480,9 @@ export default function ArticleAiSidebar(props: Props) {
                             action={<Button size="small" onClick={() => setModelRevision(n => n + 1)}>重试</Button>}/>}
       {active && !loading && !modelError && !options.length && !mediaOptions.length &&
         <Typography.Text type="secondary">该工作空间暂无可用模型。</Typography.Text>}
+      {tab === 'tasks' && props.onContinueTranslation && ready && writing.config && !writing.requestedModel &&
+        <Button size="small" type="primary" className="self-start"
+                onClick={props.onContinueTranslation}>继续翻译</Button>}
       {directoryRestricted && <Alert type="warning" title="当前文章的关联会话不可读。"
                                      action={<Button size="small"
                                                      onClick={() => setSearchRevision(n => n + 1)}>重新核对权限</Button>}/>}

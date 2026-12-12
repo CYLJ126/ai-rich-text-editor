@@ -22,6 +22,7 @@ import type {ArticleTarget} from '@/services/arte-article/writing';
 import {useActionConfigurationRevision} from './articleAiPreferences';
 import {
   observeQuickInvocation,
+  QuickInvocationFailed,
   quickModelInput,
   type QuickTask,
   quickTaskProposal,
@@ -44,9 +45,16 @@ export interface QuickAiEntry {
 type Result = { text: string; proposal?: ArticleAiProposal };
 type Run = {
   key: string; invocationId?: string; operation?: ArticleAiOperation; conversationId?: string;
-  entry: QuickAiEntry; structured: boolean; credential: string | null | undefined;
+  entry: QuickAiEntry; instruction: string; structured: boolean; credential: string | null | undefined;
 };
 type Adoption = { key: string; input: ArticleAiApply; base?: ArticleAiBase };
+
+class QuickModelConfigurationError extends Error {
+}
+
+export function appliesQuickTranslation(entry?: QuickAiEntry) {
+  return !!entry?.translationMode && entry.translationMode !== 'PREVIEW';
+}
 
 interface Options {
   target: ArticleTarget;
@@ -78,6 +86,8 @@ export function useArticleQuickAi(options: Options) {
   const [preview, setPreview] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [writingTranslation, setWritingTranslation] = useState(false);
+  const [configuration, setConfiguration] = useState<'prompt' | 'sidebar'>();
   const [handoff, setHandoff] = useState<Pick<Run, 'operation' | 'conversationId'>>();
   const [recovery, setRecovery] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -92,10 +102,10 @@ export function useArticleQuickAi(options: Options) {
   const config = useCallback(() => sidebarConfig.current === undefined
     ? chatConfigSchema.safeParse(readValue(configKey).value ?? (legacyKey ? readValue(legacyKey).value : null)).data ?? null
     : sidebarConfig.current, [configKey, legacyKey]);
-  const onModel = useRef((value: ChatTestConfig | null | undefined, label?: string) => {
+  const onModel = useCallback((value: ChatTestConfig | null | undefined, label?: string) => {
     sidebarConfig.current = value;
     setModelName(label);
-  }).current;
+  }, []);
   const active = (controller: AbortController, value: Run) => !controller.signal.aborted &&
     request.current === controller && run.current === value && currentAiCredential() === value.credential;
 
@@ -159,12 +169,13 @@ export function useArticleQuickAi(options: Options) {
     setPreview('');
     setError('');
     setBusy(false);
+    setConfiguration(undefined);
     setRecovery(false);
     setHandoff(undefined);
   }
 
   function open(next: QuickAiEntry) {
-    if (!options.enabled || applying.current) return;
+    if (!options.enabled || applying.current || request.current && appliesQuickTranslation(run.current?.entry)) return;
     close();
     setEntry(next);
   }
@@ -175,7 +186,7 @@ export function useArticleQuickAi(options: Options) {
     if (!invocationId) throw new Error('AI 请求待确认，请核对原操作。');
     const output = value.entry.task === 'INLINE_COMPLETE' ? 'inline' : value.structured ? 'json' : 'text';
     const observed = await observeQuickInvocation(options.target.scope, invocationId, output,
-      controller.signal, text => {
+      controller.signal, appliesQuickTranslation(value.entry) ? undefined : text => {
         if (active(controller, value)) setPreview(text);
       });
     if (!active(controller, value)) return;
@@ -189,7 +200,7 @@ export function useArticleQuickAi(options: Options) {
       const proposal = await quickTaskProposal(options.target, invocationId, controller.signal);
       if (active(controller, value)) {
         setResult({text: proposal.text!, proposal});
-        if (value.entry.translationMode && value.entry.translationMode !== 'PREVIEW') {
+        if (appliesQuickTranslation(value.entry)) {
           return apply(undefined, {proposal, value, controller});
         }
       }
@@ -198,9 +209,16 @@ export function useArticleQuickAi(options: Options) {
   }
 
   async function execute(next: QuickAiEntry, instruction: string, keepEntry = false) {
-    if (!options.enabled || applying.current || (keepEntry || next.translationMode) && request.current) return;
+    if (!options.enabled || applying.current || request.current &&
+      (keepEntry || next.translationMode || appliesQuickTranslation(run.current?.entry))) return;
     if (!keepEntry) open(next);
-    const value: Run = {key: crypto.randomUUID(), entry: next, structured: false, credential: currentAiCredential()};
+    const value: Run = {
+      key: crypto.randomUUID(),
+      entry: next,
+      instruction,
+      structured: false,
+      credential: currentAiCredential()
+    };
     run.current = value;
     const controller = new AbortController();
     request.current = controller;
@@ -209,21 +227,20 @@ export function useArticleQuickAi(options: Options) {
     setResult(undefined);
     setPreview('');
     setError('');
+    setConfiguration(undefined);
     setRecovery(false);
     let mayHaveSubmitted = false;
     try {
       const selected = config();
-      if (!selected || selected.tenantId !== options.target.scope.tenantId || selected.workspaceId !== options.target.scope.workspaceId) {
-        throw new Error('请在文章 AI 侧栏选择可用模型和兼容预算。');
-      }
+      if (!selected || !sameScope(selected, options.target.scope)) throw new QuickModelConfigurationError();
       const [{body: {data: discovered}}, tasks] = await Promise.all([
         discoverChatOptions({scope: options.target.scope}, {signal}),
         listArticleAiTasks(options.target, {signal}, configurationRevision),
       ]);
       const model = configuredModel(discovered.modelOptions, selected);
-      if (!model) throw new Error('所选模型在此工作空间已不可用。');
+      if (!model) throw new QuickModelConfigurationError('所选模型已不可用，请重新配置 AI');
       if (active(controller, value)) setModelName(model.displayName);
-      if (!model.budgetRefs.includes(selected.budgetRef)) throw new Error('所选模型缺少可用的兼容预算。');
+      if (!model.budgetRefs.includes(selected.budgetRef)) throw new QuickModelConfigurationError('所选模型缺少兼容预算，请重新配置 AI');
       const task = next.task === 'QUESTION' ? undefined : next.task;
       const availability = tasks.body.data.find(item => item.task === next.task);
       if (availability && !availability.available) throw new Error(availability.reason || '当前任务不可用。');
@@ -238,7 +255,6 @@ export function useArticleQuickAi(options: Options) {
         }, ...quickModelInput(selected, next.task === 'INLINE_COMPLETE'),
       };
       value.structured = !!availability?.available && next.task !== 'QUESTION' && next.task !== 'EXPLAIN';
-      mayHaveSubmitted = true;
       if (next.task === 'QUESTION') {
         const receipt = await startQuickQuestion(input, options.title, value.key, signal, id => {
           value.conversationId = id;
@@ -250,7 +266,9 @@ export function useArticleQuickAi(options: Options) {
         if (receipt.state !== 'ACCEPTED') throw new Error('提问状态待确认，请在侧栏核对原会话。');
         value.invocationId = receipt.executionId;
       } else {
-        const operation = await startQuickTask(input, value.structured, value.key, signal);
+        const operation = await startQuickTask(input, value.structured, value.key, signal, () => {
+          mayHaveSubmitted = true;
+        });
         value.operation = operation;
         value.invocationId = operation.invocationId ?? undefined;
         if (active(controller, value)) setHandoff({operation});
@@ -258,8 +276,10 @@ export function useArticleQuickAi(options: Options) {
       await waitForResult(controller, value);
     } catch (failure) {
       if (active(controller, value)) {
-        setError(message(failure));
+        if (failure instanceof QuickModelConfigurationError) setConfiguration('prompt');
+        setError(failure instanceof QuickModelConfigurationError ? failure.message || '请先配置 AI' : message(failure));
         setRecovery(mayHaveSubmitted && value.entry.task !== 'QUESTION'
+          && (!appliesQuickTranslation(value.entry) || !(failure instanceof QuickInvocationFailed))
           && (!(failure instanceof AiApiError) || failure.httpStatus >= 500 || !!value.invocationId));
       }
     } finally {
@@ -287,7 +307,10 @@ export function useArticleQuickAi(options: Options) {
       const completed = await waitForResult(controller, value);
       if (active(controller, value) && completed) setRecovery(false);
     } catch (failure) {
-      if (active(controller, value)) setError(message(failure));
+      if (active(controller, value)) {
+        setError(message(failure));
+        if (appliesQuickTranslation(value.entry) && failure instanceof QuickInvocationFailed) setRecovery(false);
+      }
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -310,10 +333,13 @@ export function useArticleQuickAi(options: Options) {
     const saved = options.savedBase();
     if (!adoption.current && (!saved || saved.articleVersion !== base.articleVersion || saved.revisionNo !== base.revisionNo
       || saved.draftId !== (base.draftId ?? undefined) || saved.draftRevision !== (base.draftRevision ?? undefined))) {
-      setError('正文基准已变化，建议已保留，请核对原位置。');
+      setError(appliesQuickTranslation(value.entry) ? '正文已修改，请重试或复制译文。' : '正文基准已变化，建议已保留，请核对原位置。');
       return false;
     }
     applying.current = true;
+    const placement = value.entry.translationMode;
+    const translating = !!placement && placement !== 'PREVIEW';
+    if (translating) setWritingTranslation(true);
     options.onAdopting(true);
     const controller = automatic?.controller ?? new AbortController();
     request.current = controller;
@@ -322,8 +348,8 @@ export function useArticleQuickAi(options: Options) {
       key: crypto.randomUUID(), base, input: {
         target: options.target, invocationId: proposal.invocationId, resultDigest: proposal.resultDigest,
         destination: 'EDITOR' as const, editorInstance: options.instance, edited,
-        ...(value.entry.translationMode && value.entry.translationMode !== 'PREVIEW'
-          ? {translationPlacement: value.entry.translationMode} : {}),
+        ...(translating
+          ? {translationPlacement: placement} : {}),
       },
     };
     adoption.current = operation;
@@ -361,12 +387,20 @@ export function useArticleQuickAi(options: Options) {
       return false;
     } finally {
       applying.current = false;
+      if (translating) setWritingTranslation(false);
       options.onAdopting(false);
       if (request.current === controller) {
         request.current = null;
         setBusy(false);
       }
     }
+  }
+
+  function retryTranslation() {
+    const value = run.current;
+    if (value?.entry.task !== 'TRANSLATE' || currentAiCredential() !== value.credential) return;
+    if (recovery) void recover();
+    else void execute(value.entry, value.instruction, true);
   }
 
   return {
@@ -376,6 +410,11 @@ export function useArticleQuickAi(options: Options) {
     result,
     preview,
     busy,
+    writingTranslation,
+    configuration,
+    configureInSidebar: () => setConfiguration('sidebar'),
+    canContinueTranslation: configuration === 'sidebar' && entry?.task === 'TRANSLATE',
+    retryTranslation,
     error,
     recovery,
     handoff,

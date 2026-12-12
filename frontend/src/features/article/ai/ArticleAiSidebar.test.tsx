@@ -108,6 +108,24 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('从正文进入写作配置，应用模型后才可显式继续翻译', async () => {
+  const continueTranslation = vi.fn();
+  const view = render(<ArticleAiSidebar {...props} initialConversationId={undefined}/>);
+  fireEvent.click(screen.getByRole('tab', {name: '会话列表'}));
+  view.rerender(<ArticleAiSidebar {...props} initialConversationId={undefined}
+                                  quickConfigurationRequest={1} onContinueTranslation={continueTranslation}/>);
+  expect(screen.getByRole('tab', {name: '写作任务'})).toHaveAttribute('aria-selected', 'true');
+  expect(document.activeElement).toHaveAttribute('aria-label', '文章写作模型和预算');
+  expect(screen.queryByRole('button', {name: '继续翻译'})).not.toBeInTheDocument();
+
+  fireEvent.mouseDown(await screen.findByRole('combobox', {name: '文章 AI 可用模型'}));
+  fireEvent.click(await screen.findByText('视觉模型 · 1', {selector: '.ant-select-item-option-content'}));
+  const resume = await screen.findByRole('button', {name: '继续翻译'});
+  expect(continueTranslation).not.toHaveBeenCalled();
+  fireEvent.click(resume);
+  expect(continueTranslation).toHaveBeenCalledOnce();
+});
+
 it('立即打开配置页，核对期间显示等待，首次进入消息页才挂载聊天并保留草稿', async () => {
   listConversations(conversation);
   const origin = deferred<Awaited<ReturnType<typeof articleConversationOrigin>>>();

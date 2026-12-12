@@ -50,6 +50,7 @@ const ArticleAiSlot = createContext<{
   active: boolean;
   register: (enabled: boolean) => void;
   open: () => void;
+  closeDrawer: () => void;
 } | null>(null);
 const ArticleNavigation = createContext<ArticleNavigationRef | null>(null);
 type CatalogTitle = { target: ArticleTarget; title: string };
@@ -161,6 +162,7 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
     setActiveTab('aiChat');
     setAiDrawer(true);
   }, []);
+  const closeAiDrawer = useCallback(() => setAiDrawer(false), []);
   const openDiscussions = useCallback(() => {
     setSidebarWidth(width => width || expandedWidth.current);
     setActiveTab('comments');
@@ -204,7 +206,7 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
         {viewingArticle && activeTab === 'aiChat' && !aiEnabled &&
           <div className="p-3" role="status">当前文章工作台未开放共享 AI 会话。</div>}
         {narrow && viewingArticle && aiEnabled && <Button onClick={() => setAiDrawer(true)}>打开文章 AI</Button>}
-        {viewingArticle && aiEnabled && <Drawer open={aiOpen} title="文章 AI" onClose={() => setAiDrawer(false)}
+        {viewingArticle && aiEnabled && <Drawer open={aiOpen} title="文章 AI" onClose={closeAiDrawer}
                                                 classNames={{section: 'article-ai-drawer-panel'}}
                                                 forceRender destroyOnHidden={false} getContainer={false} mask={narrow}
                                                 closable={narrow}
@@ -238,7 +240,7 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
                   open: openVersions,
                 }}>
                   <ArticleAiSlot.Provider value={{
-                    target: aiTarget, register: setAiEnabled, open: openAi,
+                    target: aiTarget, register: setAiEnabled, open: openAi, closeDrawer: closeAiDrawer,
                     active: aiOpen,
                   }}>
                     {children}

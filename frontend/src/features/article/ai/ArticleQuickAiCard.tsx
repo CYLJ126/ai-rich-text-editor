@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm';
 import {formatModShortcut} from '@/utils/formatModShortcut';
 import ClipboardUtil from '@/utils/ClipboardUtil';
 import {type QuickTask, quickTaskLabels} from './articleQuickAi';
-import type {useArticleQuickAi} from './useArticleQuickAi';
+import {appliesQuickTranslation, type useArticleQuickAi} from './useArticleQuickAi';
 import './articleQuickAiCard.css';
 
 const labels: Record<QuickTask, string> = {
@@ -25,6 +25,7 @@ export default function ArticleQuickAiCard({
                                              ai,
                                              language,
                                              openSidebar,
+                                             openConfiguration,
                                              onExit,
                                              canAsk,
                                              canWriteAtCursor = true,
@@ -34,6 +35,7 @@ export default function ArticleQuickAiCard({
   ai: ReturnType<typeof useArticleQuickAi>;
   language: string;
   openSidebar: () => void;
+  openConfiguration?: () => void;
   onExit: () => void;
   canAsk: boolean;
   canWriteAtCursor?: boolean;
@@ -42,6 +44,7 @@ export default function ArticleQuickAiCard({
 }) {
   const {entry, result, preview, busy, error} = ai;
   const inputMode = entry?.task === 'WRITE_AT_CURSOR' || entry?.task === 'QUESTION';
+  const compact = appliesQuickTranslation(entry) || !!ai.configuration && !inputMode;
   const [instruction, setInstruction] = useState('');
   const [questionMode, setQuestion] = useState(false);
   const [before, setBefore] = useState(true);
@@ -116,11 +119,11 @@ export default function ArticleQuickAiCard({
     };
   }, [articlePage, floating]);
   useLayoutEffect(() => {
-    if (container) card.current?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
-  }, [container]);
+    if (container && !compact) card.current?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+  }, [container, compact]);
   useLayoutEffect(() => {
     const panel = card.current;
-    if (!editorScroll || !panel) return;
+    if (!editorScroll || !panel || compact) return;
     const trackEditorScroll = () => {
       const viewport = editorScroll.getBoundingClientRect();
       const bottom = panel.getBoundingClientRect().bottom;
@@ -129,27 +132,53 @@ export default function ArticleQuickAiCard({
     trackEditorScroll();
     editorScroll.addEventListener('scroll', trackEditorScroll, {passive: true});
     return () => editorScroll.removeEventListener('scroll', trackEditorScroll);
-  }, [editorScroll]);
+  }, [editorScroll, compact]);
   useLayoutEffect(() => {
     const panel = card.current;
     const follow = generating || wasGenerating.current;
     if (generating && !wasGenerating.current) followCard.current = true;
     wasGenerating.current = generating;
-    if (!panel || !follow || !followCard.current) return;
+    if (!panel || !follow || !followCard.current || compact) return;
 
     panel.scrollTop = panel.scrollHeight;
     if (editorScroll && followEditor.current) {
       const overflow = panel.getBoundingClientRect().bottom - editorScroll.getBoundingClientRect().bottom;
       if (overflow > 0) editorScroll.scrollTop += overflow;
     }
-  }, [editorScroll, generating, preview, result, error]);
-  if (!entry) return null;
+  }, [editorScroll, generating, preview, result, error, compact]);
+  if (!entry || ai.configuration === 'sidebar') return null;
   const slash = entry.task === 'WRITE_AT_CURSOR';
   const question = entry.task === 'QUESTION' || slash && canAsk && (!canWriteAtCursor || questionMode);
   const canSubmit = !slash || canWriteAtCursor || canAsk;
   const inline = entry.task === 'INLINE_COMPLETE';
   if (inline && !error) return null;
   const bounds = pageBounds ?? {left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight};
+  if (compact) {
+    const writing = ai.writingTranslation;
+    const status = writing ? '正在写入…' : busy ? '正在翻译…' : error;
+    return createPortal(<div
+      className={`article-quick-ai-status not-prose${container ? '' : ' fixed z-[1050] shadow-sm'}`}
+      style={{
+        backgroundColor: token.colorBgElevated, borderColor: token.colorBorderSecondary,
+        color: token.colorTextSecondary,
+        ...(!container && {
+          top: Math.max(bounds.top + 8, Math.min(entry.rect.top, bounds.bottom - 72)),
+          left: Math.max(bounds.left + 8, Math.min(entry.rect.left, bounds.right - 248)),
+          maxWidth: Math.max(0, bounds.right - bounds.left - 16)
+        }),
+      }}>
+      {messageContext}
+      <span role={error ? 'alert' : 'status'}>{status}</span>
+      {ai.configuration === 'prompt' ? <Button size="small" type="link" onClick={openConfiguration}>去配置</Button>
+        : busy ? !writing && <Button size="small" type="text" onClick={onExit}>停止</Button>
+          : error && <Button size="small" type="link" onClick={ai.retryTranslation}>重试</Button>}
+      {!busy && error && result && <Button size="small" type="text" onClick={async () => {
+        if (await ClipboardUtil.writeText(result.text)) void feedback.success('已复制到剪贴板');
+        else void feedback.error('复制失败，请重试。');
+      }}>复制译文</Button>}
+      {!busy && <Button size="small" type="text" aria-label="关闭正文 AI" onClick={() => ai.close()}>×</Button>}
+    </div>, container ?? document.body);
+  }
   const overlayTop = Math.max(bounds.top + 8, Math.min(entry.rect.top, bounds.top + (bounds.bottom - bounds.top) * 0.45));
   const visibleWidth = Math.max(0, bounds.right - bounds.left);
   const usePageMargins = !inline && !!pageBounds;
@@ -200,7 +229,9 @@ export default function ArticleQuickAiCard({
               title={ai.modelName}>{ai.modelName ?? '模型未就绪'}</span>
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {slash && <Button size="small" onClick={openSidebar}>打开 AI 侧栏</Button>}
+        {slash && <Button size="small" onClick={ai.configuration ? openConfiguration : openSidebar}>
+          {ai.configuration ? '去配置' : '打开 AI 侧栏'}
+        </Button>}
         <Button size="small" type="text" onClick={() => ai.close()} aria-label="关闭正文 AI">×</Button>
       </div>
     </header>
@@ -291,7 +322,9 @@ export default function ArticleQuickAiCard({
           {canInsertShortcut && ` (${formatModShortcut('Shift', 'Enter')})`}
         </Button>
       </>}
-      {!slash && <Button size="small" onClick={openSidebar}>{ai.handoff ? '在侧栏查看' : '打开 AI 侧栏'}</Button>}
+      {!slash && <Button size="small" onClick={ai.configuration ? openConfiguration : openSidebar}>
+        {ai.configuration ? '去配置' : ai.handoff ? '在侧栏查看' : '打开 AI 侧栏'}
+      </Button>}
     </div>}
   </section>, container ?? document.body);
 }

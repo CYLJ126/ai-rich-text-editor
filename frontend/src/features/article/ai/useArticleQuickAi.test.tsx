@@ -223,6 +223,64 @@ describe('文章正文 AI 快捷执行', () => {
     expect(onAdopt).not.toHaveBeenCalled();
   });
 
+  it('配置模型后等待明确继续，沿用原选区、译入方式和目标语言', async () => {
+    const {result, synchronize} = mount(false);
+    const pending = {...entry, translationMode: 'APPEND_INLINE'} as const;
+    await act(async () => result.current.execute(pending, '目标语言：日语'));
+    expect(result.current.configuration).toBe('prompt');
+    act(() => result.current.configureInSidebar());
+    expect(result.current.canContinueTranslation).toBe(true);
+    act(() => result.current.onModel(config));
+    expect(synchronize).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+
+    act(() => result.current.retryTranslation());
+    await waitFor(() => expect(result.current.entry).toBeUndefined());
+    expect(synchronize).toHaveBeenCalledExactlyOnceWith(pending, expect.any(AbortSignal));
+    expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({text: '目标语言：日语'}),
+      expect.any(String), expect.any(Object));
+    expect(mocks.adopt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({translationPlacement: 'APPEND_INLINE'}),
+      expect.any(String), expect.any(Object));
+  });
+
+  it('重试已失败的翻译，启动新调用并且只写入一次', async () => {
+    const {result} = mount();
+    mocks.snapshot.mockResolvedValueOnce({status: {state: 'FAILED'}});
+    await act(async () => result.current.execute({...entry, translationMode: 'REPLACE'}, '目标语言：英语'));
+    expect(result.current.error).toBe('本次生成未成功。');
+    expect(mocks.adopt).not.toHaveBeenCalled();
+
+    act(() => result.current.retryTranslation());
+    await waitFor(() => expect(result.current.entry).toBeUndefined());
+    expect(mocks.submit).toHaveBeenCalledTimes(2);
+    expect(mocks.submit.mock.calls[0][1]).not.toBe(mocks.submit.mock.calls[1][1]);
+    expect(mocks.adopt).toHaveBeenCalledOnce();
+  });
+
+  it('停止等待中的翻译，即使随后读到成功结果也不写入正文', async () => {
+    const {result, onAdopt} = mount();
+    let finish!: (snapshot: typeof successfulSnapshot) => void;
+    mocks.snapshot.mockReturnValueOnce(new Promise(resolve => {
+      finish = resolve;
+    }));
+    let execution!: Promise<void>;
+    act(() => {
+      execution = result.current.execute({...entry, translationMode: 'REPLACE'}, '目标语言：英语');
+    });
+    await waitFor(() => expect(mocks.snapshot).toHaveBeenCalledOnce());
+    expect(result.current.busy).toBe(true);
+
+    act(() => result.current.close(true));
+    await act(async () => {
+      finish(successfulSnapshot);
+      await execution;
+    });
+    expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith({scope, invocationId: 'invocation'}, expect.any(String));
+    expect(mocks.adopt).not.toHaveBeenCalled();
+    expect(onAdopt).not.toHaveBeenCalled();
+    expect(result.current.entry).toBeUndefined();
+  });
+
   it('快捷翻译生成期间正文有编辑时保留译文，不自动覆盖', async () => {
     const {result, savedBase} = mount();
     mocks.proposal.mockImplementation(async () => {
@@ -234,7 +292,7 @@ describe('文章正文 AI 快捷执行', () => {
     });
     await act(async () => result.current.execute({...entry, translationMode: 'REPLACE'}, '目标语言：英语'));
     expect(mocks.adopt).not.toHaveBeenCalled();
-    expect(result.current.error).toContain('正文基准已变化');
+    expect(result.current.error).toContain('正文已修改');
     expect(result.current.result?.text).toBe('结果');
   });
 

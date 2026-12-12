@@ -64,8 +64,11 @@ export function quickResultText(raw: string, output: QuickOutput) {
   }
 }
 
+export class QuickInvocationFailed extends Error {
+}
+
 export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['scope'], invocationId: string,
-                                             output: QuickOutput, signal: AbortSignal, preview: (text: string) => void) {
+                                             output: QuickOutput, signal: AbortSignal, preview?: (text: string) => void) {
   const reader = new AbortController();
   const stop = () => reader.abort();
   signal.addEventListener('abort', stop, {once: true});
@@ -93,7 +96,7 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
     }, {
       signal: reader.signal,
       onConnected: () => { connected = true; },
-      onText: delta => {
+      onText: preview && (delta => {
         if (delta.attemptId !== attempt && delta.offset === 0 && !seenAttempts.has(delta.attemptId)) {
           attempt = delta.attemptId;
           seenAttempts.add(attempt);
@@ -102,7 +105,7 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
         if (attempt !== delta.attemptId || delta.offset !== raw.length || raw.length + delta.text.length > 65536) return;
         raw += delta.text;
         preview(quickResultText(raw, output));
-      },
+      }),
     }).then(streamClosed, streamClosed);
     for (; ;) {
       signal.throwIfAborted();
@@ -114,7 +117,7 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
       const status = snapshot.status;
       if (status && !isActive(status)) {
         if (status.state === 'UNKNOWN') throw new Error('执行状态待核对，请查询原调用。');
-        if (status.state !== 'SUCCEEDED') throw new Error(status.state === 'CANCELLED' ? '已停止生成。' : '本次生成未成功。');
+        if (status.state !== 'SUCCEEDED') throw new QuickInvocationFailed(status.state === 'CANCELLED' ? '已停止生成。' : '本次生成未成功。');
         if (snapshot.result) return snapshot.result;
       }
       // A terminal event received during a snapshot read still requires a fresh read.
@@ -140,11 +143,13 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
   }
 }
 
-export async function startQuickTask(input: ArticleAiSubmit, prepared: boolean, key: string, signal: AbortSignal) {
+export async function startQuickTask(input: ArticleAiSubmit, prepared: boolean, key: string, signal: AbortSignal,
+                                     onSubmit: () => void) {
   const request = prepared
     ? {...input, prepareId: (await prepareArticleAi(input, {signal})).body.data.preparation.prepareId}
     : input;
   signal.throwIfAborted();
+  onSubmit();
   return (await submitArticleAi(request, key, {signal})).body.data;
 }
 
@@ -158,10 +163,10 @@ export async function quickTaskProposal(target: ArticleAiSubmit['target'], invoc
     signal, {continueInBackground: true})).body.data;
   if (proposal.resultStatus === 'INVALID_OUTPUT' && proposal.invalidReason) {
     const reason = articleAiResultProblems[proposal.invalidReason];
-    if (reason) throw new Error(`${reason}请在侧栏核对本次调用。`);
+    if (reason) throw new QuickInvocationFailed(reason);
   }
   if (proposal.resultStatus !== undefined && proposal.resultStatus !== 'VALID' || !proposal.text || !proposal.resultDigest) {
-    throw new Error('本次结果未通过文章任务校验，请在侧栏核对。');
+    throw new QuickInvocationFailed('本次结果未通过文章任务校验。');
   }
   return proposal;
 }

@@ -5,6 +5,7 @@ import {Decoration, DecorationSet} from '@tiptap/pm/view';
 interface Anchor {
   nodeId: string;
   host: HTMLElement;
+  allowNested?: boolean;
 }
 
 type SlashAiCardState = (Anchor & { decorations: DecorationSet }) | undefined;
@@ -25,18 +26,20 @@ export const ArticleSlashAiCard = Extension.create({
           if (!anchor && !transaction.docChanged) return previous;
           const current = anchor ?? previous;
           if (!current) return undefined;
-          // 斜杠任务只能从正文顶层段落发起，卡片紧跟该段落并参与编辑区滚动。
           let position: number | undefined;
-          transaction.doc.forEach((node, offset) => {
-            if (node.type.name === 'paragraph' && node.attrs.nodeId === current.nodeId) {
+          transaction.doc.descendants((node, offset, parent) => {
+            if (node.isTextblock && node.attrs.nodeId === current.nodeId &&
+              (current.allowNested || parent === transaction.doc)) {
               position = offset + node.nodeSize;
+              return false;
             }
+            return current.allowNested && position === undefined;
           });
-          if (position === undefined) return undefined;
           return {
-            ...current, decorations: DecorationSet.create(transaction.doc, [
+            ...current,
+            decorations: position === undefined ? DecorationSet.empty : DecorationSet.create(transaction.doc, [
               Decoration.widget(position, current.host, widgetOptions),
-            ])
+            ]),
           };
         },
       },
