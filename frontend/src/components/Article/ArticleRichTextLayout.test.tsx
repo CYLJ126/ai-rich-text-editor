@@ -1303,6 +1303,29 @@ describe('原版文章内容页', () => {
     }
   });
 
+  it('上传前显示剩余名额并拦住超量文件，单个文件可占用最后一个名额', async () => {
+    const document = JSON.parse(detail.document.canonicalJson);
+    document.content.push(...Array.from({length: 255}, (_, index) => ({
+      type: 'fileAttachment',
+      attrs: {nodeId: `file-block-${index}`, attachmentId: 'existing-file', name: '已有资料.pdf'},
+    })));
+    const file = new File(['document'], '新资料.pdf', {type: 'application/pdf'});
+    vi.mocked(uploadAttachment).mockResolvedValue({
+      id: 'last-file', name: file.name, mediaType: 'application/octet-stream', version: 1,
+    });
+    openArticle({document: {...detail.document, canonicalJson: JSON.stringify(document)}}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap')!;
+    expect(screen.getByText('正文附件剩余名额 1 / 256')).toBeVisible();
+
+    fireEvent.paste(area, {clipboardData: {files: [file, file], getData: () => ''}});
+    expect(await screen.findByText(/本次要插入 2 个，还能插入 1 个/)).toBeVisible();
+    expect(uploadAttachment).not.toHaveBeenCalled();
+
+    fireEvent.paste(area, {clipboardData: {files: [file], getData: () => ''}});
+    expect(await screen.findByText('正文附件剩余名额 0 / 256')).toBeVisible();
+    expect(uploadAttachment).toHaveBeenCalledExactlyOnceWith(detail.article.scope, file);
+  });
+
   it.each([false, true])('拖放期间重映射插入位置，放弃已删除的目标段落（删除=%s）', async deleted => {
     let finish!: (attachment: Awaited<ReturnType<typeof uploadAttachment>>) => void;
     vi.mocked(uploadAttachment).mockImplementationOnce(() => new Promise(resolve => {
@@ -1849,6 +1872,36 @@ describe('原版文章内容页', () => {
         })
       }),
     })));
+  });
+
+  it('允许一次粘贴 256 个正文附件，超限时不请求复制附件', async () => {
+    const source = detail.article.scope;
+    const ids = Array.from({length: 256}, (_, index) => `pasted-file-${index}`);
+    const from = new Editor({
+      extensions: [...articleV1Extensions(true), ArticleAttachmentClipboard.configure({source})],
+      content: {
+        type: 'doc', content: ids.map(id => ({
+          type: 'fileAttachment', attrs: {nodeId: `${id}-block`, attachmentId: id, name: `${id}.pdf`},
+        }))
+      },
+    });
+    from.commands.selectAll();
+    const {dom, text} = from.view.serializeForClipboard(from.state.selection.content());
+    from.destroy();
+    const clipboardData = {files: [], getData: (format: string) => format === 'text/html' ? dom.innerHTML : text};
+    vi.mocked(copyAttachmentsForPaste).mockResolvedValue(Object.fromEntries(
+      ids.map(id => [id, {id, mediaType: 'application/octet-stream'}]),
+    ));
+    openArticle({}, true);
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+
+    fireEvent.paste(area, {clipboardData});
+    expect(await screen.findByText('正文附件剩余名额 0 / 256')).toBeVisible();
+    expect(copyAttachmentsForPaste).toHaveBeenCalledExactlyOnceWith(source, {scope: source, articleId: 'doc'}, ids);
+
+    fireEvent.paste(area, {clipboardData});
+    expect(await screen.findByText(/本次要插入 256 个，还能插入 0 个/)).toBeVisible();
+    expect(copyAttachmentsForPaste).toHaveBeenCalledTimes(1);
   });
 
   it('应用 Markdown 正文修改并保存时保留四种私有附件及媒体参数', async () => {

@@ -1,4 +1,5 @@
-import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
+import {ARTICLE_MAX_ATTACHMENT_REFERENCES, ARTICLE_SCHEMA} from '@/services/arte-article/contract';
+import type {Fragment, Node} from '@tiptap/pm/model';
 import {isAbsoluteHttpUrl} from './MyLink/linkUrl';
 import {isImageAlignment} from './image/image-alignment';
 
@@ -11,6 +12,22 @@ export function isAttachmentNode(type: unknown): type is AttachmentNodeType {
 
 export function isAttachmentId(id: unknown): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
+}
+
+export function countArticleAttachmentReferences(content: Node | Fragment): number {
+  let references = 0;
+  content.descendants(node => {
+    if (isAttachmentId(node.attrs.attachmentId)) references++;
+  });
+  return references;
+}
+
+export function requireArticleAttachmentSlots(doc: Node, incoming: number, replaced?: Fragment) {
+  const remaining = ARTICLE_MAX_ATTACHMENT_REFERENCES - countArticleAttachmentReferences(doc)
+    + (replaced ? countArticleAttachmentReferences(replaced) : 0);
+  if (incoming > remaining) {
+    throw new Error(`每版正文最多引用 ${ARTICLE_MAX_ATTACHMENT_REFERENCES} 个附件，本次要插入 ${incoming} 个，还能插入 ${Math.max(0, remaining)} 个。请减少本次插入的文件或移除部分已有附件。`);
+  }
 }
 
 /** 复制和 Markdown 只传输附件节点的已知属性。内容块 ID 在目标正文中生成。 */

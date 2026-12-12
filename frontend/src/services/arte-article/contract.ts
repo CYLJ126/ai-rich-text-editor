@@ -7,6 +7,7 @@ export const ARTICLE_PUBLIC_API = '/arte/article-public';
 export const ARTICLE_EVENTS = `${ARTICLE_API}/events`;
 export const ARTICLE_SCHEMA = schema;
 export const ARTICLE_CANVAS_SCHEMA_VERSION = 'article-tiptap-v2';
+export const ARTICLE_MAX_ATTACHMENT_REFERENCES = 256;
 
 export interface ArticleScope {
   tenantId: string;

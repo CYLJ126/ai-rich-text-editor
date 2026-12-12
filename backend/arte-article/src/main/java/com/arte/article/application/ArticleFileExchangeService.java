@@ -6,6 +6,7 @@ import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleAttachmentStore.Reference;
 import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticleExportStore;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
@@ -59,6 +60,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 public final class ArticleFileExchangeService {
 
     public static final int MAX_BYTES = 24 * 1024 * 1024;
+    private static final int MAX_ZIP_ATTACHMENT_REFERENCES = 32;
     private static final JsonMapper JSON = JsonMapper.builder(JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                     .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(256).build()).build())
@@ -317,7 +319,7 @@ public final class ArticleFileExchangeService {
             if (!document.folders().isEmpty() && !foldersEnabled) throw new ArticleFailure(CAPABILITY_NOT_READY);
             if (document.title().length() > 500) throw new ArticleFailure(INVALID_DOCUMENT);
             document.folders().forEach(PlatformChecks::name);
-            ArticleAttachmentService.references(codec.validate(document.input()).json());
+            zipAttachmentIds(codec.validate(document.input()).json());
         }
         return archive;
     }
@@ -460,7 +462,7 @@ public final class ArticleFileExchangeService {
             long size = document.length;
             List<Entry> manifest = new ArrayList<>();
             Set<String> written = new HashSet<>();
-            for (String id : attachmentIds(canonical)) {
+            for (String id : zipAttachmentIds(canonical)) {
                 Binary file = files.apply(id);
                 String digest = ArticleAnchors.digest(file.bytes());
                 if (written.add(digest)) {
@@ -505,11 +507,11 @@ public final class ArticleFileExchangeService {
                     Portable portable = JSON.readValue(document, Portable.class);
                     title = portable.title();
                     input = new DocumentInput(portable.schemaVersion(), portable.document().toString());
-                    Set<String> references = attachmentIds(codec.validate(input).json());
+                    String canonical = codec.validate(input).json();
                     if (format == ExportFormat.ZIP) {
                         Manifest manifest = JSON.readValue(required(archive, "manifest.json"), Manifest.class);
-                        readManifest(archive, manifest, references, files);
-                    } else if (!references.isEmpty()) {
+                        readManifest(archive, manifest, zipAttachmentIds(canonical), files);
+                    } else if (!attachmentIds(canonical).isEmpty()) {
                         throw new ArticleFailure(INVALID_DOCUMENT);
                     }
                 }
@@ -556,7 +558,7 @@ public final class ArticleFileExchangeService {
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8)) {
             for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
                 String name = entry.getName();
-                if (entries.size() >= 34 || entry.isDirectory() || entries.containsKey(name)
+                if (entries.size() >= MAX_ZIP_ATTACHMENT_REFERENCES + 2 || entry.isDirectory() || entries.containsKey(name)
                         || !name.equals("article.json") && !name.equals("manifest.json") && !name.matches("attachments/[a-f0-9]{64}")) {
                     throw new ArticleFailure(INVALID_DOCUMENT);
                 }
@@ -593,8 +595,21 @@ public final class ArticleFileExchangeService {
 
     /** 按正文出现顺序去重取得附件标识。 */
     public static Set<String> attachmentIds(String canonical) {
+        return attachmentIds(ArticleAttachmentService.references(canonical));
+    }
+
+    /**
+     * 文档包沿用独立的附件引用上限。
+     */
+    public static Set<String> zipAttachmentIds(String canonical) {
+        var references = ArticleAttachmentService.references(canonical);
+        if (references.size() > MAX_ZIP_ATTACHMENT_REFERENCES) throw new ArticleFailure(LIMIT_EXCEEDED);
+        return attachmentIds(references);
+    }
+
+    private static Set<String> attachmentIds(List<Reference> references) {
         Set<String> ids = new LinkedHashSet<>();
-        ArticleAttachmentService.references(canonical).forEach(reference -> ids.add(reference.attachmentId()));
+        references.forEach(reference -> ids.add(reference.attachmentId()));
         return ids;
     }
 

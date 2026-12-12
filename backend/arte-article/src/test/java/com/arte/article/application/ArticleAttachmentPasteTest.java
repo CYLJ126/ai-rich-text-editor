@@ -1,6 +1,5 @@
 package com.arte.article.application;
 
-import com.arte.article.infrastructure.ArticleTestSql;
 import com.arte.article.contract.ArticleCollaboration.Attachment;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
@@ -8,15 +7,12 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAttachmentStore;
 import com.arte.article.infrastructure.ArticleDocumentStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
+import com.arte.article.infrastructure.ArticleTestSql;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceRegistrationService;
-import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.access.AccessDecision;
-import com.arte.core.pojo.access.ResourceDescriptor;
-import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
@@ -37,9 +33,7 @@ import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleOrganizationCommands.request;
 import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
-import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
-import static com.arte.article.contract.ArticleErrorCode.ATTACHMENT_UPLOAD_MISMATCH;
-import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
@@ -50,6 +44,26 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ArticleAttachmentPasteTest {
+
+    @Test
+    void expandsBodyReferencesAndPreservesTheZipReferenceLimit() {
+        assertEquals(Set.of("same-file"), ArticleFileExchangeService.zipAttachmentIds(repeatedAttachmentDocument(32)));
+        assertEquals(LIMIT_EXCEEDED, assertThrows(ArticleFailure.class,
+                () -> ArticleFileExchangeService.zipAttachmentIds(repeatedAttachmentDocument(33))).code());
+        assertEquals(256, ArticleAttachmentService.locatedReferences(repeatedAttachmentDocument(256)).size());
+        assertEquals(ATTACHMENT_REFERENCE_LIMIT, assertThrows(ArticleFailure.class,
+                () -> ArticleAttachmentService.locatedReferences(repeatedAttachmentDocument(257))).code());
+    }
+
+    private static String repeatedAttachmentDocument(int count) {
+        var document = JsonMapper.builder().build().createObjectNode().put("type", "doc");
+        var content = document.putArray("content");
+        for (int i = 0; i < count; i++) {
+            content.addObject().put("type", "fileAttachment").putObject("attrs")
+                    .put("nodeId", "file-" + i).put("attachmentId", "same-file").put("name", "附件.pdf");
+        }
+        return document.toString();
+    }
 
     @Test
     void validatesBothScopesAndCopiesInlineAndChunkedAttachments() throws Exception {
@@ -82,7 +96,9 @@ class ArticleAttachmentPasteTest {
             }).when(authorization).requireInCurrentTransaction(eq(actor), any());
             var guard = mock(WorkspaceWriteGuard.class);
             when(guard.inCurrentTransaction(eq(actor), anyList(), any())).thenAnswer(call -> {
-                for (AccessRequest check : call.<List<AccessRequest>>getArgument(1)) {
+                var checks = call.<List<AccessRequest>>getArgument(1);
+                assertTrue(checks.size() <= 100, "工作空间门控单批最多接受 100 项检查");
+                for (AccessRequest check : checks) {
                     authorization.requireInCurrentTransaction(actor, check);
                 }
                 return call.<Supplier<?>>getArgument(2).get();
@@ -195,6 +211,20 @@ class ArticleAttachmentPasteTest {
             var existing = service.copyForPaste(actor, source, new Target(source, "within-space"), meta, ids);
             assertEquals(Set.copyOf(ids), new HashSet<>(existing.attachments().values().stream()
                     .map(ArticleAttachmentService.ClipboardAttachment::id).toList()));
+            var sameSpace = new Target(source, "within-space");
+            var bulkIds = new ArrayList<String>();
+            byte[] payload = {1};
+            Instant now = actor.authenticatedAt();
+            for (int i = 0; i < 256; i++) {
+                String id = "bulk-file-" + i;
+                store.create(new Attachment(source, id, "附件.pdf", "application/octet-stream", payload.length,
+                        ArticleAnchors.digest(payload), "UPLOADING", 0, now.plusSeconds(60)), "author", now);
+                assertTrue(store.ready(source, id, payload, now.plusSeconds(3600), false));
+                bulkIds.add(id);
+            }
+            assertEquals(Set.copyOf(bulkIds), service.copyForPaste(actor, source, sameSpace, meta, bulkIds).attachments().keySet());
+            assertEquals(ATTACHMENT_REFERENCE_LIMIT, assertThrows(ArticleFailure.class,
+                    () -> service.copyForPaste(actor, source, sameSpace, meta, Collections.nCopies(257, "file"))).code());
             denied.add(ARTICLE_ATTACHMENT_READ);
             assertEquals(ACCESS_DENIED, assertThrows(ArticleFailure.class,
                     () -> service.copyForPaste(actor, source, target, meta, ids)).code());

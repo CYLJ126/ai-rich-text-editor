@@ -46,6 +46,7 @@ export function ImageInputDialog({
   onSubmit,
                                    onImport,
                                    onUpload,
+                                   uploadHint,
                                    httpsOnly = false,
                                    attachmentAddress,
 }: {
@@ -55,6 +56,7 @@ export function ImageInputDialog({
   onSubmit: (attributes: ImageAttributes, imported?: ImportedImage) => void;
   onImport?: (url: string) => Promise<ImportedImage>;
   onUpload?: (file: File) => Promise<void>;
+  uploadHint?: string;
   httpsOnly?: boolean;
   attachmentAddress?: string;
 }) {
@@ -167,19 +169,22 @@ export function ImageInputDialog({
       }
     >
       <div style={{display: 'flex', flexDirection: 'column', gap: 16}}>
-        {onUpload && <Upload accept={ARTICLE_IMAGE_ACCEPT} showUploadList={false} disabled={busy}
-                             beforeUpload={file => {
-                               if (isArticleImageFile(file)) {
-                                 void runImageAction('upload', () => onUpload(file), '图片上传失败');
-                               } else {
-                                 setError(i18nText('app.article.image.imageinputdialog.uploadFormats'));
-                               }
-                               return false;
-                             }}>
-          <Button disabled={busy} loading={pendingAction === 'upload'} icon={<UploadOutlined/>}>
-            {i18nText('app.article.image.imageinputdialog.uploadImage')}
-          </Button>
-        </Upload>}
+        {onUpload && <div className="flex flex-wrap items-center gap-2">
+          <Upload accept={ARTICLE_IMAGE_ACCEPT} showUploadList={false} disabled={busy}
+                  beforeUpload={file => {
+                    if (isArticleImageFile(file)) {
+                      void runImageAction('upload', () => onUpload(file), '图片上传失败');
+                    } else {
+                      setError(i18nText('app.article.image.imageinputdialog.uploadFormats'));
+                    }
+                    return false;
+                  }}>
+            <Button disabled={busy} loading={pendingAction === 'upload'} icon={<UploadOutlined/>}>
+              {i18nText('app.article.image.imageinputdialog.uploadImage')}
+            </Button>
+          </Upload>
+          {uploadHint && <Typography.Text type="secondary">{uploadHint}</Typography.Text>}
+        </div>}
         <div style={fieldStyle}>
           <label htmlFor="image-src">{i18nText("app.article.image.imageinputdialog.db65d8e7")}</label>
           <div className="flex items-center gap-2">

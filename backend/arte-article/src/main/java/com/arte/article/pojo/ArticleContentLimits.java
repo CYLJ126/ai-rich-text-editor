@@ -12,6 +12,8 @@ package com.arte.article.pojo;
  */
 public record ArticleContentLimits(int maxUtf8Bytes, int maxNodes, int maxDepth) {
 
+    public static final int MAX_ATTACHMENT_REFERENCES = 256;
+
     public ArticleContentLimits {
         if (maxUtf8Bytes < 1 || maxUtf8Bytes > 2 * 1024 * 1024 || maxNodes < 1 || maxNodes > 50_000
                 || maxDepth < 1 || maxDepth > 64) {

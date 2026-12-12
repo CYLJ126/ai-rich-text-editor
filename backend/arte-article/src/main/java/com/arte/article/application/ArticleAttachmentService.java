@@ -44,6 +44,7 @@ import static com.arte.article.application.ArticleOrganizationCommands.expect;
 import static com.arte.article.application.ArticleOrganizationCommands.request;
 import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.article.pojo.ArticleContentLimits.MAX_ATTACHMENT_REFERENCES;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
@@ -256,8 +257,11 @@ public final class ArticleAttachmentService implements AutoCloseable {
     public ClipboardAttachments copyForPaste(TrustedActor actor, Scope source, Target target,
                                              CommandMeta meta, List<String> attachmentIds) {
         Objects.requireNonNull(source);
-        if (attachmentIds == null || attachmentIds.isEmpty() || attachmentIds.size() > 32) {
+        if (attachmentIds == null || attachmentIds.isEmpty()) {
             throw new IllegalArgumentException("invalid clipboard attachments");
+        }
+        if (attachmentIds.size() > MAX_ATTACHMENT_REFERENCES) {
+            throw new ArticleFailure(ATTACHMENT_REFERENCE_LIMIT);
         }
         attachmentIds.forEach(ArticleContracts::resourceId);
         var ids = attachmentIds.stream().distinct().sorted().toList();
@@ -267,13 +271,15 @@ public final class ArticleAttachmentService implements AutoCloseable {
         if (crossWorkspace) {
             checks.add(request(destination, workspace(destination), ARTICLE_ATTACHMENT_CREATE));
         }
-        for (String id : ids) {
-            checks.add(request(source, ref(source, id), ARTICLE_ATTACHMENT_READ));
-            if (!crossWorkspace) {
-                checks.add(request(destination, ref(destination, id), ARTICLE_ATTACHMENT_ATTACH));
-            }
-        }
+        String firstId = ids.getFirst();
+        checks.add(request(source, ref(source, firstId), ARTICLE_ATTACHMENT_READ));
         return commands.guarded(actor, checks, () -> {
+            // 门控统一锁住来源及目标空间，剩余附件在同一事务内逐项授权。
+            for (String id : ids) {
+                ResourceRef attachment = ref(source, id);
+                if (!id.equals(firstId)) commands.requireCurrent(actor, source, attachment, ARTICLE_ATTACHMENT_READ);
+                if (!crossWorkspace) commands.requireCurrent(actor, destination, attachment, ARTICLE_ATTACHMENT_ATTACH);
+            }
             Map<String, ClipboardAttachment> mapping = new LinkedHashMap<>();
             for (String id : ids) {
                 Attachment original = requireReady(source, id);
@@ -558,8 +564,8 @@ public final class ArticleAttachmentService implements AutoCloseable {
     public static List<LocatedReference> locatedReferences(String canonical) {
         List<LocatedReference> found = new ArrayList<>();
         collectReferences(JSON.readTree(canonical), new ArrayList<>(), found);
-        if (found.size() > 32) {
-            throw new ArticleFailure(LIMIT_EXCEEDED);
+        if (found.size() > MAX_ATTACHMENT_REFERENCES) {
+            throw new ArticleFailure(ATTACHMENT_REFERENCE_LIMIT);
         }
         return List.copyOf(found);
     }

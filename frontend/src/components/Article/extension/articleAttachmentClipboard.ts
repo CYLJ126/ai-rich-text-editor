@@ -92,10 +92,12 @@ export function readArticleAttachmentClipboard(slice: Slice) {
   });
   if (!refs.length) return undefined;
   const {source} = refs[0];
-  if (refs.length > 32 || refs.some(item => item.source.tenantId !== source.tenantId
+  if (refs.some(item => item.source.tenantId !== source.tenantId
     || item.source.workspaceId !== source.workspaceId)) throw new Error('剪贴板中的文章附件范围无效。');
   return {
-    source, ids: [...new Set(refs.map(item => item.id))],
+    source,
+    ids: [...new Set(refs.map(item => item.id))],
+    referenceCount: refs.length,
     restore: (mapping: PastedAttachments) => new Slice(restoreFragment(slice.content, mapping), slice.openStart, slice.openEnd),
   };
 }

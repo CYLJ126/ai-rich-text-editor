@@ -120,6 +120,7 @@ import java.util.stream.Stream;
 import static com.arte.article.application.ArticleCollectionService.COLLECTION_VIEW_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.article.contract.ArticleSearch.REBUILD_RESULT;
+import static com.arte.article.pojo.ArticleContentLimits.MAX_ATTACHMENT_REFERENCES;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
@@ -528,8 +529,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                                              Target target, List<String> attachmentIds) {
         if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
         Objects.requireNonNull(source);
-        if (attachmentIds == null || attachmentIds.isEmpty() || attachmentIds.size() > 32) {
+        if (attachmentIds == null || attachmentIds.isEmpty()) {
             return Mono.error(new IllegalArgumentException("invalid clipboard attachments"));
+        }
+        if (attachmentIds.size() > MAX_ATTACHMENT_REFERENCES) {
+            return Mono.error(new ArticleFailure(ATTACHMENT_REFERENCE_LIMIT));
         }
         attachmentIds.forEach(ArticleContracts::resourceId);
         var input = attachmentIds.stream().distinct().sorted().toList();
@@ -1485,7 +1489,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<Map<String, Binary>> exportAttachments(Export job, String canonical) {
         if (job.format() != ExportFormat.ZIP) return Mono.just(Map.of());
-        return Mono.fromCallable(() -> ArticleFileExchangeService.attachmentIds(canonical)).subscribeOn(Schedulers.boundedElastic())
+        return Mono.fromCallable(() -> ArticleFileExchangeService.zipAttachmentIds(canonical)).subscribeOn(Schedulers.boundedElastic())
                 .flatMap(ids -> {
                     Map<String, Binary> files = new LinkedHashMap<>();
                     Map<String, byte[]> payloads = new HashMap<>();

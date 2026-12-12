@@ -58,6 +58,7 @@ import {
   hasArticleAttachmentClipboard,
   readArticleAttachmentClipboard,
 } from './extension/articleAttachmentClipboard';
+import {countArticleAttachmentReferences, requireArticleAttachmentSlots} from './extension/articleAttachmentReference';
 import {
   articleMarkdownProjection,
   removedAttachmentReferences,
@@ -81,7 +82,11 @@ import {
   selectedAnchor,
   showDiscussion
 } from './extension/articleCommentAnchors';
-import {ARTICLE_SCHEMA, supportsArticleSchema} from '@/services/arte-article/contract';
+import {
+  ARTICLE_MAX_ATTACHMENT_REFERENCES,
+  ARTICLE_SCHEMA,
+  supportsArticleSchema
+} from '@/services/arte-article/contract';
 import {
   type ArticleDetail,
   type ArticleRevision,
@@ -1571,6 +1576,9 @@ function EditorSession({
   }, [keywordSearch, tenantId, workspaceId, articleId]);
   const upload = async (files: File[], position?: number) => {
     if (!editor || !canWrite || uploadInFlight.current) return false;
+    const requireSlots = () => requireArticleAttachmentSlots(editor.state.doc, files.length,
+      position === undefined ? editor.state.selection.content().content : undefined);
+    requireSlots();
     const anchor = position === undefined ? undefined : trackArticleUploadPosition(editor, position);
     uploadInFlight.current = true;
     setUploading(true);
@@ -1591,6 +1599,7 @@ function EditorSession({
           }
         });
       }
+      requireSlots();
       const insertion = anchor?.position();
       const inserted = anchor
         ? insertion !== undefined && editor.commands.insertContentAt(insertion, nodes, {updateSelection: false})
@@ -1613,17 +1622,17 @@ function EditorSession({
       if (!clip) return false;
       if (!collaboration || !canWrite || !editor?.isEditable) return true;
       const original = view.state.doc;
+      requireArticleAttachmentSlots(original, clip.referenceCount, selection.content().content);
       void copyAttachmentsForPaste(clip.source, target, clip.ids).then(mapping => {
         if (view.isDestroyed || editor.isDestroyed || !editor.isEditable) return;
         if (view.state.doc !== original) throw new Error('正文已变化，请在目标位置重新粘贴。');
         const transaction = view.state.tr.setSelection(selection).replaceSelection(clip.restore(mapping));
         transaction.doc.check();
         if (!transaction.docChanged) throw new Error('无法在当前位置粘贴文章附件。');
-        let references = 0;
-        transaction.doc.descendants(node => {
-          if (node.attrs.attachmentId) references++;
-        });
-        if (references > 32) throw new Error('每篇文章最多引用 32 个附件。');
+        const references = countArticleAttachmentReferences(transaction.doc);
+        if (references > ARTICLE_MAX_ATTACHMENT_REFERENCES) {
+          throw new Error(`粘贴后将引用 ${references} 个附件，每版正文最多引用 ${ARTICLE_MAX_ATTACHMENT_REFERENCES} 个。`);
+        }
         view.dispatch(transaction.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView());
         setUiError('');
       }).catch(failure => {
@@ -1643,6 +1652,7 @@ function EditorSession({
   const importRemoteImage = async (url: string): Promise<ImportedImage> => {
     if (!canInsertImage || !editor?.isEditable) throw new Error('当前无法插入图片。');
     if (uploadInFlight.current) throw new Error('请等待当前附件上传完成。');
+    requireArticleAttachmentSlots(editor.state.doc, 1);
     uploadInFlight.current = true;
     setUploading(true);
     try {
@@ -1665,7 +1675,10 @@ function EditorSession({
       throw new Error('当前无法插入图片。');
     }
     if (editor.state.doc !== imageInsert.doc) throw new Error('正文已变更，请关闭弹窗后重新选择插入位置。');
-    if (imported) localFiles.current.set(imported.id, {file: imported.file, revision: readRevision, draftId});
+    if (imported) {
+      requireArticleAttachmentSlots(editor.state.doc, 1);
+      localFiles.current.set(imported.id, {file: imported.file, revision: readRevision, draftId});
+    }
     const inserted = editor.chain().focus().insertContentAt(imageInsert.range, {
       type: 'image',
       attrs: {...attributes, nodeId: articleRandomId(), ...(imported ? {attachmentId: imported.id} : {})},
@@ -1692,6 +1705,7 @@ function EditorSession({
     if (alreadyInserted()) {
       return;
     }
+    requireArticleAttachmentSlots(editor.state.doc, 1);
     const anchor = trackArticleUploadPosition(editor, editor.state.selection.from);
     const credential = currentAiCredential();
     uploadInFlight.current = true;
@@ -1708,15 +1722,7 @@ function EditorSession({
       if (position === undefined) {
         throw new Error('原插图位置已失效，请在正文重新选择位置后重试。');
       }
-      let references = 0;
-      editor.state.doc.descendants(node => {
-        if (node.attrs.attachmentId) {
-          references++;
-        }
-      });
-      if (references >= 32) {
-        throw new Error('每篇文章最多引用 32 个附件。');
-      }
+      requireArticleAttachmentSlots(editor.state.doc, 1);
       if (attachment.mediaType !== 'image/png' || !editor.commands.insertContentAt(position, {
         type: 'image', attrs: {nodeId: artifact.artifactId, attachmentId: attachment.id, alt: 'AI 生成插图'},
       }, {updateSelection: false})) {
@@ -1909,6 +1915,12 @@ function EditorSession({
     </div>
   </div>;
   const warning = uiError || writing.error;
+  const attachmentDoc = collaboration && canWrite ? editor?.state.doc : undefined;
+  const attachmentSlotsHint = useMemo(() => {
+    if (!attachmentDoc) return undefined;
+    const remaining = Math.max(0, ARTICLE_MAX_ATTACHMENT_REFERENCES - countArticleAttachmentReferences(attachmentDoc));
+    return `正文附件剩余名额 ${remaining} / ${ARTICLE_MAX_ATTACHMENT_REFERENCES}`;
+  }, [attachmentDoc]);
   const canLocateIssue = !uiError && !!writing.documentIssuePath && !!editor && format !== 'markdown' && !versionOpen;
   const locateDocumentIssue = () => {
     if (!editor || editor.isDestroyed || !writing.documentIssuePath) return;
@@ -1926,6 +1938,9 @@ function EditorSession({
     element?.animate?.([{backgroundColor: 'var(--ant-color-warning-bg)'}, {backgroundColor: 'transparent'}], 1600);
   };
   const feedback = <>
+    {attachmentSlotsHint && <Typography.Text type="secondary" className="block px-3 py-1 text-xs">
+      {attachmentSlotsHint}
+    </Typography.Text>}
     {noticeError && <Alert type="warning" title={noticeError} showIcon
                            closable={{...closeNotice, onClose: () => setNoticeError('')}}/>}
     {classicLayout && model.draft &&
@@ -2472,6 +2487,7 @@ function EditorSession({
       </div>
     </Modal>
     {imageInsert && canInsertImage && <ImageInputDialog isOpen httpsOnly
+                                                        uploadHint={attachmentSlotsHint}
                                                         onOpenChange={open => !open && setImageInsert(undefined)}
                                                         onSubmit={insertImage}
                                                         onUpload={collaboration ? async file => {

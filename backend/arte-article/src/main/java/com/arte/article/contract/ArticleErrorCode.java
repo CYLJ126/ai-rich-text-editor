@@ -3,6 +3,8 @@ package com.arte.article.contract;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
 
+import static com.arte.article.pojo.ArticleContentLimits.MAX_ATTACHMENT_REFERENCES;
+
 /**
  * 文章对外错误
  * <p>
@@ -40,6 +42,7 @@ public enum ArticleErrorCode implements MyEnum<String> {
     IDEMPOTENCY_CONFLICT(409, "操作键冲突"),
     // 正文不符合文章结构约束
     INVALID_DOCUMENT(422, "文章正文无效"),
+    ATTACHMENT_REFERENCE_LIMIT(422, "每版正文最多引用 " + MAX_ATTACHMENT_REFERENCES + " 个附件，请减少附件引用后重试"),
     ATTACHMENT_UPLOAD_MISMATCH(422, "服务器收到的内容与所选文件不一致，请重新选择文件后上传"),
     ATTACHMENT_IMAGE_INVALID(422, "图片无法解码或实际格式与文件类型不符，请重新导出为 PNG、JPEG 或 GIF 后上传"),
     ATTACHMENT_IMAGE_TOO_LARGE(422, "图片超过 1600 万像素，请缩小宽高后上传"),
