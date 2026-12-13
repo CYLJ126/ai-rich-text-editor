@@ -1,6 +1,8 @@
 package com.arte.ai.admission;
 
+import com.arte.ai.api.control.ConnectionManager;
 import com.arte.ai.application.gateway.DefaultModelGateway;
+import com.arte.ai.application.support.TextInputs;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.context.ExecutionContextFactory;
@@ -12,6 +14,8 @@ import com.arte.ai.infrastructure.provider.deepseek.DeepSeekGenerationProviderAd
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekWire;
 import com.arte.ai.infrastructure.provider.openai.OpenAiResponsesProviderAdapter;
 import com.arte.ai.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.control.ResolvedBinding;
@@ -376,6 +380,31 @@ public class GenerationGatewayTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void httpBorrowReusesTheGatewayConnectionOnlyForPreparedTextChat(boolean prepared) throws Exception {
+        try (var rig = new Rig()) {
+            var gateway = new DefaultModelGateway(rig.catalog, rig.catalog, rig.connections,
+                    List.of(new GenerationRoute<>(rig.route.provider(), rig.route.protocol(), rig.runtime)), Clock.systemUTC());
+            var call = rig.call();
+            var generation = gateway.generate(call);
+            if (prepared) {
+                var now = Clock.systemUTC().instant();
+                var messages = call.request().input().messages();
+                var snapshot = new ContextSnapshot("text-snapshot", null, call.binding().definition(), messages,
+                        List.of(), new ContextBudget(call.binding().contextWindowTokens(), 128, 128, 0),
+                        TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER,
+                        List.of(), TextInputs.contentDigest(messages), now, now.plusSeconds(20));
+                generation = generation.contextWrite(context -> context.put(ContextSnapshot.class, snapshot));
+            }
+            assertInstanceOf(GenerationSignal.Result.class, generation.collectList().block(WAIT).getLast());
+            assertEquals(prepared ? 3 : 4, rig.connectionResolutions.get());
+            assertEquals(2, rig.modelAuthorizationChecks.get());
+            assertEquals(1, rig.credentialReads.get());
+            assertEquals(1, rig.requests.get());
+        }
+    }
+
     @Test
     public void resourceWarmupDoesNotSendAndDoneWithAnOpenHttpTailHasBoundedDrain() throws Exception {
         try (var rig = new Rig()) {
@@ -418,6 +447,7 @@ public class GenerationGatewayTest {
         final AtomicReference<String> requestPath = new AtomicReference<>();
         final AtomicReference<String> token = new AtomicReference<>("test-token-one");
         final AtomicInteger requests = new AtomicInteger(), credentialReads = new AtomicInteger(), releases = new AtomicInteger();
+        final AtomicInteger connectionResolutions = new AtomicInteger();
         final AtomicInteger modelAuthorizationChecks = new AtomicInteger();
         final AtomicInteger sourceChecks = new AtomicInteger();
         boolean revokeSourceAfterCredentialRead;
@@ -430,6 +460,7 @@ public class GenerationGatewayTest {
         final com.arte.ai.config.ChatCompletionsSseOptions generation;
         final TestControlCatalog catalog;
         final ExecutionContextFactory factory;
+        final ConnectionManager connections;
         final HttpConnectionRuntime runtime;
         final ConnectionDefinition connection;
         final GenerationRoute<DeepSeekWire.Request, SseFrame, HttpConnectionRuntime.Handle> route;
@@ -540,8 +571,9 @@ public class GenerationGatewayTest {
                 }
                 return new ConnectionCredentialResolver.BearerCredential(token.get());
             });
-            com.arte.ai.api.control.ConnectionManager connections = new com.arte.ai.api.control.ConnectionManager() {
+            connections = new ConnectionManager() {
                 public Mono<ConnectionDefinition> resolve(com.arte.core.pojo.reference.DefinitionRef ref, com.arte.ai.common.execution.ExecutionContext context) {
+                    connectionResolutions.incrementAndGet();
                     return catalog.resolveConnection(ref, context);
                 }
 

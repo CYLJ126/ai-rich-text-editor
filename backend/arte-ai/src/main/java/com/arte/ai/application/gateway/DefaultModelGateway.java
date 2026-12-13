@@ -5,10 +5,12 @@ import com.arte.ai.api.control.CapabilityCatalog;
 import com.arte.ai.api.control.ConnectionManager;
 import com.arte.ai.application.control.ModelControlService;
 import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.context.ExecutionRuntimeContext;
 import com.arte.ai.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ai.infrastructure.http.GenerationException;
 import com.arte.ai.infrastructure.http.HttpConnectionRuntime;
 import com.arte.ai.infrastructure.http.OpenAiResponsesProtocolAdapter;
+import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.*;
 import com.arte.ai.pojo.execution.GatewayCall;
 import com.arte.ai.pojo.execution.Usage;
@@ -23,6 +25,7 @@ import com.arte.ai.spi.auth.OutboundInvocationAuthority;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.context.ContextView;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -43,6 +46,18 @@ import java.util.function.Supplier;
  * @since 2026/10/6 14:01 ✾
  */
 public final class DefaultModelGateway implements ModelGateway {
+
+    private record PreparedConnection(ConnectionManager manager, GatewayCall<?> call, ConnectionDefinition definition) {
+    }
+
+    /** 校验网关为本次借用安装的精确连接，后续 HTTP 外发仍独立授权。 */
+    public static boolean connectionPreparedForBorrow(ContextView values, ConnectionManager manager,
+                                                       ExecutionRuntimeContext runtime, ConnectionDefinition definition) {
+        var prepared = values.<PreparedConnection>getOrDefault(PreparedConnection.class, null);
+        return prepared != null && prepared.manager() == manager && prepared.call().runtime() == runtime
+                && values.getOrDefault(GatewayCall.class, null) == prepared.call()
+                && prepared.definition().equals(definition);
+    }
 
     private final CapabilityCatalog capabilities;
     private final BindingManager bindings;
@@ -247,7 +262,7 @@ public final class DefaultModelGateway implements ModelGateway {
     private <Q, S, H> Flux<GenerationSignal> exchange(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
                                                       Mono<List<ProviderContinuationMaterial>> continuations, ConnectionDefinition connection,
                                                       GenerationRoute<Q, S, H> route) {
-        return Flux.defer(() -> {
+        return Flux.deferContextual(gatewayContext -> {
             var interruption = new AtomicReference<Throwable>();
             // takeUntilOther 的 other.onError 不保证取消主流。将停止原因转换为值，
             // 先触发主流取消／usingWhen 清理，再把原原因交给 Provider 聚合失败事实。
@@ -256,6 +271,13 @@ public final class DefaultModelGateway implements ModelGateway {
                 return Mono.just(Boolean.TRUE);
             });
             var runtime = route.runtime();
+            var snapshot = gatewayContext.<ContextSnapshot>getOrDefault(ContextSnapshot.class, null);
+            var input = call.request().input();
+            boolean reuseConnection = runtime instanceof HttpConnectionRuntime && tools == null && snapshot != null
+                    && !snapshot.hasSystemMessage() && snapshot.sources().isEmpty() && input.sources().isEmpty()
+                    && input.action() == null && input.vision() == null && input.tools().isEmpty()
+                    && call.runtime().execution().parentExecutionId() == null
+                    && call.request().context().equals(call.runtime().execution());
             var frames = continuations.flatMapMany(materials -> {
                 VisionInput vision = call.request().input().vision();
                 ChatImages access = vision == null ? null : images.get();
@@ -274,7 +296,13 @@ public final class DefaultModelGateway implements ModelGateway {
                 }
                 Mono<Void> visionAuthority = vision == null ? Mono.empty() : Mono.defer(() -> access.authorize(call.runtime().execution(), vision))
                         .onErrorMap(error -> GenerationException.beforeSend("IMAGE_CONTENT_UNAVAILABLE"));
-                return mapped.flatMapMany(request -> Flux.usingWhen(runtime.acquire(connection, call.runtime()),
+                return mapped.flatMapMany(request -> {
+                    var acquire = runtime.acquire(connection, call.runtime());
+                    if (reuseConnection) {
+                        acquire = acquire.contextWrite(scope -> scope.put(PreparedConnection.class,
+                                new PreparedConnection(connections, call, connection)));
+                    }
+                    return Flux.usingWhen(acquire,
                                 lease -> {
                                     if (vision == null) {
                                         return route.protocol().exchange(request, lease, call);
@@ -289,7 +317,8 @@ public final class DefaultModelGateway implements ModelGateway {
                                 withCall = withCall.put(ToolSetSnapshot.class, tools);
                             }
                             return vision == null ? withCall : OutboundInvocationAuthority.bind(withCall, visionAuthority);
-                        }));
+                        });
+                });
             }).takeUntilOther(stop).concatWith(Flux.defer(() -> interruption.get() == null
                     ? Flux.empty() : Flux.error(interruption.get())));
             return route.provider().mapStream(frames, call, tools);

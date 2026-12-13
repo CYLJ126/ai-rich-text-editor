@@ -2,6 +2,7 @@ package com.arte.ai.infrastructure.http;
 
 import com.arte.ai.api.control.ConnectionManager;
 import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.gateway.DefaultModelGateway;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.application.support.InvocationTiming;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -249,9 +250,11 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
      * @return 订阅后产生受控连接租约的冷 Mono，校验或获取失败通过错误信号返回
      */
     private Mono<Lease<Handle>> acquire(ConnectionDefinition definition, ExecutionRuntimeContext runtime, Mode mode) {
-        return Mono.<Lease<Handle>>defer(() -> {
+        return Mono.<Lease<Handle>>deferContextual(context -> {
                     checkActive(runtime);
-                    return connections.resolve(definition.definition(), runtime.execution()).flatMap(current -> {
+                    var resolved = mode == Mode.MODEL && DefaultModelGateway.connectionPreparedForBorrow(context, connections, runtime, definition)
+                            ? Mono.just(definition) : connections.resolve(definition.definition(), runtime.execution());
+                    return resolved.flatMap(current -> {
                         if (!current.equals(definition) || current.state() != ConnectionDefinition.State.ENABLED) {
                             return Mono.error(GenerationException.beforeSend("CONNECTION_CONFIGURATION_CHANGED"));
                         }
