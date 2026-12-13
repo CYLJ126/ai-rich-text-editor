@@ -106,6 +106,29 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 && (scheduling.toolManifest() == null || !scheduling.toolManifest().equals(nodeManifest))) {
             return Mono.error(new DispatchSchedulingException(NODE_NOT_READY));
         }
+        return transactions.isTransactionActive().flatMap(active -> active
+                ? claimClassLocked(type, workerId, lease, limit)
+                : poolReadyAndQueueEmpty(type).flatMap(empty -> empty ? Mono.just(List.of())
+                        : claimClassLocked(type, workerId, lease, limit)));
+    }
+
+    private Mono<Boolean> poolReadyAndQueueEmpty(WorkClass type) {
+        // 空扫只跳过本轮领取。池未初始化、策略不匹配或有候选时，仍交给原事务作权威判断。
+        return database.sql("""
+                SELECT NOT EXISTS (
+                    SELECT 1 FROM arte_ai_outbox
+                    WHERE kind = 'DISPATCH' AND work_class = :type AND delivered = 0
+                      AND lease_until <= TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000
+                ) AS queue_empty
+                FROM arte_ai_dispatch_pool
+                WHERE pool_key = 'default' AND policy_digest = :policy AND manifest_digest = :manifest
+                """).bind("type", type.name()).bind("policy", policyDigest)
+                .bind("manifest", Objects.requireNonNullElse(scheduling.toolManifest(), ""))
+                .map((row, metadata) -> row.get("queue_empty", Integer.class) == 1)
+                .one().defaultIfEmpty(false);
+    }
+
+    private Mono<List<OutboxMessage>> claimClassLocked(WorkClass type, String workerId, Duration lease, int limit) {
         return transactions.required(() -> lockKey(CanonicalJson.key("dispatch-scheduling", "v1")).then(requirePool()).then(databaseTime())
                 .flatMap(now -> ready(type, now).flatMap(candidates -> {
                     if (candidates.isEmpty()) return Mono.just(List.of());

@@ -56,4 +56,9 @@ public interface ExecutionPreparationAuthorizationResolver extends ExecutionAuth
      * @return 已验证的准备结果，或授权、配置错误
      */
     Mono<Preparation> prepare(String name, String tenantId, String workspaceId, Set<String> scopes);
+
+    /** 准备预检所需的配置，后续写入和派发仍独立复核。 */
+    default Mono<Preparation> preparePreview(String name, String tenantId, String workspaceId, Set<String> scopes) {
+        return prepare(name, tenantId, workspaceId, scopes);
+    }
 }

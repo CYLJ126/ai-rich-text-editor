@@ -88,6 +88,11 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
     }
 
     @Override
+    public Mono<Preparation> preparePreview(String name, String tenantId, String workspaceId, Set<String> requested) {
+        return preparePreview(name, new Scope(tenantId, workspaceId), requested, null);
+    }
+
+    @Override
     public Mono<Snapshot> readSnapshot(String name, String tenantId, String workspaceId, Set<String> requested, boolean includeConfiguration) {
         return readSnapshot(name, new Scope(tenantId, workspaceId), requested, includeConfiguration);
     }
@@ -115,6 +120,16 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
     @Override
     public Mono<PreparedConfiguration> prepareConfigurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
         return prepare(context).map(value -> new PreparedConfiguration(value.configuration(), value.catalogRevision()));
+    }
+
+    @Override
+    public Mono<PreparedConfiguration> preparePreviewConfigurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        var authorization = context.authorization();
+        var principal = authorization.principal();
+        if (principal.kind() != ExecutionPrincipal.Kind.USER) return Mono.error(denied());
+        return preparePreview(principal.subjectName(), new Scope(authorization.tenantId(), authorization.workspaceId()),
+                authorization.scopes(), principal)
+                .map(prepared -> new PreparedConfiguration(prepared.configuration(), prepared.catalogRevision()));
     }
 
     @Override
@@ -158,6 +173,42 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
                     return governance.completeLockedConfiguration(workspace.settings())
                             .flatMap(state -> configuration(authorization, scope, authorization.scopes(), state, true));
                 }));
+    }
+
+    private Mono<Preparation> preparePreview(String account, Scope scope, Set<String> requested, ExecutionPrincipal expected) {
+        var actions = Set.copyOf(requested);
+        if (!R2dbcModelDispatchControl.validAdmissionScopes(actions)) return Mono.error(denied());
+        var locked = Mono.defer(() -> prepare(account, scope, actions, expected));
+        return transactions.isTransactionActive().flatMap(active -> active ? locked
+                : transactions.readOnly(() -> identities.findAuthenticatedActorInSnapshot(account)
+                        .flatMap(actor -> previewInSnapshot(actor, scope, actions, expected)))
+                        // 缺少稳定绑定时回到原事务，创建绑定与验证本次资格仍一起提交。
+                        .switchIfEmpty(locked))
+                .onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
+                        ? failure : new AccessDeniedException("Workspace AI access denied", failure));
+    }
+
+    private Mono<Preparation> previewInSnapshot(R2dbcRbacIdentityService.CurrentActor actor, Scope scope,
+                                                Set<String> actions, ExecutionPrincipal expected) {
+        var principal = actor.actor().principal();
+        var executionPrincipal = ExecutionPrincipal.from(principal, actor.accountName());
+        if (expected != null && !expected.equals(executionPrincipal)) return Mono.error(denied());
+        boolean reconcile = actions.contains(RECONCILIATION);
+        boolean invoke = actions.contains(INVOKE);
+        var action = reconcile ? WORKSPACE_RECONCILE : invoke ? WORKSPACE_AI_USE : WORKSPACE_READ;
+        return control.workspaceInSnapshot(principal, scope, reconcile).flatMap(workspace -> {
+            if (DefaultRolePermissions.workspace(action, workspace) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
+            var budgetAdmin = actions.contains(BUDGET_ADMIN)
+                    ? control.budgetAdminInSnapshot(actor.accountName()).flatMap(allowed -> allowed ? Mono.empty() : Mono.error(denied()))
+                    : Mono.empty();
+            return budgetAdmin.then(governance.configurationState(scope, false)).flatMap(state -> {
+                var settings = state.configuration();
+                if (settings == null || invoke && !settings.enabled()) return Mono.error(denied());
+                var authorization = new ExecutionAuthorization(executionPrincipal, scope.tenantId(), scope.workspaceId(),
+                        actions, "workspace-ai:" + settings.version());
+                return configuration(authorization, scope, actions, state, false, true);
+            });
+        });
     }
 
     Mono<Snapshot> readSnapshot(String account, Scope scope, Set<String> requested, boolean includeConfiguration) {
@@ -226,6 +277,11 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
 
     private Mono<Preparation> configuration(ExecutionAuthorization authorization, Scope scope, Set<String> grantScopes,
                                             ConfigurationState state, boolean lock) {
+        return configuration(authorization, scope, grantScopes, state, lock, false);
+    }
+
+    private Mono<Preparation> configuration(ExecutionAuthorization authorization, Scope scope, Set<String> grantScopes,
+                                            ConfigurationState state, boolean lock, boolean preview) {
         var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), authorization.principal().subjectId());
         if (state.configuration() == null || !authorization.grantRef().equals("workspace-ai:" + state.configuration().version())) {
             return Mono.error(unavailable());
@@ -234,17 +290,19 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
                 R2dbcModelDispatchControl.catalog(database, json, lock).flatMap(current -> {
                     long revision = current.getT1();
                     if (revision == 0) return Mono.error(unavailable());
-                    return publications(scope, state.configuration().models(), authorization.scopes().contains(RECONCILIATION), lock)
+                    return publications(scope, state.configuration().models(), authorization.scopes().contains(RECONCILIATION), lock, preview)
                             .map(published -> new Preparation(authorization,
                                     configuration(authorization, grantScopes, current.getT2(), state, budgets, published), revision));
                 }));
     }
 
-    private Mono<List<ModelPublication>> publications(Scope scope, List<ModelSelection> selections, boolean reconciliation, boolean lock) {
+    private Mono<List<ModelPublication>> publications(Scope scope, List<ModelSelection> selections, boolean reconciliation,
+                                                      boolean lock, boolean preview) {
         if (!publicationEnabled || reconciliation) return Mono.just(List.of());
         var operations = models.getIfAvailable();
         if (operations == null) return Mono.error(unavailable());
-        return operations.scopePublications(scope, lock).flatMap(releases -> {
+        var releasesInScope = preview ? operations.previewPublications(scope) : operations.scopePublications(scope, lock);
+        return releasesInScope.flatMap(releases -> {
             if (releases.size() > 256) return Mono.error(unavailable());
             var selected = releases.stream()
                     .filter(release -> selections.contains(new ModelSelection(release.resource().resourceId(), release.binding())))

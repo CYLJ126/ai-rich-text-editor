@@ -125,6 +125,14 @@ public final class AiHttpContext {
         return RequestObservation.observe(executionContextFactory.prepare(authentication, contextRequest, work));
     }
 
+    public <T> Mono<T> preparePreview(Authentication authentication, ConversationRequests.Scope scope, Set<String> scopes,
+                                      Duration timeout, Function<ExecutionContext, Mono<T>> work) {
+        validate(scope, timeout, null, null);
+        var request = new ExecutionContextRequest(scope.tenantId(), scope.workspaceId(), scopes,
+                timeout, RequestObservation.currentTraceId(), null, properties.releaseRef(), null);
+        return RequestObservation.observe(executionContextFactory.preparePreview(authentication, request, work));
+    }
+
     private void validate(ConversationRequests.Scope scope, Duration timeout, String budgetRef, String idempotencyKey) {
         ContractChecks.id(scope.tenantId(), "tenantId");
         ContractChecks.id(scope.workspaceId(), "workspaceId");

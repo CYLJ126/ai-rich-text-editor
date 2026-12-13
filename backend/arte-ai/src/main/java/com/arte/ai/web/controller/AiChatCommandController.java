@@ -116,7 +116,7 @@ public class AiChatCommandController {
     @PostMapping("/preflight")
     public Mono<ResultContext<Preview>> preflight(@Valid @RequestBody Draft request, Authentication authentication, Locale locale) {
         var session = capture(authentication);
-        return contexts.prepare(authentication, request.scope(), SEND, controlTimeout, null, null,
+        return contexts.preparePreview(authentication, request.scope(), SEND, controlTimeout,
                         current -> commands.preflight(request.intent(), session, current))
                 .map(value -> success(value, locale));
     }

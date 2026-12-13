@@ -58,6 +58,11 @@ public interface AiControlConfigurationSource {
         return Mono.fromCallable(() -> prepareConfiguration(context)).subscribeOn(legacyScheduler);
     }
 
+    /** 为预检重新读取配置。受理、写入和外发的权威复核由各自的边界执行。 */
+    default Mono<PreparedConfiguration> preparePreviewConfigurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        return prepareConfigurationReactive(context, legacyScheduler);
+    }
+
     /**
      * 发送前重新检查当前资格。仅当前资格有效且配置版本一致时，才可复用配置内容。
      * 默认完整读取；实现不能只凭版本相同跳过身份、成员、策略和空间状态检查。

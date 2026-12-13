@@ -428,6 +428,14 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<List<ModelPublications.Release>> scopePublications(Scope scope, boolean lock) {
+        return scopePublications(scope, lock, lock);
+    }
+
+    Mono<List<ModelPublications.Release>> previewPublications(Scope scope) {
+        return scopePublications(scope, false, true);
+    }
+
+    private Mono<List<ModelPublications.Release>> scopePublications(Scope scope, boolean lock, boolean batchModels) {
         String suffix = lock ? " FOR UPDATE" : "";
         var local = database.sql("""
                         SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
@@ -451,10 +459,11 @@ public final class R2dbcModelAclOperations {
                     var old = unique.putIfAbsent(release.binding(), release);
                     if (old != null && !old.equals(release)) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
                 }).flatMap(releases -> {
-                    boolean batch = lock && releases.size() <= 256;
-                    var locked = batch ? lockModels(database, json, releases.values().stream().map(ModelPublications.Release::resource).toList())
+                    boolean batch = batchModels && releases.size() <= 256;
+                    var models = batch ? readModels(database, json,
+                            releases.values().stream().map(ModelPublications.Release::resource).toList(), lock)
                             : Mono.<Map<ResourceRef, ModelResource>>just(Map.of());
-                    return locked.flatMapMany(resources -> Flux.fromIterable(releases.values()).concatMap(release -> {
+                    return models.flatMapMany(resources -> Flux.fromIterable(releases.values()).concatMap(release -> {
                         var modelRead = batch ? Mono.justOrEmpty(resources.get(release.resource()))
                                 : model(database, json, release.resource(), lock);
                         return modelRead.flatMap(model -> {
@@ -1692,6 +1701,11 @@ public final class R2dbcModelAclOperations {
     }
 
     static Mono<Map<ResourceRef, ModelResource>> lockModels(DatabaseClient database, PlatformJson json, List<ResourceRef> refs) {
+        return readModels(database, json, refs, true);
+    }
+
+    private static Mono<Map<ResourceRef, ModelResource>> readModels(DatabaseClient database, PlatformJson json,
+                                                                  List<ResourceRef> refs, boolean lock) {
         if (refs.isEmpty()) return Mono.just(Map.of());
         var byKey = new LinkedHashMap<String, ResourceRef>();
         for (var ref : refs) {
@@ -1700,14 +1714,14 @@ public final class R2dbcModelAclOperations {
         }
         if (byKey.size() == 1) {
             var ref = byKey.values().iterator().next();
-            return currentModel(database, json, ref).map(model -> Map.of(ref, model))
+            return model(database, json, ref, lock).map(model -> Map.of(ref, model))
                     .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
         }
         return database.sql("""
                         SELECT resource_key, tenant_id, resource_id, workspace_id, payload, version
                         FROM arte_ai_model_resource WHERE resource_key IN (:keys)
-                        ORDER BY resource_key FOR UPDATE
-                        """).bind("keys", byKey.keySet())
+                        ORDER BY resource_key
+                        """ + (lock ? " FOR UPDATE" : "")).bind("keys", byKey.keySet())
                 .map((row, metadata) -> {
                     var ref = byKey.get(row.get("resource_key", String.class));
                     if (ref == null) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);

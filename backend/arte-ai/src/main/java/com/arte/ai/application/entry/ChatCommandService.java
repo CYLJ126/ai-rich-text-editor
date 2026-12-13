@@ -315,9 +315,9 @@ public final class ChatCommandService {
                     String confirmation = UUID.randomUUID().toString();
                     var previewContext = new ExecutionContext(trusted.executionId(), trusted.traceId(), trusted.authorization(),
                             trusted.deadline(), null, null, trusted.releaseRef(), CanonicalJson.key("public-chat-preview-v1", confirmation));
-                    return authorization.prepare(previewContext, SEND_SCOPES, true, preview ->
+                    return authorization.preparePreview(previewContext, SEND_SCOPES, preview ->
                                     prepare(intent, intent.imageGeneration() ? new Settings(null, List.of())
-                                            : d.settings().apply(intent.assistant(), intent.tools()), session, preview, confirmation))
+                                            : d.settings().apply(intent.assistant(), intent.tools()), session, preview, confirmation, true))
                             .flatMap(prepared -> saveTicket(c, confirmation, prepared.plan(), prepared.snapshotExpiry())
                                     .flatMap(ticket -> confirmedScope(c).map(java.util.Optional::of)
                                             .defaultIfEmpty(java.util.Optional.empty()).map(scope -> {
@@ -363,7 +363,7 @@ public final class ChatCommandService {
                         var validation = new ExecutionContext(ids.executionId(), trusted.traceId(), trusted.authorization(),
                                 trusted.deadline(), null, null, trusted.releaseRef(), ids.downstreamKey());
                         return authorization.prepare(validation, SEND_SCOPES, true, checked ->
-                                        prepare(intent, ticket.plan().settings(), session, checked, ids.turnId()))
+                                        prepare(intent, ticket.plan().settings(), session, checked, ids.turnId(), false))
                                 .flatMap(prepared -> {
                                     require(ticket.plan().equals(prepared.plan()), AI_VERSION_CONFLICT);
                                     RegistrationIds registrationIds = prepared.originalTurnId() == null ? ids
@@ -488,7 +488,7 @@ public final class ChatCommandService {
                 var fixed = new ExecutionContext(original.executionId(), trusted.traceId(), trusted.authorization(),
                         original.deadline(), null, null, original.releaseRef(), original.downstreamKey());
                 var prepared = authorization.prepare(fixed, SEND_SCOPES, true, refreshed ->
-                        prepare(intent, original.plan().settings(), session, refreshed, original.turnId()));
+                        prepare(intent, original.plan().settings(), session, refreshed, original.turnId(), false));
                 return prepared.flatMap(plan -> {
                     // S1 pending plans lack the resource and candidate evidence required by this version.
                     require(original.plan().equals(plan.plan()), AI_VERSION_CONFLICT);
@@ -515,7 +515,7 @@ public final class ChatCommandService {
     }
 
     private Mono<Prepared> prepare(Intent intent, Settings settings, ToolManagementAccess.Session session,
-                                   ExecutionContext current, String turnId) {
+                                   ExecutionContext current, String turnId, boolean preview) {
         if (intent.imageGeneration()) {
             return imageGeneration(intent, settings, current, turnId);
         }
@@ -544,7 +544,7 @@ public final class ChatCommandService {
                                 }
                                 require(!Boolean.TRUE.equals(intent.readOnlyTools()), AI_CHAT_SELECTION_NOT_SUPPORTED);
                                 require(configured(gateways).supportsTextChat(entitlement.binding(), entitlement.connection()), AI_UNSUPPORTED_CAPABILITY);
-                                return text(intent, settings, current, turnId, entitlement.binding(), limit, scope, policy.maxOutputBytes());
+                                return text(intent, settings, current, turnId, entitlement.binding(), limit, scope, policy.maxOutputBytes(), preview);
                             }
                             require(intent.content().isEmpty() && intent.resources().isEmpty()
                                     && intent.rewriteSource() == null, AI_CONTEXT_SELECTION_NOT_SUPPORTED);
@@ -603,7 +603,7 @@ public final class ChatCommandService {
 
     private Mono<Prepared> text(Intent intent, Settings settings, ExecutionContext current, String turnId,
                                 ResolvedBinding model, ExecutionOptions.SpendLimit limit,
-                                String scope, long maxOutputBytes) {
+                                String scope, long maxOutputBytes, boolean preview) {
         var context = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), current.deadline(),
                 null, intent.modelBudgetRef(), current.releaseRef(), current.idempotencyKey());
         var budget = new ContextBudget(model.contextWindowTokens(), intent.maxInputTokens(), intent.generation().maxOutputTokens(), 0);
@@ -615,7 +615,7 @@ public final class ChatCommandService {
                 .switchIfEmpty(Mono.error(new AdmissionException(AI_BUDGET_NOT_AVAILABLE))).flatMap(account -> {
                     require(account.rateVersion().equals(limit.rate()) && account.limit().currency().equals(limit.maximum().currency()), AI_RATE_MISMATCH);
                     require(account.available().compareTo(limit.maximum().amount()) >= 0, AI_INSUFFICIENT_BUDGET);
-                    return authorization.prepare(context, SEND_SCOPES, true, trusted ->
+                    Function<ExecutionContext, Mono<Prepared>> assemble = trusted ->
                             authorization.resourceContexts().pin(intent.resources(), trusted).flatMap(refs ->
                                     content(intent, trusted).flatMap(parts -> {
                                         ChatMessage message = new ChatMessage(turnId, ChatMessage.Role.USER, parts, List.of(), null);
@@ -645,7 +645,9 @@ public final class ChatCommandService {
                                                             configuration, List.of(limit.maximum()), List.of(intent.modelBudgetRef()),
                                                             scope, refs, vision, submit));
                                         });
-                                    })));
+                                    }));
+                    return preview ? authorization.preparePreview(context, SEND_SCOPES, assemble)
+                            : authorization.prepare(context, SEND_SCOPES, true, assemble);
                 });
     }
 

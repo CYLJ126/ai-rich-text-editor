@@ -63,6 +63,15 @@ public final class ExecutionContextFactory {
      */
     public <T> Mono<T> prepare(Authentication captured, ExecutionContextRequest request, Instant fixedDeadline,
                                Function<ExecutionContext, Mono<T>> work) {
+        return prepare(captured, request, fixedDeadline, false, work);
+    }
+
+    public <T> Mono<T> preparePreview(Authentication captured, ExecutionContextRequest request, Function<ExecutionContext, Mono<T>> work) {
+        return prepare(captured, request, null, true, work);
+    }
+
+    private <T> Mono<T> prepare(Authentication captured, ExecutionContextRequest request, Instant fixedDeadline,
+                                boolean preview, Function<ExecutionContext, Mono<T>> work) {
         if (!(authorizationResolver instanceof ExecutionPreparationAuthorizationResolver preparations)
                 || captured == null || !captured.isAuthenticated() || captured instanceof AnonymousAuthenticationToken) {
             return create(captured, request, fixedDeadline).flatMap(work).timeout(request.timeout());
@@ -74,7 +83,8 @@ public final class ExecutionContextFactory {
         return Mono.defer(() -> {
             AtomicReference<ExecutionPreparationAuthorizationResolver.Preparation> prepared = new AtomicReference<ExecutionPreparationAuthorizationResolver.Preparation>();
             ExecutionContextFactory scoped = new ExecutionContextFactory((authenticatedName, tenant, workspace, scopes) ->
-                    preparations.prepare(authenticatedName, tenant, workspace, scopes)
+                    (preview ? preparations.preparePreview(authenticatedName, tenant, workspace, scopes)
+                            : preparations.prepare(authenticatedName, tenant, workspace, scopes))
                             .doOnNext(prepared::set)
                             .map(ExecutionPreparationAuthorizationResolver.Preparation::authorization), clock);
             return scoped.create(UsernamePasswordAuthenticationToken.authenticated(name, null, List.of()), request, fixedDeadline)

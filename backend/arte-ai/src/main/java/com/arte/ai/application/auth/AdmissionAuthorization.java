@@ -299,6 +299,15 @@ public final class AdmissionAuthorization {
      * @return 操作结果，或授权、期限、准备过程中的错误
      */
     public <T> Mono<T> prepare(ExecutionContext context, Set<String> required, boolean fresh, Function<ExecutionContext, Mono<T>> work) {
+        return prepare(context, required, fresh, false, work);
+    }
+
+    public <T> Mono<T> preparePreview(ExecutionContext context, Set<String> required, Function<ExecutionContext, Mono<T>> work) {
+        return prepare(context, required, true, true, work);
+    }
+
+    private <T> Mono<T> prepare(ExecutionContext context, Set<String> required, boolean fresh, boolean preview,
+                                Function<ExecutionContext, Mono<T>> work) {
         return Mono.deferContextual(values -> {
             if (!context.authorization().scopes().containsAll(required) || required.isEmpty()) {
                 return Mono.error(new AccessDeniedException("Execution scope denied"));
@@ -313,8 +322,10 @@ public final class AdmissionAuthorization {
             if (!fresh && ControlPreparation.find(values, context).isPresent()) {
                 return Mono.defer(() -> work.apply(context));
             }
-            return source.prepareConfigurationReactive(context, scheduler).timeout(remaining)
-                    .flatMap(prepared -> withConfiguration(context, prepared, work));
+            var prepared = preview ? source.preparePreviewConfigurationReactive(context, scheduler)
+                    : source.prepareConfigurationReactive(context, scheduler);
+            return prepared.timeout(remaining)
+                    .flatMap(configuration -> withConfiguration(context, configuration, work));
         });
     }
 

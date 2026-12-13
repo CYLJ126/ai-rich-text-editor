@@ -9864,6 +9864,60 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void chatPreviewMatchesLockedPreparationAndRejectsRevokedMembership() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions);
+        var control = new R2dbcModelDispatchControl(db, transactions, identities, json, clock);
+        var preparation = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities, control,
+                workspaceAiGovernance(json, clock, identities),
+                new StaticListableBeanFactory().getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class),
+                json, new AiProperties(true, "fixture-release", null), false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-chat-preview-tenant", RUN + "-chat-preview-space");
+        var actions = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.INVOKE);
+        var versionQuery = "SELECT version FROM arte_ai_control_head WHERE id = 1";
+        long previousVersion = db.sql(versionQuery).mapValue(Long.class).one().block(DEADLINE);
+        var catalog = new AiControlData.Catalog(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()));
+        long fixtureVersion = transactions.required(() -> seedRenameWorkspace(scope, subject, json)
+                .then(scopeSql(scope, """
+                        INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
+                        VALUES (:tenant, :workspace, :payload, 0)
+                        """).bind("payload", json.write(new AiControlData.WorkspaceConfiguration(scope, true, List.of(), 1, 0))).then())
+                .then(scopeSql(scope, """
+                        INSERT INTO arte_ai_workspace_budget_rule (tenant_id, workspace_id, payload, version)
+                        VALUES (:tenant, :workspace, :payload, 0)
+                        """).bind("payload", json.write(new AiControlData.BudgetRules(scope, List.of(), 0))).then())
+                .then(seedDispatchCatalog(catalog, subject, json)).then(db.sql(versionQuery).mapValue(Long.class).one()))
+                .block(FIXTURE_DEADLINE);
+        try {
+            var locked = preparation.prepare(ACTOR, scope.tenantId(), scope.workspaceId(), actions).block(DEADLINE);
+            var preview = preparation.preparePreview(ACTOR, scope.tenantId(), scope.workspaceId(), actions);
+            var current = preview.block(DEADLINE);
+            assertEquals(locked, current);
+
+            scopeSql(scope, """
+                    UPDATE arte_platform_workspace_member SET state = 1
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject
+                    """).bind("subject", subject).then().block(DEADLINE);
+            assertThrows(AccessDeniedException.class, () -> preview.block(DEADLINE));
+            var request = new ExecutionContext(RUN + "-revoked-chat", RUN, current.authorization(),
+                    clock.instant().plusSeconds(60), null, null, "fixture-release", RUN);
+            assertThrows(AccessDeniedException.class,
+                    () -> transactions.required(() -> preparation.requireInReactiveTransaction(request)).block(DEADLINE));
+        } finally {
+            transactions.required(() -> db.sql("UPDATE arte_ai_control_head SET version = :old WHERE id = 1 AND version = :test")
+                    .bind("old", previousVersion).bind("test", fixtureVersion).then()
+                    .then(db.sql("DELETE FROM arte_ai_control_revision WHERE version = :test").bind("test", fixtureVersion).then())
+                    .then(scopeSql(scope, "DELETE FROM arte_ai_workspace_budget_rule WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(scopeSql(scope, "DELETE FROM arte_ai_workspace_configuration WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject))).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void articleAiActorUsesTheSuppliedActiveSessionAfterSubscription() {
         try (var article = new AnnotationConfigApplicationContext()) {
             article.registerBean(DatabaseClient.class, () -> db);
@@ -17559,6 +17613,16 @@ class R2dbcMySqlIT {
         assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_outbox WHERE kind = 'DISPATCH' AND delivered = 0 AND work_class = 'GENERATION'")
                 .mapValue(Long.class).one().block(DEADLINE), "Use isolated classified-dispatch fixtures");
         try {
+            assertTrue(nativeStore.claimClass(kind, "worker", lease, 1, null).block(DEADLINE).isEmpty());
+            assertTrue(otherWorker.claimClass(kind, "other-reactive-worker", lease, 1, null).block(DEADLINE).isEmpty());
+            var differentPolicy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
+                    3, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, manifest);
+            var mismatched = aiOutbox(new AiExecutionProperties(false, differentPolicy.slots().total(),
+                    null, null, null, null, null, null, differentPolicy));
+            assertEquals(DispatchSchedulingException.Reason.NODE_NOT_READY,
+                    assertThrows(DispatchSchedulingException.class,
+                            () -> mismatched.claimClass(kind, "worker", lease, 1, null).block(DEADLINE)).reason());
+
             seedClassifiedDispatch(spaces.get(0), first, "shared", 1, false)
                     .then(seedClassifiedDispatch(spaces.get(0), sameSpace, "unused", 2, false))
                     .then(seedClassifiedDispatch(spaces.get(1), sameProvider, "shared", 3, false))
