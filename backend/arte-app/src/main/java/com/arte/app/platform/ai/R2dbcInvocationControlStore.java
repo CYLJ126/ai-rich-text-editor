@@ -1,5 +1,7 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ai.application.execution.ExecutionCancellationMonitor;
+import com.arte.ai.application.execution.ExecutionEventBroadcast;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.pojo.execution.*;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
@@ -7,9 +9,12 @@ import com.arte.ai.spi.persistence.InvocationControlStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.reactive.TransactionSynchronization;
+import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
 
 import java.util.Objects;
@@ -39,16 +44,28 @@ public final class R2dbcInvocationControlStore implements InvocationControlStore
     private final R2dbcBudgetSettlementService executions;
     private final R2dbcExecutionOutboxStore outbox;
     private final R2dbcExecutionCompletionStore completions;
+    private final ExecutionCancellationMonitor cancellationMonitor;
+    private final ExecutionEventBroadcast broadcast;
 
     public R2dbcInvocationControlStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                         R2dbcBudgetSettlementService executions, R2dbcExecutionOutboxStore outbox,
                                         R2dbcExecutionCompletionStore completions) {
+        this(database, transactions, codec, executions, outbox, completions, null, null);
+    }
+
+    @Autowired
+    public R2dbcInvocationControlStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
+                                        R2dbcBudgetSettlementService executions, R2dbcExecutionOutboxStore outbox,
+                                        R2dbcExecutionCompletionStore completions, ExecutionCancellationMonitor cancellationMonitor,
+                                        ExecutionEventBroadcast broadcast) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
         this.executions = executions;
         this.outbox = outbox;
         this.completions = completions;
+        this.cancellationMonitor = cancellationMonitor;
+        this.broadcast = broadcast;
     }
 
     @Override
@@ -87,7 +104,18 @@ public final class R2dbcInvocationControlStore implements InvocationControlStore
         return database.sql("SELECT operation_key FROM arte_ai_operation WHERE invocation_key = :id AND operation_key = :cancel FOR UPDATE")
                 .bind("id", invocationKey).bind("cancel", CANCEL).mapValue(String.class).one().hasElement()
                 .flatMap(marked -> marked ? Mono.empty() : writeReceipt(fact, invocationKey, CANCEL, digest, receipt)
-                        .then(cancelBeforeDispatch(owner, fact)));
+                        .then(cancelBeforeDispatch(owner, fact)).then(wakeAfterCommit(owner, fact.executionId())));
+    }
+
+    private Mono<Void> wakeAfterCommit(ExecutionOwner owner, String id) {
+        if (cancellationMonitor == null) return Mono.empty();
+        return TransactionSynchronizationManager.forCurrentTransaction().doOnNext(manager ->
+                manager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public Mono<Void> afterCommit() {
+                        return Mono.fromRunnable(() -> cancellationMonitor.committed(owner, id, broadcast));
+                    }
+                })).then();
     }
 
     private Mono<Void> cancelBeforeDispatch(ExecutionOwner owner, ExecutionFact fact) {

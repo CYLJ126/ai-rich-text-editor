@@ -2,6 +2,7 @@ package com.arte.ai.application.execution;
 
 import com.arte.ai.common.execution.LiveTextDelta;
 import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
 
 /**
@@ -26,6 +27,11 @@ public interface ExecutionEventBroadcast {
      * 无任务内容的派发检查提示；不等待消费者领取，不作为发送许可，LOCAL 实现无需广播。
      */
     default Mono<Void> publishDispatchWakeup() {
+        return Mono.empty();
+    }
+
+    /** 提示远端 Worker 检查已提交的取消事实。 */
+    default Mono<Void> publishCancellationWakeup(ExecutionOwner owner, String id) {
         return Mono.empty();
     }
 }

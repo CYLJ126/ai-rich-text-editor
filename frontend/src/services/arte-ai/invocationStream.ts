@@ -31,6 +31,7 @@ export async function watchInvocation(
   options: {
     signal: AbortSignal;
     onConnected?: () => void;
+    onReconciliationAvailable?: () => void;
     onText?: (delta: LiveTextNotification) => void;
   },
 ): Promise<void> {
@@ -90,6 +91,7 @@ export async function watchInvocation(
     after = event.sequence;
   }, {
     signal: options.signal,
+    onReconciliationAvailable: options.onReconciliationAvailable,
     onConnected: () => {
       options.onConnected?.();
       markChatLatency(request.invocationId, 'sseConnected');
@@ -101,7 +103,7 @@ export async function streamAiEvents(
   endpoint: 'watchInvocation' | 'watchInvocationThinking',
   request: InvocationQuery & { afterSequence?: number },
   onFrame: (frame: { type: string; id: string; payload: unknown }) => void | Promise<void>,
-  options: { signal: AbortSignal; onConnected?: () => void },
+  options: { signal: AbortSignal; onConnected?: () => void; onReconciliationAvailable?: () => void },
   frameLimit = MAX_FRAME_SIZE,
 ): Promise<void> {
   const controller = new AbortController();
@@ -140,6 +142,7 @@ export async function streamAiEvents(
       throw new Error('Invalid AI event stream');
     }
     options.onConnected?.();
+    if (response.headers.get('X-Arte-Event-Reconciliation') === 'v1') options.onReconciliationAvailable?.();
     reader = response.body.getReader();
     const cancelReader = () => {
       void reader?.cancel().catch(() => {

@@ -185,6 +185,16 @@ public final class R2dbcExecutionEventStore implements ExecutionEventStore {
     }
 
     @Override
+    public Mono<Boolean> hasEventsAfter(ExecutionOwner owner, ExecutionEvent.Cursor cursor) {
+        var ownerKey = key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        return read(() -> database.sql("""
+                SELECT next_sequence FROM arte_ai_invocation WHERE id_key = :id AND owner_key = :owner
+                """).bind("id", key(cursor.executionId())).bind("owner", ownerKey)
+                .mapValue(Long.class).one().switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                .map(sequence -> sequence > cursor.afterSequence()));
+    }
+
+    @Override
     public Mono<StoreOutcome<ExecutionEvent.Cursor>> discardThrough(ExecutionOwner owner, String invocationId, long throughSequence) {
         ContractChecks.range(throughSequence, "throughSequence", 0, Long.MAX_VALUE);
         return outcome(() -> transactions.required(() -> executions.lockInvocation(owner, invocationId).flatMap(fact -> {

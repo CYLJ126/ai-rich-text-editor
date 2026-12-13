@@ -76,6 +76,12 @@ public final class GenerationDispatcher {
     private final AiExecutionPolicyProvider policies;
     private final ExecutionStore executionStore;
     private ExecutionLookupStore lookups;
+    private ExecutionCancellationMonitor cancellationMonitor = new ExecutionCancellationMonitor();
+
+    public GenerationDispatcher cancellationMonitor(ExecutionCancellationMonitor monitor) {
+        this.cancellationMonitor = java.util.Objects.requireNonNull(monitor);
+        return this;
+    }
     private ExecutionAttemptStore attempts;
     private ExecutionCompletionStore completions;
     private ExecutionRecoveryStore expiredExecutions;
@@ -594,16 +600,9 @@ public final class GenerationDispatcher {
             // 每个执行实例直接读取同库取消事实；通知丢失、API 与 Worker 分处不同实例也可停止。
             var interval = aiExecutionProperties.pollInterval().compareTo(Duration.ofSeconds(1)) > 0
                     ? Duration.ofSeconds(1) : aiExecutionProperties.pollInterval();
-            var cancellations = Flux.interval(interval)
-                    .onBackpressureLatest()
-                    .concatMap(ignored -> completed.get() ? Mono.empty()
-                            : lookups.cancellationRequested(message.owner(), message.invocationId())
-                                    .doOnNext(requested -> {
-                                        if (requested) {
-                                            prepared.runtime().cancellation().cancel("USER_CANCELLED");
-                                        }
-                                    }).then(), 1)
-                    .then();
+            var cancellations = cancellationMonitor.watch(message.owner(), message.invocationId(), interval,
+                    () -> completed.get() ? Mono.empty() : lookups.cancellationRequested(message.owner(), message.invocationId()),
+                    () -> prepared.runtime().cancellation().cancel("USER_CANCELLED"));
             return Mono.firstWithSignal(work, heartbeats, cancellations)
                     .onErrorResume(AdmissionException.class, error -> {
                         // 仅恢复未派发取消造成的版本／fencing 竞争；结算或租约故障仍交由 Outbox 重投。

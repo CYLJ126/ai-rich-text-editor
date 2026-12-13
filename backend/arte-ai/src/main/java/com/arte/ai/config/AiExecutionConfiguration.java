@@ -61,6 +61,11 @@ public class AiExecutionConfiguration {
         return new LiveTextNotifier();
     }
 
+    @Bean("aiExecutionCancellationMonitor")
+    ExecutionCancellationMonitor cancellationMonitor() {
+        return new ExecutionCancellationMonitor();
+    }
+
     @Bean("aiGenerationDispatcher")
     @ConditionalOnBean(ModelGateway.class)
     GenerationDispatcher dispatcher(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
@@ -73,11 +78,11 @@ public class AiExecutionConfiguration {
                                     LiveTextNotifier liveText, ObjectProvider<ToolChatRunStore> runs,
                                     ObjectProvider<DispatchPreparationStore> preparations, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
                                     ObjectProvider<ThinkingSnapshotStore> thinking, ObjectProvider<ProviderContinuationStore> continuations,
-                                    ObjectProvider<ChatImages> images) {
+                                    ObjectProvider<ChatImages> images, ExecutionCancellationMonitor cancellationMonitor) {
         var legacy = attempts instanceof ExecutionAttemptStore.ReactiveDispatch ? null : executions.getObject();
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, legacy, events, outbox, snapshots, results,
                 budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
-                .executionAttempts(attempts).executionCompletions(completions);
+                .executionAttempts(attempts).executionCompletions(completions).cancellationMonitor(cancellationMonitor);
         thinking.ifAvailable(dispatcher::thinkingSnapshots);
         images.ifAvailable(dispatcher::images);
         var continuationStore = continuations.getIfAvailable();
@@ -148,7 +153,7 @@ public class AiExecutionConfiguration {
     @Bean("aiExecutionEventBroadcast")
     ExecutionEventBroadcast broadcast(AiEventProperties properties, LocalExecutionEventNotifier notifier,
                                       ObjectProvider<RedissonClient> redis, AiExecutionProperties execution, LiveTextNotifier liveText,
-                                      LocalDispatchNotifier dispatchNotifier) {
+                                      LocalDispatchNotifier dispatchNotifier, ExecutionCancellationMonitor cancellationMonitor) {
         if (properties.transport() == AiEventProperties.Transport.LOCAL) {
             return message -> Mono.fromRunnable(() -> notifier.publish(message));
         }
@@ -158,7 +163,7 @@ public class AiExecutionConfiguration {
         if (client == null) {
             throw new IllegalStateException("Redis event transport requires the existing RedissonClient bean");
         }
-        return new RedisExecutionEventBroadcast(client, notifier, properties, liveText, dispatchNotifier);
+        return new RedisExecutionEventBroadcast(client, notifier, properties, liveText, dispatchNotifier, cancellationMonitor);
     }
 
     @Bean("aiLiveTextPublisher")

@@ -226,6 +226,7 @@ public class AiInvocationController {
                     // 返回流式响应，禁止缓存，并请求代理关闭响应缓冲。
                     return ResponseEntity.ok().contentType(new MediaType("text", "event-stream", java.nio.charset.StandardCharsets.UTF_8))
                             .header("Cache-Control", "no-cache, no-transform").header("X-Accel-Buffering", "no")
+                            .header("X-Arte-Event-Reconciliation", "v1")
                             .body(RequestObservation.observe(stream));
                 }));
     }

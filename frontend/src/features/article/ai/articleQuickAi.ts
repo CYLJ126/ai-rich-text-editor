@@ -73,9 +73,11 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
   const stop = () => reader.abort();
   signal.addEventListener('abort', stop, {once: true});
   let connected = false;
+  let reconciliationAvailable = false;
   let terminalSeen = false;
   let refreshPending = false;
   let wake: (() => void) | undefined;
+  let snapshotTimer: number | undefined;
   let attempt: string | undefined;
   let raw = '';
   const seenAttempts = new Set<string>();
@@ -96,6 +98,10 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
     }, {
       signal: reader.signal,
       onConnected: () => { connected = true; },
+      onReconciliationAvailable: () => {
+        reconciliationAvailable = true;
+        if (!terminalSeen) window.clearTimeout(snapshotTimer);
+      },
       onText: preview && (delta => {
         if (delta.attemptId !== attempt && delta.offset === 0 && !seenAttempts.has(delta.attemptId)) {
           attempt = delta.attemptId;
@@ -123,11 +129,14 @@ export async function observeQuickInvocation(scope: ArticleAiSubmit['target']['s
       // A terminal event received during a snapshot read still requires a fresh read.
       if (refreshPending) continue;
       await new Promise<void>(resolve => {
-        const interval = connected && !terminalSeen ? CONNECTED_SNAPSHOT_INTERVAL_MS : SNAPSHOT_POLL_INTERVAL_MS;
-        const timer = window.setTimeout(done, interval);
+        if (!connected || terminalSeen || !reconciliationAvailable) {
+          const interval = connected && !terminalSeen ? CONNECTED_SNAPSHOT_INTERVAL_MS : SNAPSHOT_POLL_INTERVAL_MS;
+          snapshotTimer = window.setTimeout(done, interval);
+        }
 
         function done() {
-          clearTimeout(timer);
+          window.clearTimeout(snapshotTimer);
+          snapshotTimer = undefined;
           signal.removeEventListener('abort', done);
           wake = undefined;
           resolve();

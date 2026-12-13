@@ -32,6 +32,9 @@ public interface ExecutionEventStore {
      */
     Mono<StoreOutcome<Page>> replay(ExecutionOwner owner, ExecutionEvent.Cursor cursor, int limit);
 
+    /** 检查已提交的事件序号是否领先于游标。调用方仍须授权并按原游标回放。 */
+    Mono<Boolean> hasEventsAfter(ExecutionOwner owner, ExecutionEvent.Cursor cursor);
+
     /**
      * 按保留策略裁剪已确认发布、确定终态的历史，保留权威快照及过期游标边界。
      */

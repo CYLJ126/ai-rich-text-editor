@@ -38,7 +38,9 @@ public final class RedisExecutionEventBroadcast implements ExecutionEventBroadca
      * 常量检查提示，不含归属、正文或任务身份；接收端只能重新领取数据库记录。
      */
     private static final String DISPATCH_WAKEUP = "arte:ai:dispatch-wakeup:v1";
+    private static final String CANCELLATION_PREFIX = "cancel-wakeup-v1:";
     private final LocalDispatchNotifier dispatchNotifier;
+    private final ExecutionCancellationMonitor cancellationMonitor;
 
     /**
      * 通知 JSON 的长度上限，按 String.length() 的 UTF-16 字符单元计数；发送与接收均检查，不是字节数上限。
@@ -144,7 +146,14 @@ public final class RedisExecutionEventBroadcast implements ExecutionEventBroadca
     public RedisExecutionEventBroadcast(RedissonClient client, LocalExecutionEventNotifier localExecutionEventNotifier,
                                         AiEventProperties properties, LiveTextNotifier liveTextNotifier,
                                         LocalDispatchNotifier dispatchNotifier) {
+        this(client, localExecutionEventNotifier, properties, liveTextNotifier, dispatchNotifier, null);
+    }
+
+    public RedisExecutionEventBroadcast(RedissonClient client, LocalExecutionEventNotifier localExecutionEventNotifier,
+                                        AiEventProperties properties, LiveTextNotifier liveTextNotifier,
+                                        LocalDispatchNotifier dispatchNotifier, ExecutionCancellationMonitor cancellationMonitor) {
         this.dispatchNotifier = dispatchNotifier;
+        this.cancellationMonitor = cancellationMonitor;
         this.liveTextNotifier = liveTextNotifier;
         this.redisTopic = Objects.requireNonNull(client, "Redis transport requires RedissonClient")
                 .getTopic(properties.channel(), StringCodec.INSTANCE);
@@ -176,6 +185,24 @@ public final class RedisExecutionEventBroadcast implements ExecutionEventBroadca
                 .timeout(properties.publishTimeout()).then();
     }
 
+    @Override
+    public Mono<Void> publishCancellationWakeup(ExecutionOwner owner, String id) {
+        return Mono.defer(() -> {
+            var signal = new CancellationWakeup(senderId, owner, id);
+            var encoded = CANCELLATION_PREFIX + jsonMapper.writeValueAsString(signal);
+            ContractChecks.require(encoded.length() <= MAX_SIGNAL_CHARS, "Oversized cancellation notification");
+            return Mono.fromCompletionStage(redisTopic.publishAsync(encoded)).timeout(properties.publishTimeout()).then();
+        });
+    }
+
+    record CancellationWakeup(String senderId, ExecutionOwner owner, String invocationId) {
+        CancellationWakeup {
+            ContractChecks.id(senderId, "senderId");
+            Objects.requireNonNull(owner, "owner");
+            ContractChecks.id(invocationId, "invocationId");
+        }
+    }
+
     /**
      * 处理 Redis 消息监听器收到的通知 JSON：先检查长度，再反序列化为 Signal 并通过其构造器校验字段。
      * 校验成功后，按 owner、invocationId 和 sequence 唤醒本地订阅者；实际事件读取与序号去重由后续订阅流程完成。
@@ -187,6 +214,14 @@ public final class RedisExecutionEventBroadcast implements ExecutionEventBroadca
         try {
             if (DISPATCH_WAKEUP.equals(encoded)) {
                 if (dispatchNotifier != null) dispatchNotifier.wakeWorker();
+                return;
+            }
+            if (encoded.startsWith(CANCELLATION_PREFIX)) {
+                ContractChecks.require(encoded.length() <= MAX_SIGNAL_CHARS, "Oversized cancellation notification");
+                var signal = jsonMapper.readValue(encoded.substring(CANCELLATION_PREFIX.length()), CancellationWakeup.class);
+                if (cancellationMonitor != null && !senderId.equals(signal.senderId())) {
+                    cancellationMonitor.wake(signal.owner(), signal.invocationId());
+                }
                 return;
             }
             if (encoded.startsWith(TEXT_PREFIX)) {

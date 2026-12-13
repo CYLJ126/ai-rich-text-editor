@@ -91,8 +91,9 @@ describe('文章正文 AI 快捷执行', () => {
     vi.useFakeTimers();
     const controller = new AbortController();
     let terminal!: () => void;
-    mocks.watch.mockImplementation((_query, onEvent, {onConnected}) => {
+    mocks.watch.mockImplementation((_query, onEvent, {onConnected, onReconciliationAvailable}) => {
       onConnected?.();
+      onReconciliationAvailable?.();
       terminal = () => onEvent({kind: 'TERMINAL'});
       return new Promise<void>(() => {});
     });
@@ -100,7 +101,7 @@ describe('文章正文 AI 快捷执行', () => {
     const observed = observeQuickInvocation(scope, 'invocation', 'text', controller.signal, vi.fn());
     const settled = observed.catch(() => undefined);
     try {
-      await vi.advanceTimersByTimeAsync(8000);
+      await vi.advanceTimersByTimeAsync(21000);
       expect(mocks.snapshot).toHaveBeenCalledTimes(1);
       mocks.snapshot.mockResolvedValue(successfulSnapshot);
       terminal();
@@ -113,12 +114,13 @@ describe('文章正文 AI 快捷执行', () => {
     }
   });
 
-  it('已连接的 SSE 断开后恢复快照查询，不等待下一个巡检周期', async () => {
+  it('由服务端补读的 SSE 断开后立即恢复快照查询', async () => {
     vi.useFakeTimers();
     const controller = new AbortController();
     let disconnect!: () => void;
-    mocks.watch.mockImplementation((_query, _onEvent, {onConnected}) => {
+    mocks.watch.mockImplementation((_query, _onEvent, {onConnected, onReconciliationAvailable}) => {
       onConnected?.();
+      onReconciliationAvailable?.();
       return new Promise<void>(resolve => { disconnect = resolve; });
     });
     mocks.snapshot.mockResolvedValueOnce({status: {state: 'RUNNING'}});
@@ -133,6 +135,25 @@ describe('文章正文 AI 快捷执行', () => {
     } finally {
       controller.abort();
       await settled;
+      vi.useRealTimers();
+    }
+  });
+
+  it('旧版服务端没有补读能力标记时继续读取快照', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    mocks.watch.mockImplementation((_query, _onEvent, {onConnected}) => {
+      onConnected?.();
+      return new Promise<void>(() => {});
+    });
+    mocks.snapshot.mockResolvedValueOnce({status: {state: 'RUNNING'}});
+    const observed = observeQuickInvocation(scope, 'invocation', 'text', controller.signal);
+    try {
+      await vi.advanceTimersByTimeAsync(10000);
+      await expect(observed).resolves.toEqual(successfulSnapshot.result);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+    } finally {
+      controller.abort();
       vi.useRealTimers();
     }
   });

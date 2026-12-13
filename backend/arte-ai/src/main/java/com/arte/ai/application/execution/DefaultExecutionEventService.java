@@ -89,7 +89,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     /**
      * 本节点的唤醒通道，可接收本地发布或 Redis 广播后的提示；为 null 时仅支持结果读取和分页重放。
      */
-    private final LocalExecutionEventNotifier localExecutionEventNotifier;
+    private final ExecutionEventSubscription eventSubscription;
 
     /**
      * 计算本次订阅上下文的剩余期限；可注入时钟，不改变原模型调用的执行期限。
@@ -112,7 +112,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     private static final int WATCH_PAGE_SIZE = 64;
 
     /**
-     * 长连接重新授权的间隔；此定时任务不读取 Invocation/Event 表，也不是调用状态轮询。
+     * 长连接重新授权与核对持久事件序号的间隔。
      */
     public static final Duration REAUTHORIZE_INTERVAL = Duration.ofSeconds(10);
 
@@ -171,7 +171,8 @@ public final class DefaultExecutionEventService implements ExecutionEventService
         this.executionReadStore = executionReadStore;
         this.liveTextNotifier = liveTextNotifier;
         this.budgetStatus = budgetStatus;
-        this.localExecutionEventNotifier = localExecutionEventNotifier;
+        this.eventSubscription = localExecutionEventNotifier == null ? null
+                : new ExecutionEventSubscription(localExecutionEventNotifier);
         this.clock = clock;
         this.authorization = authorization;
         this.executionStore = executionStore;
@@ -383,7 +384,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
 
     private Flux<WatchSignal> combined(ExecutionEvent.Cursor cursor, ExecutionContext context,
                                        ReadTarget prepared, java.time.Instant checkedAt) {
-        if (localExecutionEventNotifier == null)
+        if (eventSubscription == null)
             return Flux.error(new AdmissionException(ResultCodeEnum.AI_EVENT_WATCH_NOT_ENABLED));
         var subscribed = new AtomicBoolean();
         return Flux.defer(() -> {
@@ -406,20 +407,18 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                         .thenReturn(true))
                         .flatMapMany(ignored -> {
-                            var events = localExecutionEventNotifier.watch(owner, cursor.executionId())
-                                    .publishOn(Schedulers.parallel(), 1)
-                                    .filter(hint -> hint == 0L || hint > after.get())
-                                    .concatMap(hint -> drain(gate, owner, cursor.executionId(), after, done, outcomeDelivered, false), 1)
+                            var firstCheck = reuse ? Duration.between(clock.instant(), checkedAt.plus(REAUTHORIZE_INTERVAL)) : REAUTHORIZE_INTERVAL;
+                            if (firstCheck.isNegative()) firstCheck = Duration.ZERO;
+                            var events = eventSubscription.watch(owner, cursor.executionId(), after::get, firstCheck,
+                                            REAUTHORIZE_INTERVAL, () -> gate.check().then(),
+                                            sequence -> executionEventStore.hasEventsAfter(owner, new ExecutionEvent.Cursor(cursor.executionId(), sequence)),
+                                            () -> drain(gate, owner, cursor.executionId(), after, done, outcomeDelivered, false))
                                     .map(event -> (WatchSignal) new WatchSignal.Event(event))
                                     .takeUntilOther(done.asMono());
                             Flux<WatchSignal> text = liveTextNotifier == null ? Flux.empty()
                                     : liveTextNotifier.watch(owner, cursor.executionId()).publishOn(Schedulers.parallel(), 1)
                                     .concatMap(delta -> gate.check().thenReturn((WatchSignal) new WatchSignal.Text(delta)), 1).takeUntilOther(done.asMono());
-                            var firstCheck = reuse ? Duration.between(clock.instant(), checkedAt.plus(REAUTHORIZE_INTERVAL)) : REAUTHORIZE_INTERVAL;
-                            if (firstCheck.isNegative()) firstCheck = Duration.ZERO;
-                            var reauthorize = Flux.interval(firstCheck, REAUTHORIZE_INTERVAL).concatMap(tick -> gate.check(), 1)
-                                    .thenMany(Flux.<WatchSignal>never()).takeUntilOther(done.asMono());
-                            return Flux.merge(1, events, text, reauthorize);
+                            return Flux.merge(1, events, text);
                         });
             }).takeUntilOther(Mono.delay(remaining));
         });
@@ -512,7 +511,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
      */
     @Override
     public Flux<ExecutionEvent<?>> watch(ExecutionEvent.Cursor cursor, ExecutionContext context) {
-        if (localExecutionEventNotifier == null) {
+        if (eventSubscription == null) {
             // 兼容仅装配结果读取和重放的场景，明确拒绝实时订阅。
             return Flux.error(new AdmissionException(ResultCodeEnum.AI_EVENT_WATCH_NOT_ENABLED));
         }
@@ -536,22 +535,12 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                 // 确认调用归属后才注册监听；授权刷新不允许身份变化，因此后续可沿用此 owner。
                 return executionStore.find(owner, cursor.executionId())
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
-                        .flatMapMany(ignored -> localExecutionEventNotifier.watch(owner, cursor.executionId())
-                                // notifier 先登记监听再发初始 0L；合并提示不会删除数据库事件。
-                                // 将后续处理移出通知发送线程，预取 1 个提示；数据库操作由存储实现负责。
-                                .publishOn(Schedulers.parallel(), 1)
-                                // 0L 要求主动补读；正数只用于过滤旧提示，不能用它跳过中间事件。
-                                .filter(hint -> hint == 0L || hint > after.get())
-                                // 每次补读前重新授权，concatMap 串行排空历史，防止并发读取同一游标。
-                                .concatMap(hint -> drain(gate, owner, cursor.executionId(), after, done, outcomeDelivered, false), 1));
+                        .flatMapMany(ignored -> eventSubscription.watch(owner, cursor.executionId(), after::get,
+                                REAUTHORIZE_INTERVAL, REAUTHORIZE_INTERVAL, () -> gate.check().then(),
+                                sequence -> executionEventStore.hasEventsAfter(owner, new ExecutionEvent.Cursor(cursor.executionId(), sequence)),
+                                () -> drain(gate, owner, cursor.executionId(), after, done, outcomeDelivered, false)));
             });
-            // 只重新检查授权，不定时读 Invocation/Event 表。连接租期结束后客户端重新认证连接。
-            var reauthorize = Flux.interval(REAUTHORIZE_INTERVAL)
-                    .concatMap(ignored -> gate.check(), 1)
-                    // 不把授权上下文转成业务事件；持续检查直到被取消，权限错误仍向合并流传播。
-                    .thenMany(Flux.<ExecutionEvent<?>>never());
-            // 完成各生产流，再让 merge 排空已缓冲的最后一个结算事件；不能在 merge 外用 done 截断慢订阅者。
-            return Flux.merge(1, live.takeUntilOther(done.asMono()), reauthorize.takeUntilOther(done.asMono()))
+            return live.takeUntilOther(done.asMono())
                     // 连接期限是硬性停止条件，可截断仍未消费的数据；客户端从自己的游标重连补读。
                     .takeUntilOther(Mono.delay(remaining))
                     .doOnError(error -> log.warn("AI event subscription failed, invocationId={}, traceId={}, afterSequence={}, code={}, type={}",

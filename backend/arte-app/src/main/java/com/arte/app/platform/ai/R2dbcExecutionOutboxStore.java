@@ -478,9 +478,11 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                                     .bind("key", message.messageId()).mapValue(Long.class).one())
                             .flatMap(token -> token == message.fencingToken() ? Mono.just(new Decision(true, Duration.ZERO))
                                     : Mono.error(AdmissionException.fromStoreRejection(LEASE_LOST)))
-                            .switchIfEmpty(Mono.defer(() -> Flux.fromIterable(limitsByDimension)
-                                    .concatMap(dimension -> checkLimit(dimension, now, limits.window().toMillis())).collectList()
-                                    .flatMap(windows -> savePermit(message, claim, tenant, user, model, windows))));
+                            .switchIfEmpty(Mono.defer(() -> rateBuckets(limitsByDimension).flatMap(buckets ->
+                                    Flux.fromIterable(limitsByDimension)
+                                            .concatMap(dimension -> checkLimit(dimension, now, limits.window().toMillis(),
+                                                    buckets.get(dimension.bucketKey())))
+                                            .collectList().flatMap(windows -> savePermit(message, claim, tenant, user, model, windows)))));
                 })));
     }
 
@@ -492,24 +494,28 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                         """).bind("key", message.messageId()).bind("token", message.fencingToken()).then()));
     }
 
-    private Mono<Window> checkLimit(Dimension dimension, long now, long length) {
+    private Mono<Map<String, RateBucket>> rateBuckets(List<Dimension> dimensions) {
+        return database.sql("SELECT bucket_key, starts_at, requests FROM arte_ai_dispatch_rate WHERE bucket_key IN (:keys)")
+                .bind("keys", dimensions.stream().map(Dimension::bucketKey).toList())
+                .map((row, metadata) -> new RateBucket(row.get("bucket_key", String.class),
+                        row.get("starts_at", Long.class), row.get("requests", Integer.class)))
+                .all().collectMap(RateBucket::key);
+    }
+
+    private Mono<Window> checkLimit(Dimension dimension, long now, long length, RateBucket bucket) {
         var active = database.sql("SELECT COUNT(*) FROM arte_ai_dispatch_permit WHERE lease_until > :now"
                         + (dimension.name().equals("global") ? "" : " AND " + dimension.name() + "_key = :scope"))
                 .bind("now", now);
         if (!dimension.name().equals("global")) active = active.bind("scope", dimension.scope());
-        String key = ContentDigests.key("dispatch-rate", dimension.name(), dimension.scope());
-        return active.mapValue(Long.class).one().flatMap(count -> {
+        String key = dimension.bucketKey();
+        return active.mapValue(Long.class).one().map(count -> {
             long concurrencyDelay = count >= dimension.concurrency() ? 250 : 0;
-            return database.sql("SELECT starts_at, requests FROM arte_ai_dispatch_rate WHERE bucket_key = :key")
-                    .bind("key", key).map((row, metadata) -> {
-                        long startsAt = row.get("starts_at", Long.class);
-                        long endsAt = startsAt + length;
-                        if (endsAt <= now) return new Window(key, now, 0, concurrencyDelay, 0);
-                        int requests = row.get("requests", Integer.class);
-                        long rateBlockedUntil = requests >= dimension.requests() ? endsAt : 0;
-                        long delay = Math.max(concurrencyDelay, rateBlockedUntil - now);
-                        return new Window(key, startsAt, requests, delay, rateBlockedUntil);
-                    }).one().defaultIfEmpty(new Window(key, now, 0, concurrencyDelay, 0));
+            if (bucket == null || bucket.startsAt() + length <= now) {
+                return new Window(key, now, 0, concurrencyDelay, 0);
+            }
+            long rateBlockedUntil = bucket.requests() >= dimension.requests() ? bucket.startsAt() + length : 0;
+            long delay = Math.max(concurrencyDelay, rateBlockedUntil - now);
+            return new Window(key, bucket.startsAt(), bucket.requests(), delay, rateBlockedUntil);
         });
     }
 
@@ -654,6 +660,12 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
      * @since 2026/11/19 16:25 ✾
      */
     private record Dimension(String name, String scope, int concurrency, int requests) {
+        String bucketKey() {
+            return ContentDigests.key("dispatch-rate", name, scope);
+        }
+    }
+
+    private record RateBucket(String key, long startsAt, int requests) {
     }
 
     /**
