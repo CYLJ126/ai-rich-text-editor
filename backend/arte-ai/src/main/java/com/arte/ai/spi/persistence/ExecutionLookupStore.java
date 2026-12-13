@@ -33,6 +33,14 @@ public interface ExecutionLookupStore {
     /** 从耐久记录读取取消事实，缺失或不属于当前归属时返回 false。 */
     Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId);
 
+    /**
+     * 读取单个取消事实。支持语句时限的存储以 {@link java.util.concurrent.TimeoutException}
+     * 表示读取超时，超时不能确定取消事实。
+     */
+    default Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId, Duration statementTimeout) {
+        return cancellationRequested(owner, invocationId);
+    }
+
     /** 每个结果必须匹配完整归属和调用 ID，返回本次读取中已提交取消的目标。 */
     default Mono<Set<CancellationTarget>> cancelledInvocations(Set<CancellationTarget> targets) {
         return Flux.fromIterable(targets)

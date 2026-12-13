@@ -15,6 +15,7 @@ import reactor.test.StepVerifier;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -152,14 +153,14 @@ class ExecutionWakeupTest {
     void timedOutBatchLetsOtherCallsContinueEvenWhileOneFallbackIsStuck() {
         var committed = new AtomicBoolean();
         var batchAborted = new AtomicBoolean();
-        var slowAborted = new AtomicBoolean();
+        var slowAborted = new AtomicInteger();
         var slowReads = new AtomicInteger();
         var fastCancelled = new AtomicInteger();
         var lateCancelled = new AtomicInteger();
         var lookups = new CancellationLookup(target -> {
             if (target.invocationId().equals(INVOCATION)) {
                 slowReads.incrementAndGet();
-                return Mono.<Boolean>never().doOnCancel(() -> slowAborted.set(true));
+                return Mono.<Boolean>never().doOnCancel(slowAborted::incrementAndGet);
             }
             return Mono.just(committed.get());
         }, targets -> {
@@ -178,11 +179,49 @@ class ExecutionWakeupTest {
                     assertEquals(1, fastCancelled.get());
                     assertEquals(1, slowReads.get());
                 })
-                .thenAwait(Duration.ofMillis(500)).then(() -> {
-                    assertEquals(1, lateCancelled.get());
+                .thenAwait(Duration.ofMillis(375)).then(() -> {
+                    assertEquals(1, slowAborted.get());
                     assertEquals(1, slowReads.get());
+                })
+                .thenAwait(Duration.ofMillis(125)).then(() -> {
+                    assertEquals(1, lateCancelled.get());
+                    assertEquals(2, slowReads.get());
                 }).thenCancel().verify(Duration.ofSeconds(3));
-        assertTrue(slowAborted.get());
+        assertEquals(2, slowAborted.get());
+    }
+
+    @Test
+    void storageTimeoutIsRetriedOnNextTickWithoutNotification() {
+        var reads = new AtomicInteger();
+        var cancelled = new AtomicInteger();
+        var monitor = new ExecutionCancellationMonitor(new CancellationLookup(
+                target -> reads.incrementAndGet() == 1 ? Mono.error(new TimeoutException()) : Mono.just(true),
+                targets -> Mono.error(new AssertionError("Only one registration"))), Duration.ofSeconds(1));
+        StepVerifier.withVirtualTime(() -> monitor.watch(OWNER, INVOCATION, () -> true, cancelled::incrementAndGet))
+                .thenAwait(Duration.ofMillis(1999)).then(() -> {
+                    assertEquals(1, reads.get());
+                    assertEquals(0, cancelled.get());
+                })
+                .thenAwait(Duration.ofMillis(1)).then(() -> assertEquals(1, cancelled.get()))
+                .thenAwait(Duration.ofSeconds(2)).then(() -> assertEquals(2, reads.get()))
+                .thenCancel().verify(Duration.ofSeconds(3));
+    }
+
+    @Test
+    void losingOwnershipDuringPoolWaitDisposesPendingLookupWithoutRetry() {
+        var reads = new AtomicInteger();
+        var aborted = new AtomicInteger();
+        var monitor = new ExecutionCancellationMonitor(new CancellationLookup(target -> {
+            reads.incrementAndGet();
+            return Mono.<Boolean>never().doOnCancel(aborted::incrementAndGet);
+        }, targets -> Mono.error(new AssertionError("Only one registration"))), Duration.ofSeconds(1));
+        StepVerifier.withVirtualTime(() -> monitor
+                        .watch(OWNER, INVOCATION, () -> true, () -> { throw new AssertionError("No cancel fact"); })
+                        .takeUntilOther(Mono.delay(Duration.ofMillis(1100)))
+                        .then(Mono.delay(Duration.ofSeconds(3))))
+                .thenAwait(Duration.ofSeconds(5)).expectNext(0L).verifyComplete();
+        assertEquals(1, reads.get());
+        assertEquals(1, aborted.get());
     }
 
     @Test

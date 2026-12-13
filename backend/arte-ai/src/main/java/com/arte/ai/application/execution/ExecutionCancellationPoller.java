@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
@@ -23,6 +24,7 @@ final class ExecutionCancellationPoller {
     private final Flux<Long> ticks;
     private final Duration batchTimeout;
     private final Duration statementTimeout;
+    private final Duration singleTimeout;
 
     ExecutionCancellationPoller(ExecutionLookupStore lookups, Duration interval) {
         this.lookups = lookups;
@@ -30,6 +32,8 @@ final class ExecutionCancellationPoller {
         batchTimeout = interval.dividedBy(2);
         // 在客户端退出前先让数据库结束查询，为连接可用留出传输时间。
         statementTimeout = batchTimeout.dividedBy(2);
+        // 即使批次用完时限，单条回退也能在下一个周期前结束。
+        singleTimeout = statementTimeout.plus(statementTimeout.dividedBy(2));
         ticks = Flux.defer(() -> Flux.interval(interval)).onBackpressureLatest()
                 .concatMap(tick -> checkActive().thenReturn(tick), 1)
                 // 多个调用共用定时器，读取不能继承首个订阅者的事务或 trace。
@@ -79,8 +83,11 @@ final class ExecutionCancellationPoller {
     private Mono<Boolean> checkOne(Watch watch) {
         return Mono.defer(() -> {
             if (!watch.running.getAsBoolean()) return Mono.empty();
-            return lookups.cancellationRequested(watch.target.owner(), watch.target.invocationId());
-        }).doFinally(ignored -> watch.singlePending.set(false));
+            return lookups.cancellationRequested(watch.target.owner(), watch.target.invocationId(), statementTimeout);
+        }).timeout(singleTimeout)
+                // 读取超时没有得出取消事实，保留注册，在下一周期重新核对。
+                .onErrorResume(TimeoutException.class, ignored -> Mono.empty())
+                .doFinally(ignored -> watch.singlePending.set(false));
     }
 
     private static final class Watch {

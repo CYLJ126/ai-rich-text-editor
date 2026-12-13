@@ -15,8 +15,11 @@ import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.ToolExecutionSnapshotReader;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.R2dbcTimeoutException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -28,6 +31,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 /**
@@ -136,10 +140,27 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
 
     @Override
     public Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId) {
+        return readCancellation(owner, invocationId, Duration.ZERO);
+    }
+
+    @Override
+    public Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId, Duration statementTimeout) {
+        return readCancellation(owner, invocationId, statementTimeout)
+                .onErrorMap(R2dbcExecutionReadStore::isCancellationReadTimeout, error ->
+                        new TimeoutException("Cancellation fact lookup timed out").initCause(error));
+    }
+
+    private static boolean isCancellationReadTimeout(Throwable error) {
+        // Spring 把语句超时和取连接超时包装为不同的异常。
+        return error instanceof QueryTimeoutException
+                || (error instanceof DataAccessResourceFailureException && error.getCause() instanceof R2dbcTimeoutException);
+    }
+
+    private Mono<Boolean> readCancellation(ExecutionOwner owner, String invocationId, Duration statementTimeout) {
         Objects.requireNonNull(owner, "owner");
         ContractChecks.id(invocationId, "invocationId");
-        return database.sql("""
-                        SELECT i.workspace_snapshot, o.operation_key FROM arte_ai_invocation i
+        return database.sql(selectWithTimeLimit(statementTimeout) + """
+                        i.workspace_snapshot, o.operation_key FROM arte_ai_invocation i
                         LEFT JOIN arte_ai_operation o ON o.invocation_key = i.id_key AND o.operation_key = :cancel
                         WHERE i.id_key = :invocation AND i.owner_key = :owner
                 """).bind("cancel", CANCEL_REQUEST_KEY)
@@ -167,8 +188,7 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
         for (int index = 0; index < orderedKeys.size(); index++) {
             predicates.add("(i.id_key = :id" + index + " AND i.owner_key = :owner" + index + ")");
         }
-        String executionLimit = statementTimeout.isZero() ? "" : "/*+ MAX_EXECUTION_TIME(" + Math.max(1, statementTimeout.toMillis()) + ") */ ";
-        var query = database.sql("SELECT " + executionLimit + """
+        var query = database.sql(selectWithTimeLimit(statementTimeout) + """
                 i.id_key, i.owner_key, i.workspace_snapshot, o.operation_key FROM arte_ai_invocation i
                 LEFT JOIN arte_ai_operation o ON o.invocation_key = i.id_key AND o.operation_key = :cancel
                 WHERE
@@ -182,6 +202,11 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
                     currentInvocation(row.get("workspace_snapshot", String.class), target.owner(), target.invocationId());
                     return Map.entry(target, row.get("operation_key", String.class) != null);
                 }).all().filter(Map.Entry::getValue).map(Map.Entry::getKey).collect(Collectors.toSet());
+    }
+
+    private static String selectWithTimeLimit(Duration statementTimeout) {
+        return statementTimeout.isZero() ? "SELECT "
+                : "SELECT /*+ MAX_EXECUTION_TIME(" + Math.max(1, statementTimeout.toMillis()) + ") */ ";
     }
 
     private record CancellationKey(String id, String owner) { }
