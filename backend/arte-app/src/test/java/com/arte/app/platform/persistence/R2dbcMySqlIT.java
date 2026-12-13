@@ -14301,6 +14301,8 @@ class R2dbcMySqlIT {
                 external ? Attempt.State.RUNNING : Attempt.State.CREATED,
                 external ? Attempt.Dispatch.MAY_HAVE_EXECUTED : Attempt.Dispatch.NOT_STARTED,
                 external ? execution + "-remote" : null, null, Usage.unknown(), null, now, now);
+        var dispatch = new OutboxMessage(CanonicalJson.key(execution, "DISPATCH", "0"), execution, owner,
+                OutboxMessage.Kind.DISPATCH, 0, RUN, 1, now.plusSeconds(600), OutboxMessage.WorkClass.GENERATION);
         var request = new ExecutionControlRequest(execution + "-cancel", execution, "cancel-key", ControlReceipt.Command.CANCEL);
         try {
             db.sql("""
@@ -14312,7 +14314,27 @@ class R2dbcMySqlIT {
                             INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
                             VALUES (:id, :invocation, 1, 'EXECUTE', :data)
                             """).bind("id", attemptKey).bind("invocation", invocationKey).bind("data", codec.encode(attempt)).then() : Mono.empty())
+                    .then(external ? seedAiOutboxNotification(owner, execution, dispatch.messageId(), dispatch.kind())
+                            .then(db.sql("""
+                                    UPDATE arte_ai_outbox SET worker_id = :worker, token = :token, lease_until = :expiry
+                                    WHERE message_key = :id
+                                    """).bind("worker", RUN).bind("token", dispatch.fencingToken())
+                                    .bind("expiry", dispatch.leaseExpiresAt().toEpochMilli()).bind("id", dispatch.messageId()).then())
+                            : Mono.empty())
                     .block(FIXTURE_DEADLINE);
+            if (external) {
+                attempts.requireGenerationSend(dispatch, attempt).block(DEADLINE);
+                var stale = new OutboxMessage(dispatch.messageId(), execution, owner, dispatch.kind(), dispatch.eventSequence(),
+                        RUN, dispatch.fencingToken() + 1, dispatch.leaseExpiresAt(), dispatch.workClass());
+                assertEquals("AI_LEASE_LOST", assertThrows(GenerationException.class,
+                        () -> attempts.requireGenerationSend(stale, attempt).block(DEADLINE)).error(RUN).code());
+                db.sql("UPDATE arte_ai_outbox SET lease_until = 1 WHERE message_key = :id")
+                        .bind("id", dispatch.messageId()).then().block(DEADLINE);
+                assertEquals("AI_LEASE_LOST", assertThrows(GenerationException.class,
+                        () -> attempts.requireGenerationSend(dispatch, attempt).block(DEADLINE)).error(RUN).code());
+                db.sql("UPDATE arte_ai_outbox SET lease_until = :expiry WHERE message_key = :id")
+                        .bind("expiry", dispatch.leaseExpiresAt().toEpochMilli()).bind("id", dispatch.messageId()).then().block(DEADLINE);
+            }
             assertEquals(StoreOutcome.Code.NOT_FOUND, control.requestControl(other, request, transactions::requireWritable).block(DEADLINE).code());
             assertEquals("rollback control", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     control.requestControl(owner, request, transactions::requireWritable)
@@ -14331,7 +14353,11 @@ class R2dbcMySqlIT {
                     () -> Mono.error(new AccessDeniedException("revoked after cancellation"))).block(DEADLINE));
             assertEquals(external ? Invocation.State.RUNNING : Invocation.State.CANCELLED, reads.find(owner, execution).block(DEADLINE).state());
             assertEquals(external ? 1L : 2L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
-            assertEquals(external ? 1L : 2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
+            assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
+            if (external) {
+                assertEquals("INVOCATION_CANCELLED", assertThrows(GenerationException.class,
+                        () -> attempts.requireGenerationSend(dispatch, attempt).block(DEADLINE)).error(RUN).code());
+            }
             if (active) {
                 var current = reads.findAttempt(owner, execution, attemptId).block(DEADLINE);
                 assertEquals(external ? Attempt.State.RUNNING : Attempt.State.CANCELLED, current.state());
@@ -17622,6 +17648,17 @@ class R2dbcMySqlIT {
             assertEquals(DispatchSchedulingException.Reason.NODE_NOT_READY,
                     assertThrows(DispatchSchedulingException.class,
                             () -> mismatched.claimClass(kind, "worker", lease, 1, null).block(DEADLINE)).reason());
+
+            db.sql("UPDATE arte_ai_dispatch_pool SET manifest_digest = UPPER(manifest_digest) WHERE pool_key = 'default'")
+                    .then().block(DEADLINE);
+            try {
+                assertEquals(DispatchSchedulingException.Reason.NODE_NOT_READY,
+                        assertThrows(DispatchSchedulingException.class,
+                                () -> otherWorker.claimClass(kind, "worker", lease, 1, null).block(DEADLINE)).reason());
+            } finally {
+                db.sql("UPDATE arte_ai_dispatch_pool SET manifest_digest = :manifest WHERE pool_key = 'default'")
+                        .bind("manifest", manifest).then().block(DEADLINE);
+            }
 
             seedClassifiedDispatch(spaces.get(0), first, "shared", 1, false)
                     .then(seedClassifiedDispatch(spaces.get(0), sameSpace, "unused", 2, false))

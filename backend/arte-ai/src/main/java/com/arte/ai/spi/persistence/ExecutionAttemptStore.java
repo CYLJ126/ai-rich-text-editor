@@ -3,6 +3,7 @@ package com.arte.ai.spi.persistence;
 import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.ExecutionCommands;
 import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
@@ -38,5 +39,10 @@ public interface ExecutionAttemptStore {
      */
     interface ReactiveDispatch {
         Mono<StoreOutcome<Attempt>> markGenerationDispatch(ExecutionCommands.Dispatch command, Supplier<Mono<Void>> authorization);
+    }
+
+    /** 在模型传输层发包前核对已提交的派发租约、尝试和取消事实。 */
+    interface GenerationSendFence {
+        Mono<Void> requireGenerationSend(OutboxMessage message, Attempt attempt);
     }
 }

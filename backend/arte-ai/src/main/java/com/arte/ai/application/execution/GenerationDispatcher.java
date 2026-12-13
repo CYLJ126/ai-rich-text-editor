@@ -31,6 +31,7 @@ import com.arte.ai.pojo.tool.ToolChatStep;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.auth.OutboundInvocationAuthority;
 import com.arte.ai.spi.control.AiExecutionPolicyProvider;
 import com.arte.ai.spi.control.PublishedAiCatalog;
 import com.arte.ai.spi.gateway.ModelGateway;
@@ -704,6 +705,10 @@ public final class GenerationDispatcher {
                                     }
                                     return sourceCheck.thenMany(Flux.defer(() -> generate(call)));
                                 }));
+                        if (attempts instanceof ExecutionAttemptStore.GenerationSendFence fence) {
+                            output = output.contextWrite(context -> OutboundInvocationAuthority.bind(context,
+                                    Mono.defer(() -> fence.requireGenerationSend(message, call.attempt()))));
+                        }
                         if (prepared.snapshot().assistant() != null || !prepared.snapshot().sources().isEmpty()
                                 || prepared.request().options().spendLimit() != null) {
                             return output.contextWrite(context -> context.put(ContextSnapshot.class, prepared.snapshot()));
@@ -901,6 +906,12 @@ public final class GenerationDispatcher {
 
         Mono<Void> finish(GenerationSignal ending) {
             return Mono.defer(() -> {
+                if (ending instanceof GenerationSignal.Failure failure
+                        && failure.error().sideEffect() == ExecutionError.SideEffect.NONE
+                        && ResultCodeEnum.AI_LEASE_LOST.name().equals(failure.error().code())) {
+                    // 权威已转移。旧 Worker 只停止，终态和结算交给现任领取者恢复。
+                    return Mono.error(AdmissionException.fromStoreRejection(StoreOutcome.Code.LEASE_LOST));
+                }
                 var result = ending instanceof GenerationSignal.Result(ModelResult result1) ? result1
                         : ((GenerationSignal.Failure) ending).partialResult();
                 var finalUsage = ending instanceof GenerationSignal.Result(ModelResult result1) ? result1.usage()

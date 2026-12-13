@@ -121,7 +121,9 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                       AND lease_until <= TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000
                 ) AS queue_empty
                 FROM arte_ai_dispatch_pool
-                WHERE pool_key = 'default' AND policy_digest = :policy AND manifest_digest = :manifest
+                WHERE pool_key = 'default'
+                  AND CAST(policy_digest AS BINARY) = CAST(:policy AS BINARY)
+                  AND CAST(manifest_digest AS BINARY) = CAST(:manifest AS BINARY)
                 """).bind("type", type.name()).bind("policy", policyDigest)
                 .bind("manifest", Objects.requireNonNullElse(scheduling.toolManifest(), ""))
                 .map((row, metadata) -> row.get("queue_empty", Integer.class) == 1)

@@ -128,11 +128,14 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                             var request = new InvocationRequest<>(original.capability(), original.binding(), original.kind(), generation, options, current);
                             var refreshed = new InvocationSubmission<>(request, submission.snapshot(), submission.conversation(),
                                     submission.newTurn(), submission.replacesInvocationId());
-                            var validation = claim == null
-                                    ? ModelControlService.validateAndResolve(capabilityCatalog, bindingManager, request)
-                                            .flatMap(binding -> admit(refreshed, binding, null))
-                                    : ModelControlService.withValidatedBinding(capabilityCatalog, bindingManager, request,
-                                            binding -> admit(refreshed, binding, claim));
+                            boolean ordinaryChat = submission.conversation() != null && submission.replacesInvocationId() == null
+                                    && current.parentExecutionId() == null && submission.snapshot().assistant() == null
+                                    && submission.snapshot().sources().isEmpty() && generation.vision() == null && generation.tools().isEmpty();
+                            var validation = claim != null || ordinaryChat
+                                    ? ModelControlService.withValidatedBinding(capabilityCatalog, bindingManager, request,
+                                            binding -> admit(refreshed, binding, claim))
+                                    : ModelControlService.validateAndResolve(capabilityCatalog, bindingManager, request)
+                                            .flatMap(binding -> admit(refreshed, binding, null));
                             if (submission.snapshot().hasSystemMessage()) {
                                 validation = validation.contextWrite(values -> values.put(ContextSnapshot.class, submission.snapshot()));
                             }

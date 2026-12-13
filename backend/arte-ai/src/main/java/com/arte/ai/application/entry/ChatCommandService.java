@@ -21,12 +21,15 @@ import com.arte.ai.pojo.context.ChatLineage;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.control.AiEntitlement;
 import com.arte.ai.pojo.control.ResolvedBinding;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.entry.ChatCommands.*;
 import com.arte.ai.pojo.entry.EntryRequests;
 import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.InvocationSubmission;
 import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.pojo.generation.VisionInput;
 import com.arte.ai.pojo.tool.ToolChatSubmission;
 import com.arte.ai.serialization.CanonicalJson;
@@ -313,11 +316,13 @@ public final class ChatCommandService {
                     require(c.state() == Conversation.State.ACTIVE, AI_CONVERSATION_NOT_ACTIVE);
                     require(c.version() == intent.conversationVersion() && d.version() == intent.defaultsVersion(), AI_VERSION_CONFLICT);
                     String confirmation = UUID.randomUUID().toString();
+                    var settings = intent.imageGeneration() ? new Settings(null, List.of())
+                            : d.settings().apply(intent.assistant(), intent.tools());
                     var previewContext = new ExecutionContext(trusted.executionId(), trusted.traceId(), trusted.authorization(),
-                            trusted.deadline(), null, null, trusted.releaseRef(), CanonicalJson.key("public-chat-preview-v1", confirmation));
+                            trusted.deadline(), null, preparationBudget(intent, settings), trusted.releaseRef(),
+                            CanonicalJson.key("public-chat-preview-v1", confirmation));
                     return authorization.preparePreview(previewContext, SEND_SCOPES, preview ->
-                                    prepare(intent, intent.imageGeneration() ? new Settings(null, List.of())
-                                            : d.settings().apply(intent.assistant(), intent.tools()), session, preview, confirmation, true))
+                                    prepare(intent, settings, session, preview, confirmation, true))
                             .flatMap(prepared -> saveTicket(c, confirmation, prepared.plan(), prepared.snapshotExpiry())
                                     .flatMap(ticket -> confirmedScope(c).map(java.util.Optional::of)
                                             .defaultIfEmpty(java.util.Optional.empty()).map(scope -> {
@@ -360,10 +365,11 @@ public final class ChatCommandService {
                             require(mode == Confirmation.ONCE, AI_CHAT_SELECTION_NOT_SUPPORTED);
                         }
                         var ids = RegistrationIds.fresh();
+                        var settings = ticket.plan().settings();
                         var validation = new ExecutionContext(ids.executionId(), trusted.traceId(), trusted.authorization(),
-                                trusted.deadline(), null, null, trusted.releaseRef(), ids.downstreamKey());
+                                trusted.deadline(), null, preparationBudget(intent, settings), trusted.releaseRef(), ids.downstreamKey());
                         return authorization.prepare(validation, SEND_SCOPES, true, checked ->
-                                        prepare(intent, ticket.plan().settings(), session, checked, ids.turnId(), false))
+                                        prepare(intent, settings, session, checked, ids.turnId(), false))
                                 .flatMap(prepared -> {
                                     require(ticket.plan().equals(prepared.plan()), AI_VERSION_CONFLICT);
                                     RegistrationIds registrationIds = prepared.originalTurnId() == null ? ids
@@ -514,44 +520,57 @@ public final class ChatCommandService {
         }
     }
 
+    private static String preparationBudget(Intent intent, Settings settings) {
+        return !intent.imageGeneration() && settings.assistant() == null && settings.tools().isEmpty()
+                && intent.resources().isEmpty() && !intent.hasImages() && intent.rewriteSource() == null
+                ? intent.modelBudgetRef() : null;
+    }
+
     private Mono<Prepared> prepare(Intent intent, Settings settings, ToolManagementAccess.Session session,
                                    ExecutionContext current, String turnId, boolean preview) {
         if (intent.imageGeneration()) {
             return imageGeneration(intent, settings, current, turnId);
         }
-        return policies.current(current).map(policy -> policy.intersect(ExecutionPolicies.from(limits))).flatMap(policy ->
-                entitlements.resolve(intent.binding(), intent.capability(), current).flatMap(entitlement ->
-                        catalog.rate(entitlement.binding().rate(), current).zipWith(egressRevision(entitlement.connection())).flatMap(quote -> {
-                            var rate = quote.getT1();
-                            Money maximum = GenerationPricing.amount(rate, intent.maxInputTokens(), intent.generation().maxOutputTokens());
-                            var limit = new ExecutionOptions.SpendLimit(ExecutionOptions.SpendLimit.destination(entitlement.binding(), entitlement.connection()),
-                                    CanonicalJson.digest(policy), quote.getT2(), rate.definition(), maximum);
-                            String scope = CanonicalJson.digest(CanonicalJson.fields("model", intent.binding(), "capability", intent.capability(),
-                                    "destination", limit.destinationDigest(), "rate", rate, "release", current.releaseRef(),
-                                    "policy", policy, "egressRevision", quote.getT2(), "modelBudget", intent.modelBudgetRef(), "settings", settings,
-                                    "toolLimits", settings.tools().isEmpty() ? null : intent.toolLimits(),
-                                    "toolBudgets", settings.tools().isEmpty() ? java.util.Map.of() : intent.toolBudgetRefs(),
-                                    "thinkingEffort", intent.generation().thinkingEffort(), "historyPolicy", "recent-v1"));
-                            if (intent.generation().thinkingEffort() != null)
-                                require(settings.tools().isEmpty()
-                                                ? configured(gateways).supportsThinking(entitlement.binding(), entitlement.connection(), intent.generation(), false)
-                                                : configured(tools).supportsThinking(entitlement.binding(), entitlement.connection(), intent.generation()),
-                                        AI_CHAT_SELECTION_NOT_SUPPORTED);
-                            if (settings.tools().isEmpty()) {
-                                if (intent.hasImages()) {
-                                    require(configured(gateways).supportsImageChat(entitlement.binding(), entitlement.connection()),
-                                            AI_UNSUPPORTED_CAPABILITY);
-                                }
-                                require(!Boolean.TRUE.equals(intent.readOnlyTools()), AI_CHAT_SELECTION_NOT_SUPPORTED);
-                                require(configured(gateways).supportsTextChat(entitlement.binding(), entitlement.connection()), AI_UNSUPPORTED_CAPABILITY);
-                                return text(intent, settings, current, turnId, entitlement.binding(), limit, scope, policy.maxOutputBytes(), preview);
+        return policies.current(current).map(policy -> policy.intersect(ExecutionPolicies.from(limits))).flatMap(policy -> {
+            Function<AiEntitlement, Mono<Prepared>> quoteModel = entitlement ->
+                    catalog.rate(entitlement.binding().rate(), current).zipWith(egressRevision(entitlement.connection())).flatMap(quote -> {
+                        var rate = quote.getT1();
+                        Money maximum = GenerationPricing.amount(rate, intent.maxInputTokens(), intent.generation().maxOutputTokens());
+                        var limit = new ExecutionOptions.SpendLimit(ExecutionOptions.SpendLimit.destination(entitlement.binding(), entitlement.connection()),
+                                CanonicalJson.digest(policy), quote.getT2(), rate.definition(), maximum);
+                        String scope = CanonicalJson.digest(CanonicalJson.fields("model", intent.binding(), "capability", intent.capability(),
+                                "destination", limit.destinationDigest(), "rate", rate, "release", current.releaseRef(),
+                                "policy", policy, "egressRevision", quote.getT2(), "modelBudget", intent.modelBudgetRef(), "settings", settings,
+                                "toolLimits", settings.tools().isEmpty() ? null : intent.toolLimits(),
+                                "toolBudgets", settings.tools().isEmpty() ? java.util.Map.of() : intent.toolBudgetRefs(),
+                                "thinkingEffort", intent.generation().thinkingEffort(), "historyPolicy", "recent-v1"));
+                        if (intent.generation().thinkingEffort() != null)
+                            require(settings.tools().isEmpty()
+                                            ? configured(gateways).supportsThinking(entitlement.binding(), entitlement.connection(), intent.generation(), false)
+                                            : configured(tools).supportsThinking(entitlement.binding(), entitlement.connection(), intent.generation()),
+                                    AI_CHAT_SELECTION_NOT_SUPPORTED);
+                        if (settings.tools().isEmpty()) {
+                            if (intent.hasImages()) {
+                                require(configured(gateways).supportsImageChat(entitlement.binding(), entitlement.connection()),
+                                        AI_UNSUPPORTED_CAPABILITY);
                             }
-                            require(intent.content().isEmpty() && intent.resources().isEmpty()
-                                    && intent.rewriteSource() == null, AI_CONTEXT_SELECTION_NOT_SUPPORTED);
-                            require(intent.toolLimits() != null
-                                    && intent.toolLimits().timeout().compareTo(policy.maximumTimeout()) <= 0, AI_EXECUTION_LIMIT_EXCEEDED);
-                            return run(intent, settings, session, current, turnId, limit, scope, policy.maxOutputBytes());
-                        }))).switchIfEmpty(Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE)));
+                            require(!Boolean.TRUE.equals(intent.readOnlyTools()), AI_CHAT_SELECTION_NOT_SUPPORTED);
+                            require(configured(gateways).supportsTextChat(entitlement.binding(), entitlement.connection()), AI_UNSUPPORTED_CAPABILITY);
+                            return text(intent, settings, current, turnId, entitlement.binding(), limit, scope, policy.maxOutputBytes(), preview);
+                        }
+                        require(intent.content().isEmpty() && intent.resources().isEmpty()
+                                && intent.rewriteSource() == null, AI_CONTEXT_SELECTION_NOT_SUPPORTED);
+                        require(intent.toolLimits() != null
+                                && intent.toolLimits().timeout().compareTo(policy.maximumTimeout()) <= 0, AI_EXECUTION_LIMIT_EXCEEDED);
+                        return run(intent, settings, session, current, turnId, limit, scope, policy.maxOutputBytes());
+                    });
+            var budget = preparationBudget(intent, settings);
+            if (budget != null && budget.equals(current.budgetRef())) {
+                // 报价、命令组装和资格检查使用同一个预算上下文及本次准备的模型证明。
+                return entitlements.withResolved(intent.binding(), intent.capability(), current, quoteModel);
+            }
+            return entitlements.resolve(intent.binding(), intent.capability(), current).flatMap(quoteModel);
+        }).switchIfEmpty(Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE)));
     }
 
     private Mono<Prepared> imageGeneration(Intent intent, Settings settings, ExecutionContext current, String turnId) {
@@ -606,6 +625,7 @@ public final class ChatCommandService {
                                 String scope, long maxOutputBytes, boolean preview) {
         var context = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), current.deadline(),
                 null, intent.modelBudgetRef(), current.releaseRef(), current.idempotencyKey());
+        boolean sharesPreparation = context.equals(current);
         var budget = new ContextBudget(model.contextWindowTokens(), intent.maxInputTokens(), intent.generation().maxOutputTokens(), 0);
         var timeout = Duration.ofSeconds(intent.timeoutSeconds());
         var end = clock.instant().plus(timeout);
@@ -622,7 +642,7 @@ public final class ChatCommandService {
                                         ContextRequest selection = new ContextRequest(List.of(message), null, List.of(), refs, null, budget, historyMode(intent), intent.rewriteSource());
                                         EntryRequests.Chat request = new EntryRequests.Chat(intent.conversationId(), intent.conversationVersion(), null, null,
                                                 selection, intent.capability(), intent.binding(), intent.generation(), options);
-                                        return chat.prepareCommand(request, trusted, turnId, settings.assistant()).flatMap(submission -> {
+                                        Function<InvocationSubmission<GenerationRequest>, Mono<Prepared>> qualify = submission -> {
                                             for (ResourceVersionRef ref : refs) {
                                                 if (com.arte.ai.pojo.context.ResourceSelection.CHAT_DOCUMENT.equals(ref.resourceType())) {
                                                     require(submission.snapshot().fragments().stream().anyMatch(fragment ->
@@ -644,8 +664,16 @@ public final class ChatCommandService {
                                                     .thenReturn(prepared(intent, settings, AcceptedExecution.Kind.INVOCATION, submission.snapshot(),
                                                             configuration, List.of(limit.maximum()), List.of(intent.modelBudgetRef()),
                                                             scope, refs, vision, submit));
-                                        });
+                                        };
+                                        var command = Mono.defer(() -> chat.prepareCommand(request, trusted, turnId, settings.assistant()).flatMap(qualify));
+                                        if (!sharesPreparation && settings.assistant() == null && refs.isEmpty() && !intent.hasImages()
+                                                && intent.rewriteSource() == null) {
+                                            // 绑定和后续校验共享预算上下文的模型资格。正式写事务仍重新授权。
+                                            return entitlements.withResolved(intent.binding(), intent.capability(), trusted, ignored -> command);
+                                        }
+                                        return command;
                                     }));
+                    if (sharesPreparation) return assemble.apply(current);
                     return preview ? authorization.preparePreview(context, SEND_SCOPES, assemble)
                             : authorization.prepare(context, SEND_SCOPES, true, assemble);
                 });

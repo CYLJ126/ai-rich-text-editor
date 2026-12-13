@@ -13,8 +13,10 @@ public final class OutboundInvocationAuthority {
     private OutboundInvocationAuthority() {
     }
 
+    /** 内层适配器的检查先执行，调用方已登记的 fencing 检查仍在发包边界执行。 */
     public static Context bind(Context context, Mono<Void> check) {
-        return context.put(OutboundInvocationAuthority.class, check);
+        Mono<Void> outer = context.getOrDefault(OutboundInvocationAuthority.class, Mono.empty());
+        return context.put(OutboundInvocationAuthority.class, check.then(outer));
     }
 
     public static Mono<Void> recheck() {

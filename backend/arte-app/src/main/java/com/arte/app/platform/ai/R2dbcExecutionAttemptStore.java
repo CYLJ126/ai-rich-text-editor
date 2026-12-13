@@ -4,6 +4,7 @@ import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.infrastructure.http.GenerationException;
 import com.arte.ai.pojo.budget.BudgetReservation;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.*;
@@ -41,7 +42,8 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 @Component
 @Primary
 @ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
-public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, ExecutionAttemptStore.ReactiveDispatch {
+public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, ExecutionAttemptStore.ReactiveDispatch,
+        ExecutionAttemptStore.GenerationSendFence {
     private static final String CANCEL_REQUEST_KEY = key("control-cancel-requested", "v1");
 
     private final DatabaseClient database;
@@ -59,6 +61,57 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
         this.outbox = outbox;
         this.budgets = budgets;
         this.properties = properties;
+    }
+
+    @Override
+    public Mono<Void> requireGenerationSend(OutboxMessage message, Attempt attempt) {
+        // 一条主库读语句查看同一时点的领取、尝试和取消状态。返回后再进入 HTTP 传输。
+        var owner = message.owner();
+        return database.sql("""
+                SELECT i.workspace_snapshot AS invocation_snapshot, a.workspace_snapshot AS attempt_snapshot,
+                       c.operation_key AS cancel_operation, t.now_ms
+                FROM arte_ai_outbox o
+                JOIN arte_ai_invocation i ON i.id_key = o.invocation_key
+                JOIN arte_ai_attempt a ON a.invocation_key = i.id_key AND a.id_key = :attempt
+                LEFT JOIN arte_ai_operation c ON c.invocation_key = i.id_key AND c.operation_key = :cancel
+                LEFT JOIN arte_ai_scheduling_permit p ON p.message_key = o.message_key
+                CROSS JOIN (SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000 AS now_ms) t
+                WHERE o.message_key = :message AND o.invocation_key = :invocation AND i.owner_key = :owner
+                  AND o.kind = 'DISPATCH' AND o.sequence_no = :sequence AND o.work_class = :workClass
+                  AND o.worker_id = :worker AND o.token = :token AND o.delivered = 0 AND o.finished = 0 AND o.lease_until > t.now_ms
+                  AND a.purpose = 'EXECUTE'
+                  AND (:classified = 0 OR (p.token = o.token AND p.work_class = o.work_class AND p.lease_until > t.now_ms))
+                """)
+                .bind("attempt", key(attempt.attemptId())).bind("cancel", CANCEL_REQUEST_KEY)
+                .bind("message", message.messageId()).bind("invocation", key(message.invocationId()))
+                .bind("owner", key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                .bind("sequence", message.eventSequence()).bind("workClass", message.workClass().name())
+                .bind("worker", message.workerId()).bind("token", message.fencingToken())
+                .bind("classified", properties.scheduling().enabled() ? 1 : 0)
+                .map((row, metadata) -> {
+                    var invocation = codec.decode(row.get("invocation_snapshot", String.class), Invocation.class);
+                    var current = codec.decode(row.get("attempt_snapshot", String.class), Attempt.class);
+                    var now = Instant.ofEpochMilli(row.get("now_ms", Long.class));
+                    if (!message.invocationId().equals(current.invocationId())
+                            || !message.invocationId().equals(invocation.request().context().executionId())
+                            || !owner.equals(ExecutionOwners.from(invocation.request().context()))
+                            || !attempt.attemptId().equals(current.attemptId()) || !attempt.attemptId().equals(invocation.activeAttemptId())
+                            || !attempt.workerId().equals(current.workerId()) || !message.workerId().equals(current.workerId())
+                            || attempt.fencingToken() != current.fencingToken() || !current.leaseExpiresAt().isAfter(now)) {
+                        throw GenerationException.beforeSend("AI_LEASE_LOST");
+                    }
+                    if (row.get("cancel_operation", String.class) != null || invocation.state() == Invocation.State.CANCELLED) {
+                        throw GenerationException.beforeSend("INVOCATION_CANCELLED");
+                    }
+                    if (invocation.state() != Invocation.State.RUNNING || current.state() != Attempt.State.RUNNING
+                            || current.dispatch() != Attempt.Dispatch.MAY_HAVE_EXECUTED) {
+                        throw GenerationException.beforeSend("AI_LEASE_LOST");
+                    }
+                    if (!invocation.request().options().deadline().isAfter(now)) {
+                        throw GenerationException.beforeSend("INVOCATION_TIMED_OUT");
+                    }
+                    return Boolean.TRUE;
+                }).one().switchIfEmpty(Mono.error(() -> GenerationException.beforeSend("AI_LEASE_LOST"))).then();
     }
 
     @Override
