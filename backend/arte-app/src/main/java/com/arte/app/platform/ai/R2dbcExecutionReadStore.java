@@ -21,9 +21,13 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.StringJoiner;
+import java.util.stream.Collectors;
 
 /**
  * 在同一个 R2DBC 只读快照内读取归属范围内的执行、尝试及预算预留。
@@ -35,6 +39,7 @@ import java.util.Objects;
 @Component
 @ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcExecutionReadStore implements ExecutionReadStore, ExecutionLookupStore, ContextSnapshotReader, ToolExecutionSnapshotReader {
+    private static final String CANCEL_REQUEST_KEY = CanonicalJson.key("control-cancel-requested", "v1");
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
@@ -136,12 +141,43 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
                         SELECT i.workspace_snapshot, o.operation_key FROM arte_ai_invocation i
                         LEFT JOIN arte_ai_operation o ON o.invocation_key = i.id_key AND o.operation_key = :cancel
                         WHERE i.id_key = :invocation AND i.owner_key = :owner
-                        """).bind("cancel", CanonicalJson.key("control-cancel-requested", "v1"))
+                """).bind("cancel", CANCEL_REQUEST_KEY)
                 .bind("invocation", CanonicalJson.key(invocationId)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
                     currentInvocation(row.get("workspace_snapshot", String.class), owner, invocationId);
                     return row.get("operation_key", String.class) != null;
                 }).one().defaultIfEmpty(false);
     }
+
+    @Override
+    public Mono<Set<CancellationTarget>> cancelledInvocations(Set<CancellationTarget> targets) {
+        if (targets.isEmpty()) return Mono.just(Set.of());
+        ContractChecks.range(targets.size(), "cancellation targets", 1, MAX_CANCELLATION_BATCH);
+        var keys = new LinkedHashMap<CancellationKey, CancellationTarget>();
+        for (var target : targets) {
+            keys.put(new CancellationKey(CanonicalJson.key(target.invocationId()), ownerKey(target.owner())), target);
+        }
+        var orderedKeys = List.copyOf(keys.keySet());
+        var predicates = new StringJoiner(" OR ");
+        for (int index = 0; index < orderedKeys.size(); index++) {
+            predicates.add("(i.id_key = :id" + index + " AND i.owner_key = :owner" + index + ")");
+        }
+        var query = database.sql("""
+                SELECT i.id_key, i.owner_key, i.workspace_snapshot, o.operation_key FROM arte_ai_invocation i
+                LEFT JOIN arte_ai_operation o ON o.invocation_key = i.id_key AND o.operation_key = :cancel
+                WHERE
+                """ + predicates).bind("cancel", CANCEL_REQUEST_KEY);
+        for (int index = 0; index < orderedKeys.size(); index++) {
+            var key = orderedKeys.get(index);
+            query = query.bind("id" + index, key.id()).bind("owner" + index, key.owner());
+        }
+        return query.map((row, metadata) -> {
+                    var target = keys.get(new CancellationKey(row.get("id_key", String.class), row.get("owner_key", String.class)));
+                    currentInvocation(row.get("workspace_snapshot", String.class), target.owner(), target.invocationId());
+                    return Map.entry(target, row.get("operation_key", String.class) != null);
+                }).all().filter(Map.Entry::getValue).map(Map.Entry::getKey).collect(Collectors.toSet());
+    }
+
+    private record CancellationKey(String id, String owner) { }
 
     @Override
     public Mono<ContextSnapshot> findSnapshot(ExecutionOwner owner, String snapshotId) {

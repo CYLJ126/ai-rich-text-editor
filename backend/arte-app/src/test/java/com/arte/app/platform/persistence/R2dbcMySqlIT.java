@@ -12263,12 +12263,18 @@ class R2dbcMySqlIT {
             assertNull(reads.findAttempt(stranger, executionId, attemptId).block(DEADLINE));
             assertNull(reads.findAttempt(owner, RUN + "-other", attemptId).block(DEADLINE));
             assertFalse(reads.cancellationRequested(owner, executionId).block(DEADLINE));
+            var cancellation = new com.arte.ai.spi.persistence.ExecutionLookupStore.CancellationTarget(owner, executionId);
+            var wrongOwner = new com.arte.ai.spi.persistence.ExecutionLookupStore.CancellationTarget(stranger, executionId);
+            var absent = new com.arte.ai.spi.persistence.ExecutionLookupStore.CancellationTarget(owner, RUN + "-missing");
+            var cancellationBatch = Set.of(cancellation, wrongOwner, absent);
+            assertEquals(Set.of(), reads.cancelledInvocations(cancellationBatch).block(DEADLINE));
             db.sql("""
                             INSERT INTO arte_ai_operation (invocation_key, operation_key, digest, first_sequence, event_count, result_snapshot)
                             VALUES (:id, :cancel, :digest, 0, 0, NULL)
                             """).bind("id", invocationKey).bind("cancel", CanonicalJson.key("control-cancel-requested", "v1"))
                     .bind("digest", "1".repeat(64)).then().block(DEADLINE);
             assertTrue(reads.cancellationRequested(owner, executionId).block(DEADLINE));
+            assertEquals(Set.of(cancellation), reads.cancelledInvocations(cancellationBatch).block(DEADLINE));
             assertFalse(reads.cancellationRequested(stranger, executionId).block(DEADLINE));
             assertFalse(reads.cancellationRequested(owner, RUN + "-missing").block(DEADLINE));
             assertThrows(IllegalArgumentException.class, () -> reads.snapshots(owner, java.util.Collections.nCopies(21, executionId)));

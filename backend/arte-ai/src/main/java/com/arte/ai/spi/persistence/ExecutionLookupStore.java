@@ -1,9 +1,15 @@
 package com.arte.ai.spi.persistence;
 
+import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.Invocation;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 派发和恢复按明确归属读取调用及尝试，不授予执行权限。
@@ -12,6 +18,8 @@ import reactor.core.publisher.Mono;
  * @since 2026/11/19 21:25 ✾
  */
 public interface ExecutionLookupStore {
+    int MAX_CANCELLATION_BATCH = 32;
+
     Mono<Invocation> find(ExecutionOwner owner, String invocationId);
 
     /** 在调用方写事务中读取并锁定归属匹配的调用。 */
@@ -23,4 +31,19 @@ public interface ExecutionLookupStore {
 
     /** 从耐久记录读取取消事实，缺失或不属于当前归属时返回 false。 */
     Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId);
+
+    /** 每个结果必须匹配完整归属和调用 ID，返回本次读取中已提交取消的目标。 */
+    default Mono<Set<CancellationTarget>> cancelledInvocations(Set<CancellationTarget> targets) {
+        return Flux.fromIterable(targets)
+                .concatMap(target -> cancellationRequested(target.owner(), target.invocationId())
+                        .filter(Boolean::booleanValue).map(ignored -> target))
+                .collect(Collectors.toSet());
+    }
+
+    record CancellationTarget(ExecutionOwner owner, String invocationId) {
+        public CancellationTarget {
+            Objects.requireNonNull(owner, "owner");
+            ContractChecks.id(invocationId, "invocationId");
+        }
+    }
 }

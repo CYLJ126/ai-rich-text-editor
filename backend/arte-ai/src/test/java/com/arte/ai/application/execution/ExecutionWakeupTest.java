@@ -1,8 +1,11 @@
 package com.arte.ai.application.execution;
 
 import com.arte.ai.common.execution.ExecutionEvent;
+import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.ExecutionPayload;
 import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.spi.persistence.ExecutionLookupStore;
+import com.arte.ai.spi.persistence.ExecutionLookupStore.CancellationTarget;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -11,9 +14,11 @@ import reactor.test.StepVerifier;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -59,15 +64,14 @@ class ExecutionWakeupTest {
 
     @Test
     void cancellationWakeupChecksFactAndStopsWithoutWaitingForNextTick() {
-        var monitor = new ExecutionCancellationMonitor();
         var committed = new AtomicBoolean();
         var reads = new AtomicInteger();
         var cancelled = new AtomicInteger();
-        StepVerifier.withVirtualTime(() -> monitor.watch(OWNER, INVOCATION, Duration.ofSeconds(1),
-                        () -> Mono.fromSupplier(() -> {
-                            reads.incrementAndGet();
-                            return committed.get();
-                        }), cancelled::incrementAndGet))
+        var monitor = new ExecutionCancellationMonitor(new CancellationLookup(target -> {
+            reads.incrementAndGet();
+            return Mono.just(committed.get());
+        }, ignored -> Mono.error(new AssertionError("Only one registration"))), Duration.ofSeconds(1));
+        StepVerifier.withVirtualTime(() -> monitor.watch(OWNER, INVOCATION, () -> true, cancelled::incrementAndGet))
                 .then(() -> monitor.wake(OWNER, INVOCATION)).thenAwait(Duration.ofMillis(1))
                 .then(() -> {
                     assertEquals(1, reads.get());
@@ -81,10 +85,89 @@ class ExecutionWakeupTest {
     @Test
     void cancellationStillChecksOnScheduleWithoutAnyNotification() {
         var cancelled = new AtomicInteger();
-        StepVerifier.withVirtualTime(() -> new ExecutionCancellationMonitor().watch(OWNER, INVOCATION,
-                        Duration.ofSeconds(1), () -> Mono.just(true), cancelled::incrementAndGet))
+        var monitor = new ExecutionCancellationMonitor(new CancellationLookup(target -> Mono.just(true),
+                ignored -> Mono.error(new AssertionError("Only one registration"))), Duration.ofSeconds(10));
+        StepVerifier.withVirtualTime(() -> monitor.watch(OWNER, INVOCATION, () -> true, cancelled::incrementAndGet))
                 .thenAwait(Duration.ofMillis(999)).then(() -> assertEquals(0, cancelled.get()))
                 .thenAwait(Duration.ofMillis(1)).then(() -> assertEquals(1, cancelled.get()))
                 .thenCancel().verify(Duration.ofSeconds(3));
+    }
+
+    @Test
+    void staggeredSubscriptionsShareTheNextTickAndOnlyTheMatchingOwnerStops() {
+        var other = new ExecutionOwner("tenant", "space", "other");
+        var cancelled = new AtomicInteger();
+        var otherCancelled = new AtomicInteger();
+        var batchReads = new AtomicInteger();
+        var singleReads = new AtomicInteger();
+        var lookups = new CancellationLookup(target -> {
+            singleReads.incrementAndGet();
+            return Mono.just(false);
+        }, targets -> {
+            batchReads.incrementAndGet();
+            assertEquals(Set.of(new CancellationTarget(OWNER, INVOCATION), new CancellationTarget(other, INVOCATION)), targets);
+            return Mono.just(Set.of(new CancellationTarget(other, INVOCATION)));
+        });
+        var monitor = new ExecutionCancellationMonitor(lookups, Duration.ofMillis(500));
+        StepVerifier.withVirtualTime(() -> Mono.when(
+                        monitor.watch(OWNER, INVOCATION, () -> true, cancelled::incrementAndGet),
+                        Mono.delay(Duration.ofMillis(180)).then(monitor.watch(other, INVOCATION, () -> true, otherCancelled::incrementAndGet))))
+                .thenAwait(Duration.ofMillis(499)).then(() -> assertEquals(0, batchReads.get()))
+                .thenAwait(Duration.ofMillis(1)).then(() -> {
+                    assertEquals(1, batchReads.get());
+                    assertEquals(0, cancelled.get());
+                    assertEquals(1, otherCancelled.get());
+                }).thenAwait(Duration.ofMillis(500)).then(() -> assertEquals(1, singleReads.get()))
+                .thenCancel().verify(Duration.ofSeconds(3));
+    }
+
+    @Test
+    void batchFailureIsCheckedIndividuallyAndDoesNotFailAnUnrelatedWatcher() {
+        var targetFailure = new IllegalStateException("one corrupted record");
+        var firstError = new AtomicInteger();
+        var secondCancellation = new AtomicInteger();
+        var reads = new AtomicInteger();
+        var lookups = new CancellationLookup(target -> {
+            reads.incrementAndGet();
+            return target.invocationId().equals(INVOCATION) ? Mono.error(targetFailure) : Mono.just(true);
+        }, targets -> Mono.error(new IllegalStateException("batch failed")));
+        var monitor = new ExecutionCancellationMonitor(lookups, Duration.ofSeconds(1));
+        StepVerifier.withVirtualTime(() -> Mono.when(
+                        monitor.watch(OWNER, INVOCATION, () -> true, () -> { throw new AssertionError("No cancel fact"); })
+                                .onErrorResume(error -> {
+                                    assertEquals(targetFailure, error);
+                                    firstError.incrementAndGet();
+                                    return Mono.empty();
+                                }),
+                        monitor.watch(OWNER, "other-invocation", () -> true, secondCancellation::incrementAndGet)))
+                .thenAwait(Duration.ofSeconds(1)).then(() -> {
+                    assertEquals(2, reads.get());
+                    assertEquals(1, firstError.get());
+                    assertEquals(1, secondCancellation.get());
+                }).thenCancel().verify(Duration.ofSeconds(3));
+    }
+
+    private record CancellationLookup(Function<CancellationTarget, Mono<Boolean>> single,
+                                      Function<Set<CancellationTarget>, Mono<Set<CancellationTarget>>> batch)
+            implements ExecutionLookupStore {
+        @Override
+        public Mono<Invocation> find(ExecutionOwner owner, String invocationId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Mono<Attempt> findAttempt(ExecutionOwner owner, String invocationId, String attemptId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId) {
+            return single.apply(new CancellationTarget(owner, invocationId));
+        }
+
+        @Override
+        public Mono<Set<CancellationTarget>> cancelledInvocations(Set<CancellationTarget> targets) {
+            return batch.apply(targets);
+        }
     }
 }

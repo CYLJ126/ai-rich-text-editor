@@ -76,12 +76,7 @@ public final class GenerationDispatcher {
     private final AiExecutionPolicyProvider policies;
     private final ExecutionStore executionStore;
     private ExecutionLookupStore lookups;
-    private ExecutionCancellationMonitor cancellationMonitor = new ExecutionCancellationMonitor();
-
-    public GenerationDispatcher cancellationMonitor(ExecutionCancellationMonitor monitor) {
-        this.cancellationMonitor = java.util.Objects.requireNonNull(monitor);
-        return this;
-    }
+    private final ExecutionCancellationMonitor cancellationMonitor;
     private ExecutionAttemptStore attempts;
     private ExecutionCompletionStore completions;
     private ExecutionRecoveryStore expiredExecutions;
@@ -172,9 +167,10 @@ public final class GenerationDispatcher {
                                 ExecutionStore executionStore, ExecutionEventStore executionEventStore, ExecutionOutboxStore executionOutboxStore,
                                 ContextSnapshotReader contextSnapshotStore, ExecutionResultStore executionResultStore, BudgetService budgetService,
                                 ModelGateway modelGateway, AiProperties aiProperties, AiExecutionProperties aiExecutionProperties,
-                                Clock clock, LiveTextNotifier liveTextNotifier) {
+                                Clock clock, LiveTextNotifier liveTextNotifier, ExecutionCancellationMonitor cancellationMonitor) {
         this.publishedCatalog = Objects.requireNonNull(publishedCatalog);
         this.liveTextNotifier = liveTextNotifier;
+        this.cancellationMonitor = Objects.requireNonNull(cancellationMonitor);
         this.admissionAuthorization = admissionAuthorization;
         this.capabilities = Objects.requireNonNull(capabilities);
         this.bindings = Objects.requireNonNull(bindings);
@@ -597,11 +593,8 @@ public final class GenerationDispatcher {
                                     value.state().terminal() ? Mono.empty()
                                             : guarded(guard -> attempts.renewLease(guard, aiExecutionProperties.attemptLease()), 3).then()), 1)
                     .then();
-            // 每个执行实例直接读取同库取消事实；通知丢失、API 与 Worker 分处不同实例也可停止。
-            var interval = aiExecutionProperties.pollInterval().compareTo(Duration.ofSeconds(1)) > 0
-                    ? Duration.ofSeconds(1) : aiExecutionProperties.pollInterval();
-            var cancellations = cancellationMonitor.watch(message.owner(), message.invocationId(), interval,
-                    () -> completed.get() ? Mono.empty() : lookups.cancellationRequested(message.owner(), message.invocationId()),
+            // 同节点定时检查共用同库的新鲜读取，提示仍按调用立即核对。
+            var cancellations = cancellationMonitor.watch(message.owner(), message.invocationId(), () -> !completed.get(),
                     () -> prepared.runtime().cancellation().cancel("USER_CANCELLED"));
             return Mono.firstWithSignal(work, heartbeats, cancellations)
                     .onErrorResume(AdmissionException.class, error -> {

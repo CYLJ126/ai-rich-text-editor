@@ -62,8 +62,8 @@ public class AiExecutionConfiguration {
     }
 
     @Bean("aiExecutionCancellationMonitor")
-    ExecutionCancellationMonitor cancellationMonitor() {
-        return new ExecutionCancellationMonitor();
+    ExecutionCancellationMonitor cancellationMonitor(ExecutionLookupStore lookups, AiExecutionProperties execution) {
+        return new ExecutionCancellationMonitor(lookups, execution.pollInterval());
     }
 
     @Bean("aiGenerationDispatcher")
@@ -81,8 +81,8 @@ public class AiExecutionConfiguration {
                                     ObjectProvider<ChatImages> images, ExecutionCancellationMonitor cancellationMonitor) {
         var legacy = attempts instanceof ExecutionAttemptStore.ReactiveDispatch ? null : executions.getObject();
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, legacy, events, outbox, snapshots, results,
-                budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
-                .executionAttempts(attempts).executionCompletions(completions).cancellationMonitor(cancellationMonitor);
+                budgets, gateway, admission, execution, clock, liveText, cancellationMonitor).expiredExecutions(expired)
+                .executionLookups(lookups).executionAttempts(attempts).executionCompletions(completions);
         thinking.ifAvailable(dispatcher::thinkingSnapshots);
         images.ifAvailable(dispatcher::images);
         var continuationStore = continuations.getIfAvailable();
