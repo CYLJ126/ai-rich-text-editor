@@ -24,6 +24,7 @@ import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 import static com.arte.core.constant.platform.PlatformActions.*;
@@ -46,6 +47,27 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     private static final int CONTEXT_PER_SIDE = 112;
 
     private final ReactiveSources reactiveSources;
+
+    private static final Object PREPARED_ARTICLE = new Object();
+
+    private record PreparedArticle(Scope scope, ExecutionContext context, List<ResourceVersionRef> references, String canonical) {
+    }
+
+    static <T> Mono<T> withPreparedArticle(Scope scope, ExecutionContext context, ResourceVersionRef target,
+                                           ResourceVersionRef before, ResourceVersionRef after, String canonical, Mono<T> work) {
+        if (target == null || target.draftId() != null || canonical == null) return work;
+        var references = Stream.of(target, before, after).filter(Objects::nonNull).toList();
+        return work.contextWrite(values -> values.put(PREPARED_ARTICLE, new PreparedArticle(scope, context, references, canonical)));
+    }
+
+    /** 正文只供同一次准备中的精确引用复用，资料端口仍须核对当前读取权限和正文摘要。 */
+    public static Mono<String> preparedCanonical(Scope scope, ResourceVersionRef ref, ExecutionContext context) {
+        return Mono.deferContextual(values -> {
+            PreparedArticle prepared = values.getOrDefault(PREPARED_ARTICLE, null);
+            return prepared != null && prepared.scope().equals(scope) && prepared.context().equals(context)
+                    && prepared.references().contains(ref) ? Mono.just(prepared.canonical()) : Mono.empty();
+        });
+    }
 
     Mono<Void> requireCurrentTarget(ArticleAi.Submit request, ResourceVersionRef target, ExecutionContext context) {
         return reactiveSources.requireCurrentTarget(request, target, context);

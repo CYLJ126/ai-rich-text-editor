@@ -75,6 +75,7 @@ import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.collection.CollectionMemberChange;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -3684,11 +3685,35 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     @Override
     public Mono<CommandReceipt<SaveReceipt>> save(Authentication authentication, Save input) {
+        return save(authentication, input, null);
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> save(Authentication authentication, Save input, LockedRevision loaded) {
         var content = codec.validate(input.document());
         var target = new Target(input.scope(), input.articleId());
         return revise(authentication, input.meta(), target, "article:save", input.expectedVersion(),
-                List.of(input.title(), Long.toString(input.expectedVersion()), input.reason().name(), content.digest()),
+                List.of(input.title(), Long.toString(input.expectedVersion()), input.reason().name(), content.digest()), loaded,
                 (head, previous) -> Mono.just(new RevisionChange(input.title(), previous.snapshot().metadata(), content, input.reason().name(), null)));
+    }
+
+    /** 在采纳事务中读取固定修订并生成新正文，由原保存流程提交修订和回执。 */
+    Mono<CommandReceipt<SaveReceipt>> saveAdoptedBody(Authentication auth, CommandMeta meta, Target target,
+                                                     long expectedVersion, long expectedRevision, ResourceVersionRef fixed,
+                                                     Function<String, DocumentInput> update) {
+        return transactions.requireWritable().then(documentWrites.head(target)).flatMap(head -> {
+            if (head.version() != expectedVersion || head.revision() != expectedRevision) {
+                return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+            }
+            return documentWrites.revision(target, expectedRevision).publishOn(Schedulers.boundedElastic()).flatMap(previous -> {
+                String canonical = previous.content().json();
+                if (fixed != null && !ContentDigests.sha256(canonical).equals(fixed.contentDigest())) {
+                    return Mono.error(new ArticleFailure(STALE_ANCHOR));
+                }
+                var input = new Save(meta, target.scope(), target.articleId(), head.version(), SaveReason.MANUAL_SAVE,
+                        head.title(), update.apply(canonical));
+                return save(auth, input, new LockedRevision(target, head, previous));
+            });
+        });
     }
 
     @Override
@@ -4724,8 +4749,17 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private record CanvasWritePreparation(CommandReceipt<ArticleCanvas.CommitReceipt> receipt, List<R2dbcWhiteboardAssets.Snapshot> snapshots) {
     }
 
+    private record LockedRevision(Target target, Head head, Revision revision) {
+    }
+
     private Mono<CommandReceipt<SaveReceipt>> revise(Authentication authentication, CommandMeta meta, Target target,
                                                      String type, long expected, List<String> fields,
+                                                     BiFunction<Head, Revision, Mono<RevisionChange>> change) {
+        return revise(authentication, meta, target, type, expected, fields, null, change);
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> revise(Authentication authentication, CommandMeta meta, Target target,
+                                                     String type, long expected, List<String> fields, LockedRevision loaded,
                                                      BiFunction<Head, Revision, Mono<RevisionChange>> change) {
         var actor = identities.requireCurrentActor(authentication);
         var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
@@ -4740,7 +4774,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .flatMap(saved -> replaySave(saved, digest, meta, target))
                     .switchIfEmpty(Mono.defer(() -> documentWrites.head(target).flatMap(head -> {
                         if (head.version() != expected) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
-                        return documentWrites.revision(target, head.revision()).flatMap(previous -> change.apply(head, previous).flatMap(candidate ->
+                        Mono<Revision> original = loaded != null && loaded.target().equals(target) && loaded.head().equals(head)
+                                ? Mono.just(loaded.revision()) : documentWrites.revision(target, head.revision());
+                        return original.flatMap(previous -> change.apply(head, previous).flatMap(candidate ->
                                 applyRevision(identity, digest, meta, principal, snapshot, target, head, previous, candidate, null)));
                     }))));
         }));

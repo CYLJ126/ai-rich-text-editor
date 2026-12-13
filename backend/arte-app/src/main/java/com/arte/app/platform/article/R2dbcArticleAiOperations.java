@@ -474,6 +474,16 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                             .map(receipt -> applied(existing, receipt.value()))));
         }
         var base = proposal.selection().base();
+        if (base.draftId() == null && input.destination() != Destination.PRIVATE_DRAFT
+                && proposal.task() != Task.SECTION_SUMMARY && proposal.task() != Task.SUMMARIZE && proposal.task() != Task.TITLE) {
+            return revisions.saveAdoptedBody(auth, meta, target, base.articleVersion(), base.revisionNo(), fixed,
+                            canonical -> adoptionDocument(input, proposal, canonical, text))
+                    .map(written -> {
+                        var receipt = written.value();
+                        String digest = input.translationPlacement() == TranslationPlacement.INSERT_QUOTE ? receipt.contentDigest() : null;
+                        return new Applied(target, receipt.articleVersion(), receipt.revisionNo(), null, null, digest);
+                    });
+        }
         return sources.selectionBase(target, base, subject, true).publishOn(Schedulers.boundedElastic()).flatMap(canonical -> {
             if (fixed != null && !Objects.equals(fixed.contentDigest(), ContentDigests.sha256(canonical))) {
                 return Mono.error(new ArticleFailure(STALE_ANCHOR));
@@ -506,22 +516,14 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                 return revisions.createDraft(auth, meta, target, editorInstance(input), base.articleVersion(), base.revisionNo(), document)
                         .map(receipt -> appliedDraft(target, receipt.value()));
             }
-            if (base.draftId() != null) {
-                var sync = new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(), editorInstance(input), base.draftRevision(),
-                        base.articleVersion(), base.revisionNo(), document);
-                return revisions.syncDraft(auth, sync).flatMap(receipt -> {
-                    if (input.destination() == Destination.EDITOR) return Mono.just(appliedDraft(target, receipt.value()));
-                    var commit = new CommandMeta(ContentDigests.key("commit", meta.operationKey()), meta.traceId());
-                    return revisions.commitDraft(auth, commit, target, base.draftId(), receipt.value().draftRevision(), base.articleVersion())
-                            .map(written -> applied(target, written.value()));
-                });
-            }
-            return adoptionMetadata(target, base.revisionNo()).flatMap(current -> revisions.save(auth, new Save(meta, target.scope(), target.articleId(),
-                            base.articleVersion(), SaveReason.MANUAL_SAVE, current.title(), document)).map(written -> {
-                        var receipt = written.value();
-                        String digest = input.translationPlacement() == TranslationPlacement.INSERT_QUOTE ? receipt.contentDigest() : null;
-                        return new Applied(target, receipt.articleVersion(), receipt.revisionNo(), null, null, digest);
-                    }));
+            var sync = new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(), editorInstance(input), base.draftRevision(),
+                    base.articleVersion(), base.revisionNo(), document);
+            return revisions.syncDraft(auth, sync).flatMap(receipt -> {
+                if (input.destination() == Destination.EDITOR) return Mono.just(appliedDraft(target, receipt.value()));
+                var commit = new CommandMeta(ContentDigests.key("commit", meta.operationKey()), meta.traceId());
+                return revisions.commitDraft(auth, commit, target, base.draftId(), receipt.value().draftRevision(), base.articleVersion())
+                        .map(written -> applied(target, written.value()));
+            });
         });
     }
 

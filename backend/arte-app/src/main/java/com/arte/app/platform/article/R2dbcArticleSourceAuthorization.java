@@ -32,6 +32,7 @@ import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
+import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -179,7 +180,11 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     public Mono<String> content(ResourceVersionRef ref, ExecutionContext context) {
         return inExecutionSnapshot(context, (principal, snapshot) -> sourceSnapshot(principal, snapshot, sourceScope(snapshot, ref), false)
                 .flatMap(source -> requireAccess(principal, source, List.of(ref), Purpose.PREPARE, false, false)
-                        .then(Mono.defer(() -> readContent(principal, source, ref, formalText(source.workspace().scope(), ref))))));
+                        .then(Mono.defer(() -> {
+                            var scope = source.workspace().scope();
+                            var formal = ArticleAiContextAdapter.preparedCanonical(scope, ref, context).switchIfEmpty(formalText(scope, ref));
+                            return readContent(principal, source, ref, formal);
+                        }))));
     }
 
     @Override
@@ -356,7 +361,27 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     }
 
     Mono<Void> requireCurrentBase(Scope scope, ResourceVersionRef ref, ArticleAi.Base base, String subject) {
-        return selectionBase(new Target(scope, ref.resourceId()), base, subject, true)
+        var target = new Target(scope, ref.resourceId());
+        if (base == null || base.draftId() != null) return requireCanonicalDigest(target, ref, base, subject);
+        return formalBase(target, base, true, "r.revision_no, r.digest_version, r.content_digest")
+                .map((row, metadata) -> {
+                    requireMatchingFormalBase(row, base);
+                    return new RevisionDigest(row.get("digest_version", String.class), row.get("content_digest", String.class));
+                }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(digest -> {
+                    if (!ArticleDocumentCodec.DIGEST_VERSION.equals(digest.version())) {
+                        return requireCanonicalDigest(target, ref, base, subject);
+                    }
+                    return digest.value() != null && digest.value().equals(ref.contentDigest())
+                            ? Mono.empty() : Mono.error(new ArticleFailure(STALE_ANCHOR));
+                });
+    }
+
+    private record RevisionDigest(String version, String value) {
+    }
+
+    private Mono<Void> requireCanonicalDigest(Target target, ResourceVersionRef ref, ArticleAi.Base base, String subject) {
+        return selectionBase(target, base, subject, true)
                 .publishOn(Schedulers.boundedElastic())
                 .filter(content -> ContentDigests.sha256(content).equals(ref.contentDigest()))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(STALE_ANCHOR))).then();
@@ -365,18 +390,9 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     Mono<String> selectionBase(Target target, ArticleAi.Base base, String subject, boolean lock) {
         if (base == null) return Mono.error(new ArticleFailure(STALE_ANCHOR));
         if (base.draftId() == null) {
-            return article(target.scope(), target.articleId(), """
-                    SELECT d.version, d.current_revision, r.canonical_json
-                    FROM arte_article_document d LEFT JOIN arte_article_revision r
-                      ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id AND r.article_id = d.id
-                      AND r.revision_no = :revision
-                    WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article
-                    """ + (lock ? " FOR UPDATE OF d" : "")).bind("revision", base.revisionNo())
+            return formalBase(target, base, lock, "r.revision_no, r.canonical_json")
                     .map((row, metadata) -> {
-                        if (row.get("version", Long.class) != base.articleVersion()
-                                || row.get("current_revision", Long.class) != base.revisionNo()) {
-                            throw new ArticleFailure(VERSION_CONFLICT);
-                        }
+                        requireMatchingFormalBase(row, base);
                         var canonical = row.get("canonical_json", String.class);
                         if (canonical == null) throw new ArticleFailure(NOT_FOUND);
                         return canonical;
@@ -389,6 +405,23 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
                         || row.get("version", Long.class) == base.articleVersion() && row.get("current_revision", Long.class) == base.revisionNo()).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
                 .flatMap(matches -> matches ? targetContent(target, base, subject, lock) : Mono.error(new ArticleFailure(VERSION_CONFLICT)));
+    }
+
+    private DatabaseClient.GenericExecuteSpec formalBase(Target target, ArticleAi.Base base, boolean lock, String revisionColumns) {
+        return article(target.scope(), target.articleId(), "SELECT d.version, d.current_revision, " + revisionColumns + """
+
+                FROM arte_article_document d LEFT JOIN arte_article_revision r
+                  ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id AND r.article_id = d.id
+                  AND r.revision_no = :revision
+                WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article
+                """ + (lock ? " FOR UPDATE OF d" : "")).bind("revision", base.revisionNo());
+    }
+
+    private static void requireMatchingFormalBase(Row row, ArticleAi.Base base) {
+        if (row.get("version", Long.class) != base.articleVersion() || row.get("current_revision", Long.class) != base.revisionNo()) {
+            throw new ArticleFailure(VERSION_CONFLICT);
+        }
+        if (row.get("revision_no", Long.class) == null) throw new ArticleFailure(NOT_FOUND);
     }
 
     private Mono<String> targetContent(Target target, ArticleAi.Base base, String subject, boolean lock) {

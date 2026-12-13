@@ -256,6 +256,56 @@ class R2dbcArticleAiFlowIT {
     }
 
     @Test
+    void formalBaseChecksStoredDigestAndFallsBackForLegacyRevisions() {
+        var base = new ArticleAi.Base(1, 1, null, null);
+        var ref = reference(article.articleId(), null, null, document.digest());
+        transactions.required(() -> sources.requireCurrentBase(scope, ref, base, subject)).block(WAIT);
+        var wrong = reference(article.articleId(), null, null, "0".repeat(64));
+        assertEquals(ArticleErrorCode.STALE_ANCHOR, assertThrows(ArticleFailure.class,
+                () -> transactions.required(() -> sources.requireCurrentBase(scope, wrong, base, subject)).block(WAIT)).code());
+
+        updateRevisionDigest(ArticleDocumentCodec.DIGEST_VERSION, wrong.contentDigest());
+        assertEquals(ArticleErrorCode.STALE_ANCHOR, assertThrows(ArticleFailure.class,
+                () -> transactions.required(() -> sources.requireCurrentBase(scope, ref, base, subject)).block(WAIT)).code());
+        updateRevisionDigest("legacy-fixture", wrong.contentDigest());
+        transactions.required(() -> sources.requireCurrentBase(scope, ref, base, subject)).block(WAIT);
+        assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class,
+                () -> transactions.required(() -> sources.requireCurrentBase(scope, ref, new ArticleAi.Base(2, 1, null, null), subject))
+                        .block(WAIT)).code());
+    }
+
+    private void updateRevisionDigest(String version, String digest) {
+        workspaceSql(scope, """
+                UPDATE arte_article_revision SET digest_version = :digestVersion, content_digest = :digest
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = 1
+                """).bind("article", article.articleId()).bind("digestVersion", version).bind("digest", digest).then().block(WAIT);
+    }
+
+    @Test
+    void twoAuthorsAdoptingTheSameFormalBaseCommitOnlyOneRevision() {
+        grantOtherArticleActions(ARTICLE_READ, ARTICLE_EDIT);
+        var otherAuth = UsernamePasswordAuthenticationToken.authenticated(other, "", List.of());
+        var fixed = reference(article.articleId(), null, null, document.digest());
+        var first = transactions.required(() -> revisions.saveAdoptedBody(auth, new CommandMeta("first", "trace"),
+                article, 1, 1, fixed, canonical -> new DocumentInput(ArticleContracts.CANVAS_SCHEMA_VERSION,
+                        canonical.replace("结束", "第一份译文"))));
+        var second = transactions.required(() -> revisions.saveAdoptedBody(otherAuth, new CommandMeta("second", "trace"),
+                article, 1, 1, fixed, canonical -> new DocumentInput(ArticleContracts.CANVAS_SCHEMA_VERSION,
+                        canonical.replace("结束", "第二份译文"))));
+        var outcomes = Mono.zip(first.materialize(), second.materialize()).block(WAIT);
+        assertNotNull(outcomes);
+        assertNotEquals(outcomes.getT1().isOnNext(), outcomes.getT2().isOnNext());
+        var failure = outcomes.getT1().isOnError() ? outcomes.getT1().getThrowable() : outcomes.getT2().getThrowable();
+        assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertInstanceOf(ArticleFailure.class, failure).code());
+        var saved = plainText(revision(2));
+        assertNotEquals(saved.contains("第一份译文"), saved.contains("第二份译文"));
+        var count = workspaceSql(scope, """
+                SELECT COUNT(*) FROM arte_article_revision WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                """).bind("article", article.articleId()).mapValue(Long.class).one().block(WAIT);
+        assertEquals(2L, count);
+    }
+
+    @Test
     void resolvesFixedVersionAndOwnedDraftWithUtf16RangeAndCurrentAcl() {
         assertThrows(IllegalStateException.class, () -> transactions.readOnly(() -> writing.get(auth, article)).block(WAIT));
         var alice = context(subject, scope);
@@ -935,8 +985,14 @@ class R2dbcArticleAiFlowIT {
             }
             assertTrue(input.references().isEmpty());
             ExecutionContext current = call.getArgument(1);
-            return Mono.just(new PreparedActionService.Preview("prepare-a", current.deadline(), active, prepareDigest,
-                    List.of(), List.of(), 95, new com.arte.ai.pojo.budget.Money(new java.math.BigDecimal("0.2"), java.util.Currency.getInstance("CNY"))));
+            var bound = ArticleAiContextAdapter.preparedCanonical(scope, input.target(), current).singleOptional();
+            var foreign = ArticleAiContextAdapter.preparedCanonical(otherScope, input.target(), current).singleOptional();
+            return Mono.zip(bound, foreign).map(canonicals -> {
+                assertEquals(document.json(), canonicals.getT1().orElseThrow());
+                assertTrue(canonicals.getT2().isEmpty());
+                return new PreparedActionService.Preview("prepare-a", current.deadline(), active, prepareDigest,
+                        List.of(), List.of(), 95, new com.arte.ai.pojo.budget.Money(new java.math.BigDecimal("0.2"), java.util.Currency.getInstance("CNY")));
+            });
         });
         var saved = new AtomicReference<AcceptedExecution>();
         var submissionCalls = new AtomicInteger();

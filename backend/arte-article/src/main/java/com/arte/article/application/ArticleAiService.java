@@ -198,7 +198,8 @@ public final class ArticleAiService {
                     || Duration.ofSeconds(request.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0) {
                 throw new IllegalArgumentException("Invalid prepared article task");
             }
-            return selections(actor, request, true).flatMap(fixed -> {
+            return selectionInputs(actor, request).flatMap(input -> {
+                var fixed = selection(request.target(), request.selection(), request.task(), true, input);
                 String guidance = fixed.guidance();
                 var nodes = JsonNodeFactory.instance;
                 String instruction = guidance == null || guidance.isBlank() ? request.text()
@@ -210,7 +211,10 @@ public final class ArticleAiService {
                 return contexts.prepare(auth, request.target(), ArticleAiExecutionContext.Operation.ACTION, Duration.ofSeconds(request.timeoutSeconds()),
                         request.budgetRef(), properties.releaseRef(), UUID.randomUUID().toString(), current -> {
                             sameActor(actor, current);
-                            return preparedActions.prepareInEntryContext(intent, current).flatMap(preview -> {
+                            var previewTask = ArticleAiContextAdapter.withPreparedArticle(request.target().scope(), current,
+                                    fixed.target(), fixed.before(), fixed.after(), input.canonical(),
+                                    preparedActions.prepareInEntryContext(intent, current));
+                            return previewTask.flatMap(preview -> {
                                 var prepared = new Prepared(preview.prepareId(), preview.expiresAt(), preview.action(), preview.contentDigest());
                                 var plan = new Plan(request.withPrepareId(preview.prepareId()), fixed.target(), fixed.references(),
                                         preview.contentDigest(), current.executionId(), current.deadline(), guidance, prepared);
@@ -679,9 +683,13 @@ public final class ArticleAiService {
     }
 
     private Mono<Fixed> selections(TrustedActor actor, Submit request, boolean prepared) {
-        return reactiveOperations.selectionInputs(actor, request.target(), request.selection(), request.conversationId(),
-                        request.collection(), request.references(), true, Boolean.TRUE.equals(request.usePreferences()))
+        return selectionInputs(actor, request)
                 .map(input -> selection(request.target(), request.selection(), request.task(), prepared, input));
+    }
+
+    private Mono<SelectionInputs> selectionInputs(TrustedActor actor, Submit request) {
+        return reactiveOperations.selectionInputs(actor, request.target(), request.selection(), request.conversationId(),
+                request.collection(), request.references(), true, Boolean.TRUE.equals(request.usePreferences()));
     }
 
     private static Fixed selection(Target target, Selection selection, Task task, boolean prepared, SelectionInputs input) {
