@@ -31,6 +31,8 @@ import com.arte.core.pojo.reference.ArtifactRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -306,6 +308,39 @@ public class GenerationGatewayTest {
     }
 
     @Test
+    public void builtInRouteRechecksSourceAfterCredentialsAndSkipsTheDuplicateRead() throws Exception {
+        try (var rig = new Rig()) {
+            rig.revokeSourceAfterCredentialRead = true;
+            var nativeRoute = new GenerationRoute<>(rig.route.provider(), rig.route.protocol(), rig.runtime);
+            var gateway = new DefaultModelGateway(rig.catalog, rig.catalog, rig.catalog::resolveConnection, List.of(nativeRoute), Clock.systemUTC());
+            var signals = gateway.generateWithSourceCheck(rig.callWithSource(), Mono.defer(() ->
+                    Mono.error(new AssertionError("The native HTTP route owns the final source check")))).collectList().block(WAIT);
+            var failure = failed(signals, "SOURCE_UNAVAILABLE");
+            assertEquals(ExecutionError.Certainty.KNOWN, failure.error().certainty());
+            assertEquals(ExecutionError.SideEffect.NONE, failure.error().sideEffect());
+            assertEquals(1, rig.credentialReads.get());
+            assertEquals(1, rig.sourceChecks.get());
+            assertEquals(0, rig.requests.get());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    public void routeWithoutBothSourceCheckGuaranteesKeepsTheWorkerCheck(boolean builtinRuntime) throws Exception {
+        try (var rig = new Rig()) {
+            // 每次只缺一项能力，证明内置协议、运行时和连接授权全部核实后才能委托。
+            rig.revokeSourceAfterCredentialRead = !builtinRuntime;
+            var gateway = builtinRuntime ? new DefaultModelGateway(rig.catalog, rig.catalog, rig.catalog::resolveConnection,
+                    List.of(new GenerationRoute<>(rig.route.provider(), rig.route.protocol(), rig.runtime)), Clock.systemUTC()) : rig.gateway;
+            var denied = new org.springframework.security.access.AccessDeniedException("fixture revoked");
+            assertSame(denied, assertThrows(org.springframework.security.access.AccessDeniedException.class, () ->
+                    gateway.generateWithSourceCheck(rig.callWithSource(), Mono.error(denied)).collectList().block(WAIT)));
+            assertEquals(0, rig.credentialReads.get());
+            assertEquals(0, rig.requests.get());
+        }
+    }
+
+    @Test
     public void modelAccessRevokedDuringCredentialReadStaysKnownUnsent() throws Exception {
         try (var rig = new Rig()) {
             rig.revokeModelOnCredentialRead.set(true);
@@ -316,6 +351,25 @@ public class GenerationGatewayTest {
             assertEquals(ExecutionError.Certainty.KNOWN, failure.error().certainty());
             assertEquals(ExecutionError.SideEffect.NONE, failure.error().sideEffect());
             assertFalse(failure.error().retryable());
+            awaitReleases(rig, 1);
+        }
+    }
+
+    @Test
+    public void credentialVersionRotatedAfterReadNeverReachesTheProvider() throws Exception {
+        try (var rig = new Rig()) {
+            var original = rig.connection;
+            var secret = original.credential();
+            rig.connectionAfterCredentialRead.set(new ConnectionDefinition(
+                    original.definition(), original.providerId(), original.protocol(), original.endpoint(),
+                    new com.arte.core.pojo.reference.DefinitionRef(secret.type(), secret.id(), "rotated"), original.state(),
+                    original.connectTimeout(), original.responseTimeout(), original.maxResponseBytes()));
+            var failure = failed(rig.run(), "CONNECTION_CONFIGURATION_CHANGED");
+            assertEquals(2, rig.modelAuthorizationChecks.get());
+            assertEquals(1, rig.credentialReads.get());
+            assertEquals(0, rig.requests.get());
+            assertEquals(ExecutionError.Certainty.KNOWN, failure.error().certainty());
+            assertEquals(ExecutionError.SideEffect.NONE, failure.error().sideEffect());
             awaitReleases(rig, 1);
         }
     }
@@ -363,8 +417,11 @@ public class GenerationGatewayTest {
         final AtomicReference<String> token = new AtomicReference<>("test-token-one");
         final AtomicInteger requests = new AtomicInteger(), credentialReads = new AtomicInteger(), releases = new AtomicInteger();
         final AtomicInteger modelAuthorizationChecks = new AtomicInteger();
+        final AtomicInteger sourceChecks = new AtomicInteger();
+        boolean revokeSourceAfterCredentialRead;
         final java.util.concurrent.atomic.AtomicBoolean revokeModelOnCredentialRead = new java.util.concurrent.atomic.AtomicBoolean();
         final java.util.concurrent.atomic.AtomicBoolean modelRevoked = new java.util.concurrent.atomic.AtomicBoolean();
+        final AtomicReference<ConnectionDefinition> connectionAfterCredentialRead = new AtomicReference<>();
         final AtomicInteger originChecks = new AtomicInteger();
         final List<Integer> remotePorts = new java.util.concurrent.CopyOnWriteArrayList<>();
         final TestAiConfiguration properties;
@@ -488,6 +545,10 @@ public class GenerationGatewayTest {
 
                 public Mono<ConnectionDefinition> resolveCurrent(com.arte.core.pojo.reference.DefinitionRef ref, GatewayCall<?> call) {
                     modelAuthorizationChecks.incrementAndGet();
+                    var rotated = connectionAfterCredentialRead.get();
+                    if (rotated != null && credentialReads.get() > 0) {
+                        return Mono.just(rotated);
+                    }
                     if (modelRevoked.get()) {
                         return Mono.error(new com.arte.ai.application.support.AdmissionException(
                                 com.arte.core.enums.ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
@@ -498,6 +559,20 @@ public class GenerationGatewayTest {
                         return catalog.resolveCurrentConnection(ref, call);
                     }
                     return resolve(ref, call.runtime().execution());
+                }
+
+                @Override
+                public boolean checksSourceEgress() {
+                    return revokeSourceAfterCredentialRead;
+                }
+
+                @Override
+                public Mono<Void> requireSourceEgress(GatewayCall<?> call) {
+                    if (!revokeSourceAfterCredentialRead) return com.arte.ai.api.control.ConnectionManager.super.requireSourceEgress(call);
+                    assertEquals(1, credentialReads.get());
+                    assertEquals(1, ((GenerationRequest) call.request().input()).sources().size());
+                    sourceChecks.incrementAndGet();
+                    return Mono.error(new org.springframework.security.access.AccessDeniedException("fixture source revoked"));
                 }
             };
             var egress = revokeEgressAtSend ? new HttpEgressPolicy(() -> {
@@ -527,6 +602,17 @@ public class GenerationGatewayTest {
 
         GatewayCall<GenerationRequest> call() {
             return call(Duration.ofSeconds(8), 4096);
+        }
+
+        GatewayCall<GenerationRequest> callWithSource() {
+            var original = call();
+            var request = original.request();
+            var input = request.input();
+            var reference = new com.arte.core.pojo.reference.ResourceVersionRef("article", "article-1", "v1", null, null, null);
+            var source = new com.arte.ai.common.reference.SourceRef("citation-1", reference, "a".repeat(64));
+            var withSource = new GenerationRequest(input.messages(), input.options(), input.tools(), input.outputFormat(), List.of(source), null);
+            return new GatewayCall<>(new InvocationRequest<>(request.capability(), request.binding(), request.kind(), withSource,
+                    request.options(), request.context()), original.binding(), original.attempt(), original.runtime());
         }
 
         GatewayCall<GenerationRequest> call(Duration duration, int maxOutputBytes) {

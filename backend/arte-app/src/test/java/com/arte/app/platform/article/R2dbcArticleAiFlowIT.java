@@ -941,6 +941,25 @@ class R2dbcArticleAiFlowIT {
         var saved = new AtomicReference<AcceptedExecution>();
         var submissionCalls = new AtomicInteger();
         when(prepared.receipt(eq("prepare-a"), any())).thenAnswer(call -> Mono.justOrEmpty(saved.get()));
+        if (task == ArticleAi.Task.TRANSLATE) {
+            when(prepared.supportsLinkedAcceptance()).thenReturn(true);
+            when(prepared.submitLinkedPrepared(eq("prepare-a"), any(), any(), any(), any())).thenAnswer(call -> {
+                ExecutionContext original = call.getArgument(1);
+                java.util.function.Function<ExecutionContext, Mono<Void>> check = call.getArgument(2);
+                java.util.function.Function<AcceptedExecution, Mono<Void>> link = call.getArgument(3);
+                var authority = original.authorization();
+                var finalAuthority = new ExecutionAuthorization(authority.principal(), authority.tenantId(),
+                        authority.workspaceId(), authority.scopes(), "refreshed-grant");
+                var admitted = new ExecutionContext(original.executionId(), original.traceId(), finalAuthority,
+                        original.deadline(), original.parentExecutionId(), original.budgetRef(), original.releaseRef(), original.idempotencyKey());
+                var accepted = new AcceptedExecution("invocation-a", AcceptedExecution.Kind.INVOCATION, clock.instant());
+                return transactions.required(() -> check.apply(admitted).then(link.apply(accepted)).thenReturn(accepted))
+                        .doOnNext(value -> {
+                            submissionCalls.incrementAndGet();
+                            saved.set(value);
+                        }).then(Mono.error(new java.io.IOException("lost accepted response")));
+            });
+        }
         when(prepared.submitPreparedReactive(eq("prepare-a"), any(), any())).thenAnswer(call -> {
             Supplier<Mono<Void>> check = call.getArgument(2);
             return transactions.required(() -> check.get()

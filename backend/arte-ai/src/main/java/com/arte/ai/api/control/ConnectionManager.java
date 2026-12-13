@@ -55,6 +55,11 @@ public interface ConnectionManager {
         return resolveCurrent(connection, call.runtime().execution());
     }
 
+    /** 是否在 HTTP 传输内对固定来源执行完整的外发复核。 */
+    default boolean checksSourceEgress() {
+        return false;
+    }
+
     /**
      * 在连接与凭据准备完成后，真正向提供者发出模型请求前，复核固定来源。
      */

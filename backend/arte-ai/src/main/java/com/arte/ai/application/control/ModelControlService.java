@@ -123,7 +123,7 @@ public final class ModelControlService implements CapabilityCatalog, BindingMana
         return validatedBinding(request, false, Mono::just);
     }
 
-    /** 让已准备正文任务在同一次受理预检中复用精确模型资格。 */
+    /** 在同一次控制准备中复用精确模型资格，事务写入和外发仍在各自边界复核。 */
     public static <T> Mono<T> withValidatedBinding(CapabilityCatalog capabilities, BindingManager bindings,
                                                    InvocationRequest<?> request, Function<ResolvedBinding, Mono<T>> work) {
         if (capabilities == bindings && capabilities instanceof ModelControlService models) {

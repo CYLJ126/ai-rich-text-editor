@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -67,10 +68,10 @@ public interface PreparedActionService {
         return false;
     }
 
-    /** 在受理提交前关联业务记录，已提交的历史回执可由业务方补齐关联。 */
+    /** 在受理事务内用最终执行上下文复核目标并关联记录，历史回执由业务方补齐关联。 */
     default Mono<AcceptedExecution> submitLinkedPrepared(String prepareId, ExecutionContext context,
-            Supplier<Mono<Void>> requireCurrentTarget, java.util.function.Function<AcceptedExecution, Mono<Void>> link,
-            java.util.function.Function<AcceptedExecution, Mono<Void>> recoverLink) {
+            Function<ExecutionContext, Mono<Void>> requireCurrentTarget, Function<AcceptedExecution, Mono<Void>> link,
+            Function<AcceptedExecution, Mono<Void>> recoverLink) {
         return Mono.error(new UnsupportedOperationException("Linked prepared action admission unavailable"));
     }
 

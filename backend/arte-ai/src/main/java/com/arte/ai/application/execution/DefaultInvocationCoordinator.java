@@ -71,7 +71,8 @@ public final class DefaultInvocationCoordinator implements InvocationCoordinator
     }
 
     @Override
-    public Mono<AcceptedExecution> submitLinkedPreparedAction(InvocationSubmission<?> submission, java.util.function.Supplier<Mono<Void>> claim,
+    public Mono<AcceptedExecution> submitLinkedPreparedAction(InvocationSubmission<?> submission,
+            java.util.function.Function<ExecutionContext, Mono<Void>> claim,
             java.util.function.Function<AcceptedExecution, Mono<Void>> link) {
         if (generationDispatcher == null)
             return Mono.error(new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY));

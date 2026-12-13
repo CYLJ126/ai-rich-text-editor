@@ -6,6 +6,7 @@ import com.arte.ai.context.ExecutionRuntimeContext;
 import com.arte.ai.pojo.execution.*;
 import reactor.core.publisher.Mono;
 
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -41,8 +42,8 @@ public interface InvocationCoordinator {
         return Mono.error(new UnsupportedOperationException("Reactive prepared action admission unavailable"));
     }
 
-    default Mono<AcceptedExecution> submitLinkedPreparedAction(InvocationSubmission<?> submission, Supplier<Mono<Void>> claim,
-            java.util.function.Function<AcceptedExecution, Mono<Void>> link) {
+    default Mono<AcceptedExecution> submitLinkedPreparedAction(InvocationSubmission<?> submission,
+            Function<ExecutionContext, Mono<Void>> claim, Function<AcceptedExecution, Mono<Void>> link) {
         return Mono.error(new UnsupportedOperationException("Linked prepared action admission unavailable"));
     }
 

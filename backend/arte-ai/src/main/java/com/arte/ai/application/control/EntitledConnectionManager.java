@@ -59,6 +59,11 @@ public final class EntitledConnectionManager implements ConnectionManager {
     }
 
     @Override
+    public boolean checksSourceEgress() {
+        return true;
+    }
+
+    @Override
     public Mono<Void> requireSourceEgress(GatewayCall<?> call) {
         if (call.request().input() instanceof GenerationRequest generation && !generation.sources().isEmpty()) {
             return Mono.deferContextual(values -> {

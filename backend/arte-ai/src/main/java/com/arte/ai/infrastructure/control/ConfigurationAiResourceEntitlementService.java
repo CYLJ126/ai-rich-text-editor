@@ -104,10 +104,17 @@ public abstract class ConfigurationAiResourceEntitlementService implements AiRes
 
     @Override
     public Mono<ConnectionDefinition> resolveConnection(DefinitionRef connection, ExecutionContext context) {
-        return Mono.defer(() -> {
+        return Mono.deferContextual(values -> {
             connection.requireType("connection");
             return inSnapshot(context, configuration -> {
                 var generation = candidates(configuration, CapabilityDescriptor.Kind.GENERATION);
+                ExactEntitlement previous = values.getOrDefault(entitlementKey, null);
+                if (generation.size() <= 256 && previous != null && previous.context().equals(context)
+                        && previous.entitlement().binding().capability().kind() == CapabilityDescriptor.Kind.GENERATION
+                        && previous.entitlement().connection().definition().equals(connection)
+                        && ControlPreparation.findPrepared(values, context).orElse(null) == previous.preparation()) {
+                    return Mono.just(previous.entitlement().connection());
+                }
                 // 保留旧发现接口使用的 256 条上限及其排序语义。
                 var candidates = generation.size() > 256 ? generation : generation.stream()
                         .filter(candidate -> candidate.connection().definition().equals(connection)).toList();

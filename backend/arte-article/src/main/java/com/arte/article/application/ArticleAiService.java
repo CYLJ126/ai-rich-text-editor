@@ -591,7 +591,7 @@ public final class ArticleAiService {
             if (plan.request().task() == Task.TRANSLATE && preparedActions.supportsLinkedAcceptance()
                     && reactiveOperations.supportsLinkedAcceptance()) {
                 return preparedActions.submitLinkedPrepared(plan.prepared().prepareId(), current,
-                                () -> templateSources.requireCurrentTarget(plan.request(), plan.target(), current),
+                                admitted -> templateSources.requireCurrentTarget(plan.request(), plan.target(), admitted),
                                 accepted -> reactiveOperations.associateInAdmission(actor, row, accepted),
                                 accepted -> associate(actor, row, accepted).then())
                         .map(accepted -> new Row(row.key(), row.digest(), plan, accepted.executionId(), accepted.acceptedAt()).view());

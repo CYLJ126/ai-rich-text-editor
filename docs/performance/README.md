@@ -57,6 +57,8 @@ P02 的模型发现前后对照与撤权验证见 [P02 记录](baseline/P02.md)�
 
 第二轮 AI 调用优化见 [P01 文章快捷 AI 快照查询](baseline/arte025-P01.md)、[P02 受理事务内复用工作空间配置](baseline/arte025-P02.md)、[P03 批量读取模型版本](baseline/arte025-P03.md)、[P04 批量锁定模型资源](baseline/arte025-P04.md)、[P05 精简翻译受理](baseline/arte025-P05.md)、[P06 发包前复核、故障恢复与 Docker 验收](baseline/arte025-P06.md) 和 [P07 精简派发与引用写回读取](baseline/arte025-P07.md)。
 
+翻译受理事务内复用、发包前复核和 32 ms 四并发复测见 [第二轮 P08 验收记录](baseline/arte025-P08.md)。
+
 同账号并发的账号行锁诊断、空目录回归和一致性快照复测见 [P12 目录读取的账号锁等待](baseline/P12.md)。
 
 宽目录授权结果消费、位置和状态重复读取的定位及前后对照见 [P13 宽目录列表首屏](baseline/P13.md)。

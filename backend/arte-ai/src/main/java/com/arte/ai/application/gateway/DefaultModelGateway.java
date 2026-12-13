@@ -5,7 +5,10 @@ import com.arte.ai.api.control.CapabilityCatalog;
 import com.arte.ai.api.control.ConnectionManager;
 import com.arte.ai.application.control.ModelControlService;
 import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ai.infrastructure.http.GenerationException;
+import com.arte.ai.infrastructure.http.HttpConnectionRuntime;
+import com.arte.ai.infrastructure.http.OpenAiResponsesProtocolAdapter;
 import com.arte.ai.pojo.control.*;
 import com.arte.ai.pojo.execution.GatewayCall;
 import com.arte.ai.pojo.execution.Usage;
@@ -30,6 +33,7 @@ import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -152,8 +156,18 @@ public final class DefaultModelGateway implements ModelGateway {
     }
 
     @Override
+    public Flux<GenerationSignal> generateWithSourceCheck(GatewayCall<GenerationRequest> call, Mono<Void> sourceCheck) {
+        return generate(call, null, List.of(), sourceCheck);
+    }
+
+    @Override
     public Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
                                            List<ProviderContinuationRef> continuations) {
+        return generate(call, tools, continuations, Mono.empty());
+    }
+
+    private Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
+                                           List<ProviderContinuationRef> continuations, Mono<Void> sourceCheck) {
         var fixedContinuations = List.copyOf(continuations);
         return Flux.defer(() -> Mono.firstWithSignal(stopSignal(call).cast(ConnectionDefinition.class), resolve(call))
                 .materialize().flatMapMany(resolution -> {
@@ -176,7 +190,10 @@ public final class DefaultModelGateway implements ModelGateway {
                             || fixedContinuations.stream().anyMatch(ref -> !ref.route().equals(route.key())))) {
                         return Flux.just(failure(call, GenerationException.beforeSend("PROVIDER_CONTINUATION_MISMATCH")));
                     }
-                    if (!combined) return exchange(call, tools, Mono.just(List.of()), connection, route);
+                    if (!combined) {
+                        var beforeExchange = checksSourceEgress(route) ? Mono.<Void>empty() : sourceCheck;
+                        return beforeExchange.thenMany(Flux.defer(() -> exchange(call, tools, Mono.just(List.of()), connection, route)));
+                    }
                     if (call.runtime().execution().parentExecutionId() == null || call.request().input().action() != null
                             || !route.provider().supportsContinuation(call.binding())) {
                         return Flux.just(failure(call, GenerationException.beforeSend("PROVIDER_CONTINUATION_NOT_SUPPORTED")));
@@ -192,16 +209,23 @@ public final class DefaultModelGateway implements ModelGateway {
                 }));
     }
 
+    private static boolean checksSourceEgress(GenerationRoute<?, ?, ?> route) {
+        return route.runtime() instanceof HttpConnectionRuntime http && http.checksModelSourceEgress()
+                && (route.protocol() instanceof ChatCompletionsSseProtocolAdapter<?> || route.protocol() instanceof OpenAiResponsesProtocolAdapter);
+    }
+
     private Mono<ConnectionDefinition> resolve(GatewayCall<GenerationRequest> call) {
         return Mono.defer(() -> {
                     var request = call.request();
                     var current = call.runtime().execution();
-                    var validated = request.context().equals(current)
-                            ? ModelControlService.validateAndResolve(capabilities, bindings, request)
-                            : capabilities.validate(request).then(Mono.defer(() -> bindings.resolve(request.binding(), request.capability(), current)));
-                    return validated.flatMap(binding -> binding.equals(call.binding())
-                                ? connections.resolve(binding.connection(), call.runtime().execution())
-                                : Mono.error(GenerationException.beforeSend("BINDING_CONFIGURATION_CHANGED")));
+                    Function<ResolvedBinding, Mono<ConnectionDefinition>> requireConnection = binding -> binding.equals(call.binding())
+                            ? connections.resolve(binding.connection(), current)
+                            : Mono.error(GenerationException.beforeSend("BINDING_CONFIGURATION_CHANGED"));
+                    if (request.context().equals(current)) {
+                        return ModelControlService.withValidatedBinding(capabilities, bindings, request, requireConnection);
+                    }
+                    return capabilities.validate(request).then(Mono.defer(() -> bindings.resolve(request.binding(), request.capability(), current)))
+                            .flatMap(requireConnection);
                 })
                 .switchIfEmpty(Mono.error(GenerationException.beforeSend("GENERATION_PREFLIGHT_REJECTED")));
     }

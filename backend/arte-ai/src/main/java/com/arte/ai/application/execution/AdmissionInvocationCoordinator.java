@@ -42,6 +42,8 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * 生成调用的可靠受理与耐久控制；只在真实事务提交后返回回执，实际派发由能力专属组件完成。
@@ -92,13 +94,14 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
     }
 
     @Override
-    public Mono<AcceptedExecution> submitPreparedActionReactive(InvocationSubmission<?> submission, java.util.function.Supplier<Mono<Void>> claim) {
-        return submit(submission, new PreparedClaim(null, java.util.Objects.requireNonNull(claim), null));
+    public Mono<AcceptedExecution> submitPreparedActionReactive(InvocationSubmission<?> submission, Supplier<Mono<Void>> claim) {
+        java.util.Objects.requireNonNull(claim);
+        return submit(submission, new PreparedClaim(null, ignored -> claim.get(), null));
     }
 
     @Override
-    public Mono<AcceptedExecution> submitLinkedPreparedAction(InvocationSubmission<?> submission, java.util.function.Supplier<Mono<Void>> claim,
-            java.util.function.Function<AcceptedExecution, Mono<Void>> link) {
+    public Mono<AcceptedExecution> submitLinkedPreparedAction(InvocationSubmission<?> submission, Function<ExecutionContext, Mono<Void>> claim,
+            Function<AcceptedExecution, Mono<Void>> link) {
         return submit(submission, new PreparedClaim(null, java.util.Objects.requireNonNull(claim), java.util.Objects.requireNonNull(link)));
     }
 
@@ -256,11 +259,12 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         var context = request.context();
         var refs = snapshot.sources().stream().map(SourceRef::resource).toList();
         if (reactiveAdmission != null && permit.supportsReactiveAdmission() && (claim == null || claim.reactive() != null)) {
-            java.util.function.Supplier<Mono<Void>> authority = () -> permit.requireInReactiveTransaction(request)
+            Supplier<Mono<Void>> authority = () -> permit.requireInReactiveTransaction(request)
                     .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(refs, Purpose.ADMISSION, context));
             if (claim == null) return reactiveAdmission.accept(command, snapshot, authority);
-            if (claim.link() == null) return reactiveAdmission.acceptPrepared(command, snapshot, authority, claim.reactive());
-            return reactiveAdmission.acceptLinkedPrepared(command, snapshot, authority, claim.reactive(),
+            Supplier<Mono<Void>> claimInTransaction = () -> claim.reactive().apply(context);
+            if (claim.link() == null) return reactiveAdmission.acceptPrepared(command, snapshot, authority, claimInTransaction);
+            return reactiveAdmission.acceptLinkedPrepared(command, snapshot, authority, claimInTransaction,
                     invocationRecord -> claim.link().apply(receipt(invocationRecord)));
         }
         if (executionStore == null || (reactiveAdmission != null && context.parentExecutionId() != null)
@@ -289,8 +293,8 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 02:58 ✾
      */
-    private record PreparedClaim(Runnable legacy, java.util.function.Supplier<Mono<Void>> reactive,
-                                 java.util.function.Function<AcceptedExecution, Mono<Void>> link) {
+    private record PreparedClaim(Runnable legacy, Function<ExecutionContext, Mono<Void>> reactive,
+                                 Function<AcceptedExecution, Mono<Void>> link) {
     }
 
     private static AcceptedExecution receipt(Invocation value) {

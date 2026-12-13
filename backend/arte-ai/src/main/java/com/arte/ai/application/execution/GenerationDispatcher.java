@@ -54,6 +54,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+
 /**
  * 一次 Attempt 的耐久生成处理
  * <p>
@@ -286,11 +288,7 @@ public final class GenerationDispatcher {
                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_NOT_FOUND)))
                             .flatMap(snapshot -> {
                                 timing.mark("DISPATCH_SNAPSHOT_READY");
-                                var validation = ModelControlService.validateAndResolve(capabilities, bindings, request);
-                                if (snapshot.hasSystemMessage()) {
-                                    validation = validation.contextWrite(values -> values.put(ContextSnapshot.class, snapshot));
-                                }
-                                return validation.flatMap(binding -> {
+                                var validation = ModelControlService.withValidatedBinding(capabilities, bindings, request, binding -> {
                                             timing.mark("DISPATCH_BINDING_READY");
                                             if (!snapshot.messages().equals(generation.messages()) || !snapshot.sources().equals(generation.sources()) || !snapshot.expiresAt().isAfter(clock.instant())) {
                                             throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID);
@@ -312,22 +310,24 @@ public final class GenerationDispatcher {
                                                         return java.util.Optional.of(root.tools());
                                                     });
                                         }
-                                            Mono<List<ProviderContinuationRef>> references = current.parentExecutionId() == null
-                                                    || generation.options().thinkingEffort() == null ? Mono.just(List.of())
-                                                    : toolChats.step(message.owner(), current.parentExecutionId(), current.executionId())
-                                                    .filter(step -> step.input() instanceof ToolChatStep.Model model && model.context().equals(snapshot)
-                                                            && model.continuations().size() == step.roundIndex())
-                                                    .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT)))
-                                                    .map(step -> ((ToolChatStep.Model) step.input()).continuations());
-                                            return com.arte.ai.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), current, lookups, admissionAuthorization)
-                                                    .then(admissionAuthorization.resourceContexts().authorize(generation.sources(), Purpose.DISPATCH, current))
-                                                    .then(authorizeImages(current, generation))
-                                                    .then(Mono.fromRunnable(() -> timing.mark("DISPATCH_SOURCES_READY")))
-                                                    .then(tools.zipWith(references).flatMap(pair -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
-                                                            admissionGuard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, pair.getT1().orElse(null), AiAdmissionAuthorizationGuard.Boundary.DISPATCH))
-                                                                    .map(permit -> new Prepared(request, binding, snapshot, new ExecutionRuntimeContext(current, runtime.cancellation()), rate,
-                                                                            pair.getT1().orElse(null), permit, permit.connection().providerId(), pair.getT2())))));
-                                        });
+                                    Mono<List<ProviderContinuationRef>> references = current.parentExecutionId() == null
+                                            || generation.options().thinkingEffort() == null ? Mono.just(List.of())
+                                            : toolChats.step(message.owner(), current.parentExecutionId(), current.executionId())
+                                            .filter(step -> step.input() instanceof ToolChatStep.Model model && model.context().equals(snapshot)
+                                                    && model.continuations().size() == step.roundIndex())
+                                            .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT)))
+                                            .map(step -> ((ToolChatStep.Model) step.input()).continuations());
+                                    return com.arte.ai.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), current, lookups, admissionAuthorization)
+                                            .then(admissionAuthorization.resourceContexts().authorize(generation.sources(), Purpose.DISPATCH, current))
+                                            .then(authorizeImages(current, generation))
+                                            .then(Mono.fromRunnable(() -> timing.mark("DISPATCH_SOURCES_READY")))
+                                            .then(tools.zipWith(references).flatMap(pair -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
+                                                    admissionGuard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, pair.getT1().orElse(null), AiAdmissionAuthorizationGuard.Boundary.DISPATCH))
+                                                            .map(permit -> new Prepared(request, binding, snapshot, new ExecutionRuntimeContext(current, runtime.cancellation()), rate,
+                                                                    pair.getT1().orElse(null), permit, permit.connection().providerId(), pair.getT2())))));
+                                });
+                                return snapshot.hasSystemMessage()
+                                        ? validation.contextWrite(values -> values.put(ContextSnapshot.class, snapshot)) : validation;
                             });
                 }))
                 .onErrorResume(error -> predictable(error)
@@ -674,6 +674,27 @@ public final class GenerationDispatcher {
                             }));
         }
 
+        private boolean canDelegateTranslationSourceCheck(GatewayCall<GenerationRequest> call) {
+            var action = prepared.snapshot().preparedAction();
+            var sources = prepared.snapshot().sources();
+            if (prepared.tools() != null || call.runtime().execution().parentExecutionId() != null
+                    || action == null || !"translate".equals(action.id()) || sources.size() != 1) {
+                return false;
+            }
+            var reference = sources.getFirst().resource();
+            return ARTICLE.value().equals(reference.resourceType()) && reference.draftId() == null;
+        }
+
+        private Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call) {
+            if (prepared.tools() == null) return modelGateway.generate(call);
+            if (call.request().input().options().thinkingEffort() == null) return modelGateway.generate(call, prepared.tools());
+            if (toolChatContinuations == null) {
+                return Flux.error(GenerationException.beforeSend("PROVIDER_CONTINUATION_STORAGE_UNAVAILABLE"));
+            }
+            return toolChatContinuations.requireFresh(prepared.snapshot(), call.runtime().execution())
+                    .thenMany(Flux.defer(() -> modelGateway.generate(call, prepared.tools(), prepared.continuations())));
+        }
+
         Mono<GenerationSignal> consume(GatewayCall<GenerationRequest> call) {
             if (thinkingSnapshots != null && initial.thinkingEnabled()) {
                 thinking = new ThinkingCapture(message.invocationId(), claimed.attemptId());
@@ -681,18 +702,15 @@ public final class GenerationDispatcher {
             var gatewayTerminal = new AtomicBoolean();
             var signals = Flux.defer(() -> {
                         timing.mark("GATEWAY_SUBSCRIBED");
+                        Mono<Void> sourceCheck = Mono.defer(() -> admissionAuthorization.resourceContexts()
+                                .authorize(prepared.snapshot().sources(), Purpose.EXTERNAL_SEND, prepared.request().context()));
                         Flux<GenerationSignal> output = com.arte.ai.application.context.ChatLineageAccess
                                 .requireTools(prepared.snapshot().lineage(), prepared.request().context(), lookups, admissionAuthorization)
-                                .then(admissionAuthorization.resourceContexts()
-                                        .authorize(prepared.snapshot().sources(), Purpose.EXTERNAL_SEND, prepared.request().context()))
                                 .thenMany(Flux.defer(() -> {
-                                    if (prepared.tools() == null) return modelGateway.generate(call);
-                                    if (call.request().input().options().thinkingEffort() == null)
-                                        return modelGateway.generate(call, prepared.tools());
-                                    if (toolChatContinuations == null)
-                                        return Flux.error(GenerationException.beforeSend("PROVIDER_CONTINUATION_STORAGE_UNAVAILABLE"));
-                                    return toolChatContinuations.requireFresh(prepared.snapshot(), call.runtime().execution())
-                                            .thenMany(Flux.defer(() -> modelGateway.generate(call, prepared.tools(), prepared.continuations())));
+                                    if (canDelegateTranslationSourceCheck(call)) {
+                                        return modelGateway.generateWithSourceCheck(call, sourceCheck);
+                                    }
+                                    return sourceCheck.thenMany(Flux.defer(() -> generate(call)));
                                 }));
                         if (prepared.snapshot().assistant() != null || !prepared.snapshot().sources().isEmpty()
                                 || prepared.request().options().spendLimit() != null) {

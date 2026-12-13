@@ -311,10 +311,12 @@ public class AiResourceEntitlementServiceTest {
                 service.withResolved(first.definition(), AdmissionFixture.CAP, current, accepted ->
                         service.resolve(first.definition(), AdmissionFixture.CAP, current)
                                 .doOnNext(found -> assertSame(accepted, found))
+                                .then(service.resolveConnection(accepted.connection().definition(), current)
+                                        .doOnNext(found -> assertSame(accepted.connection(), found)))
                                 .then(service.resolve(second.definition(), AdmissionFixture.CAP, current))
                                 .then(ControlPreparation.use(current, configuration.snapshot(),
-                                        fresh -> service.resolve(first.definition(), AdmissionFixture.CAP, fresh))))).block(WAIT);
-        assertEquals(List.of(List.of(first.definition()), List.of(second.definition()), List.of(first.definition())), offered);
+                                        fresh -> service.resolveConnection(accepted.connection().definition(), fresh))))).block(WAIT);
+        assertEquals(List.of(List.of(first.definition()), List.of(second.definition()), List.of(first.definition(), second.definition())), offered);
     }
 
     @Test

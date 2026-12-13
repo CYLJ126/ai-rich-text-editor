@@ -205,6 +205,10 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                 .block(Duration.ofSeconds(10));
     }
 
+    public boolean checksModelSourceEgress() {
+        return connections.checksSourceEgress();
+    }
+
     /**
      * 按模型模式借用受控连接，供模型协议适配器向登记端点的 Chat Completions 路径发送请求。
      */

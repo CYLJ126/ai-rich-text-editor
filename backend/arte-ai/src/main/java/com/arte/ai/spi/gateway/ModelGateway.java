@@ -12,6 +12,7 @@ import com.arte.ai.pojo.generation.ProviderContinuationRef;
 import com.arte.ai.pojo.thinking.ThinkingContracts;
 import com.arte.ai.pojo.tool.ToolSetSnapshot;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 
@@ -92,6 +93,11 @@ public interface ModelGateway {
      * 业务失败转换为 Failure；订阅前校验／基础设施异常可 onError，协调器不得据此假定未执行。
      */
     Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call);
+
+    /** 只有实际传输已覆盖完整外发复核时，网关才能省去调用方提供的前置来源检查。 */
+    default Flux<GenerationSignal> generateWithSourceCheck(GatewayCall<GenerationRequest> call, Mono<Void> sourceCheck) {
+        return sourceCheck.thenMany(Flux.defer(() -> generate(call)));
+    }
 
     /**
      * 内部单轮工具协议入口；快照须由受信集合准备流程产生，不接受 HTTP 直接绑定。

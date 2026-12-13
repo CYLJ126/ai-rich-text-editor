@@ -377,11 +377,8 @@ public final class DefaultPreparedActionService implements PreparedActionService
 
     @Override
     public Mono<AcceptedExecution> submitPreparedReactive(String prepareId, ExecutionContext context, Supplier<Mono<Void>> requireCurrentTarget) {
-        return submitPrepared(prepareId, context, Objects.requireNonNull(requireCurrentTarget));
-    }
-
-    private Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Supplier<Mono<Void>> reactiveTarget) {
-        return submitPrepared(prepareId, context, reactiveTarget, null, ignored -> Mono.empty());
+        Objects.requireNonNull(requireCurrentTarget);
+        return submitPrepared(prepareId, context, ignored -> requireCurrentTarget.get(), null, ignored -> Mono.empty());
     }
 
     @Override
@@ -391,14 +388,14 @@ public final class DefaultPreparedActionService implements PreparedActionService
 
     @Override
     public Mono<AcceptedExecution> submitLinkedPrepared(String prepareId, ExecutionContext context,
-            Supplier<Mono<Void>> requireCurrentTarget, java.util.function.Function<AcceptedExecution, Mono<Void>> link,
-            java.util.function.Function<AcceptedExecution, Mono<Void>> recoverLink) {
+            Function<ExecutionContext, Mono<Void>> requireCurrentTarget, Function<AcceptedExecution, Mono<Void>> link,
+            Function<AcceptedExecution, Mono<Void>> recoverLink) {
         return submitPrepared(prepareId, context, Objects.requireNonNull(requireCurrentTarget), Objects.requireNonNull(link), Objects.requireNonNull(recoverLink));
     }
 
-    private Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context, Supplier<Mono<Void>> reactiveTarget,
-            java.util.function.Function<AcceptedExecution, Mono<Void>> link,
-            java.util.function.Function<AcceptedExecution, Mono<Void>> recoverLink) {
+    private Mono<AcceptedExecution> submitPrepared(String prepareId, ExecutionContext context,
+            Function<ExecutionContext, Mono<Void>> reactiveTarget, Function<AcceptedExecution, Mono<Void>> link,
+            Function<AcceptedExecution, Mono<Void>> recoverLink) {
         return withTicket(prepareId, context, false, (current, ticket) -> {
             var original = accepted(prepareId, current, ticket).flatMap(receipt -> recoverLink.apply(receipt).thenReturn(receipt));
             return original.switchIfEmpty(Mono.defer(() -> submitNew(prepareId, current, ticket, reactiveTarget, link))
@@ -418,7 +415,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                     var plan = ticket.plan();
                     var fixed = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), plan.options().deadline(),
                             null, plan.budgetRef(), current.releaseRef(), current.idempotencyKey());
-                    return submitNew(prepareId, fixed, ticket, Mono::empty)
+                    return submitNew(prepareId, fixed, ticket, ignored -> Mono.empty(), null)
                             .onErrorResume(AdmissionException.class, error -> accepted(prepareId, current, ticket).switchIfEmpty(Mono.error(error)));
                 })));
     }
@@ -467,12 +464,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
     }
 
     private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket,
-                                             Supplier<Mono<Void>> reactiveTarget) {
-        return submitNew(prepareId, current, ticket, reactiveTarget, null);
-    }
-
-    private Mono<AcceptedExecution> submitNew(String prepareId, ExecutionContext current, Ticket ticket,
-            Supplier<Mono<Void>> reactiveTarget, java.util.function.Function<AcceptedExecution, Mono<Void>> link) {
+            Function<ExecutionContext, Mono<Void>> reactiveTarget, Function<AcceptedExecution, Mono<Void>> link) {
         var plan = ticket.plan();
         WritingActionDefinition currentDefinition = definitions.get(plan.action().definitionRef());
         if (currentDefinition == null || currentDefinition.structuredOutput() != null && !currentDefinition.structuredOutput().enabledForNew()) {
@@ -492,14 +484,14 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 || !plan.action().definitionRef().equals(snapshot.preparedAction()))
             return Mono.error(new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT));
         var submission = submission(plan, snapshot, fixed);
-        Supplier<Mono<Void>> claim = () -> {
-            Mono<Void> target = Mono.defer(reactiveTarget);
+        Function<ExecutionContext, Mono<Void>> claim = admitted -> {
+            Mono<Void> target = Mono.defer(() -> reactiveTarget.apply(admitted));
             Mono<Void> configuration = plan.repeat() || plan.trial()
                     ? configurations.requireEnabledInReactiveTransaction(owner, plan.action().definitionRef().id())
                     : configurations.requireActiveInReactiveTransaction(owner, plan.action());
-            return target.then(configuration).then(reactiveTickets.claim(owner, prepareId, fixed.idempotencyKey()));
+            return target.then(configuration).then(reactiveTickets.claim(owner, prepareId, admitted.idempotencyKey()));
         };
-        return link == null ? coordinator.submitPreparedActionReactive(submission, claim)
+        return link == null ? coordinator.submitPreparedActionReactive(submission, () -> claim.apply(fixed))
                 : coordinator.submitLinkedPreparedAction(submission, claim, link);
     }
 
