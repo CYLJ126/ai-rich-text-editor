@@ -7,6 +7,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -38,6 +39,11 @@ public interface ExecutionLookupStore {
                 .concatMap(target -> cancellationRequested(target.owner(), target.invocationId())
                         .filter(Boolean::booleanValue).map(ignored -> target))
                 .collect(Collectors.toSet());
+    }
+
+    /** 支持的存储可在服务端限制这一条查询的执行时间。 */
+    default Mono<Set<CancellationTarget>> cancelledInvocations(Set<CancellationTarget> targets, Duration statementTimeout) {
+        return cancelledInvocations(targets);
     }
 
     record CancellationTarget(ExecutionOwner owner, String invocationId) {

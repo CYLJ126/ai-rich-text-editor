@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExecutionWakeupTest {
     private static final ExecutionOwner OWNER = new ExecutionOwner("tenant", "space", "user");
@@ -144,6 +145,64 @@ class ExecutionWakeupTest {
                     assertEquals(2, reads.get());
                     assertEquals(1, firstError.get());
                     assertEquals(1, secondCancellation.get());
+                }).thenCancel().verify(Duration.ofSeconds(3));
+    }
+
+    @Test
+    void timedOutBatchLetsOtherCallsContinueEvenWhileOneFallbackIsStuck() {
+        var committed = new AtomicBoolean();
+        var batchAborted = new AtomicBoolean();
+        var slowAborted = new AtomicBoolean();
+        var slowReads = new AtomicInteger();
+        var fastCancelled = new AtomicInteger();
+        var lateCancelled = new AtomicInteger();
+        var lookups = new CancellationLookup(target -> {
+            if (target.invocationId().equals(INVOCATION)) {
+                slowReads.incrementAndGet();
+                return Mono.<Boolean>never().doOnCancel(() -> slowAborted.set(true));
+            }
+            return Mono.just(committed.get());
+        }, targets -> {
+            assertEquals(Set.of(new CancellationTarget(OWNER, INVOCATION), new CancellationTarget(OWNER, "fast")), targets);
+            return Mono.<Set<CancellationTarget>>never().doOnCancel(() -> batchAborted.set(true));
+        });
+        var monitor = new ExecutionCancellationMonitor(lookups, Duration.ofSeconds(1));
+        StepVerifier.withVirtualTime(() -> Mono.when(
+                        monitor.watch(OWNER, INVOCATION, () -> true, () -> { throw new AssertionError("No cancel fact"); }),
+                        monitor.watch(OWNER, "fast", () -> true, fastCancelled::incrementAndGet),
+                        Mono.delay(Duration.ofMillis(1700)).then(monitor.watch(OWNER, "late", () -> true, lateCancelled::incrementAndGet))))
+                .thenAwait(Duration.ofMillis(1100)).then(() -> committed.set(true))
+                .thenAwait(Duration.ofMillis(399)).then(() -> assertEquals(0, fastCancelled.get()))
+                .thenAwait(Duration.ofMillis(1)).then(() -> {
+                    assertTrue(batchAborted.get());
+                    assertEquals(1, fastCancelled.get());
+                    assertEquals(1, slowReads.get());
+                })
+                .thenAwait(Duration.ofMillis(500)).then(() -> {
+                    assertEquals(1, lateCancelled.get());
+                    assertEquals(1, slowReads.get());
+                }).thenCancel().verify(Duration.ofSeconds(3));
+        assertTrue(slowAborted.get());
+    }
+
+    @Test
+    void timedOutCallsStayOnIndividualChecksUntilTheyFinish() {
+        var batches = new AtomicInteger();
+        var singles = new AtomicInteger();
+        var lookups = new CancellationLookup(target -> {
+            singles.incrementAndGet();
+            return Mono.just(false);
+        }, targets -> {
+            batches.incrementAndGet();
+            return Mono.never();
+        });
+        var monitor = new ExecutionCancellationMonitor(lookups, Duration.ofSeconds(1));
+        StepVerifier.withVirtualTime(() -> Mono.when(
+                        monitor.watch(OWNER, INVOCATION, () -> true, () -> {}),
+                        monitor.watch(OWNER, "other", () -> true, () -> {})))
+                .thenAwait(Duration.ofSeconds(3)).then(() -> {
+                    assertEquals(1, batches.get());
+                    assertEquals(6, singles.get());
                 }).thenCancel().verify(Duration.ofSeconds(3));
     }
 

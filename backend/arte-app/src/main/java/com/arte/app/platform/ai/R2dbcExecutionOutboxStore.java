@@ -479,10 +479,11 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                             .flatMap(token -> token == message.fencingToken() ? Mono.just(new Decision(true, Duration.ZERO))
                                     : Mono.error(AdmissionException.fromStoreRejection(LEASE_LOST)))
                             .switchIfEmpty(Mono.defer(() -> rateBuckets(limitsByDimension).flatMap(buckets ->
-                                    Flux.fromIterable(limitsByDimension)
-                                            .concatMap(dimension -> checkLimit(dimension, now, limits.window().toMillis(),
-                                                    buckets.get(dimension.bucketKey())))
-                                            .collectList().flatMap(windows -> savePermit(message, claim, tenant, user, model, windows)))));
+                                    activePermits(tenant, user, model, now)
+                                            .map(counts -> limitsByDimension.stream().map(dimension -> window(dimension,
+                                                    now, limits.window().toMillis(), buckets.get(dimension.bucketKey()),
+                                                    counts.get(dimension.name()))).toList())
+                                            .flatMap(windows -> savePermit(message, claim, tenant, user, model, windows)))));
                 })));
     }
 
@@ -502,21 +503,29 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 .all().collectMap(RateBucket::key);
     }
 
-    private Mono<Window> checkLimit(Dimension dimension, long now, long length, RateBucket bucket) {
-        var active = database.sql("SELECT COUNT(*) FROM arte_ai_dispatch_permit WHERE lease_until > :now"
-                        + (dimension.name().equals("global") ? "" : " AND " + dimension.name() + "_key = :scope"))
-                .bind("now", now);
-        if (!dimension.name().equals("global")) active = active.bind("scope", dimension.scope());
+    private Mono<Map<String, Long>> activePermits(String tenant, String user, String model, long now) {
+        // 每个子查询使用原来的并发维度索引，各维度共用同一数据库时间。
+        return database.sql("""
+                SELECT
+                  (SELECT COUNT(*) FROM arte_ai_dispatch_permit WHERE lease_until > :now) AS global_active,
+                  (SELECT COUNT(*) FROM arte_ai_dispatch_permit WHERE tenant_key = :tenant AND lease_until > :now) AS tenant_active,
+                  (SELECT COUNT(*) FROM arte_ai_dispatch_permit WHERE user_key = :user AND lease_until > :now) AS user_active,
+                  (SELECT COUNT(*) FROM arte_ai_dispatch_permit WHERE model_key = :model AND lease_until > :now) AS model_active
+                """).bind("now", now).bind("tenant", tenant).bind("user", user).bind("model", model)
+                .map((row, metadata) -> Map.of("global", row.get("global_active", Long.class),
+                        "tenant", row.get("tenant_active", Long.class), "user", row.get("user_active", Long.class),
+                        "model", row.get("model_active", Long.class))).one();
+    }
+
+    private Window window(Dimension dimension, long now, long length, RateBucket bucket, long active) {
         String key = dimension.bucketKey();
-        return active.mapValue(Long.class).one().map(count -> {
-            long concurrencyDelay = count >= dimension.concurrency() ? 250 : 0;
-            if (bucket == null || bucket.startsAt() + length <= now) {
-                return new Window(key, now, 0, concurrencyDelay, 0);
-            }
-            long rateBlockedUntil = bucket.requests() >= dimension.requests() ? bucket.startsAt() + length : 0;
-            long delay = Math.max(concurrencyDelay, rateBlockedUntil - now);
-            return new Window(key, bucket.startsAt(), bucket.requests(), delay, rateBlockedUntil);
-        });
+        long concurrencyDelay = active >= dimension.concurrency() ? 250 : 0;
+        if (bucket == null || bucket.startsAt() + length <= now) {
+            return new Window(key, now, 0, concurrencyDelay, 0);
+        }
+        long rateBlockedUntil = bucket.requests() >= dimension.requests() ? bucket.startsAt() + length : 0;
+        long delay = Math.max(concurrencyDelay, rateBlockedUntil - now);
+        return new Window(key, bucket.startsAt(), bucket.requests(), delay, rateBlockedUntil);
     }
 
     private Mono<Decision> savePermit(OutboxMessage message, Claim claim, String tenant, String user, String model, List<Window> windows) {

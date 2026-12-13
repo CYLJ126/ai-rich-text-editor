@@ -21,6 +21,7 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -150,6 +151,11 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
 
     @Override
     public Mono<Set<CancellationTarget>> cancelledInvocations(Set<CancellationTarget> targets) {
+        return cancelledInvocations(targets, Duration.ZERO);
+    }
+
+    @Override
+    public Mono<Set<CancellationTarget>> cancelledInvocations(Set<CancellationTarget> targets, Duration statementTimeout) {
         if (targets.isEmpty()) return Mono.just(Set.of());
         ContractChecks.range(targets.size(), "cancellation targets", 1, MAX_CANCELLATION_BATCH);
         var keys = new LinkedHashMap<CancellationKey, CancellationTarget>();
@@ -161,8 +167,9 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
         for (int index = 0; index < orderedKeys.size(); index++) {
             predicates.add("(i.id_key = :id" + index + " AND i.owner_key = :owner" + index + ")");
         }
-        var query = database.sql("""
-                SELECT i.id_key, i.owner_key, i.workspace_snapshot, o.operation_key FROM arte_ai_invocation i
+        String executionLimit = statementTimeout.isZero() ? "" : "/*+ MAX_EXECUTION_TIME(" + Math.max(1, statementTimeout.toMillis()) + ") */ ";
+        var query = database.sql("SELECT " + executionLimit + """
+                i.id_key, i.owner_key, i.workspace_snapshot, o.operation_key FROM arte_ai_invocation i
                 LEFT JOIN arte_ai_operation o ON o.invocation_key = i.id_key AND o.operation_key = :cancel
                 WHERE
                 """ + predicates).bind("cancel", CANCEL_REQUEST_KEY);
