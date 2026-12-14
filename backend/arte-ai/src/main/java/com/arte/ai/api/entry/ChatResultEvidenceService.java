@@ -9,6 +9,7 @@ import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.conversation.AnswerCandidate;
 import com.arte.ai.pojo.execution.ResultRef;
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -34,7 +35,14 @@ public interface ChatResultEvidenceService {
 
     record Evidence(Query query, ResultRef result, long executionVersion, String text, List<SourceRef> sources,
                     List<ContextSnapshot.Truncation> truncations, ChatLineage lineage, Adoption adoption,
-                    AssistantSource assistant, List<DefinitionRef> tools) {
+                    AssistantSource assistant, List<DefinitionRef> tools,
+                    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SourceRef> historySources) {
+        public Evidence(Query query, ResultRef result, long executionVersion, String text, List<SourceRef> sources,
+                        List<ContextSnapshot.Truncation> truncations, ChatLineage lineage, Adoption adoption,
+                        AssistantSource assistant, List<DefinitionRef> tools) {
+            this(query, result, executionVersion, text, sources, truncations, lineage, adoption, assistant, tools, null);
+        }
+
         public Evidence(Query query, ResultRef result, long executionVersion, String text, List<SourceRef> sources,
                         List<ContextSnapshot.Truncation> truncations, ChatLineage lineage, Adoption adoption) {
             this(query, result, executionVersion, text, sources, truncations, lineage, adoption, null, List.of());
@@ -45,6 +53,13 @@ public interface ChatResultEvidenceService {
      * Read the exact committed candidate with current conversation and source permissions.
      */
     Mono<Evidence> find(Query query, ExecutionContext context);
+
+    /**
+     * 固定历史中已经保存的结果引用，后续显示仍通过原执行的读取授权。
+     */
+    default Mono<ResultRef> pinHistoryResult(Query query, ExecutionContext context) {
+        return find(query, context).map(Evidence::result);
+    }
 
     /**
      * Verify the same immutable evidence and current source access inside the article write transaction.

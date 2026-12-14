@@ -1,0 +1,503 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {startArticleFixture} from './server.mjs';
+
+const originalId = 'original-a';
+const originalChat = 'chat-a';
+const copyChat = 'chat-b';
+const ordinaryChat = 'chat-ordinary';
+const adoptAtCursor = process.env.ARTICLE_AC8_ADOPT_AT_CURSOR === '1';
+const time = new Date().toISOString();
+const digest = 'a'.repeat(64);
+const records = new Map([
+  [originalChat, [{question: 'A 的历史提问', answer: 'A 的历史回答'}]],
+  [ordinaryChat, [{question: '本文普通提问', answer: '本文普通回答'}]],
+]);
+const submissions = [];
+const creates = [];
+const historyReads = [];
+let archiveFailedOnce = false;
+let adopted, proposal, archived;
+const ref = id => ({resourceType: 'article', resourceId: id, version: '1', contentDigest: digest});
+const source = (id, citationId) => ({resource: ref(id), citationId, excerptDigest: digest});
+const candidate = (id, index) => ({kind: 'INVOCATION', executionId: `${id}-execution-${index}`});
+const turnId = (id, index) => `${id}-turn-${index}`;
+const resultRef = (id, index) => ({
+  resultId: `result-${id}-${index}`, resultType: 'GENERATION', schemaVersion: 1, contentDigest: digest, partial: false,
+});
+const chatTitle = id => id === originalChat ? '原文讨论' : id === ordinaryChat ? '本文普通会话' : '副本讨论';
+const chat = id => ({
+  conversationId: id, title: chatTitle(id), version: records.get(id).length, chatProfile: null, resources: [],
+  publicChatCommands: true, state: 'ACTIVE', createdAt: time, updatedAt: time,
+});
+const status = (id, index) => ({
+  invocationId: candidate(id, index).executionId,
+  kind: 'GENERATION',
+  conversation: {conversationId: id, turnId: turnId(id, index)},
+  state: 'SUCCEEDED',
+  blocksConversation: false,
+  version: 2,
+  budgetState: 'SETTLED',
+  resultAvailable: true,
+  acceptedAt: time,
+  updatedAt: time,
+});
+const result = (id, index) => ({
+  kind: 'GENERATION', invocationId: candidate(id, index).executionId,
+  result: {
+    id: resultRef(id, index).resultId, value: {
+      resultId: resultRef(id, index).resultId,
+      complete: true,
+      model: {providerId: 'fixture', modelId: 'text', revision: null},
+      finishReason: 'STOP',
+      outputs: [{
+        messageId: `answer-${id}-${index}`, role: 'ASSISTANT', content: [{text: records.get(id)[index].answer}],
+        toolCalls: [], toolCallId: null
+      }],
+      usage: {inputTokens: 10, outputTokens: 20},
+    }
+  },
+});
+
+function execution(executionId) {
+  const [, id, index] = /^(.+)-execution-(\d+)$/.exec(executionId);
+  return [id, Number(index)];
+}
+
+const fixture = await startArticleFixture(({
+                                             path,
+                                             body,
+                                             request,
+                                             send,
+                                             envelope,
+                                             article,
+                                             detail,
+                                             target,
+                                             scope,
+                                             model,
+                                             document
+                                           }) => {
+  const id = body.conversationId ?? body.intent?.conversationId;
+  const reply = value => {
+    send(envelope(value));
+    return true;
+  };
+  const origin = chatId => ({
+    conversationId: chatId, target: chatId === originalChat ? {scope, articleId: originalId} : target,
+    title: chatId === originalChat ? '原文 A' : '副本 B', chatProfile: null,
+    hasCopiedHistory: chatId === copyChat && !!archived,
+  });
+  switch (path) {
+    case '/arte/article/articles/locate':
+    case '/arte/article/articles/get':
+      if (body.articleId !== target.articleId) return false;
+      return reply({...detail(), article: {...article.article, title: '副本 B'}});
+    case '/arte/article/revisions/list':
+      return reply([{
+        revisionNo: 1, title: body.target.articleId === originalId ? '原文 A' : '副本 B',
+        origin: 'CREATE', createdAt: time, createdBy: 'writer', checkpointNames: []
+      }]);
+    case '/arte/article/revisions/get':
+      return reply({
+        summary: {revisionNo: 1, title: body.target.articleId === originalId ? '原文 A' : '副本 B'},
+        document: document('固定版本正文'), metadata: article.metadata
+      });
+    case '/arte/article/ai/conversations/window': {
+      assert.equal(body.target.articleId, target.articleId);
+      if (typeof body.workspace !== 'boolean') {
+        send({code: 'BAD_QUERY', message: '会话范围参数缺失'}, 400);
+        return true;
+      }
+      const visible = [...records.keys()].filter(key => (body.workspace === true || key !== originalChat) &&
+        chatTitle(key).includes(body.title ?? ''));
+      const rows = visible.map(key => ({
+        conversationId: key,
+        title: chatTitle(key),
+        metadataVersion: 1,
+        pinned: false,
+        previewText: null,
+        userMessageCount: records.get(key).length,
+        lastMessageGeneratedAt: null,
+        sortActivityAt: time,
+        createdAt: time,
+        statisticsReady: true,
+        titleManuallyEdited: true,
+        autoTitleResolved: false
+      }));
+      return reply({
+        pinned: {records: [], nextCursor: null, hasMore: false, total: 0},
+        normal: {records: rows, nextCursor: null, hasMore: false, total: rows.length},
+        anchorConversationId: null, anchorFallback: false
+      });
+    }
+    case '/arte/article/ai/conversations/origin':
+      return reply({link: origin(id)});
+    case '/arte/article/ai/conversations/public-create':
+      assert.equal(body.target.articleId, target.articleId);
+      creates.push(request.headers['idempotency-key']);
+      records.set(copyChat, []);
+      return reply(origin(copyChat));
+    case '/arte/ai/configuration/discoverChatOptions':
+      return reply({modelOptions: [model]});
+    case '/arte/ai/conversation/getConversation':
+      return reply(chat(id));
+    case '/arte/ai/conversation/getConversationExecutionState':
+      return reply({conversationId: id, version: records.get(id).length, activeExecution: null, observedAt: time});
+    case '/arte/ai/conversation/queryTurnsOfConversation': {
+      const turns = records.get(id).map(({question}, index) => ({
+        turnId: turnId(id, index),
+        conversationId: id,
+        sequence: index + 1,
+        parentTurnId: null,
+        supersedesTurnId: null,
+        userMessage: {
+          messageId: `question-${id}-${index}`,
+          role: 'USER',
+          content: [{text: question}],
+          toolCalls: [],
+          toolCallId: null
+        },
+        invocationIds: [candidate(id, index).executionId],
+        selectedInvocationId: candidate(id, index).executionId,
+        candidates: [candidate(id, index)],
+        selectedCandidate: candidate(id, index),
+        version: 1,
+        createdAt: time,
+        updatedAt: time,
+      }));
+      send({...envelope(null), records: turns, total: turns.length, current: 1, size: 20});
+      return true;
+    }
+    case '/arte/ai/invocation/getInvocationSnapshots':
+      return reply(body.invocationIds.map(key => {
+        const args = execution(key);
+        return {invocationId: key, status: status(...args), result: result(...args), missing: false};
+      }));
+    case '/arte/ai/invocation/getInvocationResult':
+      return reply(result(...execution(body.invocationId)));
+    case '/arte/ai/chat/commands/turn-articles':
+      return reply({recorded: true, unavailable: false, articles: [ref(target.articleId)]});
+    case '/arte/ai/chat/commands/result-evidence': {
+      const args = execution(body.candidate.candidate.executionId);
+      const historical = args[0] === originalChat && args[1] === 0 ? [source(originalId, 'history-a')] : [];
+      return reply({
+        query: body.candidate,
+        result: resultRef(...args),
+        executionVersion: 2,
+        text: records.get(args[0])[args[1]].answer,
+        sources: [source(target.articleId, 'direct-b'), ...historical],
+        historySources: historical,
+        truncations: [],
+        adoption: 'ELIGIBLE'
+      });
+    }
+    case '/arte/ai/chat/commands/send': {
+      const {intent} = body;
+      assert.equal(intent.resources[0].resourceId, target.articleId);
+      assert.equal(intent.resources[0].version, id === originalChat ? '1' : '2');
+      submissions.push(body.intent);
+      const items = records.get(id);
+      const index = items.length;
+      items.push({question: intent.text, answer: id === originalChat ? '使用 B 后的续聊回答' : 'B 的新生成正文'});
+      return reply({
+        operationKey: request.headers['idempotency-key'], conversationId: id, state: 'ACCEPTED', kind: 'INVOCATION',
+        deadline: time, acceptedAt: time, turnId: turnId(id, index), executionId: candidate(id, index).executionId
+      });
+    }
+    case '/arte/article/ai/chat-proposal/availability':
+      assert.equal(body.candidate.conversationId, originalChat);
+      assert.equal(body.sourceArticle.articleId, originalId);
+      if (body.candidate.turnId === turnId(originalChat, 0)) return reply({actions: [], reason: 'PROPAGATION_DENIED'});
+      return reply({actions: ['APPEND', 'INSERT_AT_CURSOR'], reason: null});
+    case '/arte/article/ai/chat-proposal/prepare':
+      assert.equal(body.locate.sourceArticle.articleId, originalId);
+      assert.equal(body.locate.candidate.turnId, turnId(originalChat, 1));
+      assert.equal(body.locate.candidate.conversationId, originalChat);
+      assert.ok(body.action === 'APPEND' || adoptAtCursor && body.action === 'INSERT_AT_CURSOR');
+      if (body.action === 'INSERT_AT_CURSOR') assert.deepEqual(body.insertion, {nodeId: 'paragraph-a', offset: 2});
+      proposal = {
+        proposalId: 'proposal-b', fixed: {selection: body, expiresAt: new Date(Date.now() + 120000).toISOString()},
+        suggestedText: records.get(originalChat)[1].answer,
+        originalText: body.action === 'INSERT_AT_CURSOR' ? '初始〔插入位置〕正文' : null
+      };
+      return reply(proposal);
+    case '/arte/article/ai/chat-proposal/adopt': {
+      assert.equal(body.target.articleId, target.articleId);
+      assert.equal(body.proposalId, proposal.proposalId);
+      assert.equal(records.has(copyChat), false);
+      adopted = body.target.articleId;
+      assert.equal(proposal.fixed.selection.action, adoptAtCursor ? 'INSERT_AT_CURSOR' : 'APPEND');
+      article.document = document(adoptAtCursor ? `初始${proposal.suggestedText}正文` : proposal.suggestedText);
+      article.article = {...article.article, articleVersion: 2, revisionNo: 2};
+      records.set(copyChat, []);
+      archived = {
+        sourceTitle: '原文 A',
+        selected: proposal.fixed.selection.locate.candidate,
+        previousOffset: null,
+        nextOffset: null,
+        messages: records.get(originalChat).map(({question}, index) => ({
+          turn: {
+            turnId: turnId(originalChat, index), sequence: index + 1, selected: candidate(originalChat, index),
+            answers: [{candidate: candidate(originalChat, index), resultId: resultRef(originalChat, index).resultId}]
+          },
+          question: {
+            messageId: `question-${index}`,
+            role: 'USER',
+            content: [{text: question}],
+            toolCalls: [],
+            toolCallId: null
+          },
+        }))
+      };
+      return reply({
+        operationId: 'adopt-copy', status: 1, delivery: 0, value: {
+          invocationId: candidate(originalChat, 1).executionId,
+          resultVersion: 2,
+          resultDigest: digest,
+          fragmentDigest: digest,
+          documentDigest: digest,
+          edited: false,
+          destination: 'EDITOR',
+          originalTarget: target,
+          target,
+          articleVersion: 2,
+          revisionNo: 2,
+          draftId: null,
+          draftRevision: null,
+          sources: [],
+          decision: 'COPY_APPROVED',
+          copiedConversationId: copyChat,
+        }
+      });
+    }
+    case '/arte/article/ai/chat-proposal/copied-history':
+      assert.equal(body.target.articleId, target.articleId);
+      historyReads.push(id);
+      if (id === ordinaryChat || !archiveFailedOnce) {
+        archiveFailedOnce = id === copyChat;
+        send({...envelope(null), success: false, code: '503', desc: '复制历史暂时不可用'}, 503);
+        return true;
+      }
+      return reply(archived);
+    default:
+      return false;
+  }
+});
+fixture.state.mode = 'shared-chat';
+const profile = await mkdtemp(join(tmpdir(), 'arte-cross-article-chrome-'));
+const chrome = spawn(process.env.ARTICLE_AC8_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'],
+  {stdio: 'ignore'});
+const pending = new Map();
+let socket, serial = 0;
+const until = async (label, check) => {
+  const deadline = Date.now() + 25000;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 80));
+  }
+  throw new Error('等待超时 ' + label);
+};
+const call = (method, params = {}) => new Promise((resolve, reject) => {
+  const id = ++serial;
+  pending.set(id, {resolve, reject});
+  socket.send(JSON.stringify({id, method, params}));
+});
+const evaluate = async expression => {
+  const value = await call('Runtime.evaluate', {expression, returnByValue: true});
+  if (value.exceptionDetails) throw new Error(value.exceptionDetails.exception?.description ?? value.exceptionDetails.text);
+  return value.result.value;
+};
+const click = label => until(label, () => evaluate(`(() => {
+  const row = [...document.querySelectorAll('button, [role=tab], [role=menuitem]')].find(el => !el.disabled && el.getClientRects().length &&
+    (el.getAttribute('aria-label') === ${JSON.stringify(label)} || el.textContent.trim().replace(/\\s+/g, '').endsWith(${JSON.stringify(label.replace(/\s+/g, ''))})));
+  if (!row) return false;
+  row.click(); return true;
+})()`));
+const has = value => evaluate(`document.body.innerText.includes(${JSON.stringify(value)})`);
+try {
+  const port = await until('Chrome', () => readFile(join(profile, 'DevToolsActivePort'), 'utf8')
+    .then(value => Number(value.split('\n')[0])).catch(() => null));
+  const tab = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, {method: 'PUT'})).json();
+  socket = new WebSocket(tab.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+  socket.onmessage = ({data}) => {
+    const message = JSON.parse(String(data));
+    if (message.method === 'Runtime.exceptionThrown') console.error(message.params.exceptionDetails);
+    const response = pending.get(message.id);
+    if (response) {
+      pending.delete(message.id);
+      if (message.error) response.reject(new Error(message.error.message));
+      else response.resolve(message.result);
+    }
+  };
+  await call('Runtime.enable');
+  await call('Page.enable');
+  await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
+  await call('Page.navigate', {url: fixture.url + '/?articleId=article-r1-demo'});
+  await until('B 已打开', () => evaluate("!!document.querySelector('.tiptap[contenteditable=true]')"));
+  await evaluate(`(() => {
+    const value = {tenantId: 'tenant-r1', workspaceId: 'workspace-shared', bindingId: 'deepseek', bindingVersion: 'v1',
+      capabilityId: 'text', capabilityVersion: 'v1', budgetRef: 'budget', maxInputTokens: 4096, maxOutputTokens: 512,
+      timeoutSeconds: 60, temperature: null, topP: null};
+    const key = (kind, id) => 'arte.ai.' + kind + '.v1.' +
+      encodeURIComponent(JSON.stringify(['writer', value.tenantId, value.workspaceId, id]));
+    const config = JSON.stringify({schemaVersion: 1, value});
+    localStorage.setItem(key('configuration', 'chat-a'), config);
+    localStorage.setItem(key('recentConfiguration', ''), config);
+  })()`);
+  await click('AI');
+  await click('会话列表');
+  await click('打开会话：本文普通会话');
+  await until('普通会话的历史回答正常出现', () => has('本文普通回答'));
+  assert.equal(historyReads.includes(ordinaryChat), false);
+  assert.equal(await has('暂时无法查看此会话的复制历史。'), false);
+  await click('会话列表');
+  await click('会话范围：本文');
+  await click('本空间');
+  await until('本空间出现 A', () => has('原文讨论'));
+  await until('双击原会话行', () => evaluate(`(() => {
+    const open = document.querySelector('[aria-label="打开会话：原文讨论"]');
+    const row = open?.closest('li');
+    if (!row) return false;
+    row.dispatchEvent(new MouseEvent('dblclick', {bubbles: true, detail: 2})); return true;
+  })()`));
+  await until('仍在侧栏的 A 历史回答', () => has('A 的历史回答'));
+  await click('查看资料');
+  await until('历史资料分组及历史来源', async () =>
+    await has('引用文章 · 2 篇') && await has('由会话历史带入') && await has('提问附带'));
+  await click('修订 1');
+  await until('历史固定修订可预览', () => has('固定版本正文'));
+  await call('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+  await call('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+  await until('默认引用 B，提示位于输入框上方', () => evaluate(`(() => {
+    const composer = document.querySelector('.article-ai-sidebar .ai-composer');
+    const notice = composer?.querySelector('.ai-composer-status');
+    const close = notice?.querySelector('[aria-label="关闭会话引用提示"]');
+    return !!close && notice.innerText.includes('本轮引用《副本 B》') &&
+      close.getBoundingClientRect().width > 0 && notice.getBoundingClientRect().bottom < composer.getBoundingClientRect().top;
+  })()`));
+  await click('关闭会话引用提示');
+  await until('关闭提示后仍选中 B', async () =>
+    !(await has('本轮引用《副本 B》')) && await evaluate(`!!document.querySelector(
+      '.article-ai-sidebar .ai-composer-attachments [aria-label="移除文章 · 副本 B"]')`));
+  const textarea = '.article-ai-sidebar textarea[aria-label="输入问题"]';
+  await evaluate(`document.querySelector('${textarea}').focus()`);
+  await call('Input.insertText', {text: '请对照副本 B'});
+  await click('发送');
+  await until('A 的新回答', () => has('使用 B 后的续聊回答'));
+  assert.equal(submissions[0].conversationId, originalChat);
+  assert.equal(creates.length, 0);
+  const adoptAnswer = text => until('选择指定回答的采纳', () => evaluate(`(() => {
+    const answer = [...document.querySelectorAll('.article-ai-sidebar .ai-answer')]
+      .find(row => row.innerText.includes(${JSON.stringify(text)}));
+    const button = answer?.querySelector('[aria-label="采纳到本文正文"]');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`));
+  const closePreview = () => until('关闭采纳弹窗', () => evaluate(`(() => {
+    const button = [...document.querySelectorAll('.ant-modal-close')].find(node => node.getClientRects().length);
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`));
+  await adoptAnswer('A 的历史回答');
+  await until('历史来源 A 阻止采纳', () => has('此回答使用了《原文 A》的资料，无法采纳到本文。'));
+  await closePreview();
+  assert.equal(records.has(copyChat), false);
+  await adoptAnswer('使用 B 后的续聊回答');
+  await until('符合条件的旧回答直接预览', () => has('确认后将在《副本 B》保留一份来自《原文 A》的会话历史。'));
+  await closePreview();
+  assert.equal(records.has(copyChat), false);
+  assert.equal(adopted, undefined);
+  if (adoptAtCursor) await until('将正文光标放在段落中间', () => evaluate(`(() => {
+    const editor = document.querySelector('.tiptap')?.editor;
+    let position;
+    editor?.state.doc.descendants((node, index) => {
+      if (node.attrs.nodeId === 'paragraph-a') position = index + 3;
+    });
+    return position !== undefined && editor.commands.setTextSelection(position);
+  })()`));
+  await adoptAnswer('使用 B 后的续聊回答');
+  await until('追加预览', () => has('追加到正文末尾'));
+  if (adoptAtCursor) {
+    await click('返回');
+    await evaluate(`document.querySelector('[aria-label="采纳方式"]').focus()`);
+    await call('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'ArrowDown',
+      code: 'ArrowDown',
+      windowsVirtualKeyCode: 40
+    });
+    await call('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'ArrowDown',
+      code: 'ArrowDown',
+      windowsVirtualKeyCode: 40
+    });
+    await until('选择插入到当前光标位置', () => evaluate(`(() => {
+      const item = [...document.querySelectorAll('.ant-select-item-option')]
+        .find(node => node.getClientRects().length && node.textContent.trim() === '插入到当前光标位置');
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`));
+    await click('预览提案');
+    await until('预览固定插入位置', () => has('初始〔插入位置〕正文'));
+  }
+  await click('直接采纳');
+  const expected = adoptAtCursor ? '初始使用 B 后的续聊回答正文' : '使用 B 后的续聊回答';
+  await until('B 正文生效', () => evaluate(`document.querySelector('.tiptap')?.innerText.includes(${JSON.stringify(expected)})`));
+  assert.equal(adopted, 'article-r1-demo');
+  const archivedVisible = () => evaluate(`(() => {
+    const history = document.querySelector('[aria-label="复制的会话历史"]');
+    return !!history && history.innerText.includes('A 的历史回答') && history.innerText.includes('使用 B 后的续聊回答') &&
+      history.querySelector('.is-adopted')?.innerText.includes('本次采纳的回答');
+  })()`);
+  await until('已知有复制历史的会话读取失败时提示', () => has('暂时无法查看此会话的复制历史。'));
+  await click('重试');
+  await until('打开 B 的会话并保留两轮历史', archivedVisible);
+  assert.equal(submissions.length, 1);
+  assert.equal(creates.length, 0);
+  assert.equal(records.get(copyChat).length, 0);
+  // 打开其他会话再返回，确保历史从持久化接口恢复，而非取自采纳弹窗。
+  await click('会话列表');
+  await click('打开会话：原文讨论');
+  await until('切回 A', () => has('会话：原文讨论'));
+  await click('会话列表');
+  await click('打开会话：副本讨论');
+  await until('重新打开 B 保留历史', archivedVisible);
+  const previousNavigation = await evaluate('performance.timeOrigin');
+  await call('Page.reload');
+  await until('刷新后的正文已打开', () => evaluate(`performance.timeOrigin !== ${previousNavigation} &&
+    !!document.querySelector('.tiptap[contenteditable=true]')`));
+  const sidebarVisible = () => evaluate(`!!document.querySelector('.article-ai-sidebar')?.getClientRects().length`);
+  if (!await sidebarVisible()) await click('AI');
+  await click('消息列表');
+  await until('刷新浏览器后仍可查看 B 的复制历史', archivedVisible);
+  await evaluate(`document.querySelector('${textarea}').focus()`);
+  await call('Input.insertText', {text: '从本文会话继续'});
+  await click('发送');
+  await until('B 可以独立续聊', () => has('B 的新生成正文'));
+  assert.equal(submissions[1].conversationId, copyChat);
+  assert.equal(records.get(copyChat).length, 1);
+  console.log('PASS browser fixture: ordinary history skips archive reads, a copied conversation can retry, and B restores its archive after reload.');
+} catch (error) {
+  if (socket?.readyState === WebSocket.OPEN) {
+    console.error(await evaluate('document.body.innerText.slice(-4500)').catch(() => '页面状态不可读取'));
+  }
+  throw error;
+} finally {
+  socket?.close();
+  chrome.kill();
+  await fixture.server.close();
+  await rm(profile, {recursive: true, force: true, maxRetries: 5});
+}

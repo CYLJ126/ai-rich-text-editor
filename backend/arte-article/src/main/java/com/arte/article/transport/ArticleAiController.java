@@ -286,8 +286,14 @@ public class ArticleAiController {
                                                                                               @RequestBody ArticleChatProposal.Confirm body, @RequestHeader("Idempotency-Key") String key) {
         return actors.resolve(auth)
                 .flatMap(actor -> adoption.adoptChat(actor, auth, body,
-                        new CommandMeta(key, java.util.UUID.randomUUID().toString())))
+                        new CommandMeta(key, java.util.UUID.randomUUID().toString()), publicChat))
                 .map(ResultContext::success);
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/chat-proposal/copied-history")
+    public Mono<ResultContext<ArticleChatProposal.HistoryPage>> copiedChatHistory(Authentication auth, @RequestBody ArticleChatProposal.HistoryQuery body) {
+        return actors.resolve(auth).flatMap(actor -> adoption.copiedHistory(actor, auth, body)).map(ResultContext::success);
     }
 
     @PreAuthorize("isAuthenticated()")

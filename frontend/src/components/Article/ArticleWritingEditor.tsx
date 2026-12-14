@@ -3,7 +3,7 @@ import type {Editor, JSONContent, Range} from '@tiptap/core';
 import {generateUniqueIds} from '@tiptap/extension-unique-id';
 import {closeHistory} from '@tiptap/pm/history';
 import type {Node as ProseMirrorNode, Slice} from '@tiptap/pm/model';
-import {type EditorState, Selection, type Transaction} from '@tiptap/pm/state';
+import {type EditorState, Selection, TextSelection, type Transaction} from '@tiptap/pm/state';
 import {isInTable} from '@tiptap/pm/tables';
 import type {EditorView} from '@tiptap/pm/view';
 import {EditorContent, useEditor} from '@tiptap/react';
@@ -867,6 +867,19 @@ function EditorSession({
     ...(model.draft ? {draftId: model.draft.draftId, draftRevision: model.draft.draftRevision} : {}),
   };
   const canCaptureAiRange = !!editor && clean && format !== 'markdown';
+  const captureChatCursor = () => {
+    const selection = editor?.state.selection;
+    if (!canCaptureAiRange || !(selection instanceof TextSelection) || !selection.empty) return undefined;
+    const {$from} = selection;
+    const node = $from.parent;
+    if (!['paragraph', 'heading'].includes(node.type.name) || typeof node.attrs.nodeId !== 'string') return undefined;
+    for (let index = 0; index < node.childCount; index++) {
+      const child = node.child(index);
+      if (!child.isText && child.type.name !== 'hardBreak') return undefined;
+    }
+    const offset = node.textBetween(0, $from.parentOffset, '', '\n').length;
+    return {base: aiBase, insertion: {nodeId: node.attrs.nodeId, offset}};
+  };
   const captureAiRange = (wholeBlock = false, atInsertPoint = false, synchronized = true): CapturedRange => {
     if (!editor || synchronized && !canCaptureAiRange) throw new Error(aiRangeSyncHint);
     const {$from, $to} = editor.state.selection;
@@ -2687,6 +2700,7 @@ function EditorSession({
                         title={model.title} initialConversationId={quickSidebar?.conversationId ?? aiConversationId}
                         base={aiBase}
                         savedArticleRevision={currentDetail.article.revisionNo}
+                        captureChatCursor={captureChatCursor}
                         quickOperation={quickSidebar?.operation} onQuickModel={quick.onModel}
                         quickConfigurationRequest={quickConfigurationRequest}
                         onContinueTranslation={continueQuickTranslation}

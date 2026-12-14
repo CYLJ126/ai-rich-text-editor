@@ -273,7 +273,36 @@ final class ArticleAiDocument {
             fragment = continuationInsertion(selected, fragment);
         }
         int from = insert ? range.to() : range.from();
-        int to = range.to();
+        return spliceInline(document, node, from, range.to(), fragment);
+    }
+
+    private static String chatInsertionText(String canonical, Insertion anchor) {
+        String text = ArticleAnchors.nodeText(canonical, anchor.nodeId());
+        int at = anchor.offset();
+        if (text == null || !supportsRange(canonical, anchor.nodeId()) || at > text.length()
+                || at < text.length() && Character.isLowSurrogate(text.charAt(at))) {
+            throw new ArticleFailure(STALE_ANCHOR);
+        }
+        return text;
+    }
+
+    static String chatInsertionContext(String canonical, Insertion anchor) {
+        String text = chatInsertionText(canonical, anchor);
+        int at = anchor.offset();
+        int start = text.offsetByCodePoints(at, -Math.min(40, text.codePointCount(0, at)));
+        int end = text.offsetByCodePoints(at, Math.min(40, text.codePointCount(at, text.length())));
+        return (start > 0 ? "…" : "") + text.substring(start, at) + "〔插入位置〕"
+                + text.substring(at, end) + (end < text.length() ? "…" : "");
+    }
+
+    static DocumentInput insertChatText(String canonical, Insertion anchor, String fragment) {
+        chatInsertionText(canonical, anchor);
+        ObjectNode document = (ObjectNode) JSON.readTree(canonical);
+        ObjectNode node = textBlock(document, anchor.nodeId());
+        return spliceInline(document, node, anchor.offset(), anchor.offset(), fragment);
+    }
+
+    private static DocumentInput spliceInline(ObjectNode document, ObjectNode node, int from, int to, String fragment) {
         ArrayNode output = JSON.createArrayNode();
         int offset = 0;
         boolean inserted = false;

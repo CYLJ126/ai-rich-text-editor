@@ -50,7 +50,7 @@ const target = {scope, articleId: 'article'};
 const timestamp = '2026-12-03T04:00:00Z';
 const conversation: ConversationResponse = {
   conversationId: 'conversation', title: '文章聊天', version: 0, state: 'ACTIVE',
-  chatProfile: null, resources: [], createdAt: timestamp, updatedAt: timestamp,
+  chatProfile: null, resources: [], createdAt: timestamp, updatedAt: timestamp, publicChatCommands: true,
 };
 const link: ArticleAiLink = {conversationId: conversation.conversationId, title: conversation.title, target, chatProfile: null};
 const model: ChatModelOption = {
@@ -157,11 +157,38 @@ it('会话列表的两种空状态均在滚动区居中，搜索和创建保留�
 
   const search = directory.getByRole('textbox', {name: '搜索会话'});
   expect(list).not.toContainElement(search);
-  expect(list).not.toContainElement(directory.getByRole('button', {name: '新建会话'}));
+  expect(list).not.toContainElement(directory.getByRole('button', {name: '为本文新建会话'}));
   fireEvent.change(search, {target: {value: '无匹配标题'}});
   fireEvent.keyDown(search, {key: 'Enter'});
   const noResult = await directory.findByText('没有匹配的关联会话。');
   expect(noResult.closest('.ai-directory-scroll')).toHaveClass('is-empty');
+});
+
+it('本空间可以在侧栏打开独立会话，切回本文仍保留所选会话和草稿', async () => {
+  const ordinary = {...conversation, title: '独立讨论'};
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link: null}));
+  vi.mocked(getConversation).mockResolvedValue(reply(ordinary));
+  render(<ArticleAiSidebar {...props} initialConversationId={undefined}/>);
+  fireEvent.click(screen.getByRole('tab', {name: '会话列表'}));
+  const search = screen.getByRole('textbox', {name: '搜索会话'});
+  fireEvent.change(search, {target: {value: '独立'}});
+  fireEvent.keyDown(search, {key: 'Enter'});
+  const expand = await screen.findByRole('button', {name: '查看本空间会话'});
+  listConversations(ordinary);
+  fireEvent.click(expand);
+  expect(search).toHaveValue('独立');
+  await waitFor(() => expect(articleChatWindow).toHaveBeenLastCalledWith(target, '独立', expect.anything(), expect.anything(), true));
+  const row = (await screen.findByRole('button', {name: '打开会话：独立讨论'})).closest('li')!;
+  fireEvent.doubleClick(row);
+  const draft = await screen.findByRole('textbox', {name: '消息草稿'});
+  fireEvent.change(draft, {target: {value: '独立会话中的草稿'}});
+  expect(vi.mocked(BusinessChatPanel).mock.lastCall?.[0].presentation?.defaultArticle).toBeUndefined();
+  fireEvent.click(screen.getByRole('tab', {name: '会话列表'}));
+  fireEvent.click(screen.getByRole('button', {name: '会话范围：本空间'}));
+  fireEvent.click(await screen.findByRole('menuitem', {name: '本文'}));
+  fireEvent.click(screen.getByRole('tab', {name: '消息列表'}));
+  expect(screen.getByRole('textbox', {name: '消息草稿'})).toBe(draft);
+  expect(draft).toHaveValue('独立会话中的草稿');
 });
 
 it('从正文进入写作配置，应用模型后才可显式继续翻译', async () => {

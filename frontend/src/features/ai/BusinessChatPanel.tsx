@@ -21,6 +21,7 @@ import {
   CopyOutlined,
   DownOutlined,
   FileSearchOutlined,
+  FileAddOutlined,
   FormOutlined,
   InfoCircleOutlined,
   MenuFoldOutlined,
@@ -192,6 +193,7 @@ export default function BusinessChatPanel({
     return () => clearTimeout(timer);
   }, [initialImageFiles, writable]);
   const workArea = presentation?.workArea ?? 'chat';
+  const [articleContextDismissed, setArticleContextDismissed] = useState(false);
   const [toolSettingsOpen, setToolSettingsOpen] = useState(false);
   const showToolSettings = () => toolSettingsContainer ? onOpenToolSettings() : setToolSettingsOpen(true);
   const [confirmation, confirmationContext] = Modal.useModal();
@@ -200,7 +202,7 @@ export default function BusinessChatPanel({
   const option = options.find(item => config && matchesModel(config, item));
   const chat = useChatSession(readingConfig, conversation, onUpdated, option?.limits.maxInputBytes, onConfigurationRejected, context,
     !!config && !configurationUnavailable && writable && (publicSend || !assistantUnavailable), writable, onTitleUpdated, undefined, !publicSend);
-  const draftState = useChatComposerDraft(context, conversationId, workArea, presentation?.initialMaterials ?? []);
+  const draftState = useChatComposerDraft(context, conversationId, workArea, presentation?.initialMaterials ?? [], presentation?.initialQuestion);
   const currentChoices = draftState.draft;
   const defaultArticle = presentation?.defaultArticle;
   const articlePreferenceKey = storageKey(context, 'chat-omit-default-article', JSON.stringify([workArea, conversationId]));
@@ -210,7 +212,10 @@ export default function BusinessChatPanel({
     return !!saved.warning || saved.value === true;
   });
   const draft = publicSend ? draftState.draft.text : chat.draft;
-  const changeDraft = publicSend ? (text: string) => draftState.patch({text}) : chat.setDraft;
+  const changeDraft = publicSend ? (text: string) => {
+    draftState.patch({text});
+    if (presentation?.initialQuestion) presentation.onInitialQuestionUsed?.();
+  } : chat.setDraft;
   const [acceptedRun, setAcceptedRun] = useState<string | null>(null);
   const [mediaBudgetChoice, setMediaBudgetChoice] = useState<{modelKey: string; budget: string}>();
   const [selectedImage, setSelectedImage] = useState<{
@@ -431,6 +436,7 @@ export default function BusinessChatPanel({
     }
     if (publicSend) {
       if (!config || !chat.executionState || thinkingProblem || incompatibleMaterials || !draftState.persist()) return;
+      if (presentation?.initialQuestion) presentation.onInitialQuestionUsed?.();
       followLatest();
       void command.start({
         conversationId,
@@ -614,11 +620,12 @@ export default function BusinessChatPanel({
     else fill();
   }
 
-  function renderEvidence(turnId: string, candidate: import('@/services/arte-ai').AnswerCandidate, canRewrite: boolean) {
-    if (!publicSend) return null;
+  function renderEvidence(turnId: string, candidate: import('@/services/arte-ai').AnswerCandidate, canRewrite: boolean, answerAvailable: boolean) {
+    if (!publicSend && !presentation?.historicalArticleMaterials) return null;
     const query = {conversationId, turnId, candidate};
-    const extension = presentation?.resultActions;
-    return <ChatResultActions key={candidateKey(candidate)} context={context} candidate={query} extension={extension}
+    return <ChatResultActions key={candidateKey(candidate)} context={context} candidate={query}
+                              articleMaterials={presentation?.historicalArticleMaterials}
+                              answerAvailable={answerAvailable}
                               toolName={directory.toolName}
                               onRewrite={canRewrite ? prepareRewrite : undefined}
                               rewriteDisabled={!writable || located.active || originalPublicSend}/>;
@@ -978,7 +985,7 @@ export default function BusinessChatPanel({
   const currentText = currentResult ? currentResult.outputs.map(messageText).join('\n\n') : current?.streamText ?? '';
   const showUnlistedReply = !located.active && !!currentId && (!!currentText || current?.status?.thinkingEnabled === true) &&
     !allTurns.some(turn => turn.invocationIds.includes(currentId));
-  const showEmptyHistory = !located.active && chat.historyLoaded && !chat.historyLoading && !chat.historyError &&
+  const showEmptyHistory = !presentation?.hasHistoryPrefix && !located.active && chat.historyLoaded && !chat.historyLoading && !chat.historyError &&
     !allTurns.length && !showUnlistedReply && !acceptedRun && !toolCommand.saved?.acceptedId;
 
   return <Flex component="section" vertical className="ai-chat" aria-label="聊天内容">
@@ -1058,6 +1065,7 @@ export default function BusinessChatPanel({
         <Flex align="center" gap={8} role="status" className="ai-loading">
           <Spin size="small"/><Typography.Text>正在读取历史…</Typography.Text>
         </Flex>}
+        {presentation?.historyPrefix}
         {showEmptyHistory && <Empty description="开始你的第一个问题"/>}
       {allTurns.map(turn => {
         const candidates = turnCandidates(turn);
@@ -1091,6 +1099,11 @@ export default function BusinessChatPanel({
         const detailsLabel = detailsExpanded ? '收起执行详情' : '展开执行详情';
         const detailsId = `ai-execution-${turn.turnId}`;
         const previewKey = candidate ? `${candidate.kind}:${candidate.executionId}` : '';
+        const materialsKey = presentation?.historicalArticleMaterials ? turn.turnId : previewKey;
+        const materialsLabel = presentation?.historicalArticleMaterials ? '查看资料' : '查看回答来源与可用操作';
+        const runComplete = !!runCandidate && runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED';
+        const answerComplete = candidate?.kind === 'INVOCATION' && candidate.executionId === id
+          && result?.complete && invocation?.status?.state === 'SUCCEEDED';
         const preview = command.previews[previewKey];
         const regenerate = turn.userMessage.content.every(part => 'text' in part) && !located.active && turn.sequence === chat.total && latest?.kind === 'GENERATION' && !isActive(latest) && latest.blocksConversation === false;
         const selectedView = selected?.kind === 'INVOCATION' ? visibleViews[selected.executionId] : undefined;
@@ -1188,19 +1201,19 @@ export default function BusinessChatPanel({
                                                                 ...previous,
                                                                 [previewKey]: !previous[previewKey]
                                                               }))}/></Tooltip>}
-                {publicSend && runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' &&
-                  <Tooltip title="查看回答来源与可用操作">
-                    <Button type="text" size="small" aria-label="查看回答来源与可用操作"
-                            aria-expanded={!!expandedEvidence[previewKey]} icon={<FileSearchOutlined/>}
+                {(presentation?.historicalArticleMaterials || publicSend && runComplete) &&
+                  <Tooltip title={materialsLabel}>
+                    <Button type="text" size="small" aria-label={materialsLabel}
+                            aria-expanded={!!expandedEvidence[materialsKey]} icon={<FileSearchOutlined/>}
                             onClick={() => setExpandedEvidence(previous => ({
                               ...previous,
-                              [previewKey]: !previous[previewKey]
+                              [materialsKey]: !previous[materialsKey]
                             }))}/>
                   </Tooltip>}
               </Flex>
               {preview && expandedPreviews[previewKey] &&
                 <ChatPreflightDetails effective={preview} directory={directory}/>}
-              {expandedEvidence[previewKey] && runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, runCandidate, true)}
+              {expandedEvidence[materialsKey] && renderEvidence(turn.turnId, runCandidate, true, runComplete)}
             </> : <>
               {failureMessage && invocation?.status?.kind !== 'MEDIA' &&
                 <Alert type="warning" showIcon title={failureMessage}/>}
@@ -1273,6 +1286,19 @@ export default function BusinessChatPanel({
             {error(invocation?.error, () => id && void chat.inspectCandidate(id))}
               <Flex align="center" gap={12} className="ai-answer-actions">
                 <Flex align="center" gap={4} className="ai-answer-action-icons">
+                  {presentation?.answerAction && candidate?.kind === 'INVOCATION' && candidate.executionId === id
+                    && result?.complete && invocation?.status?.state === 'SUCCEEDED' && writable && !located.active &&
+                    <Tooltip title={presentation.answerAction.label}>
+                      <Button type="text" size="small" aria-label={presentation.answerAction.label}
+                              icon={<FileAddOutlined/>}
+                              disabled={originalPublicSend || chat.submitting}
+                              onClick={() => presentation.answerAction?.onClick({
+                                  conversationId,
+                                  turnId: turn.turnId,
+                                  candidate
+                                },
+                                messageText(turn.userMessage))}/>
+                    </Tooltip>}
                   {text && <ChatCopyButton text={text} label="复制回答" icon={<CopyOutlined/>}/>}
                   {plainQuestion && <Tooltip title={t('recovery.copyQuestion')}>
                     <Button type="text" size="small" aria-label={t('recovery.copyQuestion')} icon={<FormOutlined/>}
@@ -1297,14 +1323,13 @@ export default function BusinessChatPanel({
                                                         ...previous,
                                                         [previewKey]: !previous[previewKey]
                                                       }))}/></Tooltip>}
-                  {publicSend && candidate?.kind === 'INVOCATION' && candidate.executionId === id && result?.complete && invocation?.status?.state === 'SUCCEEDED' &&
-                    <Tooltip title="查看回答来源与可用操作"><Button type="text" size="small"
-                                                                    aria-label="查看回答来源与可用操作"
-                                                                    aria-expanded={!!expandedEvidence[previewKey]}
+                  {candidate && (presentation?.historicalArticleMaterials || publicSend && answerComplete) &&
+                    <Tooltip title={materialsLabel}><Button type="text" size="small" aria-label={materialsLabel}
+                                                            aria-expanded={!!expandedEvidence[materialsKey]}
                                                                     icon={<FileSearchOutlined/>}
                                                                     onClick={() => setExpandedEvidence(previous => ({
                                                                       ...previous,
-                                                                      [previewKey]: !previous[previewKey]
+                                                                      [materialsKey]: !previous[materialsKey]
                                                                     }))}/></Tooltip>}
                   <Tooltip title={detailsLabel}>
                     <Button type="text" size="small" aria-label={detailsLabel} aria-expanded={detailsExpanded}
@@ -1329,8 +1354,7 @@ export default function BusinessChatPanel({
               </Flex>
               {preview && candidate?.executionId === id && expandedPreviews[previewKey] &&
                 <ChatPreflightDetails effective={preview} directory={directory}/>}
-              {expandedEvidence[previewKey] && candidate?.kind === 'INVOCATION' && candidate.executionId === id && result?.complete &&
-                invocation?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, candidate, true)}
+              {expandedEvidence[materialsKey] && candidate && renderEvidence(turn.turnId, candidate, true, !!answerComplete)}
               <div id={detailsId} className="ai-execution-details" hidden={!detailsExpanded}>
                 {detailsExpanded && <>
                             <Typography.Paragraph>{t('recovery.copyHelp')}</Typography.Paragraph>
@@ -1421,6 +1445,10 @@ export default function BusinessChatPanel({
                   busy={chat.submitting || toolCommand.busy || command.busy}
                   reason={composerStatus}
                   statusItems={statusItems} hasStatusDetails={hasStatusDetails}
+                  articleContextNotice={!articleContextDismissed && presentation?.articleContextLabel && articleInTurn ? {
+                    message: `${presentation.articleContextLabel} · 本轮引用《${articleInTurn.label}》`,
+                    onDismiss: () => setArticleContextDismissed(true),
+                  } : undefined}
                   statusAction={showConfigurationAction ?
                     <Button type="link" size="small" onClick={openConfiguration}>查看配置</Button> :
                     writable && currentChoices.articleToolResolution === 'skip-article' && displayedStatus === toolBudgetStatus ?
@@ -1466,6 +1494,7 @@ export default function BusinessChatPanel({
                       {imageMode && imagePrompt.length > 800 &&
                         <Typography.Text type="warning">生图提示词最多 800 个字符。</Typography.Text>}
                     </Flex>}
+                    {presentation?.composerNotice}
                     <ChatComposerAttachments state={publicSend ? draftState : undefined} images={images}
                                              materials={publicSend && defaultArticle ? {
                                                items: materials,

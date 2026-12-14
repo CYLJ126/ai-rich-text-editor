@@ -1,5 +1,5 @@
-import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, Tooltip, Typography} from 'antd';
-import {FilePenLine, Image as ImageIcon, MessageSquareText, MessagesSquare, Settings2} from 'lucide-react';
+import {Alert, Button, ConfigProvider, Dropdown, Flex, Input, Select, Tabs, Tooltip, Typography} from 'antd';
+import {ChevronDown, FilePenLine, Image as ImageIcon, MessageSquareText, MessagesSquare, Settings2} from 'lucide-react';
 import {history} from '@umijs/max';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
@@ -17,24 +17,31 @@ import {ACTION_SUCCESS_NOTICE_MS, useActionNotice} from '@/features/ai/useAction
 import {useSidebarTabIcons} from '@/hooks/useSidebarTabIcons';
 import messages from '@/locales/zh-CN/aiChat';
 import {type ChatMediaOption, type ChatModelOption, discoverChatOptions, getConversation} from '@/services/arte-ai';
-import type {ChatDefaultSettings, ChatResultEvidence} from '@/services/arte-ai/chatCommands';
+import {
+  type ChatDefaultSettings,
+  type ChatResultCandidate,
+  getChatResultEvidence
+} from '@/services/arte-ai/chatCommands';
 import {
   articleChatPage,
   articleChatWindow,
+  articleChatActions,
   articleConversationOrigin,
   createArticleChat,
+  type ArticleAiLink,
   type NewArticleConversation,
 } from '@/services/arte-article/ai';
 import {getWorkspace} from '@/services/platform/workspace';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import ArticleAiPanel, {articleAiCompactControlsTheme, type ArticleAiPanelProps} from './ArticleAiPanel';
 import ArticleChatProposal, {
-  ArticleChatProposalAction,
   articleRejection,
-  type Availability,
+  type CapturedChatCursor,
+  type ChatAdoption,
   readPendingArticleAdoption
 } from './ArticleChatProposal';
 import ArticleChatMaterials from './ArticleChatMaterials';
+import ArticleCopiedChatHistory from './ArticleCopiedChatHistory';
 import ArticleImageGeneration, {type ArticleImageResult} from './ArticleImageGeneration';
 import ArticleChatParameters, {type ArticleChatParameterValues} from './ArticleChatParameters';
 import {useArticleModelSelection} from './useArticleModelSelection';
@@ -43,6 +50,9 @@ import './articleAiSidebar.css';
 type Tab = 'tasks' | 'images' | 'directory' | 'settings' | 'messages';
 type ConversationTab = 'settings' | 'messages';
 type ArticleConversation = { articleKey: string; id: string };
+type PreparedArticleChat = { key: string; input: NewArticleConversation; question?: string };
+const questionKey = (context: BrowserContext, articleId: string, conversationId: string) =>
+  storageKey(context, 'article-chat-initial-question', JSON.stringify([articleId, conversationId]));
 const tabLabels: Record<Tab, string> = {
   tasks: '写作任务', images: '文章生图', directory: '会话列表', settings: '会话配置', messages: '消息列表',
 };
@@ -51,6 +61,7 @@ type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'share
   active: boolean;
   focusRequest: number;
   savedArticleRevision: number;
+  captureChatCursor?: () => CapturedChatCursor | undefined;
   onNavigate: (open: () => void, description?: string) => void;
   canInsertImage?: boolean;
   onInsertImage?: (result: ArticleImageResult) => Promise<void>;
@@ -133,9 +144,20 @@ export default function ArticleAiSidebar(props: Props) {
   const [title, setTitle] = useState('');
   const [searchRevision, setSearchRevision] = useState(0);
   const [visited, setVisited] = useState(false);
-  const [linked, setLinked] = useState<ArticleConversation>();
+  const [linked, setLinked] = useState<ArticleConversation & { origin: ArticleAiLink | null }>();
+  const [workspaceDirectoryKey, setWorkspaceDirectoryKey] = useState<string>();
+  useEffect(() => {
+    setWorkspaceDirectoryKey(undefined);
+    setQuery('');
+    setTitle('');
+  }, [articleKey]);
+  const workspaceDirectory = workspaceDirectoryKey === articleKey;
   const [visitedMessages, setVisitedMessages] = useState<ArticleConversation>();
-  const [opening, setOpening] = useState<ArticleConversation & { title?: string; error?: string }>();
+  const [opening, setOpening] = useState<ArticleConversation & {
+    title?: string;
+    error?: string;
+    workspace: boolean
+  }>();
   const conversationOpening = opening?.articleKey === articleKey ? opening : undefined;
   const navigation = useRef<AbortController | null>(null);
   const cancelOpening = useCallback(() => {
@@ -145,7 +167,11 @@ export default function ArticleAiSidebar(props: Props) {
   }, []);
   const [routeError, setRouteError] = useState('');
   const [interaction, setInteraction] = useState<ChatInteractionState>({pending: false, active: false});
-  const [result, setResult] = useState<{ evidence: ChatResultEvidence; availability: Availability } | null>(null);
+  const [result, setResult] = useState<ChatAdoption | null>(null);
+  const [copiedConversation, setCopiedConversation] = useState<string>();
+  const [bringQuestion, setBringQuestion] = useState<ArticleConversation & { text: string }>();
+  const [creationQuestion, setCreationQuestion] = useState<string>();
+  const proposalRead = useRef<AbortController | null>(null);
   const [notice, setNotice] = useActionNotice();
   const [creation, setCreation] = useState<'editing' | 'submitting' | null>(null);
   const creating = creation === 'submitting';
@@ -160,13 +186,20 @@ export default function ArticleAiSidebar(props: Props) {
   const source = useMemo(() => ({
     window: async (request: { normalSize: number; anchorConversationId?: string }, signal: AbortSignal) => {
       const {normalSize, anchorConversationId} = request;
-      return (await articleChatWindow(target, title, {normalSize, anchorConversationId}, {signal})).body.data;
+      return (await articleChatWindow(target, title, {
+        normalSize,
+        anchorConversationId
+      }, {signal}, workspaceDirectory)).body.data;
     },
     next: async (request: { pinned: boolean; size: number; cursor?: string }, signal: AbortSignal) => {
       const {pinned, size, cursor} = request;
-      return (await articleChatPage(target, title, {pinned, size, cursor: cursor ?? null}, {signal})).body.data;
+      return (await articleChatPage(target, title, {
+        pinned,
+        size,
+        cursor: cursor ?? null
+      }, {signal}, workspaceDirectory)).body.data;
     },
-  }), [target.articleId, target.scope.tenantId, target.scope.workspaceId, title]);
+  }), [target.articleId, target.scope.tenantId, target.scope.workspaceId, title, workspaceDirectory]);
   const directory = useConversationDirectory(context.scope, context, source, directoryId, false);
   const current = useRef(directory);
   current.current = directory;
@@ -181,7 +214,39 @@ export default function ArticleAiSidebar(props: Props) {
   }, [cancelOpening, directory.listError, directory.listLoading]);
   const conversation = linked?.articleKey === articleKey && directory.selected?.conversationId === linked.id
     ? directory.selected : null;
+  const origin = conversation ? linked?.origin : null;
+  const ownArticleConversation = origin?.target.articleId === target.articleId;
+  const foreignArticle = origin && !ownArticleConversation ? origin : null;
   const conversationId = conversation?.conversationId;
+  const hasCopiedHistory = ownArticleConversation &&
+    (origin?.hasCopiedHistory === true || copiedConversation === conversationId);
+  const selectedQuestion = bringQuestion && bringQuestion.articleKey === articleKey && bringQuestion.id === conversationId ? bringQuestion : undefined;
+  const initialQuestionKey = conversationId ? questionKey(context, target.articleId, conversationId) : undefined;
+  useEffect(() => () => proposalRead.current?.abort(), [articleKey]);
+  const refreshOrigin = !!origin && active;
+  useEffect(() => {
+    if (!refreshOrigin || !conversationId) return;
+    const controller = new AbortController();
+    const read = async () => {
+      try {
+        const {body: {data: {link}}} = await articleConversationOrigin(context.scope, conversationId, {signal: controller.signal});
+        if (!controller.signal.aborted) setLinked(previous => previous?.articleKey === articleKey && previous.id === conversationId
+          ? {...previous, origin: link} : previous);
+      } catch {
+        // Opening and sending still perform their own authorization checks.
+      }
+    };
+    const onFocus = () => void read();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void read();
+    }, 15_000);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
+    };
+  }, [refreshOrigin, conversationId, articleKey, context]);
   const messagesVisible = active && tab === 'messages' && !conversationOpening;
   const messagesVisited = !!conversationId && visitedMessages?.articleKey === articleKey && visitedMessages.id === conversationId;
   useEffect(() => {
@@ -259,9 +324,9 @@ export default function ArticleAiSidebar(props: Props) {
   }, [active, context, modelRevision]);
   useEffect(() => {
     if (visited) void current.current.refreshSource();
-  }, [visited, title, searchRevision]);
+  }, [visited, title, searchRevision, workspaceDirectory]);
 
-  function beginCreation() {
+  function beginCreation(question?: string) {
     if (edit) {
       setTab('settings');
       return;
@@ -272,6 +337,8 @@ export default function ArticleAiSidebar(props: Props) {
     }
     cancelOpening();
     setRouteError('');
+    setCreationQuestion(question);
+    setBringQuestion(undefined);
     setCreation('editing');
     setTab('settings');
   }
@@ -294,7 +361,7 @@ export default function ArticleAiSidebar(props: Props) {
   const leaveUnsafe = useRef(false);
   leaveUnsafe.current = !!conversation && !!interaction.unsafeToLeave;
 
-  async function open(id: string, to?: ConversationTab) {
+  async function open(id: string, to?: ConversationTab, workspace = workspaceDirectory) {
     if (leaveUnsafe.current && id !== conversationId) {
       setRouteError('请先在原会话核对浏览器里的待确认操作。');
       return;
@@ -305,18 +372,27 @@ export default function ArticleAiSidebar(props: Props) {
     }
     cancelOpening();
     setRouteError('');
+    if (id !== conversationId) {
+      proposalRead.current?.abort();
+      setBringQuestion(undefined);
+    }
     if (to) setTab(to);
     if (id === conversationId && !current.current.editor) return;
 
     const controller = new AbortController();
     navigation.current = controller;
-    const next = {articleKey, id, title: current.current.records.find(item => item.conversationId === id)?.title};
+    const next = {
+      articleKey,
+      id,
+      workspace,
+      title: current.current.records.find(item => item.conversationId === id)?.title
+    };
     setOpening(next);
     try {
       const {body: {data: {link}}} = await articleConversationOrigin(context.scope, id, {signal: controller.signal});
       if (controller.signal.aborted) return;
-      if (!link || link.conversationId !== id || link.target.articleId !== target.articleId ||
-        link.target.scope.tenantId !== target.scope.tenantId || link.target.scope.workspaceId !== target.scope.workspaceId)
+      if ((!workspace && link?.target.articleId !== target.articleId) || link && (link.conversationId !== id ||
+        link.target.scope.tenantId !== target.scope.tenantId || link.target.scope.workspaceId !== target.scope.workspaceId))
         throw new Error('此会话与当前文章没有可用关联。');
       const {body: {data: detail}} = await getConversation({
         scope: context.scope,
@@ -339,7 +415,7 @@ export default function ArticleAiSidebar(props: Props) {
         setInteraction({pending: false, active: false});
       }
       setCreation(null);
-      setLinked({articleKey, id});
+      setLinked({articleKey, id, origin: link});
       setOpening(undefined);
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -350,13 +426,45 @@ export default function ArticleAiSidebar(props: Props) {
     }
   }
 
+  function prepareQuestion(candidate: ChatResultCandidate, question: string) {
+    if (question.trim()) setBringQuestion({articleKey, id: candidate.conversationId, text: question});
+  }
+
+  async function openAdoption(candidate: ChatResultCandidate, question: string) {
+    if ((!ownArticleConversation && !foreignArticle) || candidate.conversationId !== conversationId || !props.editable || !writable) return;
+    const cursor = props.captureChatCursor?.();
+    proposalRead.current?.abort();
+    const controller = new AbortController();
+    proposalRead.current = controller;
+    setRouteError('');
+    try {
+      const evidence = await getChatResultEvidence(context.scope, candidate, {signal: controller.signal});
+      controller.signal.throwIfAborted();
+      const {body: {data: availability}} = await articleChatActions({
+          target,
+          candidate,
+          sourceArticle: foreignArticle?.target
+        },
+        {signal: controller.signal});
+      controller.signal.throwIfAborted();
+      setResult({
+        evidence, availability, appendFirst: true, cursor, sourceArticle: foreignArticle ?? undefined,
+        onGenerateInArticle: foreignArticle && question.trim() ? () => prepareQuestion(candidate, question) : undefined,
+      });
+    } catch (error) {
+      if (!controller.signal.aborted) setRouteError(error instanceof Error ? error.message : '无法读取采纳资格，请重试。');
+    } finally {
+      if (proposalRead.current === controller) proposalRead.current = null;
+    }
+  }
+
   const latestOpen = useRef(open);
   latestOpen.current = open;
   useEffect(() => {
     if (!visited) return;
     const savedId = readValue<string>(storageKey(context, 'selectedConversation', directoryId)).value;
     if (props.initialConversationId) void latestOpen.current(props.initialConversationId, 'messages');
-    else if (savedId) void latestOpen.current(savedId);
+    else if (savedId) void latestOpen.current(savedId, undefined, true);
     else cancelOpening();
     return () => navigation.current?.abort();
   }, [visited, props.initialConversationId, context, directoryId, cancelOpening]);
@@ -406,7 +514,7 @@ export default function ArticleAiSidebar(props: Props) {
       {conversationOpening.error
         ? <Alert type="warning" title={conversationOpening.error}
                  action={<Button size="small"
-                                 onClick={() => void open(conversationOpening.id, destination)}>重试</Button>}/>
+                                 onClick={() => void open(conversationOpening.id, destination, conversationOpening.workspace)}>重试</Button>}/>
         : <Typography.Text type="secondary" role="status">正在打开会话…</Typography.Text>}
     </Flex>;
   };
@@ -500,11 +608,25 @@ export default function ArticleAiSidebar(props: Props) {
         children: pane('directory', <ConversationDirectorySidebar
           directory={{...directory, hasPendingCreate: pendingCreate}} writable={writable}
           readBlocked={directoryRestricted} createBesideSearch
-          onCreate={beginCreation}
+          createActionLabel="为本文新建会话"
+          scopeControl={<Dropdown trigger={['click']} menu={{
+            selectable: true, selectedKeys: [workspaceDirectory ? 'space' : 'article'],
+            items: [{key: 'article', label: '本文'}, {key: 'space', label: '本空间'}],
+            onClick: ({key}) => setWorkspaceDirectoryKey(key === 'space' ? articleKey : undefined)
+          }}>
+            <Button aria-label={`会话范围：${workspaceDirectory ? '本空间' : '本文'}`} icon={<ChevronDown size={14}/>}
+                    iconPlacement="end">
+              {workspaceDirectory ? '本空间' : '本文'}
+            </Button>
+          </Dropdown>}
+          onCreate={() => beginCreation()}
           onOpen={id => void open(id, 'messages')}
           presentation={{
             onConfigure: id => void open(id, 'settings'), mouseShortcuts: true, hideUnavailableActions: true,
-            emptyText: title ? '没有匹配的关联会话。' : '此文章还没有关联会话。', centerEmptyState: true,
+            emptyText: workspaceDirectory ? (title ? '没有匹配的会话。' : '此空间还没有会话。')
+              : title ? '没有匹配的关联会话。' : '此文章还没有关联会话。', centerEmptyState: true,
+            emptyAction: !workspaceDirectory &&
+              <Button type="link" onClick={() => setWorkspaceDirectoryKey(articleKey)}>查看本空间会话</Button>,
           }}
           titleSearch={{
             active: !!title, input: query, change: setQuery, composition: () => undefined,
@@ -523,17 +645,19 @@ export default function ArticleAiSidebar(props: Props) {
         key: 'settings', label: tabLabel('settings'), children: <ConfigProvider theme={articleAiCompactControlsTheme}>
           {pane('settings', creation ?
           <CreateArticleChat target={target} context={context} title={props.title} writable={writable} busy={creating}
-                             autoSubmit={startImageCreate}
+                             autoSubmit={startImageCreate || !!creationQuestion} question={creationQuestion}
                              onBusy={busy => setCreation(value => value && (busy ? 'submitting' : 'editing'))}
                              onClose={() => {
                                setCreation(null);
                                setStartImageCreate(false);
+                               setCreationQuestion(undefined);
                                setNewImageFiles({files: []});
                                setTab('directory');
                              }} onPending={setPendingCreate}
                              onCreated={id => {
                                setCreation(null);
                                setStartImageCreate(false);
+                               setCreationQuestion(undefined);
                                setNewImageFiles(current => ({...current, conversationId: id}));
                                setQuery('');
                                setTitle('');
@@ -561,13 +685,13 @@ export default function ArticleAiSidebar(props: Props) {
                                      } : undefined)} onApply={values => {
                 if (chat.appliedOption && chat.save(chat.appliedOption, values)) setParameterEdit(undefined);
               }}/>
-              <ArticleChatInfo context={context} conversation={conversation} articleTitle={props.title}
+              <ArticleChatInfo context={context} conversation={conversation} articleTitle={origin?.title}
                                                 space={workspace?.name ?? target.scope.workspaceId}
                                                 onEnter={() => setTab('messages')}
                                active={active && tab === 'settings' && !conversationOpening}
                                configurationEdited={!!edit}
                                onOpen={() => props.onNavigate(() => {
-                                 if (chat.persistLegacy()) history.push(`/AI/Chat?${new URLSearchParams({articleConversation: conversation.conversationId, ...target.scope})}`);
+                                 if (chat.persistLegacy()) history.push(`/AI/Chat?${new URLSearchParams({[origin ? 'articleConversation' : 'conversationId']: conversation.conversationId, ...target.scope})}`);
                                })}/>
             </> : chooseConversationAction}
                 </Flex>
@@ -583,6 +707,16 @@ export default function ArticleAiSidebar(props: Props) {
           {openingContent('messages')}
           {conversation && (messagesVisible || messagesVisited) &&
             <div hidden={!!conversationOpening} className={conversationOpening ? undefined : 'article-ai-fill'}>
+              <Flex wrap gap={6} align="center" className="article-ai-message-heading">
+                <Typography.Text strong
+                                 className="article-ai-conversation-title">会话：{conversation.title}</Typography.Text>
+                {ownArticleConversation && <Typography.Text type="secondary">关联文章 · 本文</Typography.Text>}
+                {foreignArticle && <Button type="link" size="small"
+                                           onClick={() => props.onNavigate(() => history.push(`/Article?${new URLSearchParams({
+                                             articleId: foreignArticle.target.articleId,
+                                             aiConversation: conversation.conversationId,
+                                           })}`))}>关联文章 · {foreignArticle.title}</Button>}
+              </Flex>
               <BusinessChatPanel key={JSON.stringify([articleKey, conversation.conversationId])} config={chat.config}
                                  conversation={conversation}
                                context={context}
@@ -598,35 +732,56 @@ export default function ArticleAiSidebar(props: Props) {
                                onOpenToolSettings={() => undefined}
                                onInteraction={setInteraction} writable={writable}
                                presentation={{
-                                 workArea: directoryId, publicSend: true, initiallyCompact: true,
+                                 workArea: directoryId,
+                                 publicSend: conversation.publicChatCommands === true,
+                                 initiallyCompact: true,
+                                 initialQuestion: initialQuestionKey ? readValue<string>(initialQuestionKey).value ?? undefined : undefined,
+                                 onInitialQuestionUsed: initialQuestionKey ? () => removeValue(initialQuestionKey) : undefined,
+                                 articleContextLabel: foreignArticle ? `会话关联《${foreignArticle.title}》` : undefined,
+                                 historicalArticleMaterials: true,
+                                 hasHistoryPrefix: hasCopiedHistory,
+                                 historyPrefix: hasCopiedHistory &&
+                                   <ArticleCopiedChatHistory context={context} target={target}
+                                                             conversationId={conversation.conversationId}
+                                                             focusAnswer={copiedConversation === conversation.conversationId}/>,
+                                 answerAction: !props.editable ? undefined : ownArticleConversation || foreignArticle ? {
+                                   label: '采纳到本文正文',
+                                   onClick: (candidate, question) => void openAdoption(candidate, question),
+                                 } : {
+                                   label: '在本文生成可采纳回答',
+                                   onClick: prepareQuestion,
+                                 },
+                                 composerNotice: selectedQuestion && <Alert type="info" showIcon={false}
+                                                                            title={<Flex vertical gap={4}>
+                                                                              <Typography.Text>{foreignArticle ? `当前会话关联《${foreignArticle.title}》。` : ''}将在《{props.title}》新建会话，用这条问题生成新回答。新回答生成后可采纳到正文。</Typography.Text>
+                                                                              <Flex wrap gap={6}>
+                                                                                <Button size="small" type="primary"
+                                                                                        disabled={pendingCreate || interaction.unsafeToLeave}
+                                                                                        onClick={() => beginCreation(selectedQuestion.text)}>在《{props.title}》准备提问</Button>
+                                                                                <Button size="small"
+                                                                                        onClick={() => setBringQuestion(undefined)}>继续当前问答</Button>
+                                                                              </Flex>
+                                                                            </Flex>}/>,
                                  configurationPendingMessage: edit ? '请在会话配置中应用或取消发送参数的修改。'
                                    : chat.compatibleBudgets.length > 1 && !chat.budget ? '请为所选模型选择兼容预算。'
                                      : '所选模型尚未就绪，请核对模型和预算状态。',
                                  configurationUnavailableMessage: !loading && !chat.requestedModel && chat.unavailable
                                    ? '会话配置已失效，请重新选择模型和预算。' : undefined,
                                  onOpenConfiguration: () => setTab('settings'),
-                                 defaultArticle: {
+                                 defaultArticle: origin ? {
                                    label: props.title,
                                    selection: {
                                      resourceType: 'article', resourceId: target.articleId,
                                      version: String(props.savedArticleRevision)
                                    },
                                    hasUnsavedChanges: !props.clean || !!props.base.draftId,
-                                 },
+                                 } : undefined,
                                  renderMaterialPicker: controls => <ArticleChatMaterials {...controls} target={target}
                                                                                          base={props.base}
                                                                                          active={messagesVisible}
                                                                                          clean={props.clean}
                                                                                          chapters={props.chapters}
                                                                                          capture={props.capture}/>,
-                                 resultActions: {
-                                   canShow: () => true,
-                                   render: evidence => <ArticleChatProposalAction target={target} evidence={evidence}
-                                                                                  onOpen={(candidate, availability) => setResult({
-                                                                                    evidence: candidate,
-                                                                                    availability
-                                                                                  })}/>
-                                 },
                                }}/>
             </div>}
           {!conversation && !conversationOpening &&
@@ -657,14 +812,20 @@ export default function ArticleAiSidebar(props: Props) {
                              setAdoptionRecovery(false);
                            }} onAdopt={async (value, original, metadataOnly) => {
         await props.onAdopt(value, original, metadataOnly);
-        setNotice(metadataOnly ? '文章摘要已采纳。' : '提案已采纳。', ACTION_SUCCESS_NOTICE_MS);
+        if (value.copiedConversationId) {
+          setCopiedConversation(value.copiedConversationId);
+          await open(value.copiedConversationId, 'messages', false);
+          void current.current.refreshSource();
+        }
+        setNotice(value.copiedConversationId ? '历史已复制，提案已采纳。'
+          : metadataOnly ? '文章摘要已采纳。' : '提案已采纳。', ACTION_SUCCESS_NOTICE_MS);
       }}/>}
   </section>;
 }
 
 function ArticleChatInfo({context, conversation, articleTitle, space, active, configurationEdited, onEnter, onOpen}: {
   context: BrowserContext; conversation: import('@/services/arte-ai').ConversationResponse;
-  articleTitle: string;
+  articleTitle?: string;
   space: string;
   active: boolean;
   configurationEdited: boolean;
@@ -673,7 +834,7 @@ function ArticleChatInfo({context, conversation, articleTitle, space, active, co
 }) {
   const execution = useConversationExecutionState(context.scope, conversation.conversationId, active);
   return <Flex vertical gap={8}>
-    <Typography.Text>关联文章 {articleTitle} · {space}</Typography.Text>
+    <Typography.Text>{articleTitle ? `关联文章 ${articleTitle} · ` : ''}{space}</Typography.Text>
     <Typography.Text>最近活动 {new Date(conversation.updatedAt).toLocaleString('zh-CN')}</Typography.Text>
     <Typography.Text>{execution.loading ? '正在核对会话状态…' : execution.error ? '会话状态待核对' : execution.state?.activeExecution ? '有活动执行' : '无活动执行'}</Typography.Text>
     <Button type="primary" onClick={onEnter}>查看侧栏消息</Button>
@@ -681,13 +842,26 @@ function ArticleChatInfo({context, conversation, articleTitle, space, active, co
   </Flex>;
 }
 
-function CreateArticleChat({target, context, title, writable, busy, autoSubmit, onBusy, onClose, onCreated, onPending}: {
+function CreateArticleChat({
+                             target,
+                             context,
+                             title,
+                             writable,
+                             busy,
+                             autoSubmit,
+                             question,
+                             onBusy,
+                             onClose,
+                             onCreated,
+                             onPending
+                           }: {
   target: Props['target']; context: BrowserContext; title: string; writable: boolean;
   busy: boolean; onBusy: (busy: boolean) => void;
   onClose: () => void; onCreated: (id: string) => void; onPending: (pending: boolean) => void; autoSubmit?: boolean;
+  question?: string;
 }) {
   const key = storageKey(context, 'article-shared-chat-create', target.articleId);
-  const [restored, setRestored] = useState(() => readValue<{ key: string; input: NewArticleConversation }>(key));
+  const [restored, setRestored] = useState(() => readValue<PreparedArticleChat>(key));
   const [name, setName] = useState(() => restored.value?.input?.title ?? defaultConversationTitle(title));
   const [settings, setSettings] = useState<ChatDefaultSettings>({assistant: null, tools: []});
   const [failure, setFailure] = useState('');
@@ -699,7 +873,7 @@ function CreateArticleChat({target, context, title, writable, busy, autoSubmit, 
   }, []);
 
   function submit() {
-    const stored = readValue<{ key: string; input: NewArticleConversation }>(key);
+    const stored = readValue<PreparedArticleChat>(key);
     if (stored.warning) {
       setRestored(stored);
       return;
@@ -712,7 +886,7 @@ function CreateArticleChat({target, context, title, writable, busy, autoSubmit, 
       return;
     }
     if (request.current || !writable || restored.warning || (!restored.value && !name.trim())) return;
-    const value = stored.value ?? {key: crypto.randomUUID(), input: {target, title: name.trim(), settings}};
+    const value = stored.value ?? {key: crypto.randomUUID(), input: {target, title: name.trim(), settings}, question};
     if (!writeValue(key, value)) {
       setFailure('浏览器无法保存原创建键，请检查存储。');
       return;
@@ -728,6 +902,8 @@ function CreateArticleChat({target, context, title, writable, busy, autoSubmit, 
       if (data.target.articleId !== target.articleId || data.target.scope.tenantId !== target.scope.tenantId ||
         data.target.scope.workspaceId !== target.scope.workspaceId || !data.conversationId)
         throw new Error('会话创建结果待核对。');
+      if (value.question && !writeValue(questionKey(context, target.articleId, data.conversationId), value.question))
+        throw new Error('会话已创建，提问草稿待保存。请核对原创建。');
       if (!removeValue(key)) throw new Error('会话已创建，浏览器恢复记录仍待清理。');
       onPending(false);
       onCreated(data.conversationId);

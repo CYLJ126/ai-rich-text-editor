@@ -330,9 +330,21 @@ public final class ChatCommands {
 
     public record Registered(String conversationId, AcceptedExecution.Kind kind, Plan plan, String requestDigest,
                              String executionId, String turnId, String downstreamKey, String releaseRef,
-                             Instant deadline) {
+                             Instant deadline,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) List<ResourceVersionRef> submittedArticles) {
+        public Registered(String conversationId, AcceptedExecution.Kind kind, Plan plan, String requestDigest,
+                          String executionId, String turnId, String downstreamKey, String releaseRef, Instant deadline) {
+            this(conversationId, kind, plan, requestDigest, executionId, turnId, downstreamKey, releaseRef, deadline, null);
+        }
+
         public Registered withoutInput() {
             return new Registered(conversationId, kind, null, requestDigest, executionId, turnId, downstreamKey, releaseRef, deadline);
+        }
+
+        public Registered acceptedWithoutInput() {
+            var articles = plan == null || plan.materials() == null ? submittedArticles : plan.materials().resolved().stream()
+                    .filter(ref -> "article".equals(ref.resourceType())).toList();
+            return new Registered(conversationId, kind, null, requestDigest, executionId, turnId, downstreamKey, releaseRef, deadline, articles);
         }
     }
 

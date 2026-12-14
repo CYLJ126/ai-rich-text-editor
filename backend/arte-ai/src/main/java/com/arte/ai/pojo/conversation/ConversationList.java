@@ -2,6 +2,8 @@ package com.arte.ai.pojo.conversation;
 
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.serialization.CanonicalJson;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
@@ -42,7 +44,8 @@ public final class ConversationList {
     public record Window(Page pinned, Page normal, String anchorConversationId, boolean anchorFallback) {
     }
 
-    public record Query(boolean pinned, int size, String cursor, boolean includeTotal) {
+    public record Query(boolean pinned, int size, String cursor,
+                        @JsonSetter(nulls = Nulls.AS_EMPTY) boolean includeTotal) {
         public Query {
             ContractChecks.range(size, "size", 1, 20);
             if (cursor != null) ContractChecks.text(cursor, "cursor", 2048);

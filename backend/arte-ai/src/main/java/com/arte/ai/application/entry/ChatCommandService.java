@@ -46,6 +46,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.AccessDeniedException;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
@@ -126,6 +127,10 @@ public final class ChatCommandService {
                                      Confirmation mode, ExecutionContext context, RegistrationIds ids, Supplier<Mono<Void>> requireCurrent);
 
         Mono<CommandRecord> readCommand(Conversation conversation, String operation);
+
+        default Mono<Registered> acceptedExecution(Conversation conversation, String executionId) {
+            return Mono.empty();
+        }
 
         Mono<List<Status>> recentCommands(Conversation conversation);
 
@@ -428,6 +433,29 @@ public final class ChatCommandService {
     public Mono<Status> status(String conversationId, String key, ExecutionContext read) {
         return conversations.find(conversationId, read).flatMap(c -> readCommand(c, key))
                 .map(CommandRecord::status);
+    }
+
+    public record TurnArticles(boolean recorded, boolean unavailable, List<ResourceVersionRef> articles) {
+    }
+
+    public Mono<TurnArticles> turnArticles(String conversationId, String turnId, ExecutionContext context) {
+        var unrecorded = new TurnArticles(false, false, List.of());
+        return authorization.require(context, AdmissionAuthorization.READ).flatMap(current ->
+                conversations.find(conversationId, current).flatMap(conversation ->
+                        conversations.turn(conversationId, turnId, current).flatMap(turn -> {
+                            if (reactiveChatStore == null || turn.candidates().isEmpty()) return Mono.just(unrecorded);
+                            String firstExecution = turn.candidates().getFirst().executionId();
+                            return reactiveChatStore.acceptedExecution(conversation, firstExecution)
+                                    .filter(registered -> turnId.equals(registered.turnId()) && registered.submittedArticles() != null)
+                                    .flatMap(registered -> Flux.fromIterable(registered.submittedArticles())
+                                            .concatMap(ref -> authorization.resourceContexts().authorizeReferences(List.of(ref),
+                                                            com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose.REPLAY, current)
+                                                    .thenReturn(ref).onErrorResume(AccessDeniedException.class,
+                                                            denied -> Mono.empty()))
+                                            .collectList().map(readable -> new TurnArticles(true,
+                                                    readable.size() != registered.submittedArticles().size(), List.copyOf(readable))))
+                                    .defaultIfEmpty(unrecorded);
+                        })));
     }
 
     public Mono<List<Status>> recent(String conversationId, ExecutionContext read) {

@@ -161,6 +161,18 @@ public class AiChatCommandController {
                 .map(value -> success(value, locale));
     }
 
+    public record TurnQuery(@NotNull ConversationRequests.Scope scope, @NotNull String conversationId,
+                            @NotNull String turnId) {
+    }
+
+    @PostMapping("/turn-articles")
+    public Mono<ResultContext<ChatCommandService.TurnArticles>> turnArticles(Authentication authentication,
+                                                                             @Valid @RequestBody TurnQuery request, Locale locale) {
+        return contexts.read(authentication, request.scope(), READ, controlTimeout, false,
+                        current -> commands.turnArticles(request.conversationId(), request.turnId(), current))
+                .map(value -> success(value, locale));
+    }
+
     @PostMapping("/continue")
     public Mono<ResultContext<Status>> resume(@Valid @RequestBody Query request, @RequestHeader("Idempotency-Key") String key,
                                               Authentication authentication, Locale locale) {

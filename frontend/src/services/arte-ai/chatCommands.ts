@@ -58,6 +58,7 @@ export interface ChatResultEvidence {
   executionVersion: number;
   text: string;
   sources: ChatSource[];
+  historySources?: ChatSource[];
   truncations: Truncation[];
   assistant?: { displayName: string; profile: DefinitionRef<'chat-profile'> | null } | null;
   tools?: DefinitionRef<'binding'>[];
@@ -240,3 +241,10 @@ export const closeChatCommand = (query: ChatCommandQuery & {
   nullable<ChatSendReceipt>(action, query, options, query.operationKey);
 export const getChatResultEvidence = (scope: AiScope, candidate: ChatResultCandidate, options?: AiRequestOptions) =>
   value<ChatResultEvidence>('result-evidence', {scope, candidate}, options);
+
+export const getChatTurnArticles = (scope: AiScope, conversationId: string, turnId: string, options?: AiRequestOptions) =>
+  value<{ recorded: boolean; unavailable: boolean; articles: FixedResourceReference[] }>('turn-articles', {
+    scope,
+    conversationId,
+    turnId
+  }, options);

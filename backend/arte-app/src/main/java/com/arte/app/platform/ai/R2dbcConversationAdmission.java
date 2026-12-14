@@ -240,7 +240,7 @@ final class R2dbcConversationAdmission {
                             UPDATE arte_ai_chat_command SET state = 'ACCEPTED', accepted_ms = :time, active_key = NULL, payload = :payload
                             WHERE execution_key = :id AND state = 'PENDING'
                             """).bind("id", executionKey).bind("time", acceptedAt.toEpochMilli())
-                            .bind("payload", codec.encode(registered.withoutInput()))).thenReturn(true);
+                            .bind("payload", codec.encode(registered.acceptedWithoutInput()))).thenReturn(true);
                 })).switchIfEmpty(Mono.defer(() -> requireLegacyChatSettings(conversation, conversationKey).thenReturn(true))).then();
     }
 

@@ -6,6 +6,7 @@ import com.arte.ai.api.conversation.ConversationService;
 import com.arte.ai.api.entry.*;
 import com.arte.ai.api.execution.ExecutionControl;
 import com.arte.ai.api.execution.ExecutionEventService;
+import com.arte.ai.application.entry.ChatCommandService;
 import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -21,6 +22,9 @@ import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ControlConfiguration;
 import com.arte.ai.pojo.conversation.Turn;
+import com.arte.ai.pojo.conversation.AnswerCandidate;
+import com.arte.ai.pojo.conversation.Conversation;
+import com.arte.ai.pojo.conversation.ConversationPage;
 import com.arte.ai.pojo.entry.EntryRequests;
 import com.arte.ai.pojo.execution.*;
 import com.arte.ai.pojo.generation.ChatMessage;
@@ -656,6 +660,7 @@ class R2dbcArticleAiFlowIT {
         var prepare = new com.arte.article.contract.ArticleChatProposal.Prepare(locate, action, new ArticleAi.Base(1, 1, null, null), null);
         assertThrows(ArticleFailure.class, () -> adoption.prepareChat(actor, authentication, prepare).block(WAIT));
         operations.link(actor, article, "public-chat").block(WAIT);
+        assertFalse(operations.hasCopiedHistory(actor, article, "public-chat").block(WAIT));
         assertTrue(adoption.chatAvailability(actor, authentication, locate).block(WAIT).actions().contains(action));
         var preview = adoption.prepareChat(actor, authentication, prepare).block(WAIT);
         proposals.add(ArticleAiStore.proposalKey(subject, article, preview.proposalId()));
@@ -679,6 +684,110 @@ class R2dbcArticleAiFlowIT {
         assertTrue(adoption.chatAvailability(actor, authentication, locate).block(WAIT).actions().isEmpty());
         assertEquals("TOOL_RESTRICTED", adoption.chatAvailability(actor, authentication, locate).block(WAIT).reason());
 
+        when(resultService.find(eq(query), any())).thenReturn(Mono.just(evidence));
+        var insert = com.arte.article.contract.ArticleChatProposal.Action.INSERT_AT_CURSOR;
+        assertTrue(adoption.chatAvailability(actor, authentication, locate).block(WAIT).actions().contains(insert));
+        var cursor = new ArticleAi.Insertion("paragraph-a", 4);
+        var insertPreview = adoption.prepareChat(actor, authentication,
+                new com.arte.article.contract.ArticleChatProposal.Prepare(locate, insert,
+                        new ArticleAi.Base(2, 2, null, null), null, cursor)).block(WAIT);
+        proposals.add(ArticleAiStore.proposalKey(subject, article, insertPreview.proposalId()));
+        assertEquals("开始🙂〔插入位置〕结束", insertPreview.originalText());
+        var confirmInsert = new com.arte.article.contract.ArticleChatProposal.Confirm(article, insertPreview.proposalId(), "插入", null, null);
+        var insertMeta = new CommandMeta("public-adopt-insert", "trace");
+        var inserted = adoption.adoptChat(actor, authentication, confirmInsert, insertMeta).block(WAIT);
+        assertEquals(3L, inserted.value().revisionNo());
+        var paragraph = ArticleAnchors.document(revision(3).document().canonicalJson()).path("content").get(0).path("content");
+        assertEquals("开始🙂插入结束", paragraph.values().stream().map(node -> node.path("text").asString()).collect(java.util.stream.Collectors.joining()));
+        assertEquals(inserted.operationId(), adoption.adoptChat(actor, authentication, confirmInsert, insertMeta).block(WAIT).operationId());
+    }
+
+    @Test
+    void crossArticleAdoptionCopiesOnlyOnCommitAndKeepsHistoryOutOfTheNewConversation() {
+        Target original = create(scope);
+        String originalChat = ids.nextId();
+        String copyChat = ids.nextId();
+        operations.link(actor, original, originalChat).block(WAIT);
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
+        Instant at = clock.instant();
+        var originalConversation = new Conversation(originalChat, owner, "原会话", 2, null, List.of(), Conversation.State.ACTIVE, at, at);
+        var copiedConversation = new Conversation(copyChat, owner, "采纳会话", 0, null, List.of(), Conversation.State.ACTIVE, at, at);
+        var first = AnswerCandidate.invocation("first-answer");
+        var selected = AnswerCandidate.invocation("selected-answer");
+        var firstQuestion = new ChatMessage("first-question", ChatMessage.Role.USER, List.of(new ChatMessage.Text("原文提问")), List.of(), null);
+        var question = new ChatMessage("second-question", ChatMessage.Role.USER, List.of(new ChatMessage.Text("副本提问")), List.of(), null);
+        var oldTurn = Turn.typed("first-turn", originalChat, 1, null, null, firstQuestion, List.of(first), first, 1, at, at);
+        var chosenTurn = Turn.typed("second-turn", originalChat, 2, oldTurn.turnId(), null, question, List.of(selected), selected, 1, at, at);
+        var conversations = interfaceMock(ConversationService.class);
+        when(conversations.find(eq(originalChat), any())).thenReturn(Mono.just(originalConversation));
+        when(conversations.find(eq(copyChat), any())).thenReturn(Mono.just(copiedConversation));
+        when(conversations.turns(eq(originalChat), eq(2L), any(), any()))
+                .thenReturn(Mono.just(new ConversationPage<>(1, 100, 2, List.of(oldTurn, chosenTurn))));
+        when(conversations.turn(eq(originalChat), eq(oldTurn.turnId()), any())).thenReturn(Mono.just(oldTurn));
+        when(conversations.turn(eq(originalChat), eq(chosenTurn.turnId()), any())).thenReturn(Mono.just(chosenTurn));
+        var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
+                new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
+        var ai = new ArticleAiService(operations, new ArticleAiExecutionContext(factory), conversations, interfaceMock(ChatService.class),
+                interfaceMock(AiActionService.class), interfaceMock(BindingManager.class), interfaceMock(ExecutionReceiptService.class),
+                interfaceMock(ExecutionControl.class), interfaceMock(ExecutionEventService.class), interfaceMock(ContextService.class),
+                new AiProperties(true, "release", null), clock);
+        var results = interfaceMock(ChatResultEvidenceService.class);
+        var adoption = new ArticleAiAdoptionService(ai, operations).publicChat(results, clock);
+        var query = new ChatResultEvidenceService.Query(originalChat, chosenTurn.turnId(), selected);
+        var result = new ResultRef("selected-result", "model-result", 1, "7".repeat(64), false);
+        var lineage = new com.arte.ai.pojo.context.ChatLineage(List.of(), 0, false, List.of());
+        var sourceA = new SourceRef("history-from-a",
+                new ResourceVersionRef("article", original.articleId(), "1", null, null, document.digest()),
+                ContentDigests.sha256("原文"));
+        var ineligible = new ChatResultEvidenceService.Evidence(query, result, 3, "依赖原文", List.of(sourceA), List.of(), lineage,
+                ChatResultEvidenceService.Adoption.ELIGIBLE, null, List.of(), List.of(sourceA));
+        var allowed = new ChatResultEvidenceService.Evidence(query, result, 3, "直接采纳的回答", List.of(), List.of(), lineage,
+                ChatResultEvidenceService.Adoption.ELIGIBLE);
+        var locate = new ArticleChatProposal.Locate(article, query, original);
+        var prepare = new ArticleChatProposal.Prepare(locate, ArticleChatProposal.Action.APPEND, new ArticleAi.Base(1, 1, null, null), null);
+        when(results.find(eq(query), any())).thenReturn(Mono.just(ineligible));
+        assertEquals("PROPAGATION_DENIED", adoption.chatAvailability(actor, auth, locate).block(WAIT).reason());
+        assertEquals(ArticleErrorCode.PROPAGATION_DENIED, assertThrows(ArticleFailure.class,
+                () -> adoption.prepareChat(actor, auth, prepare).block(WAIT)).code());
+        when(results.find(eq(query), any())).thenReturn(Mono.just(allowed));
+        when(results.pinHistoryResult(any(), any())).thenReturn(Mono.just(new ResultRef("first-result", "model-result", 1, "5".repeat(64), false)));
+        when(results.requireForReactiveAdoption(eq(allowed), any())).thenReturn(transactions.requireWritable());
+        var preview = adoption.prepareChat(actor, auth, prepare).block(WAIT);
+        proposals.add(ArticleAiStore.proposalKey(subject, article, preview.proposalId()));
+        assertEquals("直接采纳的回答", preview.suggestedText());
+        assertNull(preview.fixed().historyCopy());
+        assertNull(operations.linkedArticle(actor, scope, copyChat).block(WAIT));
+        assertEquals(1L, writing.get(auth, article).block(WAIT).article().revisionNo());
+
+        var commands = mock(ChatCommandService.class);
+        var failCopy = new AtomicBoolean(true);
+        when(commands.createLinkedReactive(anyString(), anyString(), any(), isNull(), any(), any())).thenAnswer(call -> {
+            java.util.function.Function<Conversation, Mono<Void>> link = call.getArgument(5);
+            return transactions.requireWritable().then(link.apply(copiedConversation))
+                    .then(Mono.defer(() -> failCopy.get() ? Mono.error(new IllegalStateException("copy failed")) : Mono.just(copiedConversation)));
+        });
+        var confirm = new ArticleChatProposal.Confirm(article, preview.proposalId(), null, null, null);
+        var meta = new CommandMeta("copy-and-adopt", "trace");
+        assertThrows(IllegalStateException.class, () -> adoption.adoptChat(actor, auth, confirm, meta, commands).block(WAIT));
+        assertNull(operations.linkedArticle(actor, scope, copyChat).block(WAIT));
+        assertEquals(1L, writing.get(auth, article).block(WAIT).article().revisionNo());
+        failCopy.set(false);
+        var receipt = adoption.adoptChat(actor, auth, confirm, meta, commands).block(WAIT);
+        assertEquals(copyChat, receipt.value().copiedConversationId());
+        assertEquals(original.articleId(), operations.linkedArticle(actor, scope, originalChat).block(WAIT));
+        assertEquals(article.articleId(), operations.linkedArticle(actor, scope, copyChat).block(WAIT));
+        assertFalse(ai.origin(actor, auth, scope, originalChat).block(WAIT).hasCopiedHistory());
+        assertTrue(ai.origin(actor, auth, scope, copyChat).block(WAIT).hasCopiedHistory());
+        assertTrue(revision(2).document().canonicalJson().contains("直接采纳的回答"));
+        var replayed = adoption.adoptChat(actor, auth, confirm, meta, commands).block(WAIT);
+        assertEquals(receipt.operationId(), replayed.operationId());
+        assertEquals(copyChat, replayed.value().copiedConversationId());
+        var copied = adoption.copiedHistory(actor, auth, new ArticleChatProposal.HistoryQuery(article, copyChat, null)).block(WAIT);
+        assertEquals(List.of(firstQuestion, question), copied.messages().stream().map(ArticleChatProposal.HistoryMessage::question).toList());
+        assertEquals(query, copied.selected());
+        assertEquals(result.resultId(), copied.messages().getLast().turn().answers().getFirst().resultId());
+        verify(conversations, never()).turns(eq(copyChat), anyLong(), any(), any());
+        verify(commands, times(2)).createLinkedReactive(anyString(), anyString(), any(), isNull(), any(), any());
     }
 
     @Test
@@ -711,6 +820,13 @@ class R2dbcArticleAiFlowIT {
                 new com.arte.article.contract.ArticleChatDirectory.Page(article, next, "%")).block(WAIT).records().getFirst().conversationId());
         assertThrows(IllegalArgumentException.class, () -> operations.publicPage(actor,
                 new com.arte.article.contract.ArticleChatDirectory.Page(article, next, "普通")).block(WAIT));
+        var workspace = operations.publicWindow(actor, new com.arte.article.contract.ArticleChatDirectory.Window(article,
+                new com.arte.ai.pojo.conversation.ConversationList.WindowQuery(1, null), "%", true)).block(WAIT);
+        assertEquals(List.of(directoryId("unlinked"), directoryId("conversation-2")),
+                workspace.pinned().records().stream().map(item -> item.conversationId()).toList());
+        assertEquals(2L, workspace.normal().total());
+        assertThrows(IllegalArgumentException.class, () -> operations.publicPage(actor,
+                new com.arte.article.contract.ArticleChatDirectory.Page(article, next, "%", true)).block(WAIT));
     }
 
     @Test

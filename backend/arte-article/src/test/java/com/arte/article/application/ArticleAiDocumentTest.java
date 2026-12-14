@@ -158,6 +158,33 @@ class ArticleAiDocumentTest {
     }
 
     @Test
+    void chatAnswerInsertsAtTheExactOffsetAndPreservesTextAndMarks() {
+        var anchor = new Insertion("paragraph", 3);
+        assertEquals("前🙂〔插入位置〕目标后", ArticleAiDocument.chatInsertionContext(DOCUMENT, anchor));
+        var changed = codec.validate(ArticleAiDocument.insertChatText(DOCUMENT, anchor, "第一行\n第二行"));
+        assertEquals("前🙂第一行\n第二行目标后", ArticleAnchors.nodeText(changed.json(), "paragraph"));
+        JsonNode content = json.readTree(changed.json()).path("content").get(1).path("content");
+        assertEquals("bold", content.get(0).path("marks").get(0).path("type").asString());
+        assertEquals("bold", content.get(4).path("marks").get(0).path("type").asString());
+        assertEquals("标后", content.get(5).path("text").asString());
+        assertThrows(ArticleFailure.class, () -> ArticleAiDocument.insertChatText(DOCUMENT, new Insertion("paragraph", 2), "无效"));
+        assertThrows(ArticleFailure.class, () -> ArticleAiDocument.chatInsertionContext(DOCUMENT, new Insertion("paragraph", 20)));
+    }
+
+    @Test
+    void chatAnswerCanInsertAtTheBeginningEndOrEmptyParagraph() {
+        assertEquals("新前🙂目标后", ArticleAnchors.nodeText(codec.validate(ArticleAiDocument.insertChatText(DOCUMENT,
+                new Insertion("paragraph", 0), "新")).json(), "paragraph"));
+        assertEquals("前🙂目标后新", ArticleAnchors.nodeText(codec.validate(ArticleAiDocument.insertChatText(DOCUMENT,
+                new Insertion("paragraph", 6), "新")).json(), "paragraph"));
+        String empty = """
+                {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"empty"}}]}
+                """;
+        assertEquals("新", ArticleAnchors.nodeText(codec.validate(ArticleAiDocument.insertChatText(empty,
+                new Insertion("empty", 0), "新")).json(), "empty"));
+    }
+
+    @Test
     void outlinePlacesValidatedBlocksAfterTheFixedChapter() {
         var target = new Selection(Material.CHAPTER, new Base(1, 1, null, null), null, false, false, "first");
         String outline = "## 主题\n- 要点";

@@ -343,8 +343,13 @@ public final class ArticleAi {
      * @param target 本次操作的目标文章或资源
      * @param title 文章标题或目标副本标题
      * @param chatProfile 创建会话时采用的聊天配置引用
+     * @param hasCopiedHistory 该会话是否有复制来的历史
      */
-    public record ConversationLink(String conversationId, Target target, String title, DefinitionRef chatProfile) {
+    public record ConversationLink(String conversationId, Target target, String title, DefinitionRef chatProfile,
+                                   boolean hasCopiedHistory) {
+        public ConversationLink(String conversationId, Target target, String title, DefinitionRef chatProfile) {
+            this(conversationId, target, title, chatProfile, false);
+        }
     }
 
     /**
@@ -488,7 +493,16 @@ public final class ArticleAi {
                           boolean edited, Destination destination, Target originalTarget, Target target,
                           Long articleVersion,
                           Long revisionNo, String draftId, Long draftRevision, List<SourceRef> sources,
-                          String policy, @JsonInclude(JsonInclude.Include.NON_NULL) ContinuationChange continuation) {
+                          String policy, @JsonInclude(JsonInclude.Include.NON_NULL) ContinuationChange continuation,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) String copiedConversationId) {
+        public Adopted(String invocationId, long resultVersion, String resultDigest, String fragmentDigest,
+                       String appliedDocumentDigest, boolean edited, Destination destination, Target originalTarget,
+                       Target target, Long articleVersion, Long revisionNo, String draftId, Long draftRevision,
+                       List<SourceRef> sources, String policy, ContinuationChange continuation) {
+            this(invocationId, resultVersion, resultDigest, fragmentDigest, appliedDocumentDigest, edited, destination,
+                    originalTarget, target, articleVersion, revisionNo, draftId, draftRevision, sources, policy, continuation, null);
+        }
+
         public Adopted(String invocationId, long resultVersion, String resultDigest, String fragmentDigest,
                        String appliedDocumentDigest, boolean edited, Destination destination, Target originalTarget,
                        Target target, Long articleVersion, Long revisionNo, String draftId, Long draftRevision,

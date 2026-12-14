@@ -28,7 +28,7 @@ const article = {
 };
 const other = summary('article-r1-other', secondScope, '另一空间文章');
 
-export async function startArticleFixture() {
+export async function startArticleFixture(overrideApi) {
   const style = await compile(await readFile(resolve(frontend, 'tailwind.css'), 'utf8'), {
     base: frontend,
     onDependency() {
@@ -256,6 +256,21 @@ export async function startArticleFixture() {
           const writer = role === 'writer';
           const detail = () => ({...article, editable: writer});
           const path = req.url.split('?')[0];
+          if (overrideApi?.({
+            path,
+            body,
+            send,
+            envelope,
+            failure,
+            writer,
+            request: req,
+            detail,
+            article,
+            target,
+            scope,
+            model,
+            document
+          })) return;
           switch (path) {
             case '/arte/article/capabilities':
               return state.mode === 'unavailable' ? send(failure('能力暂不可用'), 503)

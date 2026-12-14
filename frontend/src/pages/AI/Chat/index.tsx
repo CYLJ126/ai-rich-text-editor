@@ -116,11 +116,12 @@ function WorkspaceChat({
                          workspaceRevision,
                          onConnect,
                          onPlatformConfig,
-                         articleConversation
+                         articleConversation, directConversation
                        }: {
   userId: string;
   layout: ChatLayout;
   articleConversation?: string;
+  directConversation?: string;
   workspaceManager: React.ReactNode;
   workspaceRevision: number;
   onChooseWorkspace: () => void;
@@ -681,15 +682,16 @@ function WorkspaceChat({
 
   const openedArticleConversation = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!articleConversation || openedArticleConversation.current === articleConversation) return;
-    openedArticleConversation.current = articleConversation;
-    void conversations.select(articleConversation).then(opened => {
+    const requested = directConversation ?? articleConversation;
+    if (!requested || openedArticleConversation.current === requested) return;
+    openedArticleConversation.current = requested;
+    void conversations.select(requested).then(opened => {
       if (opened) {
         setLocation(null);
         layout.open('chat');
       }
     });
-  }, [articleConversation, conversations.select, layout]);
+  }, [articleConversation, directConversation, conversations.select, layout]);
 
   useEffect(() => {
     setArticleOrigin(null);
@@ -1232,13 +1234,14 @@ export default function ChatPage() {
   const articleRoute = useAiRoute();
   const articleIntent = useMemo(() => {
     const params = new URLSearchParams(articleRoute);
-    const conversationId = params.get('articleConversation');
+    const linkedId = params.get('articleConversation');
+    const conversationId = params.get('conversationId') ?? linkedId;
     const parsed = chatScopeSchema.safeParse({
       tenantId: params.get('tenantId'),
       workspaceId: params.get('workspaceId')
     });
     if (!conversationId || conversationId.length > 256 || !parsed.success) return null;
-    return {conversationId, scope: parsed.data};
+    return {conversationId, scope: parsed.data, linked: conversationId === linkedId};
   }, [articleRoute]);
   const [articleWorkspace, setArticleWorkspace] = useState<{
     id: string;
@@ -1282,7 +1285,8 @@ export default function ChatPage() {
       if ((event as CustomEvent).detail.userId !== userId) return;
       removeValue(fixedScopeKey);
       setLegacy(null);
-      if (new URLSearchParams(history.location?.search ?? '').has('articleConversation')) history.replace('/AI/Chat');
+      const params = new URLSearchParams(history.location?.search ?? '');
+      if (params.has('articleConversation') || params.has('conversationId')) history.replace('/AI/Chat');
     };
     window.addEventListener('arte-workspace-selected', selected);
     return () => window.removeEventListener('arte-workspace-selected', selected);
@@ -1345,7 +1349,9 @@ export default function ChatPage() {
         renderPending={renderPending} onOpenModels={openModelConfiguration}>
         {/* 页面主体内容：会话列表、聊天内容、右侧辅助栏 */}
         <WorkspaceChat
-          userId={userId} layout={layout} workspace={workspace} articleConversation={articleView?.id} t={t}
+          userId={userId} layout={layout} workspace={workspace}
+          articleConversation={articleIntent?.linked ? articleView?.id : undefined}
+          directConversation={articleIntent?.linked ? undefined : articleView?.id} t={t}
           translate={translate}
           protectRef={protect}
           onChooseWorkspace={() => setWorkspaceRevision(value => value + 1)}

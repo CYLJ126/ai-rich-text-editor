@@ -222,3 +222,33 @@
 .article-ai-mobile-drawer.ant-drawer {
   position: fixed;
 }
+
+.article-ai-message-heading {
+  flex-shrink: 0;
+  padding: 4px 8px;
+}
+
+.article-ai-message-heading .ant-btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.article-ai-copied-history {
+  margin-block-end: 16px;
+  padding-block-end: 12px;
+  border-block-end: 1px solid var(--ant-color-border-secondary);
+}
+
+.article-ai-copied-turn {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 10px;
+  background: var(--ant-color-bg-container);
+  overflow-wrap: anywhere;
+}
+
+.article-ai-copied-turn.is-adopted {
+  border-color: var(--ant-color-success-border);
+}

@@ -132,6 +132,14 @@ public final class ArticleAiStore {
         return JSON.readValue(body, ArticleChatProposal.Fixed.class);
     }
 
+    public static String encodeChatHistoryCopy(ArticleChatProposal.HistoryCopy copy) {
+        return JSON.writeValueAsString(copy);
+    }
+
+    public static ArticleChatProposal.HistoryCopy decodeChatHistoryCopy(String body) {
+        return JSON.readValue(body, ArticleChatProposal.HistoryCopy.class);
+    }
+
     /**
      * 文章会话目录的游标位置和过滤范围。
      *

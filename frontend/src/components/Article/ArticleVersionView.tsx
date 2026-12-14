@@ -77,7 +77,7 @@ function VersionImage({target: {scope: {tenantId, workspaceId}, articleId}, revi
   return url ? <img src={url} alt={alt}/> : <span>［{alt}］</span>;
 }
 
-function VersionPreview({revision, target, draft}: {
+export function VersionPreview({revision, target, draft}: {
   revision: ArticleRevision;
   target: ArticleTarget;
   draft?: Extract<ArticleVersionSelection, { kind: 'draft' }>;

@@ -12,13 +12,12 @@ import {
   type ThemeConfig,
   Typography
 } from 'antd';
-import {DownOutlined, EllipsisOutlined, ExclamationCircleOutlined, UpOutlined} from '@ant-design/icons';
+import {CloseOutlined, DownOutlined, EllipsisOutlined, ExclamationCircleOutlined, UpOutlined} from '@ant-design/icons';
 import {useThemeContext} from '@/contexts/ThemeContext';
 import {
   type ChatDefaultSettings,
   type ChatPreview,
   type ChatResultCandidate,
-  type ChatResultEvidence,
   type HistoryMode,
 } from '@/services/arte-ai/chatCommands';
 import {type AssistantSummary, listUsableAssistants} from '@/services/arte-ai/assistant';
@@ -40,6 +39,17 @@ export interface ChatPanelOptions {
   onConfigurationUnavailable?: () => void;
   onOpenConfiguration?: () => void;
   initialMaterials?: ComposerMaterial[];
+  initialQuestion?: string;
+  onInitialQuestionUsed?: () => void;
+  answerAction?: {
+    label: string;
+    onClick: (candidate: ChatResultCandidate, question: string) => void;
+  };
+  composerNotice?: React.ReactNode;
+  articleContextLabel?: string;
+  historicalArticleMaterials?: boolean;
+  historyPrefix?: React.ReactNode;
+  hasHistoryPrefix?: boolean;
   defaultArticle?: ComposerMaterial & { hasUnsavedChanges?: boolean };
   renderMaterialPicker?: (controls: {
     materials: ComposerMaterial[];
@@ -47,10 +57,7 @@ export interface ChatPanelOptions {
     disabled: boolean;
     onClose: () => void;
   }) => React.ReactNode;
-  resultActions?: {
-    canShow: (candidate: ChatResultCandidate) => boolean;
-    render: (evidence: ChatResultEvidence) => React.ReactNode;
-  };
+
 }
 
 const composerTextColor = 'var(--ant-color-primary-text, #176b43)';
@@ -183,6 +190,7 @@ export function ChatComposer({
                                statusDetails,
                                hasStatusDetails = false,
                                statusAction,
+                               articleContextNotice,
                                exampleAction,
                                historyControl,
                                controls,
@@ -211,6 +219,7 @@ export function ChatComposer({
   statusDetails?: React.ReactNode;
   hasStatusDetails?: boolean;
   statusAction?: React.ReactNode;
+  articleContextNotice?: { message: string; onDismiss: () => void };
   exampleAction?: React.ReactNode;
   historyControl?: React.ReactNode;
   controls?: React.ReactNode;
@@ -329,22 +338,32 @@ export function ChatComposer({
             }
             onFiles(files);
           }}>
-    {messages.length > 0 && <div ref={statusContainer} className="ai-composer-status" onKeyDown={event => {
+      {(messages.length > 0 || articleContextNotice) &&
+        <div ref={statusContainer} className="ai-composer-status" onKeyDown={event => {
       if (event.key === 'Escape') setStatusOpen(false);
     }}>
-      <div className="ai-composer-status-summary" role="status">
-        <ExclamationCircleOutlined aria-hidden/>
-        <span className="ai-composer-status-text" title={messages[0]}>{messages[0]}</span>
-        {statusAction}
-        {expandable && <Button type="link" size="small"
-                               aria-expanded={statusOpen} aria-controls={statusDetailsId}
-                               onClick={() => setStatusOpen(value => !value)}>{messages.length > 1 ? `还有 ${messages.length - 1} 项` : '查看详情'}</Button>}
-      </div>
-      <div id={statusDetailsId} className="ai-composer-status-details tiny-scrollbar" hidden={!statusOpen}>
-        {statusOpen && <Typography.Paragraph>{messages[0]}</Typography.Paragraph>}
-        {messages.slice(1).map(message => <Typography.Paragraph key={message}>{message}</Typography.Paragraph>)}
-        {statusDetails}
-      </div>
+          {messages.length > 0 && <div className="ai-composer-status-warning">
+            <div className="ai-composer-status-summary" role="status">
+              <ExclamationCircleOutlined aria-hidden/>
+              <span className="ai-composer-status-text" title={messages[0]}>{messages[0]}</span>
+              {statusAction}
+              {expandable && <Button type="link" size="small"
+                                     aria-expanded={statusOpen} aria-controls={statusDetailsId}
+                                     onClick={() => setStatusOpen(value => !value)}>{messages.length > 1 ? `还有 ${messages.length - 1} 项` : '查看详情'}</Button>}
+            </div>
+            <div id={statusDetailsId} className="ai-composer-status-details tiny-scrollbar" hidden={!statusOpen}>
+              {statusOpen && <Typography.Paragraph>{messages[0]}</Typography.Paragraph>}
+              {messages.slice(1).map(message => <Typography.Paragraph key={message}>{message}</Typography.Paragraph>)}
+              {statusDetails}
+            </div>
+          </div>}
+          {articleContextNotice && <div className="ai-composer-status-summary">
+        <span className="ai-composer-status-text" role="status" title={articleContextNotice.message}>
+          {articleContextNotice.message}
+        </span>
+            <Button type="text" size="small" icon={<CloseOutlined/>} aria-label="关闭会话引用提示"
+                    title="关闭会话引用提示" onClick={articleContextNotice.onDismiss}/>
+          </div>}
     </div>}
     {beforeInput}
     <div ref={textAreaContainer} className="ai-composer-text">

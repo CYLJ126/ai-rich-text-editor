@@ -100,6 +100,14 @@ selectedInvocationId。回答文本、执行状态与用量需通过调用查询
 `ChatHistoryLoader` 按固定业务版本和当前有效候选加载最近最多十轮。符合恢复条件的失败轮整体跳过，已受理的生成使用固定的上下文快照。任意旧轮编辑／历史分支仍不支持；
 `ConversationService.history` 的显式选择接口仍不支持。
 
+### 历史提问资料
+
+`POST /arte/ai/chat/commands/turn-articles` 接收 `scope`、`conversationId` 和 `turnId`，读取该轮首次受理时的文章版本与范围。返回
+`recorded`、`unavailable` 和已通过当前授权的 `articles`。旧轮次缺少受理记录时返回 `recorded=false`。这项查询与回答候选的切换无关。
+
+`POST /arte/ai/chat/commands/result-evidence` 按指定候选返回回答来源。可选 `historySources` 标出由会话历史带入的已核验来源。资料裁剪仍由
+`truncations` 提供。文章侧栏在展开「查看资料」时按需调用两个接口。
+
 ## 错误与验证
 
 ### 调试日志

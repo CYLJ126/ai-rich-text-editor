@@ -590,13 +590,22 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
 
     @Override
     public Mono<Void> requireLinked(TrustedActor actor, ArticleChatProposal.Locate locate) {
-        return read(actor, locate.target(), (principal, snapshot) -> requireLinked(principal.subjectId(), locate, false));
+        return read(actor, locate.target(), (principal, snapshot) -> {
+            Mono<Void> sourceRead = locate.sourceArticle() == null ? Mono.empty()
+                    : access.requireReadInSnapshot(principal, locate.sourceArticle(), snapshot);
+            return sourceRead.then(requireLinkedArticle(principal.subjectId(), locate, false));
+        });
     }
 
-    private Mono<Void> requireLinked(String subject, ArticleChatProposal.Locate locate, boolean current) {
-        var target = locate.target();
-        return linkedArticle(subject, target.scope(), locate.candidate().conversationId(), current)
-                .filter(target.articleId()::equals).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+    private Mono<Void> requireLinkedArticle(String subject, ArticleChatProposal.Locate locate, boolean current) {
+        var ownerArticle = locate.sourceArticle() == null ? locate.target() : locate.sourceArticle();
+        return linkedArticle(subject, ownerArticle.scope(), locate.candidate().conversationId(), current)
+                .filter(ownerArticle.articleId()::equals).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+    }
+
+    private Mono<Void> requireCurrentLinked(Principal principal, ArticleChatProposal.Locate locate) {
+        Mono<Void> sourceRead = locate.sourceArticle() == null ? Mono.empty() : access.requireRead(principal, locate.sourceArticle());
+        return sourceRead.then(requireLinkedArticle(principal.subjectId(), locate, true));
     }
 
     @Override
@@ -605,7 +614,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
         if (!target.equals(locate.target())) return Mono.error(new ArticleFailure(NOT_FOUND));
         return Mono.fromCallable(() -> ArticleAiStore.encodeChatProposal(fixed)).subscribeOn(Schedulers.boundedElastic())
                 .flatMap(payload -> write(actor, principal -> access.requireActions(principal, target, List.of(ARTICLE_READ))
-                        .then(Mono.defer(() -> requireLinked(principal.subjectId(), locate, true)))
+                        .then(Mono.defer(() -> requireCurrentLinked(principal, locate)))
                         .then(Mono.defer(this::chatProposalTime)).flatMap(now ->
                                 preparations.saveProposal(ArticleAiStore.proposalKey(principal.subjectId(), target, proposalId),
                                         fixed.expiresAt().toEpochMilli(), payload, now))));
@@ -615,6 +624,23 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     public Mono<ArticleChatProposal.Fixed> chatProposal(TrustedActor actor, ArticleChatProposal.Confirm input) {
         var target = input.target();
         return read(actor, target, () -> loadChatProposal(target, actor.principal().subjectId(), input.proposalId(), false));
+    }
+
+    @Override
+    public Mono<ArticleChatProposal.HistoryCopy> chatHistoryCopy(TrustedActor actor, ArticleChatProposal.HistoryQuery input) {
+        var target = input.target();
+        return read(actor, target, (principal, snapshot) -> linkedArticle(principal.subjectId(), target.scope(), input.conversationId(), false)
+                .filter(target.articleId()::equals)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .then(database.sql("SELECT payload FROM arte_article_chat_history_copy WHERE link_id = :id")
+                        .bind("id", ArticleAiStore.scopedId(principal.subjectId(), target.scope(), input.conversationId()))
+                        .mapValue(String.class).one())
+                .map(ArticleAiStore::decodeChatHistoryCopy));
+    }
+
+    @Override
+    public Mono<Boolean> hasCopiedHistory(TrustedActor actor, Target target, String conversation) {
+        return directory.hasCopiedHistory(actor.principal().subjectId(), target, conversation);
     }
 
     private Mono<ArticleChatProposal.Fixed> loadChatProposal(Target target, String subject, String proposalId, boolean lock) {
@@ -628,7 +654,8 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     @Override
     public Mono<CommandReceipt<Adopted>> applyChatAdoption(TrustedActor actor, Authentication auth, ArticleChatProposal.Confirm input,
                                                           CommandMeta meta, ArticleChatProposal.Fixed fixed, ChatResultEvidenceService.Evidence evidence,
-                                                          Supplier<Mono<Void>> verifyEvidence) {
+                                                           Supplier<Mono<Void>> verifyEvidence,
+                                                           Function<ArticleChatProposal.HistoryCopy, Mono<String>> createConversation) {
         return Mono.defer(() -> {
             var target = input.target();
             var choice = fixed.selection();
@@ -642,7 +669,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                     CHAT_COMMAND, meta.operationKey());
             return write(actor, principal -> {
                 var existing = receipts.findCurrent(identity).flatMap(stored -> replayAdoption(principal, target, stored, meta, digest));
-                var first = Mono.defer(() -> verifyChatAdoption(input, fixed, evidence, subject, verifyEvidence).then(Mono.defer(() -> {
+                var first = Mono.defer(() -> verifyChatAdoption(input, fixed, evidence, principal, verifyEvidence).then(Mono.defer(() -> {
                     String operation = ids.nextId();
                     var accepted = PlatformTimes.businessNow(clock);
                     var writeMeta = new CommandMeta(ContentDigests.key("article-chat-adoption-write", operation), meta.traceId());
@@ -651,22 +678,33 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                             Long.toString(base.revisionNo()), base.draftId(), null, fixed.targetDigest(), base.draftRevision());
                     return writeAdoption(auth, subject, apply, proposal, reference, text, writeMeta)
                             .flatMap(applied -> adoptedDigest(applied, subject).flatMap(documentDigest ->
-                                    saveAdoptionReceipt(identity, meta, digest, operation, accepted,
-                                            chatAdoptionResult(apply, proposal, applied, text, documentDigest))));
+                                    copyChatHistory(target, subject, fixed.historyCopy(), createConversation).flatMap(copied ->
+                                            saveAdoptionReceipt(identity, meta, digest, operation, accepted,
+                                                    chatAdoptionResult(apply, proposal, applied, text, documentDigest, copied.orElse(null))))));
                 })));
                 return adoptionPermission(principal, apply, !evidence.sources().isEmpty()).then(existing.switchIfEmpty(first));
             });
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    private Mono<Optional<String>> copyChatHistory(Target target, String subject, ArticleChatProposal.HistoryCopy history,
+                                                   Function<ArticleChatProposal.HistoryCopy, Mono<String>> createConversation) {
+        if (history == null) return Mono.just(Optional.empty());
+        return Mono.fromCallable(() -> ArticleAiStore.encodeChatHistoryCopy(history))
+                .flatMap(payload -> createConversation.apply(history).flatMap(id -> database.sql("""
+                                INSERT INTO arte_article_chat_history_copy (link_id, payload) VALUES (:id, :payload)
+                                """).bind("id", ArticleAiStore.scopedId(subject, target.scope(), id))
+                        .bind("payload", payload).then().thenReturn(Optional.of(id))));
+    }
+
     private Mono<Void> verifyChatAdoption(ArticleChatProposal.Confirm input, ArticleChatProposal.Fixed fixed, ChatResultEvidenceService.Evidence evidence,
-                                         String subject, Supplier<Mono<Void>> verifyEvidence) {
+                                          Principal principal, Supplier<Mono<Void>> verifyEvidence) {
         var target = input.target();
-        return loadChatProposal(target, subject, input.proposalId(), true)
+        return loadChatProposal(target, principal.subjectId(), input.proposalId(), true)
                 .filter(current -> fixed.equals(current) && fixed.result().equals(evidence.result())
                         && fixed.selection().locate().candidate().equals(evidence.query()))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(SOURCE_CHANGED)))
-                .then(Mono.defer(() -> requireLinked(subject, fixed.selection().locate(), true)))
+                .then(Mono.defer(() -> requireCurrentLinked(principal, fixed.selection().locate())))
                 .then(Mono.defer(verifyEvidence))
                 .then(Mono.defer(() -> {
                     if (evidence.adoption() != ChatResultEvidenceService.Adoption.ELIGIBLE || !sameArticleFormalSources(target, evidence)) {

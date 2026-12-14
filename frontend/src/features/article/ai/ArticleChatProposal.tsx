@@ -7,21 +7,32 @@ import {
   adoptArticleChatProposal,
   type ArticleAiAdopted,
   type ArticleAiBase,
+  type ArticleAiInsertion,
   type ArticleChatAction,
-  articleChatActions,
   articleChatAdoptionReceipt,
   type ArticleChatConfirm,
   type ArticleChatLocate,
   type ArticleChatPreview,
   prepareArticleChatProposal,
 } from '@/services/arte-article/ai';
-import type {ArticleTarget} from '@/services/arte-article/writing';
+import {getWritingHistory, type ArticleTarget} from '@/services/arte-article/writing';
 import {sameArticleBase} from '@/services/arte-article/contract';
 import {type BrowserContext, readValue, removeValue, storageKey, writeValue} from '@/features/ai/storage';
 import type {CapturedRange} from './ArticleAiPanel';
 
 const actionLabels: Record<ArticleChatAction, string> = {
-  APPEND: '追加到正文末尾', REPLACE: '替换当前选区', SUMMARY: '采纳为文章摘要', NEW_ARTICLE: '另存为私有文章',
+  APPEND: '追加到正文末尾', INSERT_AT_CURSOR: '插入到当前光标位置', REPLACE: '替换当前选区',
+  SUMMARY: '采纳为文章摘要', NEW_ARTICLE: '另存为私有文章',
+};
+
+export type CapturedChatCursor = { base: ArticleAiBase; insertion: ArticleAiInsertion };
+export type ChatAdoption = {
+  evidence: ChatResultEvidence;
+  availability: Availability;
+  appendFirst?: boolean;
+  cursor?: CapturedChatCursor;
+  sourceArticle?: { target: ArticleTarget; title: string };
+  onGenerateInArticle?: () => void;
 };
 
 interface PendingAdoption {
@@ -45,33 +56,6 @@ export function articleRejection(error: unknown) {
     !['205027', 'IDEMPOTENCY_CONFLICT'].includes(error.code);
 }
 
-export function ArticleChatProposalAction({target, evidence, onOpen}: {
-  target: ArticleTarget; evidence: ChatResultEvidence;
-  onOpen: (evidence: ChatResultEvidence, availability: Availability) => void;
-}) {
-  const [availability, setAvailability] = useState<Availability>();
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    void articleChatActions({target, candidate: evidence.query}, {signal: controller.signal})
-      .then(({body}) => {
-        if (!controller.signal.aborted) setAvailability(body.data);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setAvailability({actions: [], reason: 'UNAVAILABLE'});
-      });
-    return () => controller.abort();
-  }, [evidence, attempt]);
-  if (!availability) return <Typography.Text type="secondary" role="status">正在核对可用采纳方式…</Typography.Text>;
-  if (availability.actions.length) return <Button size="small"
-                                                  onClick={() => onOpen(evidence, availability)}>查看提案</Button>;
-  if (availability.reason === 'UNAVAILABLE') return <Button size="small" onClick={() => {
-    setAvailability(undefined);
-    setAttempt(n => n + 1);
-  }}>重新核对采纳资格</Button>;
-  return <Typography.Text type="secondary">当前来源权限或文章可见范围不允许采纳。</Typography.Text>;
-}
-
 export interface Availability {
   actions: ArticleChatAction[];
   reason: string | null;
@@ -83,7 +67,7 @@ export default function ArticleChatProposal({
                                             }: {
   context: BrowserContext;
   target: ArticleTarget;
-  result: { evidence: ChatResultEvidence; availability: Availability } | null;
+  result: ChatAdoption | null;
   onClose: () => void;
   base: ArticleAiBase;
   clean: boolean;
@@ -98,7 +82,33 @@ export default function ArticleChatProposal({
   const [restored, setRestored] = useState(() => readPendingArticleAdoption(context, target));
   const availability = result?.availability;
   const evidence = result?.evidence;
-  const [action, setAction] = useState<ArticleChatAction>();
+  const sourceArticle = result?.sourceArticle;
+  const [sourceNames, setSourceNames] = useState<string[]>([]);
+  useEffect(() => {
+    if (!sourceArticle || !evidence || availability?.reason !== 'PROPAGATION_DENIED') return;
+    const controller = new AbortController();
+    const refs = new Map(evidence.sources.map(({resource}) => [resource.resourceId, resource]));
+    const foreign = [...refs.values()].filter(ref => ref.resourceType === 'article' && ref.resourceId !== target.articleId);
+    void Promise.all(foreign.map(async ref => {
+      if (ref.resourceId === sourceArticle.target.articleId) return sourceArticle.title;
+      const version = Number(ref.version);
+      if (!Number.isSafeInteger(version) || version < 1 || version >= Number.MAX_SAFE_INTEGER) return null;
+      try {
+        const revisions = await getWritingHistory({
+          scope: target.scope,
+          articleId: ref.resourceId
+        }, version + 1, controller.signal);
+        return revisions.find(revision => revision.revisionNo === version)?.title ?? null;
+      } catch {
+        return null;
+      }
+    })).then(names => {
+      if (!controller.signal.aborted) setSourceNames([...new Set(names.filter((name): name is string => !!name))]);
+    });
+    return () => controller.abort();
+  }, [sourceArticle, evidence, availability, target]);
+  const [action, setAction] = useState<ArticleChatAction | undefined>(() =>
+    result?.appendFirst && result.availability.actions.includes('APPEND') ? 'APPEND' : undefined);
   const [preview, setPreview] = useState<ArticleChatPreview>();
   const [edited, setEdited] = useState<string>();
   const [title, setTitle] = useState('');
@@ -126,7 +136,9 @@ export default function ArticleChatProposal({
   const choices = availability?.actions.filter(value => value === 'NEW_ARTICLE' || editable && (value !== 'SUMMARY' || !base.draftId)) ?? [];
   const text = edited ?? preview?.suggestedText ?? '';
   const stale = !!preview?.fixed.selection.base && (!sameArticleBase(preview.fixed.selection.base, base) || !clean || !editable);
-  const canPrepare = !!action && (action === 'NEW_ARTICLE' || clean && editable);
+  const cursor = action === 'INSERT_AT_CURSOR' ? result?.cursor : undefined;
+  const cursorUnavailable = action === 'INSERT_AT_CURSOR' && (!cursor || !sameArticleBase(cursor.base, base));
+  const canPrepare = !!action && !cursorUnavailable && (action === 'NEW_ARTICLE' || clean && editable);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!preview) return;
@@ -141,17 +153,24 @@ export default function ArticleChatProposal({
     if (!evidence || !action || !canPrepare) return;
     run(async signal => {
       const captured = action === 'REPLACE' ? capture() : undefined;
-      const locate: ArticleChatLocate = {target, candidate: evidence.query};
+      const locate: ArticleChatLocate = {target, candidate: evidence.query, sourceArticle: sourceArticle?.target};
       const result = await prepareArticleChatProposal({
         locate, action,
-        ...(action !== 'NEW_ARTICLE' ? {base: captured?.base ?? base} : {}),
+        ...(action !== 'NEW_ARTICLE' ? {base: cursor?.base ?? captured?.base ?? base} : {}),
         ...(captured ? {range: captured.range} : {}),
+        ...(cursor ? {insertion: cursor.insertion} : {}),
       }, {signal});
       signal.throwIfAborted();
       setPreview(result.body.data);
       setEdited(undefined);
     });
   }
+
+  useEffect(() => {
+    if (!result?.appendFirst || action !== 'APPEND' || restored.value || restored.warning) return;
+    const timer = setTimeout(prepare, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   function adopt() {
     if (!restored.value && (!preview || stale || expired || !text.trim() || text.length > maxLength)) return;
@@ -197,8 +216,12 @@ export default function ArticleChatProposal({
   }
 
   const open = !!(evidence || restored.value || restored.warning);
+  const confirming = busy && !!restored.value;
   return <Modal open={open} title="从会话回答准备文章提案" footer={null}
-                onCancel={onClose} focusable={{trap: true, focusTriggerAfterClose: true}} destroyOnHidden>
+                onCancel={() => {
+                  if (!confirming) onClose();
+                }} closable={!confirming} keyboard={!confirming}
+                mask={{closable: !confirming}} focusable={{trap: true, focusTriggerAfterClose: true}} destroyOnHidden>
     <Flex vertical gap={8}>
       {failure && <Alert type="warning" title={failure}/>}
       {restored.warning && <Alert type="warning" title="采纳记录无法读取，请检查浏览器存储。"/>}
@@ -208,17 +231,31 @@ export default function ArticleChatProposal({
       </> : !preview ? <>
         {!availability && !failure && <Typography.Text role="status">正在核对可用操作…</Typography.Text>}
         {!!choices.length &&
-          <Select aria-label="采纳方式" placeholder="选择采纳方式" value={action} onChange={setAction}
+          <Select aria-label="采纳方式" placeholder="选择采纳方式" value={action} onChange={setAction} disabled={busy}
                   options={choices.map(value => ({value, label: actionLabels[value]}))}/>}
-        {availability && !choices.length && <Alert type="info" title={
-          availability.reason === 'PROPAGATION_DENIED' ? '当前文章来源授权或目标可见范围不允许采纳。' : '当前文章没有可用的采纳操作。'
-        }/>}
+        {availability && !choices.length && <>
+          <Alert type="info" title={
+            availability.reason === 'PROPAGATION_DENIED' && sourceNames.length ? `此回答使用了${sourceNames.map(name => `《${name}》`).join('、')}的资料，无法采纳到本文。`
+              : availability.reason === 'PROPAGATION_DENIED' ? '回答的资料来源或目标文章的权限不允许采纳。'
+                : '当前回答在本文没有可用的采纳操作。'
+          }/>
+          {result?.onGenerateInArticle && <Button {...sidebarConfirmButton} type="primary" onClick={() => {
+            onClose();
+            result.onGenerateInArticle?.();
+          }}>在本文生成可采纳回答</Button>}
+        </>}
         {action === 'REPLACE' && <Typography.Text>请先在正文选中文字，预览会固定当前选区。</Typography.Text>}
+        {cursorUnavailable && <Typography.Text>请关闭弹窗，在正文段落或标题内放置光标，再打开采纳。</Typography.Text>}
+        {!!action && action !== 'NEW_ARTICLE' && !clean &&
+          <Typography.Text type="secondary">请先保存或同步当前正文，再预览采纳。</Typography.Text>}
         {!!choices.length &&
           <Button {...sidebarConfirmButton} type="primary" disabled={!canPrepare} loading={busy}
                   onClick={prepare}>预览提案</Button>}
       </> : <>
         <Typography.Text strong>{actionLabels[preview.fixed.selection.action]}</Typography.Text>
+        {sourceArticle && <Typography.Text type="secondary">
+          确认后将在《{articleTitle}》保留一份来自《{sourceArticle.title}》的会话历史。
+        </Typography.Text>}
         <Typography.Text>目标 {articleTitle}{preview.fixed.selection.base
           ? preview.fixed.selection.base.draftId ? ` · 私有草稿 v${preview.fixed.selection.base.draftRevision} · 仅本人可见`
             : ` · 正式修订 ${preview.fixed.selection.base.revisionNo} · 现有授权读者可见`
@@ -227,7 +264,7 @@ export default function ArticleChatProposal({
           选区 {preview.fixed.selection.range.from}–{preview.fixed.selection.range.to}
         </Typography.Text>}
         {preview.originalText !== null && <details open>
-          <summary>{action === 'SUMMARY' ? '当前正式摘要' : '固定原文'}</summary>
+          <summary>{action === 'SUMMARY' ? '当前正式摘要' : action === 'INSERT_AT_CURSOR' ? '插入位置' : '固定原文'}</summary>
           <div className="max-h-32 overflow-auto whitespace-pre-wrap">{preview.originalText || '空'}</div>
         </details>}
         {(stale || expired) && <Alert type="warning"

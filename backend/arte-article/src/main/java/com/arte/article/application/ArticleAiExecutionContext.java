@@ -37,6 +37,8 @@ public final class ArticleAiExecutionContext {
         AUTOMATION(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ)),
         // 发起或继续文章 AI 对话
         CHAT(Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ)),
+        // 采纳已有结果时创建目标会话，无需取得模型调用权限。
+        CHAT_COPY(Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ)),
         // 查询单次写作动作的原回执
         ACTION_RECEIPT(Set.of(AdmissionAuthorization.READ)),
         // 核对已准备的原操作，AI 受理回执按当前执行资格读取
@@ -71,7 +73,7 @@ public final class ArticleAiExecutionContext {
         ExecutionContextRequest request = new ExecutionContextRequest(actual.scope().tenantId(), actual.scope().workspaceId(),
                 operation.scopes, timeout, null, budgetRef, releaseRef, operationKey);
         return switch (operation) {
-            case CANVAS_CONTROL -> factory.create(authentication, request).flatMap(work).timeout(timeout);
+            case CANVAS_CONTROL, CHAT_COPY -> factory.create(authentication, request).flatMap(work).timeout(timeout);
             case ACTION, CANVAS_ACTION, CHAT, AUTOMATION -> factory.prepare(authentication, request, deadline, work);
             case PREPARED_ACTION_SUBMIT -> factory.create(authentication, request, deadline).flatMap(work).timeout(timeout);
             case ACTION_RECEIPT, CANVAS_READ, CANVAS_RECOVERY, CHAT_RECEIPT, PREPARED_ACTION_RECEIPT ->

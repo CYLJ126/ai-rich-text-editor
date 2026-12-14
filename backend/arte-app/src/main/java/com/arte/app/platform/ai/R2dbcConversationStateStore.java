@@ -338,6 +338,13 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     }
 
     @Override
+    public Mono<Registered> acceptedExecution(Conversation conversation, String executionId) {
+        return read(() -> command(key(conversation.conversationId()), "execution_key", key(executionId), false)
+                .filter(record -> record.status().state() == State.ACCEPTED)
+                .map(CommandRecord::command));
+    }
+
+    @Override
     public Mono<List<Status>> recentCommands(Conversation conversation) {
         return read(() -> database.sql(COMMAND_SELECT + " ORDER BY registered_ms DESC, command_key DESC LIMIT 10")
                 .bind("conversation", key(conversation.conversationId())).map((row, metadata) -> command(row).status()).all().collectList());

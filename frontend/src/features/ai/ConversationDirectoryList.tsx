@@ -33,6 +33,7 @@ export interface DirectoryPresentation {
   canRename?: (item: ConversationListItem) => boolean;
   canPin?: (item: ConversationListItem) => boolean;
   emptyText?: string;
+  emptyAction?: React.ReactNode;
   centerEmptyState?: boolean;
   hideUnavailableActions?: boolean;
 }
@@ -406,7 +407,7 @@ export default function ConversationDirectoryList({directory, writable, readBloc
       <Flex component="ul" vertical gap={0} className="ai-directory-rows"
             aria-label="普通会话">{directory.normal.map(renderRow)}</Flex>
       {showEmpty &&
-        <Empty description={presentation?.emptyText ?? "此空间还没有会话。"}/>}
+        <Empty description={presentation?.emptyText ?? "此空间还没有会话。"}>{presentation?.emptyAction}</Empty>}
       {(directory.listLoading || directory.loadingMore)
         && <Flex align="center" justify="center" gap={8} role="status" className="ai-directory-status">
           <Spin size="small"/>

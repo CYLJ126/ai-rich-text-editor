@@ -164,11 +164,11 @@ describe('文章侧栏默认资料', () => {
     defaults: {maxInputTokens: 32768, maxOutputTokens: 512, timeoutSeconds: 60},
   };
 
-  function panel(version?: string, unsaved = false) {
+  function panel(version?: string, unsaved = false, articleContextLabel?: string) {
     return <ConfigProvider theme={{token: {motion: false}}}><BusinessChatPanel
       config={config} context={context} conversation={conversation} options={[model]} dirty={false}
       presentation={{
-        publicSend: true, workArea: version ? 'article:a1' : 'chat', defaultArticle: version ? {
+        publicSend: true, workArea: version ? 'article:a1' : 'chat', articleContextLabel, defaultArticle: version ? {
           label: '示例正文', selection: reference(version), hasUnsavedChanges: unsaved,
         } : undefined
       }}
@@ -210,6 +210,23 @@ describe('文章侧栏默认资料', () => {
   const send = () => screen.getByRole('button', {name: '发送'});
   const article = () => screen.queryByRole('button', {name: '查看文章 · 示例正文'});
   const openAdd = () => fireEvent.click(screen.getByRole('button', {name: '添加附件或资料'}));
+
+  it('关闭跨文章提示后仍向原会话发送默认引用', async () => {
+    setupSend();
+    render(panel('3', false, '会话关联《原文 A》'));
+    const notice = '会话关联《原文 A》 · 本轮引用《示例正文》';
+    expect(screen.getByText(notice)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: '关闭会话引用提示'}));
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    expect(article()).toBeVisible();
+    compose('请对照副本');
+    await waitFor(() => expect(send()).toBeEnabled());
+    fireEvent.click(send());
+    await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+    expect(vi.mocked(publicChat.sendChatCommand).mock.calls[0][0].intent).toMatchObject({
+      conversationId: conversation.conversationId, resources: [reference('3')],
+    });
+  });
 
   it('默认引用，保留会话内的移除选择，快捷加回后跟随已保存版本', async () => {
     setupSend();

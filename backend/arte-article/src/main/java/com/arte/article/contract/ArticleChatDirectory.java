@@ -4,6 +4,8 @@ import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.pojo.conversation.ConversationList;
 import com.arte.ai.pojo.entry.ChatCommands;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 
 import java.util.Objects;
 
@@ -27,7 +29,12 @@ public final class ArticleChatDirectory {
         }
     }
 
-    public record Window(Target target, ConversationList.WindowQuery window, String title) {
+    public record Window(Target target, ConversationList.WindowQuery window, String title,
+                         @JsonSetter(nulls = Nulls.AS_EMPTY) boolean workspace) {
+        public Window(Target target, ConversationList.WindowQuery window, String title) {
+            this(target, window, title, false);
+        }
+
         public Window {
             Objects.requireNonNull(target);
             Objects.requireNonNull(window);
@@ -35,7 +42,12 @@ public final class ArticleChatDirectory {
         }
     }
 
-    public record Page(Target target, ConversationList.Query page, String title) {
+    public record Page(Target target, ConversationList.Query page, String title,
+                       @JsonSetter(nulls = Nulls.AS_EMPTY) boolean workspace) {
+        public Page(Target target, ConversationList.Query page, String title) {
+            this(target, page, title, false);
+        }
+
         public Page {
             Objects.requireNonNull(target);
             Objects.requireNonNull(page);

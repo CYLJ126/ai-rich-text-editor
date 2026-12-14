@@ -3485,7 +3485,7 @@ describe('原版文章内容页', () => {
       const sidebar = within(screen.getByRole('complementary'));
       fireEvent.click(sidebar.getByRole('button', {name: 'AI'}));
       fireEvent.click(await sidebar.findByRole('tab', {name: '会话列表'}));
-      const create = await sidebar.findByRole('button', {name: '新建会话'});
+      const create = await sidebar.findByRole('button', {name: '为本文新建会话'});
       await waitFor(() => expect(create).toBeEnabled());
       fireEvent.click(create);
       const settingsTab = sidebar.getByRole('tab', {name: '会话配置'});
@@ -3509,7 +3509,8 @@ describe('原版文章内容页', () => {
       });
 
       fireEvent.click(settingsTab);
-      expect(await sidebar.findByText(`会话：${conversation.title}`, {selector: '.article-ai-conversation-title strong'})).toBeVisible();
+      const settings = within(sidebar.getByRole('tabpanel', {name: '会话配置'}));
+      expect(await settings.findByText(`会话：${conversation.title}`)).toBeVisible();
       const enter = sidebar.getByRole('button', {name: '查看侧栏消息'});
       const chat = sidebar.getByRole('button', {name: '在完整聊天中打开'});
       expect(enter).toHaveClass('ant-btn-primary');

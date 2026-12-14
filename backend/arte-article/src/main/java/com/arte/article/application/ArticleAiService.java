@@ -17,6 +17,8 @@ import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.conversation.ConversationList;
+import com.arte.ai.pojo.conversation.ConversationPage;
+import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.entry.EntryRequests;
 import com.arte.ai.pojo.execution.ExecutionOptions;
 import com.arte.ai.pojo.execution.Invocation;
@@ -29,6 +31,7 @@ import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ai.spi.auth.ToolManagementAccess;
 import com.arte.article.contract.ArticleAi.*;
 import com.arte.article.contract.ArticleChatDirectory;
+import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAiStore.Plan;
@@ -36,6 +39,7 @@ import com.arte.article.infrastructure.ArticleAiStore.Prepared;
 import com.arte.article.infrastructure.ArticleAiStore.Row;
 import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.PageParam;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -136,6 +140,8 @@ public final class ArticleAiService {
         Mono<String> linkedArticle(TrustedActor actor, Scope scope, String conversation);
 
         Mono<String> articleTitle(TrustedActor actor, Target target);
+
+        Mono<Boolean> hasCopiedHistory(TrustedActor actor, Target target, String conversation);
 
         Mono<ConversationList.Page> publicPage(TrustedActor actor, ArticleChatDirectory.Page query);
 
@@ -368,6 +374,69 @@ public final class ArticleAiService {
                 }));
     }
 
+    <T> Mono<T> withChatCopyCreator(TrustedActor actor, Authentication auth, Target target, String key, ChatCommandService commands,
+                                    java.util.function.Function<java.util.function.Function<ArticleChatProposal.HistoryCopy, Mono<String>>, Mono<T>> work) {
+        String copyKey = ContentDigests.key("article-chat-copy", target.articleId(), key);
+        return contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.CHAT_COPY, READ_TIMEOUT, null, properties.releaseRef(), copyKey, current -> {
+            sameActor(actor, current);
+            return work.apply(copy -> {
+                String sourceTitle = copy.conversationTitle();
+                int end = sourceTitle.offsetByCodePoints(0, Math.min(120, sourceTitle.codePointCount(0, sourceTitle.length())));
+                return commands.createLinkedReactive("采纳 · " + sourceTitle.substring(0, end), CanonicalJson.digest(copy),
+                                new com.arte.ai.pojo.entry.ChatCommands.Settings(null, List.of()), null, current,
+                                conversation -> reactiveOperations.link(actor, target, conversation.conversationId()))
+                        .map(com.arte.ai.pojo.conversation.Conversation::conversationId);
+            });
+        });
+    }
+
+    Mono<ArticleChatProposal.HistoryCopy> captureChatHistory(ArticleChatProposal.Locate locate, ChatResultEvidenceService.Evidence evidence,
+                                                             ChatResultEvidenceService results, ExecutionContext context) {
+        String id = locate.candidate().conversationId();
+        return conversations.find(id, context).flatMap(conversation ->
+                chatHistoryTurns(id, conversation.version(), 1, context)
+                        .expand(page -> page.current() * page.size() < page.total()
+                                ? chatHistoryTurns(id, conversation.version(), page.current() + 1, context)
+                                : Mono.empty())
+                        .concatMapIterable(ConversationPage::records)
+                        .flatMapSequential(turn -> Flux.fromIterable(turn.candidates()).flatMapSequential(candidate -> {
+                            var query = new ChatResultEvidenceService.Query(id, turn.turnId(), candidate);
+                            var result = query.equals(evidence.query()) ? Mono.just(evidence.result()) : results.pinHistoryResult(query, context);
+                            return result.map(value -> new ArticleChatProposal.HistoryAnswer(candidate, value.resultId()));
+                        }, 4).collectList().map(answers -> new ArticleChatProposal.HistoryTurn(turn.turnId(), turn.sequence(), answers,
+                                turn.turnId().equals(locate.candidate().turnId()) ? locate.candidate().candidate() : turn.effectiveCandidate())), 4)
+                        .collectList().map(turns -> new ArticleChatProposal.HistoryCopy(locate.sourceArticle(), conversation.title(), locate.candidate(), turns)));
+    }
+
+    private Mono<ConversationPage<Turn>> chatHistoryTurns(String id, long version, long current, ExecutionContext context) {
+        var page = new PageParam();
+        page.setCurrent(current);
+        page.setSize(PageParam.MAX_SIZE);
+        return conversations.turns(id, version, page, context);
+    }
+
+    Mono<ArticleChatProposal.HistoryPage> readChatHistory(TrustedActor actor, Authentication auth, ArticleChatProposal.HistoryCopy copy,
+                                                          ArticleChatProposal.HistoryQuery query) {
+        String id = copy.selected().conversationId();
+        var source = copy.sourceArticle();
+        return reactiveOperations.articleTitle(actor, source).flatMap(title -> readContext(auth, source, true, current -> {
+            sameActor(actor, current);
+            return conversations.find(query.conversationId(), current).then(conversations.find(id, current)).flatMap(conversation -> {
+                int size = 20;
+                int selected = java.util.stream.IntStream.range(0, copy.turns().size())
+                        .filter(index -> copy.turns().get(index).turnId().equals(copy.selected().turnId())).findFirst().orElse(0);
+                int from = query.offset() == null ? selected / size * size : Math.min(query.offset(), copy.turns().size());
+                int to = from + Math.min(size, copy.turns().size() - from);
+                return Flux.fromIterable(copy.turns().subList(from, to)).flatMapSequential(
+                                turn -> conversations.turn(id, turn.turnId(), current)
+                                        .map(value -> new ArticleChatProposal.HistoryMessage(turn, value.userMessage())), 4)
+                        .collectList().map(messages -> new ArticleChatProposal.HistoryPage(title, copy.selected(), messages,
+                                from > 0 ? Math.max(0, from - size) : null,
+                                to < copy.turns().size() ? to : null));
+            });
+        }));
+    }
+
     public Mono<ConversationLink> openImageSession(TrustedActor actor, Authentication auth, Target target, ChatCommandService commands) {
         String key = ContentDigests.key("article-image-session", target.articleId());
         String digest = CanonicalJson.digest(target);
@@ -417,10 +486,10 @@ public final class ArticleAiService {
                     Target target = new Target(scope, articleId);
                     return readContext(auth, target, true, current -> {
                         sameActor(actor, current);
-                        return conversations.find(id, current).flatMap(conversation -> {
-                            var title = reactiveOperations.articleTitle(actor, target);
-                            return title.map(value -> new ConversationLink(id, target, value, conversation.chatProfile()));
-                        });
+                        return conversations.find(id, current).flatMap(conversation ->
+                                reactiveOperations.articleTitle(actor, target).flatMap(title ->
+                                        reactiveOperations.hasCopiedHistory(actor, target, id)
+                                                .map(copied -> new ConversationLink(id, target, title, conversation.chatProfile(), copied))));
                     });
                 }).onErrorResume(ArticleFailure.class, error -> error.code() == NOT_FOUND || error.code() == ACCESS_DENIED
                         ? Mono.empty() : Mono.error(error));

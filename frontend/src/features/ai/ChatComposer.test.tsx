@@ -311,17 +311,22 @@ it.each([false, true])('keeps status outside the composer flow and retains recov
     initiallyCompact: compact
   };
   const recover = vi.fn();
+  const notice = {message: '会话关联《A》 · 本轮引用《B》', onDismiss: vi.fn()};
   const view = render(<ChatComposer {...props} reason=""/>);
   const input = screen.getByLabelText('输入问题');
   const parent = input.parentElement;
   expect(view.container.querySelector('.ai-composer-status')).toBeNull();
   view.rerender(<ChatComposer {...props} reason="原消息待确认。" statusItems={['历史读取失败。']}
+                              articleContextNotice={notice}
                               statusDetails={<button onClick={recover}>继续原发送</button>}/>);
   expect(screen.getByLabelText('输入问题').parentElement).toBe(parent);
   const status = view.container.querySelector('.ai-composer-status');
   expect(status?.parentElement).toHaveClass('ai-composer');
+  expect(status).toContainElement(screen.getByText(notice.message));
   expect(screen.queryByRole('button', {name: '继续原发送'})).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', {name: '还有 1 项'}));
+  fireEvent.click(screen.getByRole('button', {name: '关闭会话引用提示'}));
+  expect(notice.onDismiss).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', {name: '继续原发送'}));
   expect(recover).toHaveBeenCalledOnce();
   view.rerender(<ChatComposer {...props} reason=""/>);

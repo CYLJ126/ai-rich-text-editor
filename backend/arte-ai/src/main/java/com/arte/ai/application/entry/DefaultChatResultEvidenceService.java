@@ -107,6 +107,23 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
                         }));
     }
 
+    @Override
+    public Mono<ResultRef> pinHistoryResult(Query query, ExecutionContext context) {
+        return authorization.require(context, AdmissionAuthorization.READ).flatMap(current -> {
+                    var owner = ExecutionOwners.from(current);
+                    String id = query.candidate().executionId();
+                    if (query.candidate().kind() == AnswerCandidate.Kind.TOOL_CHAT_RUN) {
+                        return run(query, owner, current).map(Evidence::result);
+                    }
+                    return lookups.find(owner, id).filter(value -> value.result() != null && value.conversation() != null
+                                    && query.conversationId().equals(value.conversation().conversationId())
+                                    && query.turnId().equals(value.conversation().turnId()))
+                            .flatMap(value -> visible(value, owner).then(authorization.readInvocation(value, current)).thenReturn(value.result()));
+                }).onErrorResume(org.springframework.security.access.AccessDeniedException.class, denied -> Mono.empty())
+                .onErrorResume(AdmissionException.class, missing -> missing.getResultCode() == ResultCodeEnum.AI_RESULT_NOT_AVAILABLE
+                        ? Mono.empty() : Mono.error(missing));
+    }
+
     private Mono<Evidence> invocation(Query query, ExecutionOwner owner, ExecutionContext context) {
         return lookups.find(owner, query.candidate().executionId()).filter(value -> matches(value, query))
                 .switchIfEmpty(Mono.error(unavailable())).flatMap(value -> visible(value, owner)
@@ -150,7 +167,8 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
                                     .switchIfEmpty(Mono.error(unavailable()))
                                     .map(result -> new Evidence(query, run.result(), run.version(), text(result), lineage.sources(),
                                             snapshot.truncations(), lineage.lineage(), Adoption.TOOL_RESTRICTED, snapshot.assistant(),
-                                            records.getT2().tools().entries().stream().map(entry -> entry.binding().definition()).toList())));
+                                            records.getT2().tools().entries().stream().map(entry -> entry.binding().definition()).toList(),
+                                            snapshot.historySources().isEmpty() ? null : snapshot.historySources())));
                 });
     }
 
@@ -218,7 +236,8 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
         Adoption adoption = vision || lineage == null || lineage.unknown() ? Adoption.INCOMPLETE_LINEAGE
                 : lineage.toolRestricted() ? Adoption.TOOL_RESTRICTED
                 : (!snapshot.truncations().isEmpty() || lineage.truncated()) ? Adoption.TRUNCATED : Adoption.ELIGIBLE;
-        return new Evidence(query, value.result(), value.version(), text(result), snapshot.sources(), snapshot.truncations(), lineage, adoption, snapshot.assistant(), List.of());
+        return new Evidence(query, value.result(), value.version(), text(result), snapshot.sources(), snapshot.truncations(), lineage,
+                adoption, snapshot.assistant(), List.of(), snapshot.historySources().isEmpty() ? null : snapshot.historySources());
     }
 
     private static boolean matches(Invocation value, Query query) {

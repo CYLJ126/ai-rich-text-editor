@@ -22,6 +22,8 @@ export default function ConversationDirectorySidebar({
                                                        presentation,
                                                        initialLoading,
                                                        titleSearch,
+                                                       scopeControl,
+                                                       createActionLabel,
                                                        createBesideSearch = false,
                                                      }: {
   directory: ConversationDirectory; writable: boolean; readBlocked: boolean;
@@ -29,15 +31,18 @@ export default function ConversationDirectorySidebar({
   presentation?: DirectoryPresentation;
   initialLoading?: React.ReactNode;
   createBesideSearch?: boolean;
+  scopeControl?: React.ReactNode;
+  createActionLabel?: string;
   titleSearch?: DirectorySearchInput & { results: ConversationDirectory };
   search?: ConversationSearch; onSearchOpen?: (row: ConversationSearchItem, mode: 'message' | 'conversation') => void;
 }) {
   const [search, setSearch] = useState('');
   const input = controller ?? titleSearch;
   const composing = useRef(false);
-  const createLabel = directory.hasPendingCreate ? '确认原创建操作' : '新建会话';
+  const createLabel = directory.hasPendingCreate ? '确认原创建操作' : createActionLabel ?? '新建会话';
   const searchInput = <Input aria-label="搜索会话"
-                             placeholder={controller ? '搜索会话或消息' : titleSearch ? '搜索本文关联会话' : '搜索（暂未开放）'}
+                             placeholder={controller ? '搜索会话或消息' : titleSearch ? '搜索会话标题' : '搜索（暂未开放）'}
+                             maxLength={titleSearch ? 256 : undefined}
                              value={input?.input ?? search} disabled={readBlocked} allowClear
                              prefix={<DynamicIcon iconName="SearchOutlined"/>}
                              onChange={event => input ? input.change(event.target.value) : setSearch(event.target.value)}
@@ -63,6 +68,7 @@ export default function ConversationDirectorySidebar({
     <Flex vertical gap={12} className="ai-directory-top">
       {createBesideSearch ? <Flex align="center" gap={8}>
         {searchInput}
+        {scopeControl}
         <Button aria-label={createLabel} title={createLabel} disabled={readBlocked || !writable || directory.creating}
                 loading={directory.creating} onClick={onCreate} icon={<DynamicIcon iconName="PlusOutlined"/>}/>
       </Flex> : <>

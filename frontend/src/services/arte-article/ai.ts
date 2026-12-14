@@ -24,11 +24,16 @@ export interface ArticleAiRange {
   to: number;
 }
 
+export interface ArticleAiInsertion {
+  nodeId: string;
+  offset: number;
+}
+
 export interface ArticleAiSelection {
   material: 'NONE' | 'FULL' | 'RANGE' | 'CHAPTER' | 'INSERTION';
   base?: ArticleAiBase;
   range?: ArticleAiRange;
-  insertion?: { nodeId: string; offset: number };
+  insertion?: ArticleAiInsertion;
   headingId?: string;
   before?: boolean;
   after?: boolean;
@@ -126,6 +131,7 @@ export interface ArticleAiLink {
   target: ArticleTarget;
   title: string;
   chatProfile: DefinitionRef<'chat-profile'> | null;
+  hasCopiedHistory?: boolean;
 }
 
 export interface ArticleAiProposal {
@@ -170,6 +176,7 @@ export interface ArticleAiAdopted {
   draftId: string | null;
   draftRevision: number | null;
   continuation?: { nodeId: string; insertedText: string };
+  copiedConversationId?: string;
 }
 
 function call<T>(path: string, data: unknown, options?: AiRequestOptions, key?: string) {
@@ -273,22 +280,46 @@ export const createArticleChat = (data: NewArticleConversation, key: string, opt
 
 export const articleChatWindow = (target: ArticleTarget, title: string, window: {
   normalSize: number; anchorConversationId?: string;
-}, options?: AiRequestOptions) =>
-  call<import('@/services/arte-ai').ConversationWindow>('conversations/window', {target, title, window}, options)
+}, options?: AiRequestOptions, workspace = false) =>
+  call<import('@/services/arte-ai').ConversationWindow>('conversations/window', {
+    target,
+    title,
+    window,
+    workspace
+  }, options)
     .then(directoryData(conversationWindowSchema));
 
 export const articleChatPage = (target: ArticleTarget, title: string, page: {
   pinned: boolean; size: number; cursor: string | null; includeTotal?: boolean;
-}, options?: AiRequestOptions) =>
-  call<import('@/services/arte-ai').ConversationCursorPage>('conversations/page', {target, title, page}, options)
+}, options?: AiRequestOptions, workspace = false) =>
+  call<import('@/services/arte-ai').ConversationCursorPage>('conversations/page', {
+    target, title, page: {...page, includeTotal: page.includeTotal ?? false}, workspace,
+  }, options)
     .then(directoryData(conversationPageSchema.refine(value => value.records.length <= page.size &&
       value.records.every(item => item.pinned === page.pinned))));
 
-export type ArticleChatAction = 'APPEND' | 'REPLACE' | 'SUMMARY' | 'NEW_ARTICLE';
+export type ArticleChatAction = 'APPEND' | 'INSERT_AT_CURSOR' | 'REPLACE' | 'SUMMARY' | 'NEW_ARTICLE';
 
 export interface ArticleChatLocate {
   target: ArticleTarget;
   candidate: import('@/services/arte-ai/chatCommands').ChatResultCandidate;
+  sourceArticle?: ArticleTarget;
+}
+
+export interface ArticleCopiedHistoryPage {
+  sourceTitle: string | null;
+  selected: import('@/services/arte-ai/chatCommands').ChatResultCandidate | null;
+  messages: {
+    turn: {
+      turnId: string;
+      sequence: number;
+      answers: { candidate: import('@/services/arte-ai').AnswerCandidate; resultId: string }[];
+      selected: import('@/services/arte-ai').AnswerCandidate | null;
+    };
+    question: import('@/services/arte-ai').ChatMessage;
+  }[];
+  previousOffset: number | null;
+  nextOffset: number | null;
 }
 
 export interface ArticleChatPrepare {
@@ -296,6 +327,7 @@ export interface ArticleChatPrepare {
   action: ArticleChatAction;
   base?: ArticleAiBase;
   range?: ArticleAiRange;
+  insertion?: ArticleAiInsertion;
 }
 
 export interface ArticleChatPreview {
@@ -321,6 +353,8 @@ export const adoptArticleChatProposal = (data: ArticleChatConfirm, key: string, 
   call<CommandReceipt<ArticleAiAdopted>>('chat-proposal/adopt', data, options, key);
 export const articleChatAdoptionReceipt = (target: ArticleTarget, key: string, options?: AiRequestOptions) =>
   call<CommandReceipt<ArticleAiAdopted>>('chat-proposal/receipt', {target, key}, options);
+export const articleCopiedHistory = (target: ArticleTarget, conversationId: string, offset: number | undefined, options?: AiRequestOptions) =>
+  call<ArticleCopiedHistoryPage>('chat-proposal/copied-history', {target, conversationId, offset}, options);
 
 export const createArticleTemplateTrialSource = (input: {
   entryId: string; target: ArticleTarget; selection: ArticleAiSelection; references?: ArticleChatContext['references'];

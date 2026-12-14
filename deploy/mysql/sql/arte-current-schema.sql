@@ -22,6 +22,8 @@ SOURCE /arte-schema/article/arte-article-ac2-ddl-mysql.sql;
 SOURCE /arte-schema/article/arte-article-ac3-ddl-mysql.sql;
 SOURCE /arte-schema/article/arte-article-ac4-ddl-mysql.sql;
 SOURCE /arte-schema/article/arte-article-ac6-ddl-mysql.sql;
+SOURCE
+/arte-schema/article/arte-article-chat-history-copy-migration-mysql.sql;
 SOURCE /arte-schema/article/arte-article-ai-preparation-migration-mysql.sql;
 SOURCE /arte-schema/article/arte-article-semantic-search-ddl-mysql.sql;
 SOURCE /arte-schema/article/arte-article-ac9-ddl-mysql.sql;
