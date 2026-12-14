@@ -318,8 +318,9 @@ export default function WorkspaceTagsPanel({
   }
 
   const treeBinding = binding && {...binding, disabled: !ready || !active};
-  return <section aria-label={inArticleSidebar ? '文章标签树' : '工作空间标签管理'}>
-    <MyTagTree toolbar={{
+  return <section aria-label={inArticleSidebar ? '文章标签树' : '工作空间标签管理'}
+                  className={inArticleSidebar ? 'flex min-h-0 flex-1 flex-col' : undefined}>
+    <MyTagTree fillAvailableSpace={inArticleSidebar} toolbar={{
       expanded: hasOpenBranch,
       onToggleExpand: () => expand(hasOpenBranch ? 'manual' : 'all'),
       onExpandTop: () => expand('top'),
@@ -329,7 +330,7 @@ export default function WorkspaceTagsPanel({
       extra: canManage && <Button size="small" disabled={!ready} onClick={() => setShowArchived(!showArchived)}>
         {showArchive ? '隐藏归档' : '显示归档'}
       </Button>,
-    }} beforeTree={<Flex vertical gap={8}>
+    }} beforeTree={<Flex vertical gap={8} className={inArticleSidebar ? 'shrink-0' : undefined}>
       {authorityError && <Alert type="warning" title="暂时无法核实标签管理权限。"
                                 action={<Button
                                   onClick={() => setRightsRevision(value => value + 1)}>重新核实</Button>}/>}
@@ -384,7 +385,7 @@ function TagResults({scope, archived, term, revision, disabled, changes, binding
   const records = [...active, ...archived.filter(matches)];
   const changedResults = changes.some(change => change.sequence > data.snapshot
     && (change.node.state === 'ACTIVE' && matches(change.node)) !== (!!change.previous && change.previous.state === 'ACTIVE' && matches(change.previous)));
-  return <Flex vertical gap={8} aria-label="标签搜索结果">
+  return <Flex vertical gap={8} aria-label="标签搜索结果" className={binding ? 'flex-1' : undefined}>
     {records.map((node, index) => <Flex key={node.id} gap={12} wrap align="center" className="workspace-tag-result">
       <WorkspaceTagTitle node={node} index={index} disabled={disabled}
                          renderName={className => binding ?
@@ -401,9 +402,11 @@ function TagResults({scope, archived, term, revision, disabled, changes, binding
     {data.failure ?
       <Alert type="error" title={tagReadError(data.failure)} action={<Button onClick={data.retry}>重试</Button>}/>
       : data.loading ? <span role="status">正在读取标签…</span>
-        : records.length === 0 && !data.hasMore && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-                                                          description="没有匹配的标签"><Button
-        onClick={onClear}>清除搜索</Button></Empty>}
+        : records.length === 0 && !data.hasMore &&
+        <div className={binding ? 'workspace-tag-empty flex flex-1 items-center justify-center' : 'contents'}>
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的标签"><Button
+            onClick={onClear}>清除搜索</Button></Empty>
+        </div>}
     {data.hasMore && !data.loading && !data.failure &&
       <Button onClick={changedResults ? data.rebaseMore : data.more}>加载更多</Button>}
   </Flex>;

@@ -112,6 +112,26 @@ function mount(editable = true) {
 
 const writes = () => http.mock.calls.filter(([path]) => path.endsWith('bindings/set'));
 
+it('centers the empty workspace tag tree and empty search below the sidebar controls', async () => {
+  available = [];
+  mayManage = true;
+  mount();
+  const rootEmpty = (await screen.findByText('工作空间暂无可用标签')).closest('.workspace-tag-empty');
+  expect(rootEmpty).toHaveClass('flex-1', 'items-center', 'justify-center');
+  await screen.findByText('拖到此处移至根层末尾');
+  expect(rootEmpty).not.toContainElement(screen.getByText('拖到此处移至根层末尾'));
+  expect(rootEmpty).not.toContainElement(screen.getByRole('button', {name: /展开顶层/}));
+
+  const search = screen.getByRole('searchbox', {name: '搜索文章标签'});
+  await waitFor(() => expect(search).toBeEnabled());
+  fireEvent.change(search, {target: {value: '无匹配标签'}});
+  fireEvent.keyDown(search, {key: 'Enter', code: 'Enter', keyCode: 13});
+  const noMatches = await screen.findByText('没有匹配的标签');
+  expect(noMatches.closest('.workspace-tag-empty')).toHaveClass('flex-1', 'items-center', 'justify-center');
+  fireEvent.click(screen.getByRole('button', {name: '清除搜索'}));
+  expect(await screen.findByText('工作空间暂无可用标签')).toBeVisible();
+});
+
 it('removes the last selected child without a progress message, reread, or branch collapse', async () => {
   bound = [child];
   let finishWrite = () => {

@@ -412,6 +412,7 @@ export default function ArticleAiSidebar(props: Props) {
 
   const pane = (key: Tab, child: React.ReactNode) => <div
     className={key === 'messages' || key === 'directory' ? 'article-ai-fill' : 'article-ai-scroll'}>{child}</div>;
+  const chooseConversationAction = <Button onClick={() => setTab('directory')}>选择或创建会话</Button>;
   const tabLabel = (key: Tab) => {
     if (!tabLayout.icons) return tabLabels[key];
     const Icon = tabIcons[key];
@@ -527,7 +528,7 @@ export default function ArticleAiSidebar(props: Props) {
           onOpen={id => void open(id, 'messages')}
           presentation={{
             onConfigure: id => void open(id, 'settings'), mouseShortcuts: true, hideUnavailableActions: true,
-            emptyText: title ? '没有匹配的关联会话。' : '此文章还没有关联会话。'
+            emptyText: title ? '没有匹配的关联会话。' : '此文章还没有关联会话。', centerEmptyState: true,
           }}
           titleSearch={{
             active: !!title, input: query, change: setQuery, composition: () => undefined,
@@ -592,7 +593,7 @@ export default function ArticleAiSidebar(props: Props) {
                                onOpen={() => props.onNavigate(() => {
                                  if (chat.persistLegacy()) history.push(`/AI/Chat?${new URLSearchParams({articleConversation: conversation.conversationId, ...target.scope})}`);
                                })}/>
-            </> : <Button onClick={() => setTab('directory')}>选择或创建会话</Button>}
+            </> : chooseConversationAction}
                 </Flex>
               </div>
             </>)}
@@ -653,12 +654,17 @@ export default function ArticleAiSidebar(props: Props) {
                                }}/>
             </div>}
           {!conversation && !conversationOpening &&
-            <ChatImageFileTarget onFiles={writable && !directoryRestricted ? createImageChat : undefined}>
-            <Flex vertical gap={8} tabIndex={0}>
-              <Button onClick={() => setTab('directory')}>选择或创建会话</Button>
-              {writable && !directoryRestricted && <ChatImagePicker onFiles={createImageChat} text="添加附件并开始会话"/>}
-            </Flex>
-            </ChatImageFileTarget>}
+            <div className="article-ai-scroll">
+              <ConfigProvider theme={articleAiCompactControlsTheme}>
+                <ChatImageFileTarget onFiles={writable && !directoryRestricted ? createImageChat : undefined}>
+                  <Flex vertical gap={8} tabIndex={0}>
+                    {chooseConversationAction}
+                    {writable && !directoryRestricted &&
+                      <ChatImagePicker outlined onFiles={createImageChat} text="添加附件并开始会话"/>}
+                  </Flex>
+                </ChatImageFileTarget>
+              </ConfigProvider>
+            </div>}
         </>)
       },
     ]}/>

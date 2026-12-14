@@ -33,6 +33,7 @@ export interface DirectoryPresentation {
   canRename?: (item: ConversationListItem) => boolean;
   canPin?: (item: ConversationListItem) => boolean;
   emptyText?: string;
+  centerEmptyState?: boolean;
   hideUnavailableActions?: boolean;
 }
 
@@ -309,6 +310,9 @@ export default function ConversationDirectoryList({directory, writable, readBloc
   if (readBlocked) return <Typography.Text type="secondary" className="ai-muted" role="status">
     当前账号暂时无法读取此空间的会话列表。
   </Typography.Text>;
+  const showEmpty = !directory.listLoading && !directory.listError && directory.records.length === 0;
+  const centerEmpty = presentation?.centerEmptyState && showEmpty && !directory.temporary &&
+    !directory.loadingMore && !directory.paused && !directory.moreError && !directory.headEvicted;
   return <Flex vertical gap={12} className="ai-directory-content">
     {directory.createError != null
       && <Alert type="error" title="创建结果未确认或被拒绝，请确认原创建操作。"/>}
@@ -353,7 +357,8 @@ export default function ConversationDirectoryList({directory, writable, readBloc
                 action={<Button onClick={() => void directory.refreshFirst()}>重试加载</Button>}/>}
 
     {/* 保留 section 语义和真实滚动节点，支持键盘方向键及 Home/End。 */}
-    <Flex component="section" vertical gap={0} ref={scroller} className="ai-directory-scroll"
+    <Flex component="section" vertical gap={0} ref={scroller}
+          className={`ai-directory-scroll${centerEmpty ? ' is-empty' : ''}`}
           aria-label="会话滚动列表" tabIndex={0} onMouseLeave={cancelClick} onPointerDownCapture={cancelClick}
           onWheel={event => {
             intent.current = true;
@@ -400,7 +405,7 @@ export default function ConversationDirectoryList({directory, writable, readBloc
       {/* 普通会话列表 */}
       <Flex component="ul" vertical gap={0} className="ai-directory-rows"
             aria-label="普通会话">{directory.normal.map(renderRow)}</Flex>
-      {!readBlocked && !directory.listLoading && !directory.listError && directory.records.length === 0 &&
+      {showEmpty &&
         <Empty description={presentation?.emptyText ?? "此空间还没有会话。"}/>}
       {(directory.listLoading || directory.loadingMore)
         && <Flex align="center" justify="center" gap={8} role="status" className="ai-directory-status">

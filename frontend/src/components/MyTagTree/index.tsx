@@ -343,11 +343,13 @@ type ControlledMyTagTreeProps = {
   beforeTree?: React.ReactNode;
   children: React.ReactNode;
   pageHeight?: number;
+  fillAvailableSpace?: boolean;
 };
 
-function TagTreeLayout({toolbar, beforeTree, children, pageHeight}: ControlledMyTagTreeProps) {
+function TagTreeLayout({toolbar, beforeTree, children, pageHeight, fillAvailableSpace}: ControlledMyTagTreeProps) {
   const {styles} = useTreeStyles({pageHeight});
-  return <div className={styles.container}>
+  const scrollTree = fillAvailableSpace || pageHeight !== undefined;
+  return <div className={`${styles.container}${fillAvailableSpace ? ' min-h-0 flex-1' : ''}`}>
     <Flex gap="small" wrap className={styles.buttonBar}>
       <Button className={styles.toggleBtn} disabled={toolbar.disableExpansion} onClick={toolbar.onToggleExpand}>
         {i18nText(toolbar.expanded ? 'app.common.mytagtree.13a5ec9f' : 'app.common.mytagtree.a18eaa8a')}
@@ -361,7 +363,8 @@ function TagTreeLayout({toolbar, beforeTree, children, pageHeight}: ControlledMy
       {toolbar.extra}
     </Flex>
     {beforeTree}
-    {pageHeight === undefined ? children : <div className={styles.treeScrollWrapper}>{children}</div>}
+    {scrollTree ? <div
+      className={`${styles.treeScrollWrapper}${fillAvailableSpace ? ' flex flex-col' : ''}`}>{children}</div> : children}
   </div>;
 }
 

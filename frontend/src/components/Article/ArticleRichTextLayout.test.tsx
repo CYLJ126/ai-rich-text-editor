@@ -3567,6 +3567,15 @@ describe('原版文章内容页', () => {
     expect(vi.mocked(organizationWrite).mock.calls.some(([path]) => path === 'tags/set')).toBe(false);
   });
 
+  it('只读标签为空时图标与说明占用可用区域并居中', async () => {
+    vi.mocked(getTags).mockResolvedValue({articleId: 'doc', names: [], articleVersion: 5});
+    openArticle({editable: false}, false, true);
+    const panel = await openTags();
+    const empty = await panel.findByText('暂无标签');
+    expect(empty.closest('.ant-empty')?.parentElement).toHaveClass('flex-1', 'items-center', 'justify-center');
+    expect(panel.queryByRole('button', {name: '保存标签'})).not.toBeInTheDocument();
+  });
+
   it('标签版本冲突时回读现有标签，只在用户重新编辑后提交', async () => {
     const target = {articleId: 'doc', scope: detail.article.scope};
     let value = {articleId: 'doc', names: ['已有标签'], articleVersion: 5};
@@ -4018,6 +4027,49 @@ describe('原版文章内容页', () => {
     expect(panel.getByText('已解决的评论')).toBeVisible();
     expect(panel.getByText('锚点需确认')).toBeVisible();
     expect(collaborationWrite).not.toHaveBeenCalled();
+  });
+
+  it('批注筛选结果为空时在列表区居中，切换到有内容时恢复列表', async () => {
+    const anchor = {revisionNo: 4, nodeId: 'p1', start: 0, end: 2, selectedTextDigest: 'digest'};
+    vi.mocked(articlePost).mockResolvedValue([{
+      checkedRevisionNo: 4,
+      thread: {id: 'resolved', creator: 'owner', state: 'RESOLVED', version: 0, anchorNeedsConfirmation: false, anchor},
+      comments: [{id: 'comment', author: 'owner', body: '已解决批注正文'}],
+    }]);
+    openArticle({editable: false}, true);
+    const sidebar = within(await screen.findByRole('complementary'));
+    fireEvent.click(sidebar.getByRole('button', {name: '批注'}));
+    const panel = within(await sidebar.findByRole('region', {name: '文章批注'}));
+    const empty = await panel.findByText('暂无未解决的批注');
+    const center = empty.closest('.ant-empty')?.parentElement;
+    expect(center).toHaveClass('flex-1', 'items-center', 'justify-center');
+    expect(center).not.toContainElement(panel.getByText('已解决', {exact: true}));
+    fireEvent.click(panel.getByText('已解决', {exact: true}));
+    expect(await panel.findByText('已解决批注正文')).toBeVisible();
+    expect(panel.queryByText('暂无未解决的批注')).not.toBeInTheDocument();
+  });
+
+  it('当前页没有匹配批注时保留继续加载入口的原布局', async () => {
+    const anchor = {revisionNo: 4, nodeId: 'p1', start: 0, end: 2, selectedTextDigest: 'digest'};
+    vi.mocked(articlePost).mockResolvedValue(Array.from({length: 20}, (_, index) => ({
+      checkedRevisionNo: 4,
+      thread: {
+        id: `resolved-${index}`,
+        creator: 'owner',
+        state: 'RESOLVED',
+        version: 0,
+        anchorNeedsConfirmation: false,
+        anchor
+      },
+      comments: [],
+    })));
+    openArticle({editable: false}, true);
+    const sidebar = within(await screen.findByRole('complementary'));
+    fireEvent.click(sidebar.getByRole('button', {name: '批注'}));
+    const panel = within(await sidebar.findByRole('region', {name: '文章批注'}));
+    const empty = await panel.findByText('已加载的批注中没有此状态的线程');
+    expect(empty.closest('.ant-empty')?.parentElement).toHaveClass('contents');
+    expect(panel.getByRole('button', {name: '更多批注'})).toBeVisible();
   });
 
   it('切换目录文章前确认未保存的修改', async () => {

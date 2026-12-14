@@ -339,6 +339,8 @@ export function ArticleDiscussionPanel({
   };
 
   const filtered = items.filter(({thread}) => thread.state === filter);
+  const showEmpty = !state.loading && !state.error && filtered.length === 0;
+  const centerEmpty = showEmpty && !state.more;
   const composing = canComment && (composer || selection);
   const composerCanSubmit = composer?.kind === 'reply'
     ? composerThread?.thread.state === 'OPEN'
@@ -388,11 +390,12 @@ export function ArticleDiscussionPanel({
       </Typography.Text>}
     </div>
 
-    <div className="min-h-0 flex-1 overflow-auto p-3">
+    <div className={`min-h-0 flex-1 overflow-auto p-3${centerEmpty ? ' flex flex-col' : ''}`}>
       {state.loading && items.length === 0 && <Spin/>}
-      {!state.loading && !state.error && filtered.length === 0 &&
+      {showEmpty && <div className={centerEmpty ? 'flex flex-1 items-center justify-center' : 'contents'}>
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-               description={state.more ? '已加载的批注中没有此状态的线程' : filter === 'OPEN' ? '暂无未解决的批注' : '暂无已解决的批注'}/>}
+               description={state.more ? '已加载的批注中没有此状态的线程' : filter === 'OPEN' ? '暂无未解决的批注' : '暂无已解决的批注'}/>
+      </div>}
       <div ref={threadList} className="space-y-3">
         {filtered.map(discussion => {
           const {thread, comments} = discussion;

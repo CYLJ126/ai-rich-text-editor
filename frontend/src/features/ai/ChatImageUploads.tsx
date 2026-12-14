@@ -62,15 +62,15 @@ export function filterChatImageFiles(files: File[]) {
   return {accepted, rejected: accepted.length !== files.length};
 }
 
-export function ChatImagePicker({onFiles, disabled, text = '添加附件'}: {
-  onFiles: (files: File[]) => void; disabled?: boolean; text?: string;
+export function ChatImagePicker({onFiles, disabled, text = '添加附件', outlined = false}: {
+  onFiles: (files: File[]) => void; disabled?: boolean; text?: string; outlined?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const openPicker = () => input.current?.click();
   return <>
     <ChatFileInput input={input} accept={ACCEPT} onFiles={onFiles} disabled={disabled}/>
-    <button type="button" className="ai-image-button" onClick={() => input.current?.click()} disabled={disabled}>
-      {text}
-    </button>
+    {outlined ? <Button color="default" variant="outlined" onClick={openPicker} disabled={disabled}>{text}</Button>
+      : <button type="button" className="ai-image-button" onClick={openPicker} disabled={disabled}>{text}</button>}
   </>;
 }
 

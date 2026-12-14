@@ -206,7 +206,7 @@ export default function WorkspaceTagTree(props: BranchProps) {
       parentId = id;
     }
   }
-  return <Flex vertical gap={8} onDragEnd={stopDrag}>
+  return <Flex vertical gap={8} className={props.binding ? 'flex-1' : undefined} onDragEnd={stopDrag}>
     {props.manage && <fieldset className="workspace-tag-root-drop" aria-label="根层落点"
                                data-drop={landing?.id === null ? 'LAST' : undefined}
                                onDragOver={event => {
@@ -306,9 +306,12 @@ function TagBranch({parentId, parentArchived = false, drag, boundPaths, ...props
 
   if (failure && !records.length) return <Alert type="error" title={tagReadError(failure)}
                                                 action={<Button onClick={data.retry}>重试</Button>}/>;
-  if (!records.length && !loading && (parentArchived || !data.hasMore)) return parentId === null
-    ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="工作空间暂无可用标签">{props.emptyAction}</Empty>
-    : <span>暂无子标签</span>;
+  if (!records.length && !loading && (parentArchived || !data.hasMore)) {
+    if (parentId !== null) return <span>暂无子标签</span>;
+    const empty = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+                         description="工作空间暂无可用标签">{props.emptyAction}</Empty>;
+    return binding ? <div className="workspace-tag-empty flex flex-1 items-center justify-center">{empty}</div> : empty;
+  }
 
   const activePositions = new Map(active.map((tag, index) => [tag.id, index]));
   return <ul className={parentId === null ? 'workspace-tag-branch' : 'workspace-tag-branch workspace-tag-children'}

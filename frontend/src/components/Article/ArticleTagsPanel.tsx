@@ -114,6 +114,8 @@ export function ArticleTagsPanel({target, active, editable, clean, version, onCh
       </div>
     </> : tags.names.length ? <div className="flex flex-wrap gap-2">
       {tags.names.map(name => <Tag className="m-0 whitespace-normal break-all" key={name}>{name}</Tag>)}
-    </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无标签"/>)}
+    </div> : <div className="flex flex-1 items-center justify-center">
+      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无标签"/>
+    </div>)}
   </section>;
 }

@@ -119,6 +119,51 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('未打开会话时，配置和消息页使用统一的入口按钮，附件入口仍打开文件选择', async () => {
+  render(<ArticleAiSidebar {...props} initialConversationId={undefined}/>);
+
+  fireEvent.click(screen.getByRole('tab', {name: '会话配置'}));
+  const settings = screen.getByRole('tabpanel', {name: '会话配置'});
+  const settingsChoose = within(settings).getByRole('button', {name: '选择或创建会话'});
+  expect(settingsChoose.closest('.article-ai-scroll')).toBeInTheDocument();
+  expect(settingsChoose).toHaveClass('ant-btn-variant-outlined');
+
+  fireEvent.click(screen.getByRole('tab', {name: '消息列表'}));
+  const messages = screen.getByRole('tabpanel', {name: '消息列表'});
+  const messagesChoose = within(messages).getByRole('button', {name: '选择或创建会话'});
+  const attachment = await within(messages).findByRole('button', {name: '添加附件并开始会话'});
+  const actions = messages.querySelector('.article-ai-scroll');
+  expect(actions).toContainElement(messagesChoose);
+  expect(actions).toContainElement(attachment);
+  expect(messagesChoose).toHaveClass('ant-btn-variant-outlined');
+  expect(attachment).toHaveClass('ant-btn-variant-outlined');
+
+  const fileInput = messages.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const openPicker = vi.spyOn(fileInput, 'click');
+  fireEvent.click(attachment);
+  expect(openPicker).toHaveBeenCalledOnce();
+
+  fireEvent.click(messagesChoose);
+  expect(screen.getByRole('tab', {name: '会话列表'})).toHaveAttribute('aria-selected', 'true');
+});
+
+it('会话列表的两种空状态均在滚动区居中，搜索和创建保留在工具栏', async () => {
+  render(<ArticleAiSidebar {...props} initialConversationId={undefined}/>);
+  fireEvent.click(screen.getByRole('tab', {name: '会话列表'}));
+  const directory = within(screen.getByRole('tabpanel', {name: '会话列表'}));
+  const list = directory.getByRole('region', {name: '会话滚动列表'});
+  expect(await within(list).findByText('此文章还没有关联会话。')).toBeVisible();
+  expect(list).toHaveClass('is-empty');
+
+  const search = directory.getByRole('textbox', {name: '搜索会话'});
+  expect(list).not.toContainElement(search);
+  expect(list).not.toContainElement(directory.getByRole('button', {name: '新建会话'}));
+  fireEvent.change(search, {target: {value: '无匹配标题'}});
+  fireEvent.keyDown(search, {key: 'Enter'});
+  const noResult = await directory.findByText('没有匹配的关联会话。');
+  expect(noResult.closest('.ai-directory-scroll')).toHaveClass('is-empty');
+});
+
 it('从正文进入写作配置，应用模型后才可显式继续翻译', async () => {
   const continueTranslation = vi.fn();
   const view = render(<ArticleAiSidebar {...props} initialConversationId={undefined}/>);
