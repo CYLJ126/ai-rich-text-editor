@@ -326,7 +326,7 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
                 attempt.budgetReservationId(), usage, error, attempt.createdAt(), now);
     }
 
-    private static boolean running(Attempt attempt) {
+    static boolean running(Attempt attempt) {
         return attempt.state() == Attempt.State.CREATED || attempt.state() == Attempt.State.RUNNING;
     }
 

@@ -5,6 +5,7 @@ import com.arte.ai.application.execution.DispatchSchedulingException;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.config.AiExecutionProperties;
 import com.arte.ai.config.AiExecutionProperties.DispatchLimits;
@@ -33,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiFunction;
+import java.util.function.LongUnaryOperator;
 
 import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.*;
 import static com.arte.ai.pojo.execution.ExecutionCommands.validLease;
@@ -353,12 +355,20 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
             var invocation = fact.invocation();
             if (invocation.state().terminal()) return Mono.empty();
             return database.sql("""
-                            SELECT queue_deadline FROM arte_ai_outbox WHERE message_key = :id AND invocation_key = :invocation
+                            SELECT queue_deadline, token, work_class FROM arte_ai_outbox WHERE message_key = :id AND invocation_key = :invocation
                               AND kind = 'DISPATCH' AND queue_pending = 1 FOR UPDATE
                             """).bind("id", candidate.messageId()).bind("invocation", key(candidate.executionId()))
-                    .mapValue(Long.class).one().flatMap(deadline -> executions.databaseTime()
-                            .filter(now -> deadline <= now.toEpochMilli()).flatMap(now -> {
-                                if (invocation.activeAttemptId() == null) return timeOut(candidate.owner(), fact, null, now);
+                    .map((row, metadata) -> new LockedQueueExpiry(row.get("queue_deadline", Long.class),
+                            row.get("token", Long.class), row.get("work_class", String.class)))
+                    .one().flatMap(queue -> executions.databaseTime()
+                            .filter(now -> queue.deadline() <= now.toEpochMilli()).flatMap(now -> {
+                                if (invocation.activeAttemptId() == null) {
+                                    var expired = timeOut(candidate.owner(), fact, null, now);
+                                    return fact.nextAttempt() == 0 && invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION
+                                            && WorkClass.GENERATION.name().equals(queue.workClass())
+                                            ? expired.then(releaseClassified(candidate.messageId(), queue.token()))
+                                            : expired;
+                                }
                                 boolean media = invocation.request().kind() == com.arte.ai.pojo.control.CapabilityDescriptor.Kind.MEDIA;
                                 if (invocation.state() != Invocation.State.QUEUED && !media) {
                                     return Mono.empty();
@@ -467,7 +477,17 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
         Objects.requireNonNull(message, "message");
         Objects.requireNonNull(delay, "delay");
         ContractChecks.require(!delay.isNegative() && delay.compareTo(Duration.ofHours(1)) <= 0, "Invalid dispatch delay");
-        return withClaim(message, false, (claim, now) -> saveClaim(message, null, Math.addExact(now, delay.toMillis()))
+        return defer(message, now -> Math.addExact(now, delay.toMillis()));
+    }
+
+    Mono<StoreOutcome<OutboxMessage>> deferUntil(OutboxMessage message, Instant until) {
+        // 向上取整至毫秒，避免下一次领取早于 Attempt 租约结束。
+        long due = until.plusNanos(999_999).toEpochMilli();
+        return defer(message, now -> Math.max(now, due));
+    }
+
+    private Mono<StoreOutcome<OutboxMessage>> defer(OutboxMessage message, LongUnaryOperator due) {
+        return withClaim(message, false, (claim, now) -> saveClaim(message, null, due.applyAsLong(now))
                 .then(releaseClassified(message))
                 .thenReturn(StoreOutcome.applied(message)));
     }
@@ -685,6 +705,9 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
      * @since 2026/11/19 18:44 ✾
      */
     private record ExpiringDispatch(String messageId, String executionId, ExecutionOwner owner) {
+    }
+
+    private record LockedQueueExpiry(long deadline, long token, String workClass) {
     }
 
     /**

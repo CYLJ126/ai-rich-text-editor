@@ -194,6 +194,7 @@ public final class InvocationDispatchWorker implements SmartLifecycle {
                             .then(executionOutboxStore.acknowledge(message).flatMap(value -> value.successful() ? Mono.empty()
                                     : Mono.error(AdmissionException.fromStoreRejection(value.code())))).then();
                 })
+                .onErrorResume(DispatchDeferredException.Persisted.class, deferred -> Mono.empty())
                 .onErrorResume(DispatchDeferredException.class, deferred ->
                         executionOutboxStore.defer(message, deferred.delay()).flatMap(value -> value.successful() ? Mono.empty()
                                 : Mono.error(AdmissionException.fromStoreRejection(value.code()))).then())

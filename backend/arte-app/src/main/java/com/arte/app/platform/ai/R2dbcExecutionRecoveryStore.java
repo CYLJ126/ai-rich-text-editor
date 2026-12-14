@@ -52,12 +52,28 @@ public final class R2dbcExecutionRecoveryStore implements ExecutionRecoveryStore
 
     @Override
     public Mono<StoreOutcome<Invocation>> stopExpired(ExecutionCommands.Version target) {
+        return recover(target, null);
+    }
+
+    @Override
+    public Mono<StoreOutcome<Invocation>> stopExpiredOrDefer(ExecutionCommands.Version target, OutboxMessage claim) {
+        if (claim.workClass() != OutboxMessage.WorkClass.GENERATION || claim.kind() != OutboxMessage.Kind.DISPATCH) {
+            return stopExpired(target);
+        }
+        if (!target.invocationId().equals(claim.invocationId()) || !target.owner().equals(claim.owner())) {
+            return Mono.just(StoreOutcome.rejected(OWNER_MISMATCH));
+        }
+        return recover(target, claim);
+    }
+
+    private Mono<StoreOutcome<Invocation>> recover(ExecutionCommands.Version target, OutboxMessage claim) {
         return transactions.required(() -> executions.lockInvocation(target.owner(), target.invocationId())
-                        .flatMap(fact -> stopExpired(target, fact)))
+                        .flatMap(fact -> stopExpired(target, fact, claim)))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
-    private Mono<StoreOutcome<Invocation>> stopExpired(ExecutionCommands.Version target, R2dbcBudgetSettlementService.ExecutionFact fact) {
+    private Mono<StoreOutcome<Invocation>> stopExpired(ExecutionCommands.Version target, R2dbcBudgetSettlementService.ExecutionFact fact,
+                                                       OutboxMessage claim) {
         var invocation = fact.invocation();
         require(invocation.version() == target.expectedVersion(), VERSION_CONFLICT);
         require(invocation.request().kind() != CapabilityDescriptor.Kind.MEDIA, INVALID_STATE);
@@ -66,14 +82,22 @@ public final class R2dbcExecutionRecoveryStore implements ExecutionRecoveryStore
                 .filter(attempt -> fact.executionId().equals(attempt.invocationId()) && invocation.activeAttemptId().equals(attempt.attemptId()))
                 .switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
                 .flatMap(attempt -> executions.databaseTime().flatMap(now -> {
-                    require(!attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
+                    if (attempt.leaseExpiresAt().isAfter(now)) {
+                        require(claim != null && invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION
+                                && invocation.state() == Invocation.State.RUNNING && R2dbcExecutionAttemptStore.running(attempt)
+                                && attempt.dispatch() == Attempt.Dispatch.NOT_STARTED, LEASE_LOST);
+                        return outbox.deferUntil(claim, attempt.leaseExpiresAt()).flatMap(result -> result.successful()
+                                ? Mono.empty() : Mono.just(StoreOutcome.rejected(result.code())));
+                    }
                     boolean uncertain = attempt.dispatch() != Attempt.Dispatch.NOT_STARTED;
                     var cancellation = database.sql("""
                                     SELECT operation_key FROM arte_ai_operation
                                     WHERE invocation_key = :id AND operation_key = :cancel FOR UPDATE
                                     """).bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY)
                             .mapValue(String.class).one().hasElement();
-                    return requireNoStoredResult(target.owner(), invocation, attempt, uncertain)
+                    var currentClaim = claim == null ? Mono.<Void>empty()
+                            : outbox.validateClaim(claim).doOnNext(result -> require(result.successful(), result.code())).then();
+                    return currentClaim.then(requireNoStoredResult(target.owner(), invocation, attempt, uncertain))
                             .then(cancellation).flatMap(cancelled -> persist(target.owner(), fact, attempt, now, uncertain, cancelled));
                 }));
     }

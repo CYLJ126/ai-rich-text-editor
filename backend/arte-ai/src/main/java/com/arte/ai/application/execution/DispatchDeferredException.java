@@ -24,4 +24,10 @@ public final class DispatchDeferredException extends RuntimeException {
     public Duration delay() {
         return delay;
     }
+
+    /** 恢复事务已持久化延期，Worker 可以结束本地执行槽。 */
+    static final class Persisted extends RuntimeException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+    }
 }

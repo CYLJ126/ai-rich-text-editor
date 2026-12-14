@@ -251,20 +251,27 @@ public final class GenerationDispatcher {
                                                     return settle(outcome.value()).then(deferred(outcome.value(),
                                                             aiExecutionProperties.retry().delay(attempt.attemptId(), attempt.attemptNumber())));
                                                 if (outcome.code() == StoreOutcome.Code.INVALID_STATE || outcome.code() == StoreOutcome.Code.RECONCILIATION_REQUIRED)
-                                                    return expiredExecutions.stopExpired(version(invocation)).flatMap(GenerationDispatcher::applied).flatMap(this::settle);
+                                                    return recoverExpired(invocation, message);
                                                 return applied(outcome).then();
                                             });
                                         }
                                         // 可能已发送的过期执行收敛 UNKNOWN，绝不重新请求模型。
-                                        return expiredExecutions.stopExpired(version(invocation)).flatMap(GenerationDispatcher::applied).flatMap(this::settle);
+                                        return recoverExpired(invocation, message);
                                     });
                         }
                         return start(invocation, message, runtime, timing);
-                    }).doOnError(error -> log.warn("AI dispatch failed, invocationId={}, traceId={}, messageId={}, code={}, type={}",
+                    }).doOnError(error -> !(error instanceof DispatchDeferredException.Persisted),
+                            error -> log.warn("AI dispatch failed, invocationId={}, traceId={}, messageId={}, code={}, type={}",
                             message.invocationId(), runtime.execution().traceId(), message.messageId(),
                             error instanceof AdmissionException rejected ? rejected.getResultCode().name() : "DISPATCH_FAILED", error.getClass().getName()))
                     .doFinally(signal -> timing.mark("DISPATCH_END_" + signal.name()));
         });
+    }
+
+    private Mono<Void> recoverExpired(Invocation invocation, OutboxMessage message) {
+        return expiredExecutions.stopExpiredOrDefer(version(invocation), message)
+                .switchIfEmpty(Mono.error(DispatchDeferredException.Persisted::new))
+                .flatMap(GenerationDispatcher::applied).flatMap(this::settle);
     }
 
     private Mono<Void> start(Invocation invocation, OutboxMessage message, ExecutionRuntimeContext runtime, InvocationTiming timing) {

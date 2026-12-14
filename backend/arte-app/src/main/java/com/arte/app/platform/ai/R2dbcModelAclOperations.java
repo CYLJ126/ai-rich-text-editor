@@ -435,7 +435,20 @@ public final class R2dbcModelAclOperations {
         return scopePublications(scope, false, true);
     }
 
+    Mono<List<ModelPublications.Release>> lockedAdmissionPublications(Scope scope) {
+        if (!sharingEnabled) return scopePublications(scope, true);
+        // 共享策略及其使用空间索引在当前事务内已校验并加锁。
+        return transactions.requireWritable().thenMany(validatedTenantSharing(scope.tenantId(), true))
+                .collectMap(ModelSharingPolicy::resource)
+                .flatMap(policies -> scopePublications(scope, true, true, policies));
+    }
+
     private Mono<List<ModelPublications.Release>> scopePublications(Scope scope, boolean lock, boolean batchModels) {
+        return scopePublications(scope, lock, batchModels, null);
+    }
+
+    private Mono<List<ModelPublications.Release>> scopePublications(Scope scope, boolean lock, boolean batchModels,
+                                                                     Map<ResourceRef, ModelSharingPolicy> lockedSharing) {
         String suffix = lock ? " FOR UPDATE" : "";
         var local = database.sql("""
                         SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
@@ -454,7 +467,8 @@ public final class R2dbcModelAclOperations {
                         ORDER BY p.binding_key LIMIT 257
                         """ + suffix).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
                 .map((row, metadata) -> R2dbcModelDispatchEligibility.release(json, scope, row)).all();
-        return validateTenantSharing(scope.tenantId(), lock).thenMany(Flux.concat(local, shared))
+        var sharingValidated = lockedSharing == null ? validateTenantSharing(scope.tenantId(), lock) : Mono.<Void>empty();
+        return sharingValidated.thenMany(Flux.concat(local, shared))
                 .collect(LinkedHashMap<DefinitionRef, ModelPublications.Release>::new, (unique, release) -> {
                     var old = unique.putIfAbsent(release.binding(), release);
                     if (old != null && !old.equals(release)) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
@@ -471,7 +485,9 @@ public final class R2dbcModelAclOperations {
                                 return scope.equals(release.scope()) ? Mono.just(release)
                                         : Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
                             }
-                            return sharingPolicy(model.resource(), lock)
+                            var currentPolicy = lockedSharing == null ? sharingPolicy(model.resource(), lock)
+                                    : Mono.justOrEmpty(lockedSharing.get(model.resource()));
+                            return currentPolicy
                                     .filter(policy -> model.managementScope().equals(release.scope()) && policy.managementScope().equals(release.scope())
                                             && (scope.equals(release.scope()) || policy.workspaceIds().contains(scope.workspaceId())))
                                     .map(policy -> release);
@@ -1023,6 +1039,10 @@ public final class R2dbcModelAclOperations {
     }
 
     private Mono<Void> validateTenantSharing(String tenant, boolean lock) {
+        return validatedTenantSharing(tenant, lock).then();
+    }
+
+    private Flux<ModelSharingPolicy> validatedTenantSharing(String tenant, boolean lock) {
         return database.sql("""
                         SELECT payload FROM arte_ai_model_sharing WHERE tenant_id = :tenant ORDER BY resource_key LIMIT 257
                         """ + (lock ? " FOR UPDATE" : "")).bind("tenant", tenant).mapValue(String.class).all().collectList().flatMapMany(rows -> {
@@ -1031,7 +1051,7 @@ public final class R2dbcModelAclOperations {
                 if (!tenant.equals(policy.resource().tenantId())) return Mono.error(new IllegalStateException("Cross tenant model policy"));
                 return sharingPolicy(policy.resource(), lock);
             }, 1);
-        }).then();
+        });
     }
 
     static Mono<Void> inserted(DatabaseClient.GenericExecuteSpec statement) {

@@ -301,7 +301,8 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
         if (!publicationEnabled || reconciliation) return Mono.just(List.of());
         var operations = models.getIfAvailable();
         if (operations == null) return Mono.error(unavailable());
-        var releasesInScope = preview ? operations.previewPublications(scope) : operations.scopePublications(scope, lock);
+        var releasesInScope = lock ? operations.lockedAdmissionPublications(scope)
+                : preview ? operations.previewPublications(scope) : operations.scopePublications(scope, false);
         return releasesInScope.flatMap(releases -> {
             if (releases.size() > 256) return Mono.error(unavailable());
             var selected = releases.stream()
