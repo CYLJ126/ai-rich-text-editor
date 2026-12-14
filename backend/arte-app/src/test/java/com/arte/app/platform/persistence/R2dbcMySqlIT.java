@@ -9897,14 +9897,18 @@ class R2dbcMySqlIT {
             var preview = preparation.preparePreview(ACTOR, scope.tenantId(), scope.workspaceId(), actions);
             var current = preview.block(DEADLINE);
             assertEquals(locked, current);
+            var request = new ExecutionContext(RUN + "-registered-chat", RUN, current.authorization(),
+                    clock.instant().plusSeconds(60), null, null, "fixture-release", RUN);
+            var lockedConfiguration = preparation.prepareConfigurationReactive(request, Schedulers.immediate()).block(DEADLINE);
+            var readOnlyConfiguration = preparation.preparePreviewConfigurationReactive(request, Schedulers.immediate());
+            assertEquals(lockedConfiguration, readOnlyConfiguration.block(DEADLINE));
 
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 1
                     WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject
                     """).bind("subject", subject).then().block(DEADLINE);
             assertThrows(AccessDeniedException.class, () -> preview.block(DEADLINE));
-            var request = new ExecutionContext(RUN + "-revoked-chat", RUN, current.authorization(),
-                    clock.instant().plusSeconds(60), null, null, "fixture-release", RUN);
+            assertThrows(AccessDeniedException.class, () -> readOnlyConfiguration.block(DEADLINE));
             assertThrows(AccessDeniedException.class,
                     () -> transactions.required(() -> preparation.requireInReactiveTransaction(request)).block(DEADLINE));
         } finally {

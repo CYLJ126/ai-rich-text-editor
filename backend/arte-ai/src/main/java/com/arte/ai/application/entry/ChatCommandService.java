@@ -657,8 +657,17 @@ public final class ChatCommandService {
                                             VisionInput vision = submission.request().input().vision();
                                             String configuration = vision == null ? CanonicalJson.digest(CanonicalJson.fields("limit", limit, "scope", scope))
                                                     : CanonicalJson.digest(CanonicalJson.fields("limit", limit, "scope", scope, "vision", vision));
-                                            Supplier<Mono<AcceptedExecution>> submit = () -> authorization.prepare(submission.request().context(),
-                                                    SEND_SCOPES, true, refreshed -> coordinator.submit(submission));
+                                            Supplier<Mono<AcceptedExecution>> submit = () -> {
+                                                var fixed = submission.request().context();
+                                                Function<ExecutionContext, Mono<AcceptedExecution>> accept = ignored -> coordinator.submit(submission);
+                                                if (reactiveChatStore != null && !preview && sharesPreparation
+                                                        && preparationBudget(intent, settings) != null && vision == null
+                                                        && !submission.snapshot().hasSystemMessage() && submission.snapshot().sources().isEmpty()) {
+                                                    // 主库只读准备结束后才进入受理，写事务内仍复核当前资格。
+                                                    return authorization.preparePreview(fixed, SEND_SCOPES, accept);
+                                                }
+                                                return authorization.prepare(fixed, SEND_SCOPES, true, accept);
+                                            };
                                             return guard.authorize(check)
                                                     .then(authorization.resourceContexts().verifyForAdmission(submission.snapshot(), trusted))
                                                     .thenReturn(prepared(intent, settings, AcceptedExecution.Kind.INVOCATION, submission.snapshot(),
