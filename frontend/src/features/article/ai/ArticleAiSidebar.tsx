@@ -14,6 +14,7 @@ import {type BrowserContext, readValue, removeValue, storageKey, writeValue} fro
 import {useConversationDirectory} from '@/features/ai/useConversationDirectory';
 import {useConversationExecutionState} from '@/features/ai/useConversationExecutionState';
 import {ACTION_SUCCESS_NOTICE_MS, useActionNotice} from '@/features/ai/useActionNotice';
+import {useSidebarTabIcons} from '@/hooks/useSidebarTabIcons';
 import messages from '@/locales/zh-CN/aiChat';
 import {type ChatMediaOption, type ChatModelOption, discoverChatOptions, getConversation} from '@/services/arte-ai';
 import type {ChatDefaultSettings, ChatResultEvidence} from '@/services/arte-ai/chatCommands';
@@ -82,33 +83,9 @@ export default function ArticleAiSidebar(props: Props) {
   const writingConfiguration = useRef<HTMLDivElement>(null);
   const lastQuickConfiguration = useRef(0);
   const tabMeasure = useRef<HTMLDivElement>(null);
-  const [tabLayout, setTabLayout] = useState({icons: false, gap: 32, iconWidth: 36});
   const hasImageTab = !!props.onInsertImage;
-  useLayoutEffect(() => {
-    const section = sidebar.current;
-    const measure = tabMeasure.current;
-    if (!active || !section || !measure) return;
-    const update = () => {
-      const width = section.getBoundingClientRect().width;
-      const labels = Array.from(measure.children, child => child.getBoundingClientRect().width);
-      if (!width || labels.some(value => !value)) return;
-      const available = width - 16;
-      const textWidth = labels.reduce((sum, value) => sum + value, 0);
-      const minimum = textWidth + (labels.length - 1) * 10;
-      setTabLayout(previous => {
-        const icons = previous.icons ? available < minimum + 8 : available < minimum;
-        const gap = icons ? 0 : Math.max(10, Math.min(32, (available - textWidth) / (labels.length - 1)));
-        const iconWidth = icons ? Math.max(36, Math.floor(available / labels.length)) : 36;
-        return previous.icons === icons && Math.abs(previous.gap - gap) < 0.1 && previous.iconWidth === iconWidth
-          ? previous : {icons, gap, iconWidth};
-      });
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(section);
-    Array.from(measure.children).forEach(child => observer.observe(child));
-    return () => observer.disconnect();
-  }, [active, hasImageTab]);
+  const tabs: Tab[] = ['tasks', ...(hasImageTab ? ['images' as const] : []), 'directory', 'settings', 'messages'];
+  const iconsOnly = useSidebarTabIcons(sidebar, tabMeasure, tabs.length, 16, active);
   const [sidebarTop, setSidebarTop] = useState(0);
   const height = useComponentHeight(sidebarTop, 0);
   const lastFocusRequest = useRef(0);
@@ -414,9 +391,9 @@ export default function ArticleAiSidebar(props: Props) {
     className={key === 'messages' || key === 'directory' ? 'article-ai-fill' : 'article-ai-scroll'}>{child}</div>;
   const chooseConversationAction = <Button onClick={() => setTab('directory')}>选择或创建会话</Button>;
   const tabLabel = (key: Tab) => {
-    if (!tabLayout.icons) return tabLabels[key];
+    if (!iconsOnly) return tabLabels[key];
     const Icon = tabIcons[key];
-    return <Tooltip title={tabLabels[key]}><span className="article-ai-tab-icon" title={tabLabels[key]}>
+    return <Tooltip title={tabLabels[key]}><span className="article-ai-tab-icon">
       <Icon size={16} aria-hidden="true"/><span className="article-ai-sr-only">{tabLabels[key]}</span>
     </span></Tooltip>;
   };
@@ -435,8 +412,7 @@ export default function ArticleAiSidebar(props: Props) {
   };
   return <section ref={sidebar} className="article-ai-sidebar" aria-label="文章 AI" tabIndex={-1} style={{height}}>
     <div ref={tabMeasure} className="article-ai-tab-measure" aria-hidden="true">
-      {(['tasks', ...(hasImageTab ? ['images'] : []), 'directory', 'settings', 'messages'] as Tab[])
-        .map(key => <span key={key}>{tabLabels[key]}</span>)}
+      {tabs.map(key => <span key={key}>{tabLabels[key]}</span>)}
     </div>
     <Flex ref={writingConfiguration} vertical gap={6} className="article-ai-model" tabIndex={-1}
           aria-label={tab === 'tasks' ? '文章写作模型和预算' : undefined}>
@@ -491,9 +467,9 @@ export default function ArticleAiSidebar(props: Props) {
       {routeError && <Alert type="warning" title={routeError}/>}
       {notice && <Typography.Text role="status">{notice}</Typography.Text>}
     </Flex>
-    <Tabs className="article-ai-tabs" style={{'--article-ai-icon-width': `${tabLayout.iconWidth}px`} as React.CSSProperties}
+    <Tabs className="article-ai-tabs"
           classNames={{body: 'article-ai-tabs-body', content: 'article-ai-tab-content'}}
-          size="small" tabBarGutter={tabLayout.gap} activeKey={tab} onChange={value => {
+          size="small" tabBarGutter={0} activeKey={tab} onChange={value => {
       if (value !== 'settings' && value !== 'messages') cancelOpening();
       setTab(value as Tab);
     }}

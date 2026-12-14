@@ -457,13 +457,13 @@ it('文章生图页签使用独立任务和显式插入回调', async () => {
     && received.models[0]?.binding.id === media.binding.id && received.onInsert === insert)).toBe(true));
 });
 
-it('侧栏收窄时缩小间距并切换图标，放宽后恢复文字', async () => {
+it('按最长标签判断显示方式，极窄时保留图标和可访问名称，放宽后恢复文字', async () => {
   let width = 500;
   const callbacks: ResizeObserverCallback[] = [];
   const originalRect = HTMLElement.prototype.getBoundingClientRect;
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const measured = this.classList.contains('article-ai-sidebar') ? width
-      : this.parentElement?.classList.contains('article-ai-tab-measure') ? 56 : undefined;
+      : this.parentElement?.classList.contains('article-ai-tab-measure') ? (this.textContent === '会话配置' ? 64 : 48) : undefined;
     return measured === undefined ? originalRect.call(this) : {width: measured, height: 20, top: 0, left: 0,
       right: measured, bottom: 20, x: 0, y: 0, toJSON: () => ({})};
   });
@@ -483,14 +483,14 @@ it('侧栏收窄时缩小间距并切换图标，放宽后恢复文字', async (
     };
     resize(350);
     expect(tab.querySelector('svg')).toBeNull();
-    expect(screen.getByRole('tab', {name: '会话列表'}).parentElement).toHaveStyle({marginInlineStart: '13.5px'});
-    resize(330);
+    expect(parseFloat(screen.getByRole('tab', {name: '会话列表'}).parentElement!.style.marginInlineStart)).toBe(0);
+    resize(334);
     const iconTab = screen.getByRole('tab', {name: '写作任务'});
     expect(iconTab.querySelector('svg')).not.toBeNull();
-    expect(iconTab.closest('.ant-tabs')).toHaveStyle({'--article-ai-icon-width': '62px'});
-    expect(parseFloat(screen.getByRole('tab', {name: '会话列表'}).parentElement!.style.marginInlineStart)).toBe(0);
+    fireEvent.click(screen.getByRole('tab', {name: '会话列表'}));
     resize(180);
-    expect(iconTab.closest('.ant-tabs')).toHaveStyle({'--article-ai-icon-width': '36px'});
+    expect(screen.getByRole('tab', {name: '会话列表'})).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', {name: '文章生图'}).querySelector('svg')).not.toBeNull();
     resize(340);
     expect(screen.getByRole('tab', {name: '写作任务'}).querySelector('svg')).not.toBeNull();
     resize(350);

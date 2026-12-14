@@ -1,5 +1,7 @@
+import {Tooltip} from 'antd';
 import {createStyles} from 'antd-style';
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
+import {useSidebarTabIcons} from '@/hooks/useSidebarTabIcons';
 
 // ─── 侧边栏面板类型 ───
 export interface SidePanel {
@@ -31,6 +33,8 @@ export interface RightSidebarProps {
   onActiveIdChange?: (activeId: string) => void;
 }
 
+const tabBarPadding = 7;
+
 const useStyles = createStyles(({ token, css }) => ({
   container: css`
     display: flex;
@@ -46,10 +50,10 @@ const useStyles = createStyles(({ token, css }) => ({
     width: 100%;
     box-sizing: border-box;
     height: 33px;
-    padding-inline: 7px;
+    padding-inline: ${tabBarPadding}px;
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 2px;
     border-bottom: 1px solid ${token.colorBorderSecondary};
     background: ${token.colorBgContainer};
     flex-shrink: 0;
@@ -69,10 +73,11 @@ const useStyles = createStyles(({ token, css }) => ({
   tabItem: css`
     height: 26px;
     display: flex;
-    flex: 0 0 auto;
+    flex: 1 1 0;
+    min-width: 0;
     align-items: center;
-    gap: 4px;
-    padding: 3px;
+    justify-content: center;
+    padding: 0;
     border: 0;
     background: transparent;
     font-family: inherit;
@@ -80,7 +85,7 @@ const useStyles = createStyles(({ token, css }) => ({
     cursor: pointer;
     color: ${token.colorTextSecondary};
     white-space: nowrap;
-    transition: all 0.2s;
+    transition: color 0.2s, background-color 0.2s;
     user-select: none;
     position: relative;
     bottom: -1px;
@@ -93,6 +98,39 @@ const useStyles = createStyles(({ token, css }) => ({
     &:disabled {
       color: ${token.colorTextDisabled};
       cursor: default;
+    }
+  `,
+
+  tabLabel: css`
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    padding-inline: 3px;
+  `,
+
+  tabLabelIconOnly: css`
+    max-width: 100%;
+    padding: 0;
+
+    span, svg {
+      min-width: 0;
+      max-width: 100%;
+    }
+  `,
+
+  tabMeasure: css`
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    pointer-events: none;
+    font-size: 13px;
+    font-weight: 500;
+
+    > span {
+      width: max-content;
     }
   `,
 
@@ -132,6 +170,9 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
                                     onActiveIdChange,
                                   }) => {
   const { styles, cx } = useStyles();
+  const tabBar = useRef<HTMLDivElement>(null);
+  const tabMeasure = useRef<HTMLDivElement>(null);
+  const iconsOnly = useSidebarTabIcons(tabBar, tabMeasure, panels?.length ?? 0, tabBarPadding * 2);
 
   const [innerActiveId, setInnerActiveId] = useState<string>(
     () => activeId ?? defaultActiveId ?? panels?.[0]?.id ?? '',
@@ -167,22 +208,29 @@ const RightSidebar: React.FC<RightSidebarProps> = ({
     <div className={styles.container}>
       {/* Tab 栏（多于 1 个面板才显示） */}
       {panels.length > 1 && (
-        <div className={styles.tabBar}>
+        <div ref={tabBar} className={styles.tabBar}>
+          <div ref={tabMeasure} className={styles.tabMeasure} aria-hidden="true">
+            {panels.map(panel => <span key={panel.id} className={styles.tabLabel}>
+              {panel.icon}<span>{panel.name}</span>
+            </span>)}
+          </div>
           {panels.map((panel) => (
-            <button
-              key={panel.id}
-              type="button"
-              disabled={panel.disabled}
-              aria-pressed={panel.id === activePanel?.id}
-              className={cx(
-                styles.tabItem,
-                panel.id === activePanel?.id && styles.tabItemActive,
-              )}
-              onClick={() => handleTabClick(panel.id)}
-            >
-              {panel.icon && <span aria-hidden="true">{panel.icon}</span>}
-              <span>{panel.name}</span>
-            </button>
+            <Tooltip key={panel.id} title={iconsOnly && panel.icon ? panel.name : undefined}
+                     trigger={['hover', 'focus']}>
+              <button
+                type="button"
+                disabled={panel.disabled}
+                aria-label={panel.name}
+                aria-pressed={panel.id === activePanel?.id}
+                className={cx(styles.tabItem, panel.id === activePanel?.id && styles.tabItemActive)}
+                onClick={() => handleTabClick(panel.id)}
+              >
+                <span className={cx(styles.tabLabel, iconsOnly && !!panel.icon && styles.tabLabelIconOnly)}>
+                  {panel.icon && <span aria-hidden="true">{panel.icon}</span>}
+                  {(!iconsOnly || !panel.icon) && <span>{panel.name}</span>}
+                </span>
+              </button>
+            </Tooltip>
           ))}
         </div>
       )}
