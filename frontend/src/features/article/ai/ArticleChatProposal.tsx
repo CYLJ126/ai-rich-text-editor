@@ -15,7 +15,7 @@ import {
   type ArticleChatPreview,
   prepareArticleChatProposal,
 } from '@/services/arte-article/ai';
-import {getWritingHistory, type ArticleTarget} from '@/services/arte-article/writing';
+import {type ArticleTarget, getWritingHistory} from '@/services/arte-article/writing';
 import {sameArticleBase} from '@/services/arte-article/contract';
 import {type BrowserContext, readValue, removeValue, storageKey, writeValue} from '@/features/ai/storage';
 import type {CapturedRange} from './ArticleAiPanel';
@@ -29,10 +29,9 @@ export type CapturedChatCursor = { base: ArticleAiBase; insertion: ArticleAiInse
 export type ChatAdoption = {
   evidence: ChatResultEvidence;
   availability: Availability;
-  appendFirst?: boolean;
   cursor?: CapturedChatCursor;
   sourceArticle?: { target: ArticleTarget; title: string };
-  onGenerateInArticle?: () => void;
+  newConversationQuestion?: string;
 };
 
 interface PendingAdoption {
@@ -63,7 +62,7 @@ export interface Availability {
 
 export default function ArticleChatProposal({
                                               context, target, result, onClose, base, clean, editable, instance,
-                                              capture, onAdopt, onAdoptionPendingChange, articleTitle
+                                              capture, onAdopt, onAdoptionPendingChange, onPrepareQuestion, articleTitle
                                             }: {
   context: BrowserContext;
   target: ArticleTarget;
@@ -77,15 +76,19 @@ export default function ArticleChatProposal({
   capture: () => CapturedRange;
   onAdopt: (value: ArticleAiAdopted, original: ArticleAiBase | undefined, metadataOnly: boolean) => Promise<void>;
   onAdoptionPendingChange?: (pending: boolean) => void;
+  onPrepareQuestion?: (question: string) => void;
 }) {
   const key = storageKey(context, 'article-shared-chat-adoption', target.articleId);
   const [restored, setRestored] = useState(() => readPendingArticleAdoption(context, target));
   const availability = result?.availability;
   const evidence = result?.evidence;
   const sourceArticle = result?.sourceArticle;
+  const newConversationQuestion = result?.newConversationQuestion;
+  const includesCurrentArticle = evidence?.sources.some(({resource}) =>
+    resource.resourceType === 'article' && resource.resourceId === target.articleId);
   const [sourceNames, setSourceNames] = useState<string[]>([]);
   useEffect(() => {
-    if (!sourceArticle || !evidence || availability?.reason !== 'PROPAGATION_DENIED') return;
+    if (!sourceArticle || !evidence || includesCurrentArticle || availability?.reason !== 'PROPAGATION_DENIED') return;
     const controller = new AbortController();
     const refs = new Map(evidence.sources.map(({resource}) => [resource.resourceId, resource]));
     const foreign = [...refs.values()].filter(ref => ref.resourceType === 'article' && ref.resourceId !== target.articleId);
@@ -106,9 +109,8 @@ export default function ArticleChatProposal({
       if (!controller.signal.aborted) setSourceNames([...new Set(names.filter((name): name is string => !!name))]);
     });
     return () => controller.abort();
-  }, [sourceArticle, evidence, availability, target]);
-  const [action, setAction] = useState<ArticleChatAction | undefined>(() =>
-    result?.appendFirst && result.availability.actions.includes('APPEND') ? 'APPEND' : undefined);
+  }, [sourceArticle, evidence, includesCurrentArticle, availability, target]);
+  const [action, setAction] = useState<ArticleChatAction>();
   const [preview, setPreview] = useState<ArticleChatPreview>();
   const [edited, setEdited] = useState<string>();
   const [title, setTitle] = useState('');
@@ -165,12 +167,6 @@ export default function ArticleChatProposal({
       setEdited(undefined);
     });
   }
-
-  useEffect(() => {
-    if (!result?.appendFirst || action !== 'APPEND' || restored.value || restored.warning) return;
-    const timer = setTimeout(prepare, 0);
-    return () => clearTimeout(timer);
-  }, []);
 
   function adopt() {
     if (!restored.value && (!preview || stale || expired || !text.trim() || text.length > maxLength)) return;
@@ -235,14 +231,17 @@ export default function ArticleChatProposal({
                   options={choices.map(value => ({value, label: actionLabels[value]}))}/>}
         {availability && !choices.length && <>
           <Alert type="info" title={
-            availability.reason === 'PROPAGATION_DENIED' && sourceNames.length ? `此回答使用了${sourceNames.map(name => `《${name}》`).join('、')}的资料，无法采纳到本文。`
+            availability.reason === 'PROPAGATION_DENIED' && !includesCurrentArticle && sourceNames.length
+              ? `此回答使用了${sourceNames.map(name => `《${name}》`).join('、')}的资料，未引用本文，无法采纳到本文。`
               : availability.reason === 'PROPAGATION_DENIED' ? '回答的资料来源或目标文章的权限不允许采纳。'
                 : '当前回答在本文没有可用的采纳操作。'
           }/>
-          {result?.onGenerateInArticle && <Button {...sidebarConfirmButton} type="primary" onClick={() => {
+          {newConversationQuestion &&
+            <Button {...sidebarConfirmButton} type="primary" disabled={!onPrepareQuestion} onClick={() => {
+              if (!onPrepareQuestion) return;
             onClose();
-            result.onGenerateInArticle?.();
-          }}>在本文生成可采纳回答</Button>}
+              onPrepareQuestion(newConversationQuestion);
+            }}>在本文新建会话并带入问题</Button>}
         </>}
         {action === 'REPLACE' && <Typography.Text>请先在正文选中文字，预览会固定当前选区。</Typography.Text>}
         {cursorUnavailable && <Typography.Text>请关闭弹窗，在正文段落或标题内放置光标，再打开采纳。</Typography.Text>}

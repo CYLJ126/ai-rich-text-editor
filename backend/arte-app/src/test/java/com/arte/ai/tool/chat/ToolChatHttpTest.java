@@ -91,6 +91,7 @@ public class ToolChatHttpTest {
         var answer = json.readTree(send("getRunResult", QUERY, 200)).path("data");
         assertEquals("run", answer.path("runId").asString());
         assertEquals(child.request().context().executionId(), answer.path("finalInvocationId").asString());
+        assertEquals(child.result().resultId(), answer.path("storedResultId").asString());
     }
 
     @Test

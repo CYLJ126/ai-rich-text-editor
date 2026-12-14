@@ -20,9 +20,9 @@ import com.arte.ai.web.AiHttpContext;
 import com.arte.ai.web.request.InvocationRequests;
 import com.arte.ai.web.response.*;
 import com.arte.core.diagnostics.RequestObservation;
-import com.arte.core.security.RequestSessionAuthority;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
+import com.arte.core.security.RequestSessionAuthority;
 import jakarta.validation.Valid;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
@@ -116,7 +116,16 @@ public class AiInvocationController {
     }
 
     public record SnapshotResponse(String invocationId, InvocationStatusResponse status,
-                                   InvocationResultResponse result, boolean missing) {
+                                   InvocationResultResponse result, String storedResultId, boolean missing) {
+        public static SnapshotResponse from(ExecutionEventService.InvocationSnapshot snapshot, boolean blocksConversation) {
+            var invocation = snapshot.invocation();
+            var id = snapshot.invocationId();
+            if (invocation == null) return new SnapshotResponse(id, null, null, null, true);
+            var status = InvocationStatusResponse.from(invocation, snapshot.budgetState(), blocksConversation);
+            var result = snapshot.result();
+            return result == null ? new SnapshotResponse(id, status, null, null, false)
+                    : new SnapshotResponse(id, status, InvocationResultResponse.from(id, result), invocation.result().resultId(), false);
+        }
     }
 
     @PostMapping("/getInvocationSnapshots")
@@ -126,10 +135,8 @@ public class AiInvocationController {
                         context -> executionEventService.snapshots(request.invocationIds(), request.knownResultVersions() == null ? java.util.Map.of() : request.knownResultVersions(), context)
                                 .flatMap(values -> Flux.fromIterable(values).concatMap(value -> {
                                     if (value.invocation() == null)
-                                        return Mono.just(new SnapshotResponse(value.invocationId(), null, null, true));
-                                    return conversationPolicy.blocksConversation(value.invocation()).map(blocks -> new SnapshotResponse(value.invocationId(),
-                                            InvocationStatusResponse.from(value.invocation(), value.budgetState(), blocks),
-                                            value.result() == null ? null : InvocationResultResponse.from(value.invocationId(), value.result()), false));
+                                        return Mono.just(SnapshotResponse.from(value, false));
+                                    return conversationPolicy.blocksConversation(value.invocation()).map(blocks -> SnapshotResponse.from(value, blocks));
                                 }).collectList()))
                 .map(projections -> ResultContext.success(projections, ResultCodeEnum.SUCCESS, locale));
     }

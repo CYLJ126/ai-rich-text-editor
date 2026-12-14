@@ -23,12 +23,12 @@ import {
   getChatResultEvidence
 } from '@/services/arte-ai/chatCommands';
 import {
+  type ArticleAiLink,
+  articleChatActions,
   articleChatPage,
   articleChatWindow,
-  articleChatActions,
   articleConversationOrigin,
   createArticleChat,
-  type ArticleAiLink,
   type NewArticleConversation,
 } from '@/services/arte-article/ai';
 import {getWorkspace} from '@/services/platform/workspace';
@@ -448,8 +448,8 @@ export default function ArticleAiSidebar(props: Props) {
         {signal: controller.signal});
       controller.signal.throwIfAborted();
       setResult({
-        evidence, availability, appendFirst: true, cursor, sourceArticle: foreignArticle ?? undefined,
-        onGenerateInArticle: foreignArticle && question.trim() ? () => prepareQuestion(candidate, question) : undefined,
+        evidence, availability, cursor, sourceArticle: foreignArticle ?? undefined,
+        newConversationQuestion: foreignArticle && question.trim() ? question : undefined,
       });
     } catch (error) {
       if (!controller.signal.aborted) setRouteError(error instanceof Error ? error.message : '无法读取采纳资格，请重试。');
@@ -670,12 +670,13 @@ export default function ArticleAiSidebar(props: Props) {
             {conversation ? <>
               <Typography.Text strong
                                className="article-ai-conversation-title">会话：{conversation.title}</Typography.Text>
-              <ChatConversationDefaults key={conversation.conversationId} context={context}
+              <ChatConversationDefaults key={`defaults:${conversation.conversationId}`} context={context}
                                         conversationId={conversation.conversationId}
                                         writable={writable}
                                         active={active && tab === 'settings' && !conversationOpening}
                                         selectProps={settingsSelectProps}/>
-              <ArticleChatParameters key={conversation.conversationId} config={chat.config} option={chat.appliedOption}
+              <ArticleChatParameters key={`parameters:${conversation.conversationId}`} config={chat.config}
+                                     option={chat.appliedOption}
                                      draft={edit?.values} stale={staleParameters}
                                      disabled={!ready || !writable || !!chat.requestedModel || !!interaction.unsafeToLeave}
                                      onChange={values => setParameterEdit(values && chat.config ? {
@@ -805,6 +806,7 @@ export default function ArticleAiSidebar(props: Props) {
     {visited && (result || adoptionRecovery) &&
       <ArticleChatProposal context={context} target={target} result={result} base={props.base} clean={props.clean}
                            editable={props.editable} instance={props.instance} capture={props.capture}
+                           onPrepareQuestion={pendingCreate || interaction.unsafeToLeave || edit || !writable ? undefined : beginCreation}
                            onAdoptionPendingChange={props.onAdoptionPendingChange}
                            articleTitle={props.title}
                            onClose={() => {

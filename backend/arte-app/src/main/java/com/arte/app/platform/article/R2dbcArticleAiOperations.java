@@ -13,11 +13,7 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter;
-import com.arte.article.application.ArticleAiService.Evidence;
-import com.arte.article.application.ArticleAiService.PreparedRegistration;
-import com.arte.article.application.ArticleAiService.Proposal;
-import com.arte.article.application.ArticleAiService.ReactiveOperations;
-import com.arte.article.application.ArticleAiService.SelectionInputs;
+import com.arte.article.application.ArticleAiService.*;
 import com.arte.article.application.ArticleAutomationDrafts;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.contract.ArticleAi.*;
@@ -414,7 +410,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT)));
     }
 
-    private Mono<Void> adoptionPermission(Principal principal, Apply input, boolean sourced) {
+    private Mono<WorkspaceSnapshot> adoptionPermission(Principal principal, Apply input, boolean sourced) {
         var actions = new ArrayList<>(List.of(ARTICLE_READ));
         if (input.destination() != Destination.NEW_ARTICLE && input.destination() != Destination.EXISTING_ARTICLE) actions.add(ARTICLE_EDIT);
         if (sourced) actions.add(ARTICLE_EXPORT);
@@ -424,8 +420,9 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                     && DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot) != AccessReasonEnum.ALLOWED) {
                 return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "article-ai-adoption"));
             }
-            if (input.destination() == Destination.EXISTING_ARTICLE) return access.requireReadAndEdit(principal, input.existing()).then();
-            return Mono.empty();
+            if (input.destination() == Destination.EXISTING_ARTICLE)
+                return access.requireReadAndEdit(principal, input.existing()).thenReturn(snapshot);
+            return Mono.just(snapshot);
         });
     }
 
@@ -434,7 +431,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
         return sources.requireInReactiveTransaction(refs, Purpose.REPLAY, evidence.context()).then(Mono.defer(() -> {
             if (input.destination() != Destination.NEW_ARTICLE) return Mono.empty();
             if (refs.stream().anyMatch(ref -> ref.draftId() != null)) return Mono.error(new ArticleFailure(PROPAGATION_DENIED));
-            return unrestricted(input.target()).filter(Boolean::booleanValue)
+            return unrestricted(input.target(), false).filter(Boolean::booleanValue)
                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(PROPAGATION_DENIED))).then();
         }));
     }
@@ -667,9 +664,13 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
             String subject = actor.principal().subjectId();
             var identity = new CommandIdentity(subject, new CommandScope(target.scope().tenantId(), target.scope().workspaceId()),
                     CHAT_COMMAND, meta.operationKey());
-            return write(actor, principal -> {
-                var existing = receipts.findCurrent(identity).flatMap(stored -> replayAdoption(principal, target, stored, meta, digest));
-                var first = Mono.defer(() -> verifyChatAdoption(input, fixed, evidence, principal, verifyEvidence).then(Mono.defer(() -> {
+            return write(actor, principal -> adoptionPermission(principal, apply, false).flatMap(snapshot -> {
+                var existing = receipts.findCurrent(identity).flatMap(stored -> {
+                    var permission = evidence.sources().isEmpty() ? Mono.<Void>empty()
+                            : access.requireActions(principal, target, snapshot, List.of(ARTICLE_EXPORT), true);
+                    return permission.then(Mono.defer(() -> replayAdoption(principal, target, stored, meta, digest)));
+                });
+                var first = Mono.defer(() -> verifyChatAdoption(input, fixed, evidence, principal, snapshot, verifyEvidence).then(Mono.defer(() -> {
                     String operation = ids.nextId();
                     var accepted = PlatformTimes.businessNow(clock);
                     var writeMeta = new CommandMeta(ContentDigests.key("article-chat-adoption-write", operation), meta.traceId());
@@ -682,8 +683,8 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                                             saveAdoptionReceipt(identity, meta, digest, operation, accepted,
                                                     chatAdoptionResult(apply, proposal, applied, text, documentDigest, copied.orElse(null))))));
                 })));
-                return adoptionPermission(principal, apply, !evidence.sources().isEmpty()).then(existing.switchIfEmpty(first));
-            });
+                return existing.switchIfEmpty(first);
+            }));
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
@@ -698,7 +699,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     }
 
     private Mono<Void> verifyChatAdoption(ArticleChatProposal.Confirm input, ArticleChatProposal.Fixed fixed, ChatResultEvidenceService.Evidence evidence,
-                                          Principal principal, Supplier<Mono<Void>> verifyEvidence) {
+                                          Principal principal, WorkspaceSnapshot snapshot, Supplier<Mono<Void>> verifyEvidence) {
         var target = input.target();
         return loadChatProposal(target, principal.subjectId(), input.proposalId(), true)
                 .filter(current -> fixed.equals(current) && fixed.result().equals(evidence.result())
@@ -707,11 +708,10 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                 .then(Mono.defer(() -> requireCurrentLinked(principal, fixed.selection().locate())))
                 .then(Mono.defer(verifyEvidence))
                 .then(Mono.defer(() -> {
-                    if (evidence.adoption() != ChatResultEvidenceService.Adoption.ELIGIBLE || !sameArticleFormalSources(target, evidence)) {
+                    if (evidence.adoption() != ChatResultEvidenceService.Adoption.ELIGIBLE) {
                         return Mono.error(new ArticleFailure(PROPAGATION_DENIED));
                     }
-                    if (evidence.sources().isEmpty()) return Mono.empty();
-                    return unrestricted(target).filter(Boolean::booleanValue)
+                    return mayPropagate(principal, snapshot, target, evidence, true).filter(Boolean::booleanValue)
                             .switchIfEmpty(Mono.error(() -> new ArticleFailure(PROPAGATION_DENIED))).then();
                 }));
     }
@@ -730,28 +730,34 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
         if (evidence.adoption() != ChatResultEvidenceService.Adoption.ELIGIBLE) {
             return Mono.just(new ArticleChatProposal.Availability(List.of(), evidence.adoption().name()));
         }
-        return mayPropagate(principal, snapshot, target, evidence).flatMap(allowed -> {
+        return mayPropagate(principal, snapshot, target, evidence, false).flatMap(allowed -> {
             if (!allowed) return Mono.just(new ArticleChatProposal.Availability(List.of(), PROPAGATION_DENIED.name()));
-            boolean create = DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot) == AccessReasonEnum.ALLOWED;
-            return mayActOnArticle(principal, snapshot, target, ARTICLE_EDIT).map(edit -> availableChatActions(edit, create));
+            boolean create = DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot) == AccessReasonEnum.ALLOWED
+                    && evidence.sources().stream().allMatch(source -> target.articleId().equals(source.resource().resourceId()));
+            return mayActOnArticle(principal, snapshot, target, ARTICLE_EDIT, false).map(edit -> availableChatActions(edit, create));
         });
     }
 
-    private Mono<Boolean> mayPropagate(Principal principal, WorkspaceSnapshot snapshot, Target target, ChatResultEvidenceService.Evidence evidence) {
+    private Mono<Boolean> mayPropagate(Principal principal, WorkspaceSnapshot snapshot, Target target,
+                                       ChatResultEvidenceService.Evidence evidence, boolean lock) {
         if (evidence.sources().isEmpty()) return Mono.just(true);
-        if (!sameArticleFormalSources(target, evidence)) return Mono.just(false);
-        return unrestricted(target).flatMap(mode -> mode ? mayActOnArticle(principal, snapshot, target, ARTICLE_EXPORT) : Mono.just(false));
+        if (!hasCurrentArticleAndOnlyFormalSources(target, evidence)) return Mono.just(false);
+        return Flux.fromIterable(evidence.sources()).map(source -> source.resource().resourceId()).distinct()
+                .map(id -> new Target(target.scope(), id))
+                .concatMap(source -> unrestricted(source, lock)
+                        .flatMap(mode -> mode ? mayActOnArticle(principal, snapshot, source, ARTICLE_EXPORT, lock) : Mono.just(false)))
+                .all(Boolean::booleanValue);
     }
 
-    private Mono<Boolean> unrestricted(Target target) {
+    private Mono<Boolean> unrestricted(Target target, boolean lock) {
         return targetSql(target, """
                         SELECT access_restriction_mode FROM arte_article_document
                         WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
-                        """).mapValue(String.class).one().map("UNRESTRICTED"::equals).defaultIfEmpty(false);
+                """ + (lock ? " FOR UPDATE" : "")).mapValue(String.class).one().map("UNRESTRICTED"::equals).defaultIfEmpty(false);
     }
 
-    private Mono<Boolean> mayActOnArticle(Principal principal, WorkspaceSnapshot snapshot, Target target, Action action) {
-        return access.requireActionsInSnapshot(principal, target, snapshot, List.of(action)).thenReturn(true)
+    private Mono<Boolean> mayActOnArticle(Principal principal, WorkspaceSnapshot snapshot, Target target, Action action, boolean lock) {
+        return access.requireActions(principal, target, snapshot, List.of(action), lock).thenReturn(true)
                 .onErrorResume(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
                         ? Mono.error(failure) : Mono.just(false));
     }

@@ -278,11 +278,14 @@ public final class ArticleAiAdoptionService {
         return new ArticleChatProposal.Availability(List.copyOf(actions), actions.isEmpty() ? ACCESS_DENIED.name() : null);
     }
 
-    public static boolean sameArticleFormalSources(Target target, ChatResultEvidenceService.Evidence evidence) {
-        return evidence.sources().stream().allMatch(source -> {
+    public static boolean hasCurrentArticleAndOnlyFormalSources(Target target, ChatResultEvidenceService.Evidence evidence) {
+        return evidence.sources().stream().anyMatch(source -> target.articleId().equals(source.resource().resourceId()))
+                && evidence.sources().stream().allMatch(source -> {
             var ref = source.resource();
-            return "article".equals(ref.resourceType()) && target.articleId().equals(ref.resourceId())
-                    && ref.draftId() == null && ArticleAiContextAdapter.collectionQualifier(ref.rangeRef()) == null;
+            if (!"article".equals(ref.resourceType()) || ref.draftId() != null
+                    || ArticleAiContextAdapter.collectionQualifier(ref.rangeRef()) != null) return false;
+            var sourceScope = ArticleAiContextAdapter.searchScope(ref);
+            return sourceScope == null || target.scope().equals(sourceScope);
         });
     }
 

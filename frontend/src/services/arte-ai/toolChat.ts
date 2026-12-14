@@ -63,6 +63,7 @@ export interface RunAnswer {
   runId: string;
   finalInvocationId: string;
   result: { value: ModelResult }
+  storedResultId?: string;
 }
 
 export interface ToolChatChoice {

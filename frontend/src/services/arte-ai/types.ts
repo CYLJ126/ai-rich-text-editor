@@ -602,5 +602,7 @@ export interface InvocationSnapshotResponse {
   invocationId: string;
   status: InvocationStatusResponse | null;
   result: InvocationResultResponse | null;
+  /** 随可读结果返回的持久化引用 ID，用于匹配已固定的回答。 */
+  storedResultId?: string | null;
   missing: boolean;
 }

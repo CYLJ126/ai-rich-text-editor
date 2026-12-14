@@ -127,7 +127,8 @@ public final class ToolChatQueryService {
                 .flatMap(values -> current(id, context).thenReturn(values));
     }
 
-    public record Answer(String runId, String finalInvocationId, InvocationResult.Generation result) {
+    public record Answer(String runId, String finalInvocationId, InvocationResult.Generation result,
+                         String storedResultId) {
     }
 
     public Mono<Answer> result(String id, ExecutionContext context) {
@@ -150,7 +151,8 @@ public final class ToolChatQueryService {
                                                     context, executions, authorization)));
                         }).then(results.find(owner, c.link().finalInvocationId(), c.run().result()))
                         .switchIfEmpty(Mono.error(new IllegalStateException("Committed Run answer is missing")))
-                        .flatMap(value -> value instanceof InvocationResult.Generation g ? Mono.just(new Answer(id, c.link().finalInvocationId(), g))
+                        .flatMap(value -> value instanceof InvocationResult.Generation g
+                                ? Mono.just(new Answer(id, c.link().finalInvocationId(), g, c.run().result().resultId()))
                                 : Mono.error(new IllegalStateException("Run final answer type mismatch")));
             });
         }).flatMap(answer -> current(id, context).thenReturn(answer));

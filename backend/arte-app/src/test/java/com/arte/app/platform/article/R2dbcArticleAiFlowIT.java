@@ -21,10 +21,10 @@ import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ControlConfiguration;
-import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.conversation.AnswerCandidate;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.conversation.ConversationPage;
+import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.entry.EntryRequests;
 import com.arte.ai.pojo.execution.*;
 import com.arte.ai.pojo.generation.ChatMessage;
@@ -93,9 +93,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.*;
@@ -739,10 +737,13 @@ class R2dbcArticleAiFlowIT {
         var sourceA = new SourceRef("history-from-a",
                 new ResourceVersionRef("article", original.articleId(), "1", null, null, document.digest()),
                 ContentDigests.sha256("原文"));
+        var sourceB = new SourceRef("direct-from-b",
+                new ResourceVersionRef("article", article.articleId(), "1", null, null, document.digest()),
+                ContentDigests.sha256("副本"));
         var ineligible = new ChatResultEvidenceService.Evidence(query, result, 3, "依赖原文", List.of(sourceA), List.of(), lineage,
                 ChatResultEvidenceService.Adoption.ELIGIBLE, null, List.of(), List.of(sourceA));
-        var allowed = new ChatResultEvidenceService.Evidence(query, result, 3, "直接采纳的回答", List.of(), List.of(), lineage,
-                ChatResultEvidenceService.Adoption.ELIGIBLE);
+        var allowed = new ChatResultEvidenceService.Evidence(query, result, 3, "结合原文和副本的回答", List.of(sourceB, sourceA), List.of(), lineage,
+                ChatResultEvidenceService.Adoption.ELIGIBLE, null, List.of(), List.of(sourceA));
         var locate = new ArticleChatProposal.Locate(article, query, original);
         var prepare = new ArticleChatProposal.Prepare(locate, ArticleChatProposal.Action.APPEND, new ArticleAi.Base(1, 1, null, null), null);
         when(results.find(eq(query), any())).thenReturn(Mono.just(ineligible));
@@ -751,10 +752,15 @@ class R2dbcArticleAiFlowIT {
                 () -> adoption.prepareChat(actor, auth, prepare).block(WAIT)).code());
         when(results.find(eq(query), any())).thenReturn(Mono.just(allowed));
         when(results.pinHistoryResult(any(), any())).thenReturn(Mono.just(new ResultRef("first-result", "model-result", 1, "5".repeat(64), false)));
-        when(results.requireForReactiveAdoption(eq(allowed), any())).thenReturn(transactions.requireWritable());
+        when(results.requireForReactiveAdoption(eq(allowed), any())).thenAnswer(call -> sources.requireInReactiveTransaction(
+                List.of(sourceB.resource(), sourceA.resource()), ResourceContextAdapter.Purpose.REPLAY, call.getArgument(1)));
+        assertTrue(adoption.chatAvailability(actor, auth, locate).block(WAIT).actions().contains(ArticleChatProposal.Action.APPEND));
+        var originalActions = adoption.chatAvailability(actor, auth, new ArticleChatProposal.Locate(original, query)).block(WAIT).actions();
+        assertTrue(originalActions.contains(ArticleChatProposal.Action.APPEND));
+        assertFalse(originalActions.contains(ArticleChatProposal.Action.NEW_ARTICLE));
         var preview = adoption.prepareChat(actor, auth, prepare).block(WAIT);
         proposals.add(ArticleAiStore.proposalKey(subject, article, preview.proposalId()));
-        assertEquals("直接采纳的回答", preview.suggestedText());
+        assertEquals("结合原文和副本的回答", preview.suggestedText());
         assertNull(preview.fixed().historyCopy());
         assertNull(operations.linkedArticle(actor, scope, copyChat).block(WAIT));
         assertEquals(1L, writing.get(auth, article).block(WAIT).article().revisionNo());
@@ -768,7 +774,21 @@ class R2dbcArticleAiFlowIT {
         });
         var confirm = new ArticleChatProposal.Confirm(article, preview.proposalId(), null, null, null);
         var meta = new CommandMeta("copy-and-adopt", "trace");
-        assertThrows(IllegalStateException.class, () -> adoption.adoptChat(actor, auth, confirm, meta, commands).block(WAIT));
+        var restriction = workspaceSql(scope, """
+                UPDATE arte_article_document SET access_restriction_mode = :mode
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                """).bind("article", original.articleId());
+        restriction.bind("mode", "DENY_LIST").then().block(WAIT);
+        assertEquals("PROPAGATION_DENIED", adoption.chatAvailability(actor, auth, locate).block(WAIT).reason());
+        assertEquals(ArticleErrorCode.PROPAGATION_DENIED, assertThrows(ArticleFailure.class,
+                () -> adoption.adoptChat(actor, auth, confirm, meta, commands).block(WAIT)).code());
+        assertNull(operations.linkedArticle(actor, scope, copyChat).block(WAIT));
+        assertEquals(1L, writing.get(auth, article).block(WAIT).article().revisionNo());
+        restriction.bind("mode", "UNRESTRICTED").then().block(WAIT);
+
+        var copyFailure = assertThrows(IllegalStateException.class,
+                () -> adoption.adoptChat(actor, auth, confirm, meta, commands).block(WAIT));
+        assertEquals("copy failed", copyFailure.getMessage());
         assertNull(operations.linkedArticle(actor, scope, copyChat).block(WAIT));
         assertEquals(1L, writing.get(auth, article).block(WAIT).article().revisionNo());
         failCopy.set(false);
@@ -778,7 +798,7 @@ class R2dbcArticleAiFlowIT {
         assertEquals(article.articleId(), operations.linkedArticle(actor, scope, copyChat).block(WAIT));
         assertFalse(ai.origin(actor, auth, scope, originalChat).block(WAIT).hasCopiedHistory());
         assertTrue(ai.origin(actor, auth, scope, copyChat).block(WAIT).hasCopiedHistory());
-        assertTrue(revision(2).document().canonicalJson().contains("直接采纳的回答"));
+        assertTrue(revision(2).document().canonicalJson().contains("结合原文和副本的回答"));
         var replayed = adoption.adoptChat(actor, auth, confirm, meta, commands).block(WAIT);
         assertEquals(receipt.operationId(), replayed.operationId());
         assertEquals(copyChat, replayed.value().copiedConversationId());

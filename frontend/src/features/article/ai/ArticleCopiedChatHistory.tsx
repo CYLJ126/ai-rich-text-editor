@@ -106,13 +106,13 @@ function CopiedChatTurn({scope, context, message, sourceConversationId, adopted,
     const controller = new AbortController();
     setRead(undefined);
     const request = kind === 'TOOL_CHAT_RUN'
-      ? getRunResult(scope, executionId, {signal: controller.signal}).then(({body: {data}}) => data.result.value.resultId === resultId
+      ? getRunResult(scope, executionId, {signal: controller.signal}).then(({body: {data}}) => data.runId === executionId && data.storedResultId === resultId
         ? {invocationId: executionId, kind: 'GENERATION' as const, result: data.result} : null)
       : getInvocationSnapshot({scope, invocationId: executionId}, {signal: controller.signal}).then(snapshot => {
         const link = snapshot.status?.conversation;
-        if (link?.conversationId !== sourceConversationId || link.turnId !== turn.turnId) return null;
-        const result = snapshot.result;
-        return result?.kind === 'GENERATION' && result.result.value.resultId !== resultId ? null : result;
+        if (snapshot.missing || link?.conversationId !== sourceConversationId || link.turnId !== turn.turnId
+          || snapshot.storedResultId !== resultId) return null;
+        return snapshot.result?.invocationId === executionId ? snapshot.result : null;
       });
     void request.then(result => {
       if (!controller.signal.aborted) setRead({result});
