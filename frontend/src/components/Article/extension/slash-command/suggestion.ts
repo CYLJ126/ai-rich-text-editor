@@ -9,8 +9,11 @@ import {type Editor, posToDOMRect, ReactRenderer} from '@tiptap/react';
 import type {SuggestionOptions} from '@tiptap/suggestion';
 import {
   BrainCircuitIcon,
+  ClipboardPasteIcon,
   CodeIcon,
   FileAudioIcon,
+  FileUpIcon,
+  FolderOpenIcon,
   Heading1Icon,
   Heading2Icon,
   Heading3Icon,
@@ -39,6 +42,31 @@ type SuggestionType = Omit<
   SuggestionOptions<CommandSuggestionItem, SlashCommandNodeAttrs>,
   'editor'
 >;
+
+const canvasCommands = [
+  {
+    id: 'importSource',
+    title: '导入画布或恢复副本',
+    description: '从本机选择源文件或恢复包',
+    keywords: ['canvas', 'import'],
+    icon: FileUpIcon
+  },
+  {
+    id: 'openDrafts',
+    title: '画布草稿',
+    description: '查看和恢复当前文章的画布草稿',
+    keywords: ['canvas', 'drafts', '恢复'],
+    icon: FolderOpenIcon
+  },
+  {
+    id: 'paste',
+    title: '粘贴画布副本',
+    description: '在当前位置插入已复制的画布',
+    keywords: ['canvas', 'paste'],
+    icon: ClipboardPasteIcon
+  },
+] as const satisfies readonly Omit<CommandSuggestionItem, 'command'>[];
+export type CanvasSlashCommand = (typeof canvasCommands)[number]['id'];
 
 /**
  * 斜杠建议命令列表
@@ -346,7 +374,8 @@ const getSuggestions = (onImage?: (range: Range) => void,
                         articleCanvas?: (type: 'drawio' | 'mindmap', range: Range) => void,
                         articleWhiteboard?: (range: Range) => void,
                         whiteboardTitle = '手绘白板原型',
-                        canvasAi?: (type: 'drawio' | 'mindmap', range: Range) => void): SuggestionType => {
+                        canvasAi?: (type: 'drawio' | 'mindmap', range: Range) => void,
+                        runCanvasCommand?: (command: CanvasSlashCommand, range: Range) => void): SuggestionType => {
   return {
     items: ({ query }) => {
       const normalizedQuery = query.toLowerCase();
@@ -363,13 +392,17 @@ const getSuggestions = (onImage?: (range: Range) => void,
         icon: SparklesIcon,
         command: ({range}: { range: Range }) => canvasAi(type, range),
       }))] : base;
+      const commands = runCanvasCommand ? [...items, ...canvasCommands.map(item => ({
+        ...item,
+        command: ({range}: { range: Range }) => runCanvasCommand(item.id, range),
+      }))] : items;
       const filterFun = (item: CommandSuggestionItem) => {
         if (articleCanvas && item.id === 'whiteboard' && !articleWhiteboard) return false;
         return [item.title, ...item.keywords, ...(item.id === 'whiteboard' && articleWhiteboard ? ['手绘', '白板'] : [])].some((value) =>
           value.toLowerCase().includes(normalizedQuery),
         );
       };
-      return items.filter(filterFun).map(item => {
+      return commands.filter(filterFun).map(item => {
         const type = item.id;
         if (type === 'whiteboard' && articleWhiteboard) return {
           ...item,

@@ -221,6 +221,14 @@ function openArticle(overrides: Partial<ArticleDetail> = {}, collaboration = fal
   return setParams;
 }
 
+async function runSlashCommand(area: HTMLElement & { editor: Editor }, query: string, label: string) {
+  act(() => {
+    area.editor.commands.insertContentAt(4, `/${query}`);
+  });
+  await screen.findByText(label);
+  fireEvent.keyDown(area, {key: 'Enter'});
+}
+
 async function openTags() {
   await screen.findByRole('textbox', {name: '文章标题'});
   fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', {name: '标签'}));
@@ -395,16 +403,53 @@ describe('原版文章内容页', () => {
     expect(area.editor.getText()).toContain('确认前继续编辑：恢复的本地内容');
   });
 
-  it.each([false, true])('经典工具栏插入菜单可打开本机白板原型（后端画布=%s）', async canvasWriting => {
-    openArticle({}, false, false, canvasWriting);
+  it('正文工具栏去掉两个插入按钮，仍提供封面设置', async () => {
+    openArticle();
     await screen.findByRole('textbox', {name: '文章标题'});
-    fireEvent.click(screen.getByRole('button', {name: /^插入$/}));
-    fireEvent.click(await screen.findByRole('menuitem', {name: '手绘白板原型'}));
-    expect(await screen.findByText('本机白板工作区')).toBeVisible();
-    expect(screen.getByRole('dialog', {name: '手绘白板原型'})).toBeVisible();
-    fireEvent.click(screen.getByRole('button', {name: '返回文章'}));
-    await waitFor(() => expect(screen.queryByRole('dialog', {name: '手绘白板原型'})).not.toBeInTheDocument());
-    expect(screen.getByText('原来的正文')).toBeVisible();
+    expect(screen.queryByRole('button', {name: /^插\s*入$/})).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: '插入图片'})).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '设置封面'})).toBeVisible();
+  });
+
+  it.each([
+    [undefined, '#d9d9d9'], ['#FFFFFF', '#d9d9d9'], ['#fff', '#d9d9d9'], ['#F2F1E8', '#F2F1E8'],
+  ])('背景颜色为 %s 时，工具栏色块边框使用 %s', async (backgroundColor, borderColor) => {
+    const preference = 'richText-editor-style';
+    const previous = localStorage.getItem(preference);
+    try {
+      if (backgroundColor === undefined) localStorage.removeItem(preference);
+      else localStorage.setItem(preference, JSON.stringify({backgroundColor}));
+      openArticle();
+      const picker = await screen.findByRole('button', {name: '背景颜色'});
+      const swatch = picker.querySelector('#innerColorBlock')?.parentElement;
+      expect(swatch).toHaveStyle({border: `1px solid ${borderColor}`});
+    } finally {
+      if (previous === null) localStorage.removeItem(preference);
+      else localStorage.setItem(preference, previous);
+    }
+  });
+
+  it('从斜杠菜单导入画布、打开草稿并粘贴画布副本', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      openArticle({}, false, false, true);
+      const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+      const input = document.querySelector<HTMLInputElement>('input[accept*=".drawio"]')!;
+      const selectFile = vi.spyOn(input, 'click');
+      await runSlashCommand(area, 'import', '导入画布或恢复副本');
+      expect(selectFile).toHaveBeenCalledOnce();
+
+      await runSlashCommand(area, 'drafts', '画布草稿');
+      const library = await screen.findByRole('dialog', {name: '画布草稿'});
+      fireEvent.click(within(library).getByRole('button', {name: 'Close'}));
+      await waitFor(() => expect(library).not.toBeInTheDocument());
+
+      await runSlashCommand(area, 'paste', '粘贴画布副本');
+      expect(await screen.findByText('请先复制一张画布。')).toBeInTheDocument();
+      expect(area.editor.getText()).toBe('原来的正文');
+    } finally {
+      online.mockRestore();
+    }
   });
 
   it.each([false, true])('斜杠搜索手绘打开本机白板而不插入占位块（后端画布=%s）', async canvasWriting => {
@@ -1151,12 +1196,12 @@ describe('原版文章内容页', () => {
       value: {articleId: 'doc', articleVersion: 6, revisionNo: 4, contentDigest: 'digest', noChange: false},
     });
     openArticle({}, true);
-    const paragraph = await screen.findByText('原来的正文');
-    const {editor} = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
-    const before = editor.getJSON();
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
     expect(screen.queryByRole('button', {name: '导入远程图片'})).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', {name: '插入图片'}));
+    await runSlashCommand(area, 'image', '通过链接插入图片。');
     const dialog = within(await screen.findByRole('dialog', {name: '插入图片'}));
+    const before = editor.getJSON();
     expect(dialog.queryByText(/正文附件剩余名额/)).not.toBeInTheDocument();
     const address = dialog.getByRole('textbox', {name: '图片地址'});
     const run = dialog.getByRole('button', {name: '导入为文章附件'});
@@ -1230,11 +1275,7 @@ describe('原版文章内容页', () => {
     const paragraph = await screen.findByText('原来的正文');
     const area = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
     const {editor} = area;
-    act(() => {
-      editor.commands.insertContentAt(4, '/image');
-    });
-    await screen.findByText('通过链接插入图片。');
-    fireEvent.keyDown(area, {key: 'Enter'});
+    await runSlashCommand(area, 'image', '通过链接插入图片。');
     const dialog = within(await screen.findByRole('dialog', {name: '插入图片'}));
     fireEvent.change(dialog.getByRole('textbox', {name: '图片地址'}), {target: {value: url}});
     fireEvent.click(dialog.getByRole('button', {name: '导入为文章附件'}));
@@ -2400,14 +2441,15 @@ describe('原版文章内容页', () => {
       version: 1
     });
     openArticle({}, true);
-    const paragraph = await screen.findByText('原来的正文');
-    const {editor} = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
-    fireEvent.click(screen.getByRole('button', {name: '插入图片'}));
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
+    await runSlashCommand(area, 'image', '通过链接插入图片。');
     const modal = await screen.findByRole('dialog', {name: '插入图片'});
     const input = modal.querySelector('input[type=file]')!;
     expect(input).toHaveAttribute('accept', expect.stringContaining('image/svg+xml'));
     fireEvent.change(input, {target: {files: [file]}});
     expect(await screen.findByRole('img', {name: '图示.svg'})).toHaveAttribute('src', 'blob:article-svg-preview');
+    expect(editor.getText({blockSeparator: ''})).toBe('原来的正文');
     expect(editor.getJSON().content).toEqual(expect.arrayContaining([
       expect.objectContaining({type: 'image', attrs: expect.objectContaining({attachmentId})}),
     ]));

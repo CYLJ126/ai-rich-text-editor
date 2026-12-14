@@ -5,13 +5,11 @@ import {
   CommentOutlined,
   DownloadOutlined,
   EditOutlined,
-  FileImageOutlined,
   FileUnknownOutlined,
   HomeOutlined,
   LayoutOutlined,
   MediumOutlined,
   PictureOutlined,
-  PlusSquareOutlined,
   SaveOutlined,
   SendOutlined,
   ShareAltOutlined,
@@ -20,7 +18,7 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import type {Editor} from '@tiptap/core';
-import {Button, Checkbox, Dropdown, Input, type MenuProps, Popover, Slider, Splitter} from 'antd';
+import {Button, Checkbox, Dropdown, Input, Popover, Slider, Splitter, theme} from 'antd';
 import {type ClipboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import MyColorPicker from '@/components/MyColorPicker';
@@ -85,8 +83,6 @@ interface Props {
   onCover?: () => void;
   coverDisabled?: boolean;
   hasCover: boolean;
-  onInsertImage?: () => void;
-  insertItems?: MenuProps['items'];
   onShare?: () => void;
   onComment?: () => void;
   quickTasks?: { key: string; label: string }[];
@@ -124,8 +120,6 @@ export function ArticleRichTextLayout({
                                         onCover,
                                         coverDisabled,
                                         hasCover,
-                                        onInsertImage,
-                                        insertItems,
                                         onShare,
                                         onComment,
                                         quickTasks,
@@ -142,6 +136,7 @@ export function ArticleRichTextLayout({
                                         feedback
                                       }: Props) {
   const {visible, toggleMenu} = useLayoutMenu();
+  const {token: {colorBorder}} = theme.useToken();
   const outlineTarget = useArticleOutlineTarget();
   const containerRef = useRef<HTMLDivElement>(null);
   const [showMeta, setShowMeta] = useState(true);
@@ -151,6 +146,8 @@ export function ArticleRichTextLayout({
     return Number.isFinite(saved) && saved >= 0 ? Math.min(saved, maxArticleWidth) : defaultArticleWidth;
   });
   const [background, setBackground] = useState(() => readPreference('richText-editor-style', {backgroundColor: ''}));
+  const backgroundColor = background.backgroundColor?.trim() ?? '';
+  const neutralBackground = ['', 'white', '#fff', '#ffff', '#ffffff', '#ffffffff'].includes(backgroundColor.toLowerCase());
   const [pasteStyles, setPasteStyles] = useState<string[]>(() => readPreference('paste-style-on-paste', ['color']));
   const [splitSizes, setSplitSizes] = useState<(number | string)[]>(['50%', '50%']);
   const {insertTableModal, handleOpenInsertModal} = useInsertTable(editorRef);
@@ -197,19 +194,6 @@ export function ArticleRichTextLayout({
       key: 'cover', label: title(hasCover ? '6efad4b2' : '54070f86'), icon: <PictureOutlined/>,
       disabled: coverDisabled, tooltip: coverDisabled ? '请先保存正文' : undefined, onClick: onCover
     }] : []),
-    ...(onInsertImage ? [{
-      key: 'insert-image', label: '插入图片', icon: <FileImageOutlined/>, onClick: onInsertImage,
-    }] : []),
-    ...(richEditable && insertItems?.length ? [{
-      key: 'insert', label: '插入', renderCustom: () =>
-        <Dropdown trigger={['click']} menu={{items: insertItems, 'aria-label': '文章插入'}}
-                  popupRender={menu => <div onMouseDown={event => event.preventDefault()}>{menu}</div>}>
-          <ArticleTooltip title="插入" placement="bottom">
-            <Button size="small" aria-label="插入" icon={<PlusSquareOutlined/>}
-                    onMouseDown={event => event.preventDefault()}/>
-          </ArticleTooltip>
-        </Dropdown>,
-    }] : []),
     {
       key: 'view', label: title('00c51681'), renderCustom: () =>
         <DropdownToolbarButton icon={<SplitCellsOutlined/>} ariaLabel={title('00c51681')} activeValue={format}
@@ -250,16 +234,16 @@ export function ArticleRichTextLayout({
     },
     {
       key: 'color', label: title('5df51bee'), renderCustom: () =>
-        <Button size="small" aria-label={title('5df51bee')} icon={<MyColorPicker value={background.backgroundColor}
-                                                                                 initialColorOptions={['#FFFFFF', '#F2F1E8', '#FEF7E0', '#E8F0E6', '#DBEDFA', '#F3E8F0', '#EAE4F3', '#FDF2E3']}
-                                                                                 notify={backgroundColor => {
-                                                                                   const next = {
-                                                                                     ...background,
-                                                                                     backgroundColor
-                                                                                   };
-                                                                                   setBackground(next);
-                                                                                   localStorage.setItem('richText-editor-style', JSON.stringify(next));
-                                                                                 }}/>}/>
+        <Button size="small" aria-label={title('5df51bee')} icon={
+          <MyColorPicker value={backgroundColor}
+                         initialStyle={neutralBackground ? {border: `1px solid ${colorBorder}`} : undefined}
+                         initialColorOptions={['#FFFFFF', '#F2F1E8', '#FEF7E0', '#E8F0E6', '#DBEDFA', '#F3E8F0', '#EAE4F3', '#FDF2E3']}
+                         notify={backgroundColor => {
+                           const next = {...background, backgroundColor};
+                           setBackground(next);
+                           localStorage.setItem('richText-editor-style', JSON.stringify(next));
+                         }}/>
+        }/>
     },
     ...(mode === 'edit' && editable ? [
       {key: 'to-markdown', label: title('02d2ccab'), icon: <MediumOutlined/>, onClick: () => onFormat('split')},

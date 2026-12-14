@@ -151,7 +151,7 @@ import {ArticlePublicationVersion, useArticlePublicationVersion} from './Article
 import {ArticleVersionsPanel, useArticleVersionHistory} from './ArticleVersionsPanel';
 import {ArticleTagsPanel} from './ArticleTagsPanel';
 import {ArticlePublicTagsPanel, type ArticleTagWrites} from './ArticlePublicTagsPanel';
-import {getSuggestions, SlashCommand} from './extension/slash-command';
+import {type CanvasSlashCommand, getSuggestions, SlashCommand} from './extension/slash-command';
 import {ArticleInlineAiPreview, showArticleInlineAiPreview} from './extension/articleInlineAiPreview';
 import {ArticleSlashAiCard, setArticleSlashAiAnchor} from './extension/articleSlashAiCard';
 import {exportPdf} from '@/utils/fileUtil';
@@ -412,6 +412,7 @@ function EditorSession({
   const openCanvasAt = useRef<(type: CanvasKind, range?: Range) => void>(() => undefined);
   const openCanvasAiAt = useRef<(type: 'drawio' | 'mindmap', range?: Range) => void>(() => undefined);
   const openWhiteboardAt = useRef<(range?: Range) => void>(() => undefined);
+  const runCanvasCommand = useRef<(command: CanvasSlashCommand, range: Range) => void>(() => undefined);
   const canvasClipboard = useRef<{
     copy: (view: EditorView, data: DataTransfer) => boolean;
     paste: (clip: CanvasClipboard) => void;
@@ -427,7 +428,8 @@ function EditorSession({
           enabled: () => canOpenSlashAi.current(), open: range => slashAi.current(range),
         }, canvasWriting ? (type, range) => openCanvasAt.current(type, range) : undefined,
         range => openWhiteboardAt.current(range), canvasHandwriting ? '手绘白板' : '手绘白板原型',
-        canvasWriting && canvasAi ? (type, range) => openCanvasAiAt.current(type, range) : undefined),
+        canvasWriting && canvasAi ? (type, range) => openCanvasAiAt.current(type, range) : undefined,
+        canvasWriting ? (command, range) => runCanvasCommand.current(command, range) : undefined),
     })] : base;
   }, [classicLayout, !!collaboration, !!canvasWriting, !!canvasHandwriting,
     canvasAi, target.scope.tenantId, target.scope.workspaceId]);
@@ -1242,6 +1244,10 @@ function EditorSession({
     if (canvasHandwriting && canvasWriting) canvasWorkspace.openNew('whiteboard');
     else setWhiteboardOpen(true);
   };
+  runCanvasCommand.current = (command, range) => {
+    if (!canvasWorkspace.context.editable || !editor?.isEditable) return;
+    if (editor.chain().focus().deleteRange(range).run()) void canvasWorkspace[command]();
+  };
   canvasClipboard.current = {
     copy(view, data) {
       const selected = view.state.selection.content().content;
@@ -1693,12 +1699,13 @@ function EditorSession({
     if (added.size) recentAttachmentInsertion.current = {before, after, nodeIds: added};
   };
 
-  const upload = async (files: File[], position?: number) => {
+  const upload = async (files: File[], position?: number | Range) => {
     if (!editor || !canWrite || uploadInFlight.current) return false;
     const requireSlots = () => requireArticleAttachmentSlots(editor.state.doc, files.length,
       position === undefined ? editor.state.selection.content().content : undefined);
     requireSlots();
-    const anchor = position === undefined ? undefined : trackArticleUploadPosition(editor, position);
+    const anchor = typeof position === 'number' ? trackArticleUploadPosition(editor, position) : undefined;
+    const replace = typeof position === 'object' ? {doc: editor.state.doc, range: position} : undefined;
     uploadInFlight.current = true;
     setUploading(true);
     try {
@@ -1718,12 +1725,15 @@ function EditorSession({
           }
         });
       }
+      if (replace && editor.state.doc !== replace.doc) {
+        throw new Error('正文已变更，请关闭弹窗后重新选择插入位置。');
+      }
       requireSlots();
-      const insertion = anchor?.position();
+      const insertion = replace?.range ?? anchor?.position();
       const before = editor.state;
-      const inserted = anchor
-        ? insertion !== undefined && editor.commands.insertContentAt(insertion, nodes, {updateSelection: false})
-        : editor.chain().focus().insertContent(nodes).run();
+      const inserted = position === undefined
+        ? editor.chain().focus().insertContent(nodes).run()
+        : insertion !== undefined && editor.commands.insertContentAt(insertion, nodes, {updateSelection: false});
       if (!inserted) throw new Error('无法在当前位置插入附件。');
       rememberAttachmentInsertion(before, editor.state.doc);
       setUiError('');
@@ -2011,7 +2021,7 @@ function EditorSession({
   const headings = (model.json.content ?? []).filter(node => node.type === 'heading');
   const aiChapters = headings.flatMap(node => typeof node.attrs?.nodeId === 'string'
     ? [{id: node.attrs.nodeId, title: text(node) || '未命名章节'}] : []);
-  const insertMenu = editor ? [
+  const insertMenu = !classicLayout && editor ? [
     {key: 'ordered', label: '有序列表', onClick: () => editor.chain().focus().toggleOrderedList().run()},
     {key: 'task', label: '任务列表', onClick: () => editor.chain().focus().toggleTaskList().run()},
     {key: 'quote', label: '引用', onClick: () => editor.chain().focus().toggleBlockquote().run()},
@@ -2258,8 +2268,6 @@ function EditorSession({
                                coverDisabled={!canWrite || !clean}
                                onCover={editing && currentDetail.editable && !model.draft
                                  ? () => setCoverOpen(true) : undefined}
-                               onInsertImage={canInsertImage ? () => openImageAt.current() : undefined}
-                               insertItems={insertMenu}
                              onShare={organization && currentDetail.shareable ? () => setSharingOpen(true) : undefined}
                                onComment={canRevise && !model.draft ? () => void openDiscussions() : undefined}
                                quickTasks={quickAllowed && !translating ? Object.entries(quickTaskLabels)
@@ -2765,7 +2773,8 @@ function EditorSession({
                                                           if (editor?.state.doc !== imageInsert.doc) {
                                                             throw new Error('正文已变更，请关闭弹窗后重新选择插入位置。');
                                                           }
-                                                          if (!await upload([file], imageInsert.range.from)) {
+                                                          const {range} = imageInsert;
+                                                          if (!await upload([file], range.from === range.to ? range.from : range)) {
                                                             throw new Error('当前无法上传图片，请稍后重试。');
                                                           }
                                                           setImageInsert(undefined);
