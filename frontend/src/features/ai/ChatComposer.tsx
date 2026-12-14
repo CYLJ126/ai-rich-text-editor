@@ -1,6 +1,19 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, Checkbox, Flex, Input, Modal, Popover, Select, Typography} from 'antd';
+import {
+  Alert,
+  Button,
+  Checkbox,
+  ConfigProvider,
+  Flex,
+  Input,
+  Modal,
+  Popover,
+  Select,
+  type ThemeConfig,
+  Typography
+} from 'antd';
 import {DownOutlined, EllipsisOutlined, ExclamationCircleOutlined, UpOutlined} from '@ant-design/icons';
+import {useThemeContext} from '@/contexts/ThemeContext';
 import {
   type ChatDefaultSettings,
   type ChatPreview,
@@ -27,6 +40,7 @@ export interface ChatPanelOptions {
   onConfigurationUnavailable?: () => void;
   onOpenConfiguration?: () => void;
   initialMaterials?: ComposerMaterial[];
+  defaultArticle?: ComposerMaterial & { hasUnsavedChanges?: boolean };
   renderMaterialPicker?: (controls: {
     materials: ComposerMaterial[];
     onChange: (materials: ComposerMaterial[]) => void;
@@ -38,6 +52,45 @@ export interface ChatPanelOptions {
     render: (evidence: ChatResultEvidence) => React.ReactNode;
   };
 }
+
+const composerTextColor = 'var(--ant-color-primary-text, #176b43)';
+const composerHoverBackground = 'var(--ant-color-primary-bg, #dff2e6)';
+const composerTheme: ThemeConfig = {
+  token: {
+    colorPrimary: '#64bd89',
+    colorPrimaryHover: '#348455',
+    colorPrimaryActive: '#286c46',
+    colorPrimaryBorder: '#348455',
+    colorPrimaryText: '#176b43',
+    colorPrimaryTextHover: '#245c3d',
+    colorPrimaryTextActive: '#16492e',
+  },
+  components: {
+    Button: {
+      defaultColor: composerTextColor,
+      defaultHoverColor: composerTextColor,
+      defaultActiveColor: composerTextColor,
+      defaultHoverBg: composerHoverBackground,
+      defaultActiveBg: 'var(--ant-color-primary-bg-hover, #caebd8)',
+      textTextColor: composerTextColor,
+      textTextHoverColor: composerTextColor,
+      textTextActiveColor: composerTextColor,
+      textHoverBg: composerHoverBackground,
+      colorLink: composerTextColor,
+      colorLinkHover: 'var(--ant-color-primary-text-hover, #348455)',
+      colorLinkActive: 'var(--ant-color-primary-text-active, #286c46)',
+    },
+  },
+};
+const darkComposerTheme: ThemeConfig = {
+  ...composerTheme,
+  token: {
+    ...composerTheme.token,
+    colorPrimaryText: '#a1dcb7',
+    colorPrimaryTextHover: '#bceacd',
+    colorPrimaryTextActive: '#d6f2e1',
+  },
+};
 
 const historyOptions: { value: HistoryMode; label: string }[] = [
   {value: 'DEFAULT', label: '使用会话历史'},
@@ -170,6 +223,7 @@ export function ChatComposer({
   recovery?: React.ReactNode;
   initiallyCompact?: boolean;
 }) {
+  const {isDark} = useThemeContext();
   const composing = useRef(false);
   const container = useRef<HTMLDivElement>(null);
   const textAreaContainer = useRef<HTMLDivElement>(null);
@@ -240,7 +294,7 @@ export function ChatComposer({
     document.addEventListener('click', closeOutside, true);
     return () => document.removeEventListener('click', closeOutside, true);
   }, [statusOpen]);
-  return <>
+  return <ConfigProvider theme={isDark ? darkComposerTheme : composerTheme}>
     {collapsed && <div className="ai-composer-collapsed">
       <Button ref={expandButton} shape="circle" className="ai-scroll-button ai-composer-expand"
               aria-label="展开输入区"
@@ -340,21 +394,23 @@ export function ChatComposer({
                 </svg>} loading={busy}
                   disabled={blocked || (!value.trim() && !hasImageInput)} onClick={onSend}/>}</div>
     </Flex>
-    </Flex></>;
+    </Flex></ConfigProvider>;
 }
 
-export function TurnSelectors({state, defaults, disabled, directory, onToolsSettings, part = 'all'}: {
+export function TurnSelectors({state, defaults, disabled, directory, onToolsSettings, part = 'all', toolSelection}: {
   state: ReturnType<typeof useChatComposerDraft>;
   defaults: ChatDefaultSettings | undefined;
   disabled: boolean;
   directory: ReturnType<typeof useChatSelectionDirectory>;
   onToolsSettings: () => void;
   part?: 'all' | 'assistant' | 'tools';
+  toolSelection?: ReturnType<typeof useChatComposerDraft>['draft']['tools'];
 }) {
   const {draft, patch} = state;
   const [toolsOpen, setToolsOpen] = useState(false);
   const assistantRefs = draft.assistant.mode === 'INHERIT' ? [defaults?.assistant].filter(ref => ref != null) : draft.assistant.values;
-  const toolRefs = draft.tools.mode === 'INHERIT' ? defaults?.tools ?? [] : draft.tools.values;
+  const selectedTools = toolSelection ?? draft.tools;
+  const toolRefs = selectedTools.mode === 'INHERIT' ? defaults?.tools ?? [] : selectedTools.values;
   const assistants = [...new Map([...draft.assistant.values, ...directory.assistants.map(item => item.chatProfile)]
     .map(ref => [referenceKey(ref), ref])).values()];
   const tools = [...new Map([...toolRefs, ...draft.tools.values, ...directory.tools.map(toolBindingReference)]
@@ -363,14 +419,17 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
     draft.assistant.values[0] ? `ref:${referenceKey(draft.assistant.values[0])}` : undefined;
   const assistantLabel = draft.assistant.mode === 'INHERIT' ? '助手 · 沿用' : draft.assistant.mode === 'NONE' ? '助手 · 不使用' :
     `助手 · ${draft.assistant.values[0] ? directory.assistantName(draft.assistant.values[0]) : '请选择'}`;
-  const toolLabel = draft.tools.mode === 'INHERIT' ? '工具 · 沿用' : draft.tools.mode === 'NONE' ? '工具 · 不使用' :
+  const toolLabel = selectedTools.mode === 'INHERIT' ? '工具 · 沿用' : selectedTools.mode === 'NONE' ? '工具 · 不使用' :
     `工具 · ${toolRefs.map(directory.toolName).join('、') || '请选择'}`;
-  const toolActive = draft.tools.mode !== 'NONE' && toolRefs.length > 0;
+  const toolActive = selectedTools.mode !== 'NONE' && toolRefs.length > 0;
 
   function chooseTool(ref: DefinitionRef<'binding'>, checked: boolean) {
     const values = checked ? [...toolRefs.filter(item => referenceKey(item) !== referenceKey(ref)), ref]
       : toolRefs.filter(item => referenceKey(item) !== referenceKey(ref));
-    patch({tools: values.length ? {mode: 'OVERRIDE', values} : {mode: 'NONE', values: []}, toolSettings: undefined});
+    patch({
+      tools: values.length ? {mode: 'OVERRIDE', values} : {mode: 'NONE', values: []},
+      toolSettings: undefined, articleToolResolution: undefined
+    });
   }
   return <>
     {part !== 'tools' && <Select
@@ -409,14 +468,18 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
                                         if (open) directory.open();
                                       }} content={<Flex vertical gap={8} role="dialog" aria-label="工具选择"
                                                         className="ai-tool-picker">
-      <Button size="small" type={draft.tools.mode === 'INHERIT' ? 'primary' : 'text'}
+      <Button size="small" type={selectedTools.mode === 'INHERIT' ? 'primary' : 'text'}
               onClick={() => {
-                patch({tools: {mode: 'INHERIT', values: []}, toolSettings: undefined});
+                patch({
+                  tools: {mode: 'INHERIT', values: []},
+                  toolSettings: undefined,
+                  articleToolResolution: undefined
+                });
                 setToolsOpen(false);
               }}>沿用会话配置</Button>
-      <Button size="small" type={draft.tools.mode === 'NONE' ? 'primary' : 'text'}
+      <Button size="small" type={selectedTools.mode === 'NONE' ? 'primary' : 'text'}
               onClick={() => {
-                patch({tools: {mode: 'NONE', values: []}, toolSettings: undefined});
+                patch({tools: {mode: 'NONE', values: []}, toolSettings: undefined, articleToolResolution: undefined});
                 setToolsOpen(false);
               }}>不使用工具</Button>
       <Typography.Text type="secondary">选择工具（可多选）</Typography.Text>
@@ -436,7 +499,7 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
       <Button size="small" color="default" variant="outlined" disabled={disabled} aria-label="工具使用方式"
               aria-description={toolLabel} aria-haspopup="dialog" aria-expanded={toolsOpen && !disabled}
               className={`ai-composer-control ai-tool-selector${toolActive ? ' ai-tool-selector-active' : ''}`}
-              title={draft.tools.mode === 'INHERIT' && toolRefs.length ? `沿用 · ${toolRefs.map(directory.toolName).join('、')}` : toolLabel}>
+              title={selectedTools.mode === 'INHERIT' && toolRefs.length ? `沿用 · ${toolRefs.map(directory.toolName).join('、')}` : toolLabel}>
         <ComposerChoiceLabel icon="ToolOutlined">{toolLabel}</ComposerChoiceLabel>
       </Button>
     </Popover>}

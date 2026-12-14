@@ -34,8 +34,17 @@ function reveal(row: HTMLUListElement | null, key: string | undefined, focus = f
   return true;
 }
 
-export function ChatComposerAttachments({state, images, materialsDisabled, filesDisabled, generated, reviewFile}: {
+export function ChatComposerAttachments({
+                                          state,
+                                          materials,
+                                          images,
+                                          materialsDisabled,
+                                          filesDisabled,
+                                          generated,
+                                          reviewFile
+                                        }: {
   state?: ReturnType<typeof useChatComposerDraft>;
+  materials?: { items: ComposerMaterial[]; onChange: (items: ComposerMaterial[]) => void };
   images?: ReturnType<typeof useChatImages>;
   materialsDisabled?: boolean;
   filesDisabled?: boolean;
@@ -49,13 +58,18 @@ export function ChatComposerAttachments({state, images, materialsDisabled, files
 
   if (state) {
     const {draft, patch} = state;
-    for (const material of draft.materials) {
+    const items = materials?.items ?? draft.materials;
+    for (const material of items) {
       attachments.push({
         key: `material:${JSON.stringify(material.selection)}`, label: materialLabel(material),
         details: <>
           <div>版本 {material.selection.version}</div>
           {material.preview && <div>{material.preview}</div>}</>,
-        remove: materialsDisabled ? undefined : () => patch({materials: draft.materials.filter(item => item !== material)})
+        remove: materialsDisabled ? undefined : () => {
+          const remaining = items.filter(item => item !== material);
+          if (materials) materials.onChange(remaining);
+          else patch({materials: remaining});
+        }
       });
     }
     if (draft.rewriteSource) attachments.push({

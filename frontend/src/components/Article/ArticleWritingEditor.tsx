@@ -2678,6 +2678,7 @@ function EditorSession({
                         target={target} subjectId={subjectId} chatUserId={chatUserId}
                         title={model.title} initialConversationId={quickSidebar?.conversationId ?? aiConversationId}
                         base={aiBase}
+                        savedArticleRevision={currentDetail.article.revisionNo}
                         quickOperation={quickSidebar?.operation} onQuickModel={quick.onModel}
                         quickConfigurationRequest={quickConfigurationRequest}
                         onContinueTranslation={continueQuickTranslation}

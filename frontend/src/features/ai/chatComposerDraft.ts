@@ -16,6 +16,7 @@ interface ComposerDraft {
   historyMode: HistoryMode;
   assistant: ChatCommandIntent['assistant'];
   tools: ChatCommandIntent['tools'];
+  articleToolResolution?: 'skip-article' | 'skip-tools';
   toolSettings?: ToolChatChoice;
   thinking?: { model: string; value: string };
   rewriteSource?: ResultSelection;

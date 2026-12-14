@@ -49,6 +49,7 @@ const tabIcons = {tasks: FilePenLine, images: ImageIcon, directory: MessagesSqua
 type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'sharedConfig'> & {
   active: boolean;
   focusRequest: number;
+  savedArticleRevision: number;
   onNavigate: (open: () => void, description?: string) => void;
   canInsertImage?: boolean;
   onInsertImage?: (result: ArticleImageResult) => Promise<void>;
@@ -627,6 +628,14 @@ export default function ArticleAiSidebar(props: Props) {
                                  configurationUnavailableMessage: !loading && !chat.requestedModel && chat.unavailable
                                    ? '会话配置已失效，请重新选择模型和预算。' : undefined,
                                  onOpenConfiguration: () => setTab('settings'),
+                                 defaultArticle: {
+                                   label: props.title,
+                                   selection: {
+                                     resourceType: 'article', resourceId: target.articleId,
+                                     version: String(props.savedArticleRevision)
+                                   },
+                                   hasUnsavedChanges: !props.clean || !!props.base.draftId,
+                                 },
                                  renderMaterialPicker: controls => <ArticleChatMaterials {...controls} target={target}
                                                                                          base={props.base}
                                                                                          active={messagesVisible}

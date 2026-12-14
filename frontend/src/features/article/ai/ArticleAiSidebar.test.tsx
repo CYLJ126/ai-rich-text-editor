@@ -64,7 +64,13 @@ const reply = <T,>(data: T) => ({httpStatus: 200, body: {success: true as const,
 const emptyPage = {records: [], nextCursor: null, hasMore: false, total: 0};
 const props: ComponentProps<typeof ArticleAiSidebar> = {
   target, active: true, focusRequest: 0, subjectId: 'subject', title: '待验文章', initialConversationId: conversation.conversationId,
-  base: {articleVersion: 1, revisionNo: 1}, instance: 'editor', clean: true, editable: true, chapters: [], documentBytes: 0,
+  base: {articleVersion: 1, revisionNo: 1},
+  savedArticleRevision: 1,
+  instance: 'editor',
+  clean: true,
+  editable: true,
+  chapters: [],
+  documentBytes: 0,
   capture: vi.fn(), onAdopt: vi.fn(), onNavigate: vi.fn(),
 };
 const context = {userId: props.subjectId, scope};
@@ -302,9 +308,15 @@ it('从添加菜单引用当前文章的固定选区', async () => {
     base: props.base, range: {nodeId: 'paragraph', from: 2, to: 5}, text: '选中文字', before: '', after: '',
   }));
   vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
-  render(<ArticleAiSidebar {...props} capture={capture}/>);
+  render(<ArticleAiSidebar {...props} capture={capture} savedArticleRevision={3}/>);
   await screen.findByText('已打开文章聊天');
-  const picker = vi.mocked(BusinessChatPanel).mock.lastCall?.[0].presentation?.renderMaterialPicker;
+  const presentation = vi.mocked(BusinessChatPanel).mock.lastCall?.[0].presentation;
+  expect(presentation?.defaultArticle).toEqual({
+    label: props.title,
+    selection: {resourceType: 'article', resourceId: target.articleId, version: '3'},
+    hasUnsavedChanges: false,
+  });
+  const picker = presentation?.renderMaterialPicker;
   expect(picker).toBeDefined();
   const onChange = vi.fn();
   render(<ConfigProvider theme={{token: {motion: false}}}>

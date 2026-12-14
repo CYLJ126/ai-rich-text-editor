@@ -40,7 +40,7 @@ import {
   type ConversationTitleMetadata
 } from '@/services/arte-ai';
 import {type ChatTestConfig, DEFAULT_CHAT_CONFIG, matchesModel, modelOptionKey} from './config';
-import {type BrowserContext} from './storage';
+import {type BrowserContext, readValue, storageKey, writeValue} from './storage';
 import {type ConfigurationRejected} from './configurationInvalidation';
 import {hasAvailableBudget, isActive, isUserStoppedGeneration, useChatSession} from './useChatSession';
 import {StreamingMarkdownText} from './MarkdownText';
@@ -74,7 +74,7 @@ import {
 } from './ChatComposer';
 import {useChatCommands} from './useChatCommands';
 import {type ChatResultEvidence, type VisionChatPart} from '@/services/arte-ai/chatCommands';
-import {useChatComposerDraft} from './chatComposerDraft';
+import {type ComposerMaterial, useChatComposerDraft} from './chatComposerDraft';
 import {ChatComposerAttachments} from './ChatComposerAttachments';
 import {
   ChatAttachmentMenu,
@@ -194,6 +194,14 @@ export default function BusinessChatPanel({
   const chat = useChatSession(readingConfig, conversation, onUpdated, option?.limits.maxInputBytes, onConfigurationRejected, context,
     !!config && !configurationUnavailable && writable && (publicSend || !assistantUnavailable), writable, onTitleUpdated, undefined, !publicSend);
   const draftState = useChatComposerDraft(context, conversationId, workArea, presentation?.initialMaterials ?? []);
+  const currentChoices = draftState.draft;
+  const defaultArticle = presentation?.defaultArticle;
+  const articlePreferenceKey = storageKey(context, 'chat-omit-default-article', JSON.stringify([workArea, conversationId]));
+  const [omitDefaultArticle, setOmitDefaultArticle] = useState(() => {
+    if (!defaultArticle) return false;
+    const saved = readValue<boolean>(articlePreferenceKey, true);
+    return !!saved.warning || saved.value === true;
+  });
   const draft = publicSend ? draftState.draft.text : chat.draft;
   const changeDraft = publicSend ? (text: string) => draftState.patch({text}) : chat.setDraft;
   const [acceptedRun, setAcceptedRun] = useState<string | null>(null);
@@ -212,6 +220,11 @@ export default function BusinessChatPanel({
     artifactVersion: string;
   }>();
   const imageMode = publicSend && !!selectedMediaKey;
+  const articleInTurn = publicSend && writable && !imageMode && !omitDefaultArticle && !currentChoices.rewriteSource &&
+  currentChoices.articleToolResolution !== 'skip-article' ? defaultArticle : undefined;
+  const materials = articleInTurn ? [articleInTurn, ...currentChoices.materials] : currentChoices.materials;
+  const turnTools = articleInTurn && currentChoices.articleToolResolution === 'skip-tools'
+    ? {mode: 'NONE' as const, values: []} : currentChoices.tools;
   const selectedMedia = imageMode ? mediaOptions.find(model => modelOptionKey(model) === selectedMediaKey) : undefined;
   const chosenMediaBudget = mediaBudgetChoice?.modelKey === selectedMediaKey ? mediaBudgetChoice?.budget : undefined;
   const mediaBudget = selectedMedia?.budgetRefs.find(value => value === chosenMediaBudget) ?? selectedMedia?.budgetRefs[0];
@@ -254,7 +267,8 @@ export default function BusinessChatPanel({
   const thinkingEffort = thinkingValue === 'off' ? undefined : thinkingValue;
   const command = useChatCommands(context, conversationId, workArea, publicSend, draftState.draft.revision,
     JSON.stringify([config, dirty, writable, conversation.state, !!location, thinkingCapability, thinkingValue, configurationUnavailable,
-      selectedMediaKey, mediaBudget, selectedImage, images.items.map(item => [item.clientId, item.draft?.contentVersion, item.removal?.key])]), (receipt, revision, observeImmediately, media) => {
+      articleInTurn?.selection, selectedMediaKey, mediaBudget, selectedImage,
+      images.items.map(item => [item.clientId, item.draft?.contentVersion, item.removal?.key])]), (receipt, revision, observeImmediately, media) => {
       if (revision) {
         draftState.syncAccepted(revision);
       }
@@ -274,8 +288,31 @@ export default function BusinessChatPanel({
   const [settingsNotice, setSettingsNotice] = useState('');
   const originalPublicSend = !!command.pending || command.unregistered;
   const sendAwaitingConfirmation = originalPublicSend && !command.sending;
-  const currentChoices = draftState.draft;
-  const effectiveTools = currentChoices.tools.mode === 'INHERIT' ? command.defaults?.settings.tools ?? [] : currentChoices.tools.values;
+  const effectiveTools = turnTools.mode === 'INHERIT' ? command.defaults?.settings.tools ?? [] : turnTools.values;
+
+  function updateMaterials(items: ComposerMaterial[]) {
+    if (!defaultArticle) {
+      draftState.patch({materials: items, rewriteSource: undefined});
+      return;
+    }
+    const isFormalArticle = ({selection}: ComposerMaterial) => selection.resourceType === 'article' &&
+      selection.resourceId === defaultArticle.selection.resourceId && !selection.draftId && !selection.rangeRef;
+    const includesArticle = items.some(isFormalArticle);
+    const changed = includesArticle !== !!articleInTurn;
+    if (changed) {
+      const omit = !includesArticle;
+      if (!writeValue(articlePreferenceKey, omit, true)) {
+        setSettingsNotice('未能保存文章引用偏好。请检查浏览器存储后再试。');
+        return;
+      }
+      setSettingsNotice('');
+      setOmitDefaultArticle(omit);
+    }
+    draftState.patch({
+      materials: items.filter(item => !isFormalArticle(item)), rewriteSource: undefined,
+      articleToolResolution: changed ? undefined : currentChoices.articleToolResolution
+    });
+  }
   const thinkingProblem = !publicSend || !config ? ''
     : !option && thinkingChoice ? '正在核对已应用模型的思考能力，请刷新模型配置后重试。'
       : thinkingChoice && thinkingChoice.model !== thinkingModel ? '正在更新本轮思考设置。'
@@ -328,8 +365,9 @@ export default function BusinessChatPanel({
   const toolChoiceInvalid = !!currentToolChoice && (!currentToolChoice.toolBindingIds.length || !chat.budget ||
     !currentToolChoice.budgetLimits.some(b => b.currency === chat.budget?.currency) ||
     currentToolChoice.budgetLimits.some(b => !/^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(b.amount)));
-  const incompleteSelection = publicSend && [currentChoices.assistant, currentChoices.tools].some(value => value.mode === 'OVERRIDE' && !value.values.length);
-  const incompatibleMaterials = publicSend && effectiveTools.length > 0 && (currentChoices.materials.length > 0 || !!currentChoices.rewriteSource);
+  const incompleteSelection = publicSend && [currentChoices.assistant, turnTools].some(value => value.mode === 'OVERRIDE' && !value.values.length);
+  const incompatibleMaterials = publicSend && effectiveTools.length > 0 && (materials.length > 0 || !!currentChoices.rewriteSource);
+  const articleToolConflict = !!articleInTurn && incompatibleMaterials;
 
   const documentItems = images.items.filter(item => isChatDocument(item.mediaType));
   const imageItems = images.items.filter(item => !isChatDocument(item.mediaType));
@@ -345,6 +383,10 @@ export default function BusinessChatPanel({
   }
   const imageCount = imageItems.length + (selectedImage ? 1 : 0);
   const hasImages = imageCount > 0;
+  const canSkipArticleForTools = !currentChoices.materials.length && !hasImages && !hasDocuments;
+  const materialsConflictReason = articleToolConflict
+    ? canSkipArticleForTools ? '文章与工具不能同时用于本轮，请选择发送方式。' : '本轮还有其他资料或附件。使用工具前请先移除它们。'
+    : '本轮包含固定资料，请将工具设为仅本轮不使用。';
   const materialsUnavailable = !writable ? '当前空间只读。' : location ? '请返回最新聊天后再添加。'
     : imageMode ? '当前生图模式只接收文字描述。' : undefined;
   const attachmentsUnavailable = materialsUnavailable ?? (!config ? '请先选择聊天模型。' : undefined);
@@ -381,7 +423,7 @@ export default function BusinessChatPanel({
       return;
     }
     if (publicSend) {
-      if (!config || !chat.executionState || thinkingProblem || !draftState.persist()) return;
+      if (!config || !chat.executionState || thinkingProblem || incompatibleMaterials || !draftState.persist()) return;
       followLatest();
       void command.start({
         conversationId,
@@ -406,8 +448,8 @@ export default function BusinessChatPanel({
         },
         timeoutSeconds: config.timeoutSeconds,
         assistant: currentChoices.assistant,
-        tools: currentChoices.tools,
-        resources: [...currentChoices.materials.map(material => material.selection), ...documentSelections],
+        tools: turnTools,
+        resources: [...materials.map(material => material.selection), ...documentSelections],
         historyMode: currentChoices.historyMode,
         ...(currentChoices.rewriteSource ? {rewriteSource: currentChoices.rewriteSource} : {}),
         ...(toolChoices ? {
@@ -517,6 +559,7 @@ export default function BusinessChatPanel({
           text: value.actions.text,
           tools: {mode: 'OVERRIDE', values: refs},
           materials: [], rewriteSource: undefined, historyMode: 'EXCLUDE_MANAGED',
+          articleToolResolution: defaultArticle ? 'skip-article' : undefined,
           toolSettings: {
             toolBindingIds: refs.map(ref => ref.id),
             readOnly: true,
@@ -552,6 +595,7 @@ export default function BusinessChatPanel({
         materials: [],
         assistant: {mode: 'NONE', values: []},
         tools: {mode: 'NONE', values: []},
+        articleToolResolution: undefined,
         toolSettings: undefined,
       });
       requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
@@ -820,6 +864,7 @@ export default function BusinessChatPanel({
            action={retry && <Button onClick={retry}>重试</Button>}/> : null;
   const hasPendingFees = pendingFees.budgetRef === config?.budgetRef && pendingFees.count > 0;
   const recoveryStatus = '上一条消息的发送结果待确认。';
+  const toolBudgetStatus = '请选择工具并填写模型及工具所需币种的本次费用上限。';
   const configurationStatus = dirty ? presentation?.configurationPendingMessage || '请完成配置后再发送。'
     : !config ? '请选择模型和兼容预算。' : '';
   const reason = !writable ? '此空间当前只读，不能创建新调用。' : chat.recoveryBlocked ? t('recovery.damaged')
@@ -829,13 +874,13 @@ export default function BusinessChatPanel({
         : incompleteSelection ? '请选择本轮指定的助手或工具。'
           : publicSend && !command.ready ? '正在核对会话配置与原发送。'
             : publicSend && located.active ? '返回最新聊天后可发送新消息。'
-              : incompatibleMaterials ? '本轮包含固定资料，请将工具设为仅本轮不使用。'
+                : incompatibleMaterials ? materialsConflictReason
     : pending || toolPending ? t('recovery.confirmOriginal')
       : chat.executionLoading || chat.executionError || !chat.executionState ? t('recovery.occupancyUnknown')
         : chat.executionState.activeExecution || chat.activeIds.length || runBusy ? t('recovery.busy')
                         : configurationStatus ? configurationStatus
                           : toolModelUnsupported ? '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。'
-            : toolChoiceInvalid ? '请选择工具并填写模型及工具所需币种的本次费用上限。'
+                            : toolChoiceInvalid ? toolBudgetStatus
                               : thinkingProblem ? thinkingProblem
                 : chat.historyLoading ? '正在恢复历史…' : chat.historyError ? '历史读取失败，请刷新状态。'
                   : chat.budgetLoading ? '正在刷新预算…' : chat.budgetError ? '预算读取失败，请刷新状态。'
@@ -885,9 +930,9 @@ export default function BusinessChatPanel({
     chat.historyError && '历史读取失败，请刷新状态。',
     !imageMode && chat.budgetError && '预算读取失败，请刷新状态。',
     !imageMode && incompleteSelection && '请选择本轮指定的助手或工具。',
-    !imageMode && incompatibleMaterials && '本轮包含固定资料，请将工具设为仅本轮不使用。',
+    !imageMode && incompatibleMaterials && materialsConflictReason,
     !imageMode && toolModelUnsupported && '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。',
-    !imageMode && toolChoiceInvalid && '请选择工具并填写模型及工具所需币种的本次费用上限。',
+    !imageMode && toolChoiceInvalid && toolBudgetStatus,
     !imageMode && thinkingProblem,
     !imageMode && tooLarge && '本轮文本超过模型输入字节上限。',
   ].filter((value): value is string => typeof value === 'string' && !!value);
@@ -1329,9 +1374,14 @@ export default function BusinessChatPanel({
                     }}
                     onFiles={(files, kind) => images.add(files, attachmentRestrictions, kind)}
                     materialsUnavailable={materialsUnavailable}
+                    currentArticle={defaultArticle && {
+                      selected: !!articleInTurn,
+                      unavailable: materialsUnavailable ?? (materials.length >= 16 ? '最多添加 16 项资料。' : undefined),
+                      onAdd: () => updateMaterials([...materials, defaultArticle]),
+                    }}
                     renderMaterials={materialPicker && (onClose => materialPicker({
-                      materials: draftState.draft.materials,
-                      onChange: materials => draftState.patch({materials, rewriteSource: undefined}),
+                      materials,
+                      onChange: updateMaterials,
                       disabled: !!materialsUnavailable,
                       onClose,
                     }))}/>}
@@ -1340,6 +1390,8 @@ export default function BusinessChatPanel({
                   statusItems={statusItems} hasStatusDetails={hasStatusDetails}
                   statusAction={showConfigurationAction ?
                     <Button type="link" size="small" onClick={openConfiguration}>查看配置</Button> :
+                    writable && currentChoices.articleToolResolution === 'skip-article' && displayedStatus === toolBudgetStatus ?
+                      <Button type="link" size="small" onClick={showToolSettings}>设置工具预算</Button> :
                     failedAttachment && displayedStatus === attachmentFailure ?
                       <Button type="link" size="small"
                               onClick={() => setAttachmentReview({clientId: failedAttachment.clientId})}>查看附件</Button> :
@@ -1382,6 +1434,10 @@ export default function BusinessChatPanel({
                         <Typography.Text type="warning">生图提示词最多 800 个字符。</Typography.Text>}
                     </Flex>}
                     <ChatComposerAttachments state={publicSend ? draftState : undefined} images={images}
+                                             materials={publicSend && defaultArticle ? {
+                                               items: materials,
+                                               onChange: updateMaterials
+                                             } : undefined}
                                              materialsDisabled={!writable} filesDisabled={!writable || !!location}
                                              reviewFile={attachmentReview}
                                              generated={selectedImage && {
@@ -1389,6 +1445,19 @@ export default function BusinessChatPanel({
                                                version: selectedImage.version,
                                                remove: () => setSelectedImage(undefined)
                                              }}/>
+                    {articleInTurn?.hasUnsavedChanges && <Typography.Text type="secondary">
+                      本轮引用已保存的正式正文。
+                    </Typography.Text>}
+                    {articleToolConflict && <Flex wrap gap={6}>
+                      <Button size="small" type="link" disabled={!writable || command.busy || sendAwaitingConfirmation}
+                              onClick={() => draftState.patch({articleToolResolution: 'skip-tools'})}>带文章，本轮停用工具</Button>
+                      <Button size="small" type="link"
+                              disabled={!writable || command.busy || sendAwaitingConfirmation || !canSkipArticleForTools}
+                              onClick={() => draftState.patch({articleToolResolution: 'skip-article'})}>使用工具，本轮跳过文章</Button>
+                    </Flex>}
+                    {!imageMode && defaultArticle && !omitDefaultArticle && currentChoices.articleToolResolution === 'skip-article' &&
+                      <Typography.Text type="secondary" role="status">本轮跳过文章
+                        · {defaultArticle.label}</Typography.Text>}
                   </>}
                   historyControl={publicSend && !imageMode && <ChatHistorySelector state={draftState} disabled={!writable}/>}
                   exampleAction={!imageMode && showExamples &&
@@ -1466,6 +1535,7 @@ export default function BusinessChatPanel({
                                            onClick={() => void chat.regenerate()}>重试确认原重新生成</Button>}
                   </>} controls={!imageMode && <>
       {publicSend ? <TurnSelectors state={draftState} defaults={command.defaults?.settings} directory={directory}
+                                   toolSelection={turnTools}
                                    disabled={!writable || !!currentChoices.rewriteSource}
                                    onToolsSettings={showToolSettings}/> :
         !assistantChat && <Button className="ai-composer-control" size="small" color="default" variant="outlined"
@@ -1477,6 +1547,7 @@ export default function BusinessChatPanel({
                   compactControls={publicSend && !imageMode ?
                     <TurnSelectors part="tools"
                                    state={draftState} defaults={command.defaults?.settings} directory={directory}
+                                   toolSelection={turnTools}
                                    disabled={!writable || !!currentChoices.rewriteSource}
                                    onToolsSettings={showToolSettings}/> : undefined}
                   overflowActive={!imageMode && (effectiveTools.length > 0 || !!thinkingEffort)}

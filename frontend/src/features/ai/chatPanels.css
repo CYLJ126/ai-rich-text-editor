@@ -824,6 +824,12 @@
   position: relative;
   inset: auto;
   flex: none;
+  color: var(--ant-color-primary-text, #176b43);
+}
+
+.ai-composer-expand.ai-scroll-button.ant-btn:not(:disabled):is(:hover, :active) {
+  background: var(--ant-color-primary-bg, #dff2e6);
+  color: var(--ant-color-primary-text, #176b43);
 }
 
 .ai-composer-collapsed-indicator {
@@ -874,7 +880,6 @@
 .ai-composer-status-summary > .ant-btn {
   flex: none;
   padding-inline: 4px;
-  color: #348455;
 }
 
 .ai-composer-status-details {
@@ -1106,7 +1111,6 @@
 .ai-composer-control.ant-btn:not(:disabled):hover,
 .ai-composer-control.ant-btn:not(:disabled):focus {
   border-color: #64bd89;
-  color: inherit;
 }
 
 .ai-composer-control.ant-btn:not(:disabled):focus {
@@ -1162,10 +1166,6 @@
   overflow-y: auto;
 }
 
-.ai-tool-picker .ant-btn-primary {
-  background: #64bd89;
-}
-
 .ai-examples {
   width: min(320px, calc(100vw - 48px));
   max-height: min(360px, 50vh);
@@ -1201,11 +1201,6 @@
 .ai-compose-send {
   flex: none;
   margin-inline-start: auto;
-}
-
-:is(.ai-compose-send, .ai-composer-collapsed-action) .ant-btn-primary:not(:disabled) {
-  background: #64bd89;
-  border-color: #64bd89;
 }
 
 :is(.ai-compose-send, .ai-composer-collapsed-action) .ai-composer-recovery.ant-btn:not(:disabled) {

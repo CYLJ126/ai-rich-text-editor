@@ -149,6 +149,171 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('文章侧栏默认资料', () => {
+  const reference = (version: string) => ({resourceType: 'article', resourceId: 'a1', version});
+  const model: api.ChatModelOption = {
+    displayName: '测试模型', binding: request.binding, capability: request.capability,
+    contextWindowTokens: 32768, budgetRefs: ['budget'], toolCallsSupported: true,
+    limits: {
+      maxInputTokens: 32768,
+      maxOutputTokens: 512,
+      maxInputBytes: 65536,
+      maxOutputBytes: 65536,
+      maxTimeoutSeconds: 120
+    },
+    defaults: {maxInputTokens: 32768, maxOutputTokens: 512, timeoutSeconds: 60},
+  };
+
+  function panel(version?: string, unsaved = false) {
+    return <ConfigProvider theme={{token: {motion: false}}}><BusinessChatPanel
+      config={config} context={context} conversation={conversation} options={[model]} dirty={false}
+      presentation={{
+        publicSend: true, workArea: version ? 'article:a1' : 'chat', defaultArticle: version ? {
+          label: '示例正文', selection: reference(version), hasUnsavedChanges: unsaved,
+        } : undefined
+      }}
+      t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
+      onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/></ConfigProvider>;
+  }
+
+  function setupSend(tools: publicChat.ChatDefaultSettings['tools'] = []) {
+    const settings = {assistant: null, tools};
+    vi.mocked(publicChat.getChatDefaults).mockResolvedValue({version: 7, settings});
+    vi.mocked(publicChat.getChatCommandStatus).mockResolvedValue(null);
+    vi.mocked(publicChat.getRecentChatCommands).mockResolvedValue([]);
+    vi.mocked(discoverToolChat).mockResolvedValue(result({enabled: true}));
+    vi.mocked(availableToolBudgets).mockResolvedValue(result({price: null, accounts: []}));
+    vi.mocked(publicChat.preflightChat).mockImplementation(async ({intent}) => ({
+      confirmation: 'preview-token',
+      effective: settings,
+      kind: 'toolLimits' in intent && intent.toolLimits ? 'RUN' : 'INVOCATION',
+      fees: [{currency: 'CNY', amount: '0.20'}],
+      inputTokens: 30,
+      maxInputTokens: 32768,
+      maxOutputTokens: 512,
+      historyTurnIds: [],
+      materials: null,
+      expiresAt: '2099-11-14T10:00:00Z',
+      canReuse: false,
+      canRemember: true,
+      accountRefs: ['budget'],
+    }));
+    vi.mocked(publicChat.sendChatCommand).mockImplementation(async ({intent}, operationKey) => ({
+      conversationId: conversation.conversationId, operationKey,
+      kind: 'toolLimits' in intent && intent.toolLimits ? 'RUN' : 'INVOCATION', state: 'ACCEPTED',
+      deadline: '2099-11-14T10:00:00Z', acceptedAt: conversation.createdAt,
+      turnId: 'turn', executionId: 'execution',
+    }));
+  }
+
+  const compose = (text: string) => fireEvent.change(screen.getByRole('textbox', {name: '输入问题'}), {target: {value: text}});
+  const send = () => screen.getByRole('button', {name: '发送'});
+  const article = () => screen.queryByRole('button', {name: '查看文章 · 示例正文'});
+  const openAdd = () => fireEvent.click(screen.getByRole('button', {name: '添加附件或资料'}));
+
+  it('默认引用，保留会话内的移除选择，快捷加回后跟随已保存版本', async () => {
+    setupSend();
+    const first = render(panel('3'));
+    expect(article()).toBeInTheDocument();
+    openAdd();
+    let shortcut = await screen.findByRole('button', {name: '引用当前文章'});
+    expect(shortcut).toHaveAttribute('aria-disabled', 'true');
+    expect(shortcut).toHaveAccessibleDescription('已引用');
+    fireEvent.click(shortcut);
+    expect(screen.getAllByRole('button', {name: '查看文章 · 示例正文'})).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', {name: '移除文章 · 示例正文'}));
+    first.rerender(panel('4'));
+    expect(article()).not.toBeInTheDocument();
+    first.unmount();
+    const view = render(panel('4'));
+    expect(article()).not.toBeInTheDocument();
+    openAdd();
+    shortcut = await screen.findByRole('button', {name: '引用当前文章'});
+    expect(shortcut).toHaveAttribute('aria-disabled', 'false');
+    fireEvent.click(shortcut);
+    expect(article()).toBeInTheDocument();
+    expect(publicChat.preflightChat).not.toHaveBeenCalled();
+    view.rerender(panel('5', true));
+    expect(screen.getByText('本轮引用已保存的正式正文。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '查看文章 · 示例正文'}));
+    expect(await screen.findByText('版本 5')).toBeInTheDocument();
+    compose('请点评新版');
+    await waitFor(() => expect(send()).toBeEnabled());
+    fireEvent.click(send());
+    await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+    expect(vi.mocked(publicChat.sendChatCommand).mock.calls[0][0].intent).toMatchObject({resources: [reference('5')]});
+    view.unmount();
+    render(panel('6'));
+    expect(article()).toBeInTheDocument();
+  });
+
+  it('用普通聊天页时没有默认资料和快捷项', async () => {
+    setupSend();
+    render(panel());
+    openAdd();
+    expect(await screen.findByRole('button', {name: '上传图片'})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: '引用当前文章'})).not.toBeInTheDocument();
+    expect(article()).not.toBeInTheDocument();
+  });
+
+  it('文章在预检期间保存新版时，保留问题并按新版重新预检', async () => {
+    setupSend();
+    const quote = vi.mocked(publicChat.preflightChat).getMockImplementation();
+    if (!quote) throw new Error('需要预检响应');
+    let releasePreflight = () => {
+    };
+    const paused = new Promise<void>(resolve => {
+      releasePreflight = resolve;
+    });
+    vi.mocked(publicChat.preflightChat).mockImplementationOnce(async (...args) => {
+      await paused;
+      return quote(...args);
+    });
+    const view = render(panel('4'));
+    compose('请核对最新版');
+    await waitFor(() => expect(send()).toBeEnabled());
+    fireEvent.click(send());
+    await waitFor(() => expect(publicChat.preflightChat).toHaveBeenCalledOnce());
+    view.rerender(panel('5'));
+    releasePreflight();
+    await screen.findAllByText('发送内容或配置已更改，请重新发送。');
+    expect(publicChat.sendChatCommand).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', {name: '输入问题'})).toHaveValue('请核对最新版');
+    fireEvent.click(send());
+    await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+    expect(vi.mocked(publicChat.sendChatCommand).mock.calls[0][0].intent).toMatchObject({resources: [reference('5')]});
+  });
+
+  it.each(['带文章，本轮停用工具', '使用工具，本轮跳过文章'])('工具冲突选择「%s」只作用于本轮', async action => {
+    const tools = [{type: 'binding' as const, id: 'tool', version: '1'}];
+    setupSend(tools);
+    render(panel('7'));
+    compose('保留这条问题');
+    const resolve = await screen.findByRole('button', {name: action});
+    expect(article()).toBeInTheDocument();
+    expect(send()).toBeDisabled();
+    fireEvent.click(resolve);
+    expect(screen.getByRole('textbox', {name: '输入问题'})).toHaveValue('保留这条问题');
+    const skipArticle = action.startsWith('使用工具');
+    if (skipArticle) {
+      expect(article()).not.toBeInTheDocument();
+      expect(screen.getByText('本轮跳过文章 · 示例正文')).toBeInTheDocument();
+      fireEvent.click(await screen.findByRole('button', {name: '设置工具预算'}));
+      fireEvent.change(await screen.findByRole('textbox', {name: '工具聊天总费用上限'}), {target: {value: '2.00'}});
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', {name: 'Close'}));
+    }
+    await waitFor(() => expect(send()).toBeEnabled());
+    fireEvent.click(send());
+    await waitFor(() => expect(publicChat.sendChatCommand).toHaveBeenCalledOnce());
+    expect(vi.mocked(publicChat.sendChatCommand).mock.calls[0][0].intent).toMatchObject({
+      text: '保留这条问题', resources: skipArticle ? [] : [reference('7')],
+      tools: {mode: skipArticle ? 'INHERIT' : 'NONE', values: []}, historyMode: 'DEFAULT',
+    });
+    expect(await screen.findByRole('button', {name: '带文章，本轮停用工具'})).toBeInTheDocument();
+    expect(article()).toBeInTheDocument();
+  });
+});
+
 it.each([11, 20, 21])('loads the latest ten turns first and can load all earlier turns (%i total)', async total => {
   const turns: api.ConversationTurnResponse[] = Array.from({length: total}, (_, index) => ({
     turnId: `turn-${index + 1}`, conversationId: conversation.conversationId, sequence: index + 1,
