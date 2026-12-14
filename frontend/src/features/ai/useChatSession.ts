@@ -72,6 +72,8 @@ export interface InvocationView {
   /** 实时文字预览及已提交增量，完整结果优先展示；预览不证明执行成功。 */
   streamText?: string;
   streamAttemptId?: string;
+  streamReceivedAt?: number;
+  streamRecovery?: 'reconnecting' | 'polling';
 }
 
 interface PendingMessage {
@@ -294,6 +296,7 @@ export function useChatSession(
     publish({
       [id]: {
         streamText: appended,
+        streamReceivedAt: Date.now(),
         ...(pending.attemptId ? {streamAttemptId: pending.attemptId} : {}),
       },
     }, !!previous?.streamText);
@@ -643,8 +646,15 @@ export function useChatSession(
       queued.set(id, (queued.get(id) ?? false) || budgetChanged);
       schedule();
     };
+    const updateStreamRecovery = (id: string, streamRecovery: InvocationView['streamRecovery']) => {
+      const view = views.current[id];
+      if (view?.streamRecovery === streamRecovery || (view?.status && !isActive(view.status))) return;
+      publish({[id]: {streamRecovery}});
+    };
     const observe = async (id: string) => {
       while (valid() && watched.current.includes(id)) {
+        let connected = false;
+        let terminalNotified = false;
         try {
           // 状态查询与建连并行。避免慢 HTTP 查询挡住模型首段；SSE 重放仍覆盖 202 到建连间的完成事件。
           if (expiredCursors.current.has(id)) {
@@ -676,6 +686,7 @@ export function useChatSession(
                     offset + event.text.length,
                   );
                 } else if (['TERMINAL', 'CONTROL', 'STARTED', 'BUDGET_CHANGED'].includes(event.kind)) {
+                  if (event.kind === 'TERMINAL') terminalNotified = true;
                   enqueue(id, event.kind === 'BUDGET_CHANGED');
                 }
                 // 登记刷新事实后推进游标；读取耗尽后由显式刷新恢复权威状态。
@@ -684,7 +695,11 @@ export function useChatSession(
               {
                 signal: controller.signal,
                 onConnected: () => {
-                  if (valid()) setPollError(null);
+                  if (valid()) {
+                    connected = true;
+                    updateStreamRecovery(id, undefined);
+                    setPollError(null);
+                  }
                 },
                 onText: (delta) => {
                   if (valid() && watched.current.includes(id))
@@ -692,6 +707,9 @@ export function useChatSession(
                 },
               },
             );
+            if (valid() && connected && !terminalNotified && watched.current.includes(id)) {
+              updateStreamRecovery(id, 'reconnecting');
+            }
           }
         } catch (error) {
           if (!valid()) return;
@@ -706,7 +724,10 @@ export function useChatSession(
           if (error instanceof AiApiError && error.httpStatus === 410) {
             // 已裁剪游标不能静默跳过。恢复权威快照后采用低频 HTTP，避免不断重连同一过期游标。
             expiredCursors.current.add(id);
+            updateStreamRecovery(id, 'polling');
             await loadHistory();
+          } else if (!terminalNotified) {
+            updateStreamRecovery(id, 'reconnecting');
           }
         }
         if (valid() && watched.current.includes(id)) await delay();

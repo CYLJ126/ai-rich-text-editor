@@ -1186,6 +1186,88 @@ describe('progressive history and asynchronous notification refresh', () => {
     userMessage: {messageId: 'message', role: 'USER', content: [{text: '先显示问题'}], toolCalls: [], toolCallId: null},
     createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
   };
+  it('空会话居中显示首问提示，刷新出消息后恢复正常消息布局', async () => {
+    const view = render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]}
+                                           dirty={false} t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()}
+                                           onChooseModel={vi.fn()}
+                                           onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
+    const empty = await screen.findByText('开始你的第一个问题');
+    expect(empty.closest('.ai-message-content')).toHaveClass('is-empty');
+    expect(screen.getByLabelText('消息历史')).toContainElement(empty);
+
+    vi.mocked(api.queryTurnsOfConversation).mockResolvedValue(page([historyTurn]));
+    vi.mocked(api.getInvocationSnapshot).mockResolvedValue({
+      invocationId: 'inv',
+      status: completed,
+      result: null,
+      missing: false
+    });
+    fireEvent.click(screen.getByRole('button', {name: '刷新历史'}));
+    expect(await screen.findByText('先显示问题')).toBeVisible();
+    expect(view.container.querySelector('.ai-message-content')).not.toHaveClass('is-empty');
+    expect(screen.queryByText('开始你的第一个问题')).not.toBeInTheDocument();
+  });
+
+  it('在正文下方显示生成和断线恢复状态，完整结果上屏后移除提示', async () => {
+    const firstConnection = Promise.withResolvers<void>();
+    vi.mocked(api.watchInvocation).mockImplementationOnce(async (_query, _handler, options) => {
+      options.onConnected?.();
+      await firstConnection.promise;
+    }).mockImplementationOnce(async (_query, _handler, options) => {
+      options.onConnected?.();
+      await new Promise<void>(resolve => options.signal.addEventListener('abort', () => resolve(), {once: true}));
+    });
+    vi.mocked(api.queryTurnsOfConversation).mockResolvedValue(page([historyTurn]));
+    vi.mocked(api.getInvocationSnapshot).mockResolvedValue({
+      invocationId: 'inv',
+      status: {...completed, state: 'RUNNING', version: 1, budgetState: 'RESERVED', blocksConversation: true},
+      result: null,
+      missing: false,
+    });
+    render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                              t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
+                              onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
+    await waitFor(() => expect(api.watchInvocation).toHaveBeenCalledOnce());
+    const deliverText = vi.mocked(api.watchInvocation).mock.calls[0][2].onText;
+    if (!deliverText) throw new Error('需要流式文字处理函数');
+    await act(async () => deliverText({executionId: 'inv', attemptId: 'attempt', offset: 0, text: '首段回复'}));
+    const visible = await screen.findByText('首段回复');
+    const bubble = visible.closest<HTMLElement>('.ai-answer');
+    if (!bubble) throw new Error('需要回答消息框');
+    const reply = within(bubble);
+    expect(reply.getByText('正在生成…').closest('[role="status"]')).toBeInTheDocument();
+    await act(async () => firstConnection.reject(new TypeError('disconnected')));
+    expect(reply.getByText('连接中断，正在恢复接收…')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: 'recovery.refresh'}));
+    await waitFor(() => expect(api.watchInvocation).toHaveBeenCalledTimes(2));
+    expect(reply.getByText('正在生成…')).toBeVisible();
+
+    const completeText = '首段回复和完整的最后一段。';
+    vi.mocked(api.getInvocationSnapshot).mockResolvedValue({
+      invocationId: 'inv', status: {...completed, resultAvailable: true}, missing: false,
+      result: {
+        invocationId: 'inv', kind: 'GENERATION', result: {
+          value: {
+            resultId: 'answer', model: {providerId: 'qwen', modelId: 'qwen4-max', revision: null},
+            outputs: [{
+              messageId: 'assistant-final',
+              role: 'ASSISTANT',
+              content: [{text: completeText}],
+              toolCalls: [],
+              toolCallId: null
+            }],
+            finishReason: 'STOP', complete: true, structuredOutput: null,
+            usage: {basis: 'UNKNOWN', inputTokens: null, outputTokens: null, totalTokens: null}, sources: [],
+          }
+        }
+      },
+    });
+    const onEvent = vi.mocked(api.watchInvocation).mock.calls[1][1];
+    await act(async () => onEvent({executionId: 'inv', sequence: 1, kind: 'TERMINAL'}));
+    expect(await reply.findByText(completeText)).toBeVisible();
+    expect(bubble.querySelector('.ai-reply-stream-status')).not.toBeInTheDocument();
+  });
+
   it('preserves manual reading during streaming and follows layout growth after returning to the bottom', async () => {
     const originalObserver = globalThis.ResizeObserver;
     const observations: { callback: ResizeObserverCallback; targets: Set<Element>; disconnected: boolean }[] = [];
@@ -1912,6 +1994,7 @@ it('shows the recorded response byte limit and uncertainty beside a partial answ
   expect(await screen.findByText(/模型响应超过连接响应字节上限/)).toHaveTextContent('远端结果及费用仍待核对');
   expect(screen.getByText('部分回复')).toBeInTheDocument();
   expect(screen.getByText('已有部分回答')).toBeInTheDocument();
+  expect(screen.getByText('生成中断 · 已保留部分回复')).toBeInTheDocument();
   expect(screen.queryByText('recovery.unknown')).not.toBeInTheDocument();
   expect(api.turnsForChat).not.toHaveBeenCalled();
 });

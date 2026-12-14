@@ -8,6 +8,7 @@ import ToolReconciliationPanel from '@/features/aitool/ToolReconciliationPanel';
 import {type BrowserContext} from './storage';
 import {useToolChatRun} from './useToolChatRun';
 import MarkdownText, {StreamingMarkdownText} from './MarkdownText';
+import {type ReplyStreamPhase, ReplyStreamStatus} from './ReplyStreamStatus';
 import ChatMarkdownCitations from './ChatMarkdownCitations';
 import ChatCopyButton from './ChatCopyButton';
 import {RunThinkingPanel} from './RunThinkingPanel';
@@ -90,6 +91,11 @@ export default function ToolChatRunPanel({
     run.answer?.result.value.outputs
       .flatMap((m) => m.content.flatMap((p) => ('text' in p ? [p.text] : [])))
       .join('\n\n') ?? '';
+  const answerTerminal = !!status && runTerminal(status.state);
+  const answerStopping = stopPending || !!status?.cancellationRequested;
+  const previewPhase: ReplyStreamPhase | undefined = answerTerminal
+    ? status.state === 'CANCELLED' ? 'stopped' : status.state !== 'SUCCEEDED' ? 'previewInterrupted' : undefined
+    : answerStopping ? 'stopping' : run.paused ? 'paused' : run.readingWithoutStream ? 'polling' : 'generating';
 
   async function prepare(kind: 'rewrite' | 'refresh' | 'write') {
     if (
@@ -254,11 +260,9 @@ export default function ToolChatRunPanel({
           </div>
         )) : (
         <>
-          <StreamingMarkdownText text={run.text} mode={status && runTerminal(status.state) ? 'complete' :
-            stopPending || status?.cancellationRequested ? 'paused' : 'streaming'}/>
-          <Typography.Text type="secondary">
-            本轮模型文字预览，最终回答以 Run 完整结果为准。
-          </Typography.Text>
+          <StreamingMarkdownText text={run.text}
+                                 mode={answerTerminal ? 'complete' : answerStopping ? 'paused' : 'streaming'}/>
+          <ReplyStreamStatus text={run.text} phase={previewPhase}/>
         </>
         )}
       </ChatMarkdownCitations> : null}

@@ -1,9 +1,21 @@
-import type {ChatTestConfig} from './config';
-import {readValue, writeValue} from './storage';
+import {chatConfigSchema, type ChatTestConfig} from './config';
+import {type BrowserContext, readValue, sameScope, storageKey, writeValue} from './storage';
 
 type Entry = ChatTestConfig | 'cleared';
 type Source = 'article' | 'chat';
 const changedEvent = 'arte-ai-conversation-configuration-changed';
+
+export const recentConversationConfigurationKey = (context: BrowserContext) => storageKey(context, 'recentConfiguration');
+
+export function readRecentConversationConfiguration(context: BrowserContext) {
+  const stored = readValue<ChatTestConfig>(recentConversationConfigurationKey(context), true);
+  const parsed = chatConfigSchema.safeParse(stored.value);
+  return parsed.success && sameScope(parsed.data, context.scope) ? parsed.data : null;
+}
+
+export function rememberConversationConfiguration(context: BrowserContext, value: ChatTestConfig) {
+  return writeValue(recentConversationConfigurationKey(context), value, true);
+}
 
 export function readConversationConfiguration(key: string) {
   return readValue<Entry>(key, true);

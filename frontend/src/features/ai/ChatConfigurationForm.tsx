@@ -21,6 +21,7 @@ import {
   type ChatConfigValues,
   chatScopeSchema,
   type ChatTestConfig,
+  compatibleChatModel,
   DEFAULT_CHAT_CONFIG,
   matchesModel,
   modelOptionKey,
@@ -37,6 +38,7 @@ type Values = ChatConfigValues & { modelKey?: string };
 
 export default function ChatConfigurationForm({
                                                 restored,
+                                                recent,
                                                 sharedDiscovery,
                                                 invalidationRevision = 0,
                                                 onApply,
@@ -65,6 +67,7 @@ export default function ChatConfigurationForm({
                                                 onModelNeedsConfiguration,
                                               }: {
   restored: ChatTestConfig | null;
+  recent?: ChatTestConfig | null;
   sharedDiscovery?: ReturnType<typeof useConfigurationDiscovery>;
   invalidationRevision?: number;
   onApply: (config: ChatTestConfig, option: ChatModelOption) => void;
@@ -205,19 +208,23 @@ export default function ChatConfigurationForm({
     const options = reusable ? discovery.options : await discovery.load(parsed.data);
     if (!options) return;
     const previous = options.find((option) => matchesModel(values, option));
+    const recentOption = initialLoad && !previous && !restored && !edited.current && !externalModel
+      ? compatibleChatModel(options, recent ?? null) : undefined;
     // 旧模型失效时可预选当前唯一选项；下拉框有值只表示草稿已填充，不代表旧配置恢复成功。
     const requested = externalModel?.refresh ? options.find(item => modelOptionKey(item) === externalModel.key
       && item.resourceId === externalModel.resourceId) : undefined;
-    const option = externalModel?.refresh ? requested : previous ?? (options.length === 1 ? options[0] : undefined);
+    const option = externalModel?.refresh ? requested : previous ?? recentOption ?? (options.length === 1 ? options[0] : undefined);
     setRequestedModelError(externalModel?.refresh && !requested
       ? '待选择的精确模型版本当前不可用。请核对权限、发布状态、凭据和兼容预算；不会改用其他模型。' : '');
-    selectModel(option, previous ? values : undefined);
+    selectModel(option, previous ? values : recentOption && recent ? recent : undefined);
+    if (recentOption && recent) form.setFieldsValue({temperature: recent.temperature, topP: recent.topP});
     if (!initialLoad || !fixedScope) onDraftChange?.(form.getFieldsValue(true));
     if (externalModel?.refresh) {
       markDirty();
       setRequestedRevision(externalModel.revision);
     }
-    if (autoRestoreEmpty && !requireExplicitApply && !externalModel?.refresh && !refreshRevision && fixedScope && !restored && !edited.current && option && option.budgetRefs.length === 1) {
+    if (autoRestoreEmpty && !requireExplicitApply && !externalModel?.refresh && !refreshRevision && fixedScope && !restored &&
+      !edited.current && option && (recentOption || option.budgetRefs.length === 1)) {
       const valid = selectedChatConfigSchema(option).safeParse(form.getFieldsValue(true));
       if (valid.success) onRestore(valid.data, option);
     }

@@ -29,6 +29,7 @@ export function useToolChatRun(
   const [error, setError] = useState<unknown>(null);
   const [paused, setPaused] = useState(false);
   const [text, setText] = useState('');
+  const [readingWithoutStream, setReadingWithoutStream] = useState(false);
   const [revision, refresh] = useState(0);
   const notify = useRef(onStatus);
   notify.current = onStatus;
@@ -55,6 +56,7 @@ export function useToolChatRun(
       stream = null;
       child = null;
       setText('');
+      setReadingWithoutStream(false);
     };
     const previewText = (offset: number, value: string) => {
       if (
@@ -103,11 +105,18 @@ export function useToolChatRun(
             committed = '';
             attempt = undefined;
             const source = stream;
+            let terminalNotified = false;
+            const continueReading = () => {
+              if (valid() && !source.signal.aborted && child === id && !terminalNotified) {
+                setReadingWithoutStream(true);
+              }
+            };
             // 建连失败由权威查询继续恢复，不重新提交模型调用。
             void watchInvocation(
               {scope: context.scope, invocationId: id, afterSequence: 0},
               (event) => {
                 if (!valid() || source.signal.aborted || child !== id) return;
+                if (event.kind === 'TERMINAL') terminalNotified = true;
                 if (event.kind === 'OUTPUT' && event.text) {
                   previewText(committed.length, event.text);
                   committed += event.text;
@@ -122,9 +131,7 @@ export function useToolChatRun(
                   previewText(delta.offset, delta.text);
                 },
               },
-            ).catch(() => {
-              /* 已落库结果仍从原子调用读取。 */
-            });
+            ).then(continueReading, continueReading);
           }
           const snapshot = await getInvocationSnapshot(
             {scope: context.scope, invocationId: id},
@@ -275,6 +282,7 @@ export function useToolChatRun(
     budgets,
     events,
     text,
+    readingWithoutStream,
     error,
     paused,
     refresh: () => refresh((value) => value + 1),

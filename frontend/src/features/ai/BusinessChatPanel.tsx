@@ -42,8 +42,15 @@ import {
 import {type ChatTestConfig, DEFAULT_CHAT_CONFIG, matchesModel, modelOptionKey} from './config';
 import {type BrowserContext, readValue, storageKey, writeValue} from './storage';
 import {type ConfigurationRejected} from './configurationInvalidation';
-import {hasAvailableBudget, isActive, isUserStoppedGeneration, useChatSession} from './useChatSession';
+import {
+  hasAvailableBudget,
+  type InvocationView,
+  isActive,
+  isUserStoppedGeneration,
+  useChatSession
+} from './useChatSession';
 import {StreamingMarkdownText} from './MarkdownText';
+import {type ReplyStreamPhase, ReplyStreamStatus} from './ReplyStreamStatus';
 import ChatMarkdownCitations from './ChatMarkdownCitations';
 import ChatCopyButton from './ChatCopyButton';
 import {ACTION_SUCCESS_NOTICE_MS, useActionNotice} from './useActionNotice';
@@ -731,6 +738,22 @@ export default function BusinessChatPanel({
     if (id && (chat.pendingStop === id || chat.stopRequested === id)) return 'paused';
     return 'streaming';
   }
+
+  function replyPhase(id: string | undefined, view: InvocationView | undefined, hasResult: boolean): ReplyStreamPhase | undefined {
+    const status = view?.status;
+    if (status && !isActive(status)) {
+      if (status.state === 'SUCCEEDED') {
+        if (hasResult) return undefined;
+        return !located.active && status.resultAvailable && !view?.error ? 'reading' : 'resultUnavailable';
+      }
+      if (status.state === 'CANCELLED' || isUserStoppedGeneration(status)) return 'stopped';
+      return hasResult ? 'interrupted' : 'previewInterrupted';
+    }
+    if (located.active) return undefined;
+    if (replyMode(id, true) === 'paused') return 'stopping';
+    if (chat.pollPaused) return 'paused';
+    return view?.streamRecovery ?? 'generating';
+  }
   const locatedAnchor = useRef<{ id: string; offset: number } | null>(null);
   const positioned = useRef<string | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -949,7 +972,14 @@ export default function BusinessChatPanel({
     chat.pendingStop || chat.pollError || chat.pollPaused || pending
   );
 
-  const current = chat.invocationId ? chat.invocations[chat.invocationId] : undefined;
+  const currentId = chat.invocationId;
+  const current = currentId ? chat.invocations[currentId] : undefined;
+  const currentResult = current?.result?.kind === 'GENERATION' ? current.result.result.value : undefined;
+  const currentText = currentResult ? currentResult.outputs.map(messageText).join('\n\n') : current?.streamText ?? '';
+  const showUnlistedReply = !located.active && !!currentId && (!!currentText || current?.status?.thinkingEnabled === true) &&
+    !allTurns.some(turn => turn.invocationIds.includes(currentId));
+  const showEmptyHistory = !located.active && chat.historyLoaded && !chat.historyLoading && !chat.historyError &&
+    !allTurns.length && !showUnlistedReply && !acceptedRun && !toolCommand.saved?.acceptedId;
 
   return <Flex component="section" vertical className="ai-chat" aria-label="聊天内容">
     {confirmationContext}
@@ -1008,7 +1038,7 @@ export default function BusinessChatPanel({
       else if (movement > 1 && atBottom) following.current = true;
       updateBottomButton(node);
     }}>
-      <Flex vertical ref={messageContent} className="ai-message-content">
+      <Flex vertical ref={messageContent} className={`ai-message-content${showEmptyHistory ? ' is-empty' : ''}`}>
       {located.active && located.before && <Button loading={located.loading} onClick={() => {
         captureLocatedAnchor();
         void located.load('before');
@@ -1028,7 +1058,7 @@ export default function BusinessChatPanel({
         <Flex align="center" gap={8} role="status" className="ai-loading">
           <Spin size="small"/><Typography.Text>正在读取历史…</Typography.Text>
         </Flex>}
-      {!chat.historyLoading && !chat.historyError && !allTurns.length && <Empty description="开始你的第一个问题"/>}
+        {showEmptyHistory && <Empty description="开始你的第一个问题"/>}
       {allTurns.map(turn => {
         const candidates = turnCandidates(turn);
         const latestCandidate = candidates.at(-1);
@@ -1231,8 +1261,9 @@ export default function BusinessChatPanel({
                     ? <Typography.Text role="status">新版本结果和费用待核对</Typography.Text>
                     : latestStatus.state !== 'SUCCEEDED' &&
                       <Typography.Text role="status">新版本生成未完成，仍显示上一张成功图片</Typography.Text>)}
-            {!result && text && <Typography.Paragraph type="secondary"
-                                                      className="ai-muted">流式预览；最终结果以服务器记录为准。</Typography.Paragraph>}
+              {text && invocation?.status?.kind !== 'MEDIA' &&
+                <ReplyStreamStatus key={id} phase={replyPhase(id, invocation, !!result)} text={text}
+                                   receivedAt={invocation?.streamReceivedAt}/>}
               {!failureMessage && invocation?.status?.state === 'UNKNOWN' && invocation.status.blocksConversation === false &&
                 <Typography.Paragraph role="status">
                   {t('recovery.unknown')}{!blocked && ` ${t('recovery.canContinue')}`}
@@ -1342,15 +1373,17 @@ export default function BusinessChatPanel({
         captureLocatedAnchor();
         void located.load('after');
       }}>加载定位历史的较晚消息</Button>}
-        {!located.active && chat.invocationId && (current?.streamText || current?.status?.thinkingEnabled) &&
-          !allTurns.some(turn => chat.invocationId && turn.invocationIds.includes(chat.invocationId)) &&
+        {showUnlistedReply && currentId &&
         <MessageRow role="assistant"><Flex component="article" vertical className="ai-answer"><Typography.Text
-          strong>助手 · 生成中</Typography.Text>
-          {current.status?.thinkingEnabled && renderThinking(chat.invocationId, isActive(current.status), !!current.streamText)}
-          {current.streamText ? <StreamingMarkdownText key={chat.invocationId} text={current.streamText}
-                                                       mode={replyMode(chat.invocationId, !current.status || isActive(current.status))}
+          strong>助手</Typography.Text>
+          {current?.status?.thinkingEnabled && renderThinking(currentId, isActive(current.status), !!currentText)}
+          {currentText ? <><StreamingMarkdownText key={currentId} text={currentText}
+                                                  mode={currentResult ? 'complete' : replyMode(currentId, !current?.status || isActive(current.status))}
                                                        displayed={displayedCurrentReply}
-                                                       invocationId={chat.invocationId}/> :
+                                                  invocationId={currentId}/>
+              <ReplyStreamStatus key={`${currentId}-status`} text={currentText} receivedAt={current?.streamReceivedAt}
+                                 phase={replyPhase(currentId, current, !!currentResult)}/>
+            </> :
             <Typography.Text role="status" type="secondary">等待模型回复…</Typography.Text>}
         </Flex></MessageRow>}
     </Flex>

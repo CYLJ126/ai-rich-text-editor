@@ -36,6 +36,10 @@ const sharedWindow: ChatModelOption = {
   contextWindowTokens: 131072,
   limits: {...wide.limits, maxInputTokens: 131071, maxOutputTokens: 131071},
 };
+const tiny: ChatModelOption = {
+  ...wide, displayName: 'Tiny', binding: {type: 'binding', id: 'tiny', version: 'v1'},
+  contextWindowTokens: 2, limits: {...wide.limits, maxInputTokens: 1, maxOutputTokens: 1, maxTimeoutSeconds: 10},
+};
 const original: ChatTestConfig = {
   ...DEFAULT_CHAT_CONFIG, ...scope, bindingId: 'large', bindingVersion: 'v1',
   capabilityId: 'large', capabilityVersion: 'v1', budgetRef: 'budget', temperature: null, topP: null,
@@ -43,17 +47,18 @@ const original: ChatTestConfig = {
 };
 vi.mock('./useConfigurationSelection', () => ({
   useConfigurationDiscovery: () => ({
-    scope, options: [model, small, wide, sharedWindow], loading: false, error: null,
-    load: vi.fn(async () => [model, small, wide, sharedWindow]), clear: vi.fn()
+    scope, options: [model, small, wide, sharedWindow, tiny], loading: false, error: null,
+    load: vi.fn(async () => [model, small, wide, sharedWindow, tiny]), clear: vi.fn()
   }),
   useSelectedBudget: () => ({loading: false, error: null, account: null, refresh: vi.fn()}),
 }));
 afterEach(cleanup);
 const translate = (key: string) => messages[key as keyof typeof messages] ?? key;
 
-function renderForm(config: ChatTestConfig | null = original) {
+function renderForm(config: ChatTestConfig | null = original, recent?: ChatTestConfig, onRestore = vi.fn()) {
   const onApply = vi.fn();
-  render(<ChatConfigurationForm fixedScope={scope} restored={config} onApply={onApply} onRestore={vi.fn()}
+  render(<ChatConfigurationForm fixedScope={scope} restored={config} recent={recent} onApply={onApply}
+                                onRestore={onRestore}
                                 onDirty={vi.fn()} onReset={vi.fn()} t={key => translate(`app.aiChat.${key}`)}
                                 translate={translate}/>);
   return onApply;
@@ -67,17 +72,42 @@ async function selectModel(name: string) {
 }
 
 it.each([
-  ['Wide · wide@v1', '100000', '100000'],
-  ['Large · large@v1', '60000', '4096'],
-  ['Small · small@v1', '768', '256'],
-  ['Shared Window · shared@v1', '65536', '65536'],
-])('根据模型 %s 的上限和上下文预算填写默认参数', async (label, input, output) => {
+  ['Wide · wide@v1', '200000', '32000', '120'],
+  ['Large · large@v1', '60000', '4096', '120'],
+  ['Small · small@v1', '768', '256', '30'],
+  ['Shared Window · shared@v1', '99072', '32000', '120'],
+  ['Tiny · tiny@v1', '1', '1', '10'],
+])('根据模型 %s 的上限和上下文预算填写默认参数', async (label, input, output, timeout) => {
   renderForm(null);
   await waitFor(() => expect(screen.getByRole('combobox', {name: '模型'})).toBeEnabled());
   await selectModel(label);
   fireEvent.click(screen.getByText('高级参数'));
   expect(screen.getByLabelText('最大输入 Token')).toHaveValue(input);
   expect(screen.getByLabelText('最大输出 Token')).toHaveValue(output);
+  expect(screen.getByLabelText('超时（秒）')).toHaveValue(timeout);
+});
+
+it('针对未配置的会话继承兼容的最近配置，并优先恢复本会话自己的参数', async () => {
+  const recent = {...original, maxInputTokens: 1200, maxOutputTokens: 380, timeoutSeconds: 65, temperature: 0.4};
+  const restored = vi.fn();
+  renderForm(null, recent, restored);
+  await waitFor(() => expect(restored).toHaveBeenCalledWith(recent, model));
+  cleanup();
+  restored.mockClear();
+  renderForm(original, recent, restored);
+  await waitFor(() => expect(restored).toHaveBeenCalledWith(original, model));
+});
+
+it('最近配置的模型版本已变化时，选模型后使用推荐值', async () => {
+  const restored = vi.fn();
+  renderForm(null, {...original, bindingVersion: 'obsolete'}, restored);
+  await waitFor(() => expect(screen.getByRole('combobox', {name: '模型'})).toBeEnabled());
+  expect(restored).not.toHaveBeenCalled();
+  await selectModel('Large · large@v1');
+  fireEvent.click(screen.getByText('高级参数'));
+  expect(screen.getByLabelText('最大输入 Token')).toHaveValue('60000');
+  expect(screen.getByLabelText('最大输出 Token')).toHaveValue('4096');
+  expect(screen.getByLabelText('超时（秒）')).toHaveValue('120');
 });
 
 it('重新读取同一模型时只补齐空额度，推荐额度按钮可重设两项', async () => {
@@ -95,6 +125,7 @@ it('重新读取同一模型时只补齐空额度，推荐额度按钮可重设�
   fireEvent.click(screen.getByRole('button', {name: '使用模型推荐额度'}));
   expect(input).toHaveValue('60000');
   expect(output).toHaveValue('4096');
+  expect(screen.getByLabelText('超时（秒）')).toHaveValue('120');
 });
 
 it('切换模型时保留参数并限制输出和超时，切回后保留调整值', async () => {

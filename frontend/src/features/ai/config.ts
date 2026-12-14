@@ -50,6 +50,10 @@ export function selectedChatConfigSchema(option: ChatModelOption) {
   });
 }
 
+export function compatibleChatModel(options: ChatModelOption[], config: ChatTestConfig | null) {
+  return config ? options.find(option => matchesModel(config, option) && selectedChatConfigSchema(option).safeParse(config).success) : undefined;
+}
+
 export const CHAT_PARAMETER_CEILINGS = {maxInputTokens: 10_000_000, maxOutputTokens: 1_000_000, timeoutSeconds: 3600};
 
 export const chatConfigSchema = z.object({
@@ -82,13 +86,15 @@ export type ChatConfigValues = z.input<typeof chatConfigSchema>;
 export type ChatLimits = Pick<ChatTestConfig, 'maxInputTokens' | 'maxOutputTokens' | 'timeoutSeconds'>;
 
 export function recommendedChatLimits(option: ChatModelOption, current?: Partial<ChatLimits>): ChatLimits {
-  const inputLimit = Math.min(100_000, option.limits.maxInputTokens);
-  const inputReservation = current?.maxInputTokens ?? Math.min(inputLimit, Math.ceil(option.contextWindowTokens / 2));
-  const maxOutputTokens = current?.maxOutputTokens ?? Math.min(100_000, option.limits.maxOutputTokens,
-    Math.max(1, option.contextWindowTokens - inputReservation));
-  const maxInputTokens = current?.maxInputTokens ?? Math.min(inputLimit,
+  const maxOutputTokens = current?.maxOutputTokens ?? Math.min(32_000, option.limits.maxOutputTokens,
+    Math.max(1, option.contextWindowTokens - (current?.maxInputTokens ?? 1)));
+  const maxInputTokens = current?.maxInputTokens ?? Math.min(200_000, option.limits.maxInputTokens,
     Math.max(1, option.contextWindowTokens - maxOutputTokens));
-  return {maxInputTokens, maxOutputTokens, timeoutSeconds: current?.timeoutSeconds ?? option.defaults.timeoutSeconds};
+  return {
+    maxInputTokens,
+    maxOutputTokens,
+    timeoutSeconds: current?.timeoutSeconds ?? Math.min(120, option.limits.maxTimeoutSeconds)
+  };
 }
 
 export function adjustChatLimits(option: ChatModelOption, previous: Partial<ChatLimits>): ChatLimits {

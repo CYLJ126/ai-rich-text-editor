@@ -57,6 +57,7 @@ const view = () => ({
   ],
   events: [],
   text: '',
+  readingWithoutStream: false,
   error: null,
   paused: false,
   refresh: vi.fn(),
@@ -84,6 +85,23 @@ it('shows authoritative final text and exact per-currency remaining and held amo
   );
   expect(screen.getByText('预留／待核对占用')).toBeVisible();
   expect(screen.getByText('0.2')).toBeVisible();
+});
+it('在工具聊天的流式正文下提示实时连接中断，完整回答上屏后收起', () => {
+  vi.mocked(useToolChatRun).mockReturnValue({
+    ...view(),
+    status: {...status, state: 'RUNNING'},
+    answer: null,
+    text: '工具聊天的首段回复',
+    readingWithoutStream: true,
+  });
+  const panel = renderPanel();
+  expect(screen.getByText('工具聊天的首段回复')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('实时连接已中断，正在查询结果…');
+  panel.unmount();
+  vi.mocked(useToolChatRun).mockReturnValue(view());
+  renderPanel();
+  expect(screen.getByText('这段文字共 7 个字符。')).toBeVisible();
+  expect(screen.queryByText('实时连接已中断，正在查询结果…')).not.toBeInTheDocument();
 });
 it('rewriting explicitly confirms a historical final-answer snapshot and only prepares a draft', async () => {
   const prepared = vi.fn();

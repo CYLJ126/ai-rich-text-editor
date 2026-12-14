@@ -11,6 +11,12 @@ import * as modelUsage from '@/services/platform/modelUsage';
 import ChatPage from './index';
 import WorkspaceQuickSelect from '@/features/workspace/WorkspaceQuickSelect';
 import messages from '@/locales/zh-CN/aiChat';
+import {
+  readConversationConfiguration,
+  readRecentConversationConfiguration,
+  rememberConversationConfiguration,
+  saveConversationConfiguration,
+} from '@/features/ai/conversationConfiguration';
 import {storageKey, writeValue} from '@/features/ai/storage';
 import {workspaceStorageKey} from '@/features/workspace/useWorkspace';
 
@@ -202,6 +208,36 @@ async function chooseConversation() {
   fireEvent.click(await screen.findByRole('button', {name: '打开会话：我的会话'}));
   await screen.findByLabelText('输入问题');
 }
+
+it.each(['recent', 'saved', 'other-workspace', 'old-model'])('initializes chat configuration with %s browser preferences', async source => {
+  const context = {userId: state.userId, scope};
+  const key = storageKey(context, 'configuration', conversation.conversationId);
+  const recent = {
+    ...scope,
+    bindingId: model.binding.id,
+    bindingVersion: model.binding.version,
+    capabilityId: model.capability.id,
+    capabilityVersion: model.capability.version,
+    budgetRef: 'budget',
+    maxInputTokens: 12_345,
+    maxOutputTokens: 2345,
+    timeoutSeconds: 75,
+    temperature: null,
+    topP: null,
+  };
+  if (source === 'other-workspace') {
+    rememberConversationConfiguration({...context, scope: otherScope}, {...recent, ...otherScope});
+  } else {
+    rememberConversationConfiguration(context, source === 'old-model' ? {...recent, bindingVersion: 'old'} : recent);
+  }
+  if (source === 'saved') saveConversationConfiguration(key, {...recent, maxInputTokens: 16_000}, 'article');
+  app();
+  await chooseConversation();
+  const expected = source === 'recent' ? recent : source === 'saved' ? {...recent, maxInputTokens: 16_000}
+    : {...recent, maxInputTokens: 60_000, maxOutputTokens: 4096, timeoutSeconds: 120};
+  await waitFor(() => expect(readConversationConfiguration(key).value).toEqual(expected));
+  if (source === 'saved') expect(readRecentConversationConfiguration(context)).toEqual(recent);
+});
 
 it.each([[1440, 'three'], [1000, 'two'], [420, 'single']] as const)(
   'shows the chat skeleton and the correct default panels at %ipx while workspace and AI settings load',

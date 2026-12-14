@@ -3,6 +3,7 @@ import {
   adjustChatLimits,
   chatConfigSchema,
   type ChatTestConfig,
+  compatibleChatModel,
   matchesModel,
   modelOptionKey,
   recommendedChatLimits,
@@ -10,6 +11,8 @@ import {
 } from '@/features/ai/config';
 import {
   readConversationConfiguration,
+  readRecentConversationConfiguration,
+  rememberConversationConfiguration,
   saveConversationConfiguration,
   subscribeConversationConfiguration,
 } from '@/features/ai/conversationConfiguration';
@@ -67,7 +70,7 @@ export function useArticleModelSelection({context, key, legacyKey, options, acti
     };
   }, [key, shared]);
 
-  const save = useCallback((option: ChatModelOption, next: ChatTestConfig, adjustment?: string) => {
+  const save = useCallback((option: ChatModelOption, next: ChatTestConfig, adjustment?: string, remember = true) => {
     if (!key) return false;
     const parsed = selectedChatConfigSchema(option).safeParse(next);
     if (!parsed.success) {
@@ -79,16 +82,29 @@ export function useArticleModelSelection({context, key, legacyKey, options, acti
       setFeedback({key, error: '发送配置未应用。请检查浏览器存储后重试。'});
       return false;
     }
+    if (shared && remember) rememberConversationConfiguration(context, parsed.data);
     setFeedback({key, adjustment, error: savedLocally ? undefined : '本次设置已生效，浏览器暂时无法保存。'});
     setTemporary(savedLocally ? undefined : {key, value: parsed.data});
     setRevision(value => value + 1);
     return true;
-  }, [key, shared]);
+  }, [context, key, shared]);
 
   useEffect(() => {
-    if (!key || !active || !ready || !draft || !selectedModel || !budget) return;
+    if (!key || !active || !ready) return;
+    if (!draft) {
+      if (!shared || stored?.value || stored?.warning) return;
+      const recent = readRecentConversationConfiguration(context);
+      const option = compatibleChatModel(options, recent);
+      if (recent && option) {
+        const current = readConversationConfiguration(key);
+        if (!current.value && !current.warning) save(option, recent, undefined, false);
+      }
+      return;
+    }
+    if (!selectedModel || !budget) return;
     const switching = !applied || !matchesModel(applied, selectedModel);
-    const limits = shared && applied && switching ? adjustChatLimits(selectedModel, applied) : selectedModel.defaults;
+    const limits = !shared ? selectedModel.defaults : applied && switching
+      ? adjustChatLimits(selectedModel, applied) : recommendedChatLimits(selectedModel);
     const next: ChatTestConfig = config && !switching ? {...config, budgetRef: budget} : {
       ...context.scope,
       bindingId: selectedModel.binding.id, bindingVersion: selectedModel.binding.version,
@@ -102,7 +118,7 @@ export function useArticleModelSelection({context, key, legacyKey, options, acti
     const adjusted = shared && applied && switching ? (Object.keys(articleParameterLabels) as (keyof typeof articleParameterLabels)[])
       .filter(field => applied[field] !== next[field]).map(field => `${articleParameterLabels[field]} ${applied[field]} → ${next[field]}`) : [];
     if (save(selectedModel, next, adjusted.length ? `已按当前模型调整 ${adjusted.join('、')}。` : undefined)) setPending(undefined);
-  }, [key, active, ready, draft, selectedModel, budget, config, applied, context.scope, shared, save]);
+  }, [key, active, ready, draft, selectedModel, budget, config, applied, context, options, shared, stored, save]);
 
   function chooseModel(modelKey: string) {
     if (!key) return;
@@ -129,7 +145,7 @@ export function useArticleModelSelection({context, key, legacyKey, options, acti
   function persistLegacy() {
     if (!key || !shared || stored?.value || stored?.warning || draft || !config || !appliedOption) return true;
     if (readConversationConfiguration(key).value) return true;
-    return save(appliedOption, config);
+    return save(appliedOption, config, undefined, false);
   }
 
   const feedbackForKey = feedback?.key === key ? feedback : undefined;

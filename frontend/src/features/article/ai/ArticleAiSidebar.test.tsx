@@ -3,7 +3,12 @@ import {ConfigProvider} from 'antd';
 import type {ComponentProps} from 'react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import BusinessChatPanel from '@/features/ai/BusinessChatPanel';
-import {readConversationConfiguration, saveConversationConfiguration} from '@/features/ai/conversationConfiguration';
+import {
+  readConversationConfiguration,
+  readRecentConversationConfiguration,
+  rememberConversationConfiguration,
+  saveConversationConfiguration,
+} from '@/features/ai/conversationConfiguration';
 import {storageKey, writeValue} from '@/features/ai/storage';
 import {ChatAttachmentMenu} from '@/features/ai/ChatImageUploads';
 import {
@@ -221,6 +226,53 @@ async function openChatParameters() {
   await waitFor(() => expect(screen.getByLabelText('最大输入 Token')).toBeVisible());
 }
 
+it('首次选择会话模型和恢复推荐值时都使用共享额度', async () => {
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  const large: ChatModelOption = {
+    ...model, contextWindowTokens: 128_000,
+    limits: {...model.limits, maxInputTokens: 127_999, maxOutputTokens: 64_000, maxTimeoutSeconds: 240},
+  };
+  vi.mocked(discoverChatOptions).mockResolvedValue(reply({modelOptions: [large]}));
+  // A recent configuration from a replaced model version must not become the new conversation's configuration.
+  rememberConversationConfiguration(context, {...initialConfiguration, bindingVersion: 'obsolete'});
+  render(<ArticleAiSidebar {...props}/>);
+  await screen.findByText('已打开文章聊天');
+  fireEvent.click(screen.getByRole('tab', {name: '会话配置'}));
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '会话模型'}));
+  fireEvent.click(await screen.findByText('视觉模型 · 1', {selector: '.ant-select-item-option-content'}));
+  await openChatParameters();
+  const recommended = {...initialConfiguration, maxInputTokens: 96_000, maxOutputTokens: 32_000, timeoutSeconds: 120};
+  expect(readConversationConfiguration(configurationKey).value).toEqual(recommended);
+  expect(readRecentConversationConfiguration(context)).toEqual(recommended);
+  fireEvent.change(screen.getByLabelText('最大输出 Token'), {target: {value: '300'}});
+  fireEvent.click(screen.getByRole('button', {name: '使用模型推荐值'}));
+  expect(screen.getByLabelText('最大输入 Token')).toHaveValue(96_000);
+  expect(screen.getByLabelText('最大输出 Token')).toHaveValue(32_000);
+  expect(screen.getByLabelText('超时（秒）')).toHaveValue(120);
+});
+
+it('继承本空间最近的兼容配置并为该会话保存；重新进入时优先使用已保存值', async () => {
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  const recent = {
+    ...initialConfiguration,
+    maxInputTokens: 1234,
+    maxOutputTokens: 321,
+    timeoutSeconds: 45,
+    temperature: 0.3
+  };
+  rememberConversationConfiguration(context, recent);
+  const view = render(<ArticleAiSidebar {...props}/>);
+  await openChatParameters();
+  await waitFor(() => expect(readConversationConfiguration(configurationKey).value).toEqual(recent));
+  view.unmount();
+  const newer = {...recent, maxInputTokens: 2000};
+  rememberConversationConfiguration(context, newer);
+  render(<ArticleAiSidebar {...props}/>);
+  await openChatParameters();
+  expect(screen.getByLabelText('最大输入 Token')).toHaveValue(1234);
+  expect(readRecentConversationConfiguration(context)).toEqual(newer);
+});
+
 it('校验实际值域并撤销修改，只应用当前会话的参数', async () => {
   vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
   writeValue(legacyKey, initialConfiguration);
@@ -245,6 +297,7 @@ it('校验实际值域并撤销修改，只应用当前会话的参数', async (
     ...initialConfiguration,
     maxInputTokens: 1900
   });
+  expect(readRecentConversationConfiguration(context)?.maxInputTokens).toBe(1900);
   expect(vi.mocked(BusinessChatPanel).mock.lastCall?.[0].config?.maxInputTokens).toBe(1900);
   expect(onQuickModel).toHaveBeenLastCalledWith(initialConfiguration, model.displayName);
 });
