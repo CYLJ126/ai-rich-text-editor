@@ -57,7 +57,7 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
     @Autowired
     public R2dbcArticleChatPassages(DatabaseClient database, PublicTransactionRunner transactions,
                                     R2dbcArticleSourceAuthorization sources, ObjectProvider<ArticlePassageRetrieval> retrieval,
-                                    @Value("${arte.article.search.chat.top-k:0}") int topK,
+                                    @Value("${arte.article.search.chat.top-k:20}") int topK,
                                     ObjectProvider<ArticleChatTrialCache> trialCache,
                                     ObjectProvider<ArticleChatAutoPreparation> automatic,
                                     ObjectProvider<ArticleChatVersionIndex> versions,
@@ -72,7 +72,8 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                                     ObjectProvider<ArticleChatVersionIndex> versions, ObjectProvider<ArticleChatQueryRewriter> rewriter,
                                     boolean contextualBm25) {
         if (topK < 1 || topK > ArticlePassageRetrieval.MAX_EVIDENCE) {
-            throw new IllegalArgumentException("Configure a valid arte.article.search.chat.top-k before enabling article chat retrieval");
+            throw new IllegalArgumentException("arte.article.search.chat.top-k must be between 1 and "
+                    + ArticlePassageRetrieval.MAX_EVIDENCE);
         }
         this.database = database;
         this.transactions = transactions;
