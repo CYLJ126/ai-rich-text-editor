@@ -50,11 +50,16 @@ public final class ResourceContexts {
         return adapter != null && adapter.discoversMaterials(selection);
     }
 
+    public boolean mayOmitDiscovery(ResourceSelection selection) {
+        var adapter = adapters.get(selection.resourceType());
+        return adapter != null && adapter.mayOmitDiscovery(selection);
+    }
+
     public Mono<List<ResourceVersionRef>> prepare(List<ResourceSelection> selections, String question, ExecutionContext context) {
         return Flux.fromIterable(selections).concatMap(selection -> {
             if (!discoversMaterials(selection)) return pin(List.of(selection), context);
             return adapter(selection.resourceType()).discover(selection, question, context)
-                    .filter(refs -> !refs.isEmpty() && refs.stream().allMatch(ref -> ref.contentDigest() != null
+                    .filter(refs -> (!refs.isEmpty() || mayOmitDiscovery(selection)) && refs.stream().allMatch(ref -> ref.contentDigest() != null
                             && selection.resourceType().equals(ref.resourceType()) && selection.resourceId().equals(ref.resourceId())
                             && selection.version().equals(ref.version()) && java.util.Objects.equals(selection.draftId(), ref.draftId())
                             && java.util.Objects.equals(selection.draftRevision(), ref.draftRevision())))

@@ -19,6 +19,7 @@ function materialLabel({label, selection}: ComposerMaterial) {
   if (selection.resourceType !== 'article') return `资料 · ${label}`;
   if (!selection.rangeRef || selection.rangeRef === ARTICLE_MARKDOWN_WHOLE) return `文章 · ${label}`;
   if (selection.rangeRef === '@retrieve-v1') return `文章 · ${label}`;
+  if (selection.rangeRef === '@retrieve-plus-v1') return `补充检索 · ${label}`;
   if (selection.rangeRef === '@trial-fixed-v1') return `试检索选定片段 · ${label} · 修订 ${selection.version}`;
   if (selection.rangeRef === '@auto-classified-v1') return `自动选择 · ${label} · 修订 ${selection.version}`;
   if (selection.rangeRef.startsWith('chapter:') || selection.rangeRef.startsWith(`${ARTICLE_MARKDOWN_RANGE}chapter:`)) {

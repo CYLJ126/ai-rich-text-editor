@@ -92,6 +92,11 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
             if (selection.credential() != null) return Mono.error(new AccessDeniedException("Invalid dynamic article selection"));
             var duration = Duration.between(Instant.now(), context.deadline());
             if (duration.isNegative() || duration.isZero()) return Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED));
+            if (ArticleAiContextAdapter.ChatPassages.SUPPLEMENT.equals(selection.rangeRef())) {
+                if (preparation == null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED));
+                return supplement(selection, question, preparation, context)
+                        .timeout(duration, Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED)));
+            }
             var query = query(selection, question, context);
             if (preparation != null && trialCache != null) {
                 return cached(query, preparation.conversationId(), context).map(result -> {
@@ -110,6 +115,24 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                                 && !(error instanceof org.springframework.security.access.AccessDeniedException)
                                 && !(error instanceof com.arte.core.exception.platform.PlatformException),
                         error -> new AdmissionException(ResultCodeEnum.AI_ARTICLE_RETRIEVAL_FAILED));
+    }
+
+    private Mono<List<ResourceVersionRef>> supplement(ResourceSelection selection, String question, ChatMaterialPreparation prepared,
+                                                       ExecutionContext context) {
+        var required = prepared.selections().stream().filter(other -> other.resourceType().equals(selection.resourceType())
+                        && other.resourceId().equals(selection.resourceId()) && other.version().equals(selection.version())
+                        && other.draftId() == null && other.rangeRef() != null
+                        && (other.rangeRef().startsWith("@md1:chapter:") || other.rangeRef().startsWith("@md1:range:")
+                        || other.rangeRef().startsWith("@md1:span:"))).toList();
+        if (required.isEmpty()) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED));
+        return Mono.defer(() -> {
+            var query = query(selection, question, context);
+            return authorized(query, context, true).flatMap(ready ->
+                    query.engine().find(ready.scope(), ready.document(), question, ArticlePassageRetrieval.MAX_EVIDENCE)
+                            .publishOn(Schedulers.boundedElastic())
+                            .map(hits -> ArticleAiContextAdapter.supplementalEvidence(ready.document().json(), required, hits, topK))
+                            .delayUntil(result -> recheck(query, context, ready)));
+        }).onErrorResume(ArticleFailure.class, failure -> failure.code() == INDEX_NOT_READY ? Mono.just(List.of()) : Mono.error(failure));
     }
 
     public Mono<TrialPreview> trial(ResourceSelection selection, String question, String conversation, ExecutionContext context) {

@@ -61,6 +61,10 @@ export default function ChatSourcesPanel({context, conversationId, draft, result
       <Typography.Text type="secondary">输入 {plan.inputTokens} / {plan.maxInputTokens} Token</Typography.Text>
       {current?.autoSelected && !selected &&
         <Typography.Text type="secondary">回答费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}</Typography.Text>}
+      {!selected && current?.items.some(({selection}) => selection.rangeRef === '@retrieve-plus-v1' &&
+        !plan.materials?.included.some(({resource}) => resource.resourceId === selection.resourceId &&
+          resource.rangeRef?.startsWith('@md1:evidence:'))) &&
+        <Typography.Text type="secondary">本轮未选入相关段落补充，保留指定范围。</Typography.Text>}
       {plan.materials.coverage.map(({reference, citationId, includedCharacters, omittedCharacters, previewText}) =>
         <details key={JSON.stringify(reference)}>
           <summary>{citationId ? `${citationId} · 已选入` : '未选入'} · 修订 {reference.version}</summary>

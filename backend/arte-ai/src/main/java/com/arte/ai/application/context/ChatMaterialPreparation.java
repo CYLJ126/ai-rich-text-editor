@@ -1,6 +1,7 @@
 package com.arte.ai.application.context;
 
 import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Mono;
@@ -15,18 +16,21 @@ public final class ChatMaterialPreparation {
     private final String conversationId;
     private final DefinitionRef binding;
     private final DefinitionRef capability;
+    private final List<ResourceSelection> selections;
     private final Map<ResourceVersionRef, String> excerpts = new ConcurrentHashMap<>();
     private ExecutionContext owner;
 
-    private ChatMaterialPreparation(String conversationId, DefinitionRef binding, DefinitionRef capability) {
+    private ChatMaterialPreparation(String conversationId, DefinitionRef binding, DefinitionRef capability, List<ResourceSelection> selections) {
         this.conversationId = conversationId;
         this.binding = binding;
         this.capability = capability;
+        this.selections = List.copyOf(selections);
     }
 
-    public static <T> Mono<T> within(String conversationId, DefinitionRef binding, DefinitionRef capability, Mono<T> work) {
+    public static <T> Mono<T> within(String conversationId, DefinitionRef binding, DefinitionRef capability,
+                                     List<ResourceSelection> selections, Mono<T> work) {
         return Mono.defer(() -> work.contextWrite(values -> values.put(ChatMaterialPreparation.class,
-                new ChatMaterialPreparation(conversationId, binding, capability))));
+                new ChatMaterialPreparation(conversationId, binding, capability, selections))));
     }
 
     public static ChatMaterialPreparation current(ContextView context) {
@@ -43,6 +47,10 @@ public final class ChatMaterialPreparation {
 
     public DefinitionRef capability() {
         return capability;
+    }
+
+    public List<ResourceSelection> selections() {
+        return selections;
     }
 
     public synchronized void remember(ExecutionContext context, List<ResourceVersionRef> refs, List<String> texts) {

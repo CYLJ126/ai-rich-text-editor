@@ -870,6 +870,25 @@ function EditorSession({
     ...(model.draft ? {draftId: model.draft.draftId, draftRevision: model.draft.draftRevision} : {}),
   };
   const canCaptureAiRange = !!editor && clean && format !== 'markdown';
+  const captureChatSpan = () => {
+    const selection = editor?.state.selection;
+    if (!canCaptureAiRange || !(selection instanceof TextSelection) || selection.empty || selection.$from.sameParent(selection.$to)) {
+      return undefined;
+    }
+    const endpoints = [selection.$from, selection.$to].map(position => {
+      const node = position.parent;
+      if (position.depth !== 1 || !['paragraph', 'heading'].includes(node.type.name) || typeof node.attrs.nodeId !== 'string'
+        || Array.from({length: node.childCount}, (_, i) => node.child(i)).some(child => !child.isText && child.type.name !== 'hardBreak')) {
+        throw new Error('跨节点选区请从正文段落或标题开始和结束。');
+      }
+      return {nodeId: node.attrs.nodeId as string, offset: node.textBetween(0, position.parentOffset, '', '\n').length};
+    });
+    const doc = selection.$from.doc;
+    return {base: aiBase, start: endpoints[0], end: endpoints[1],
+      text: doc.textBetween(selection.from, selection.to, '\n', '\n'),
+      hasBefore: !!doc.textBetween(0, selection.from, '\n', '\n').trim(),
+      hasAfter: !!doc.textBetween(selection.to, doc.content.size, '\n', '\n').trim()};
+  };
   const captureChatCursor = () => {
     const selection = editor?.state.selection;
     if (!canCaptureAiRange || !(selection instanceof TextSelection) || !selection.empty) return undefined;
@@ -2707,6 +2726,7 @@ function EditorSession({
                         base={aiBase}
                         savedArticleRevision={currentDetail.article.revisionNo}
                         captureChatCursor={captureChatCursor}
+                        captureChatSpan={captureChatSpan}
                         quickOperation={quickSidebar?.operation} onQuickModel={quick.onModel}
                         quickConfigurationRequest={quickConfigurationRequest}
                         onContinueTranslation={continueQuickTranslation}

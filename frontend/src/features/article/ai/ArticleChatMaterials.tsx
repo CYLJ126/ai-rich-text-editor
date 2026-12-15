@@ -1,11 +1,11 @@
-import {Alert, Button, Flex, InputNumber, Select} from 'antd';
+import {Alert, Button, Checkbox, Flex, InputNumber, Select} from 'antd';
 import {useEffect, useId, useState} from 'react';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
 import {ARTICLE_MARKDOWN_RANGE, type ComposerMaterial} from '@/features/ai/chatComposerDraft';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
 import {getWritingCapabilities, type ArticleTarget} from '@/services/arte-article/writing';
 import type {CapturedRange} from './ArticleAiPanel';
-import type {CapturedChatCursor} from './ArticleChatProposal';
+import type {CapturedChatCursor, CapturedChatSpan} from './ArticleChatProposal';
 
 type Kind = 'formal' | 'draft' | 'chapter' | 'range' | 'cursor' | 'summary' | 'retrieval' | 'reference';
 type Chapter = {id: string; title: string; level?: number};
@@ -37,6 +37,7 @@ export default function ArticleChatMaterials({
                                                chapters,
                                                capture,
                                                captureCursor,
+                                               captureSpan,
                                                onClose,
                                              }: {
   materials: ComposerMaterial[];
@@ -51,12 +52,14 @@ export default function ArticleChatMaterials({
   chapters: Chapter[];
   capture: () => CapturedRange;
   captureCursor?: () => CapturedChatCursor | undefined;
+  captureSpan?: () => CapturedChatSpan | undefined;
   onClose: () => void;
 }) {
   const [kind, setKind] = useState<Kind>();
   const [chosen, setChosen] = useState<string[]>([]);
   const [before, setBefore] = useState(0);
   const [after, setAfter] = useState(0);
+  const [supplement, setSupplement] = useState(false);
   const [error, setError] = useState('');
   const [retrievalAvailable, setRetrievalAvailable] = useState(false);
   const windowId = useId();
@@ -78,10 +81,11 @@ export default function ArticleChatMaterials({
     try {
       if (!clean && kind !== 'formal' && kind !== 'summary' && kind !== 'retrieval') throw new Error('请先同步修改，再选取当前编辑资料。');
       if (kind === 'draft' && (!base.draftId || base.draftRevision == null)) throw new Error('当前没有已同步私有草稿。');
-      const range = kind === 'range' ? capture() : undefined;
+      const span = kind === 'range' ? captureSpan?.() : undefined;
+      const range = kind === 'range' && !span ? capture() : undefined;
       const cursor = kind === 'cursor' ? captureCursor?.() : undefined;
       if (kind === 'cursor' && !cursor) throw new Error('请将光标放在已同步的正文段落或标题内。');
-      const fixed = range?.base ?? cursor?.base ?? base;
+      const fixed = span?.base ?? range?.base ?? cursor?.base ?? base;
       const formal = kind === 'formal' || kind === 'summary' || kind === 'retrieval';
       const draft = !formal && !!fixed.draftId;
       const material = (label: string, selector: string, excerpt?: string): ComposerMaterial => ({
@@ -94,7 +98,11 @@ export default function ArticleChatMaterials({
         },
       });
       const items: ComposerMaterial[] = [];
-      if (range) {
+      if (span) {
+        items.push(material('跨节点选区', `span:${span.start.nodeId}:${span.start.offset}:${span.end.nodeId}:${span.end.offset}`, span.text));
+        if (before && span.hasBefore) items.push(material('选区前文', `before:${span.start.nodeId}:${span.start.offset}:${before}`));
+        if (after && span.hasAfter) items.push(material('选区后文', `after:${span.end.nodeId}:${span.end.offset}:${after}`));
+      } else if (range) {
         const {nodeId, from, to} = range.range;
         items.push(material('正文选区', `range:${nodeId}:${from}:${to}`, range.text.trim().replace(/\s+/g, ' ')));
         if (before && (range.before.trim() || range.adjacentBefore?.trim())) items.push(material('选区前文', `before:${nodeId}:${from}:${before}`));
@@ -117,6 +125,10 @@ export default function ArticleChatMaterials({
         items.push(material(draft ? '整篇已同步草稿' : '整篇正式正文', 'whole'));
       }
       if (!items.length) return;
+      if (supplement && retrievalAvailable && !draft && (kind === 'chapter' || kind === 'range')) {
+        const evidence = material('相关段落补充', 'whole');
+        items.push({...evidence, selection: {...evidence.selection, rangeRef: '@retrieve-plus-v1'}});
+      }
       const otherMaterials = materials.filter(({selection}) => selection.resourceType !== 'article' || selection.resourceId !== target.articleId);
       if (otherMaterials.length + items.length > 16) throw new Error('最多添加 16 项资料。');
       onChange([...items, ...otherMaterials]);
@@ -144,6 +156,7 @@ export default function ArticleChatMaterials({
                 setChosen([]);
                 setBefore(value === 'cursor' ? 1 : 0);
                 setAfter(value === 'cursor' ? 1 : 0);
+                setSupplement(false);
                 setError('');
               }}/>
     {kind === 'chapter' &&
@@ -151,11 +164,13 @@ export default function ArticleChatMaterials({
               showSearch={{optionFilterProp: 'label'}}
               options={chapters.map(chapter => ({value: chapter.id, label: chapter.title}))}/>}
     {(kind === 'range' || kind === 'cursor') && <Flex gap={8} wrap>
-      <label htmlFor={`${windowId}-before`}>前文段落数 <InputNumber id={`${windowId}-before`} min={0} max={5} precision={0}
+      <label htmlFor={`${windowId}-before`}>前文段落数 <InputNumber id={`${windowId}-before`} min={0} max={20} precision={0}
           size="small" value={before} onChange={value => setBefore(value ?? 0)}/></label>
-      <label htmlFor={`${windowId}-after`}>后文段落数 <InputNumber id={`${windowId}-after`} min={0} max={5} precision={0}
+      <label htmlFor={`${windowId}-after`}>后文段落数 <InputNumber id={`${windowId}-after`} min={0} max={20} precision={0}
           size="small" value={after} onChange={value => setAfter(value ?? 0)}/></label>
     </Flex>}
+    {retrievalAvailable && !base.draftId && (kind === 'chapter' || kind === 'range') &&
+      <Checkbox checked={supplement} onChange={event => setSupplement(event.target.checked)}>同时检索相关段落</Checkbox>}
     {kind === 'reference' && active && <ChatArticlePicker scope={target.scope} excludeArticleId={target.articleId}
                                                           materials={materials} onChange={onChange} disabled={disabled}
                                                           onClose={onClose}/>}

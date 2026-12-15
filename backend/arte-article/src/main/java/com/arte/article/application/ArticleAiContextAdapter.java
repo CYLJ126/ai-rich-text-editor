@@ -124,13 +124,25 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         String DISCOVER = "@retrieve-v1";
         String TRIAL_SELECTION = "@trial-fixed-v1";
         String AUTO_SELECTION = "@auto-classified-v1";
+        String SUPPLEMENT = "@retrieve-plus-v1";
         Mono<List<ResourceVersionRef>> find(ResourceSelection selection, String question, ExecutionContext context);
     }
 
     @Override
     public boolean discoversMaterials(ResourceSelection selection) {
         return ChatPassages.DISCOVER.equals(selection.rangeRef()) || ChatPassages.TRIAL_SELECTION.equals(selection.rangeRef())
-                || ChatPassages.AUTO_SELECTION.equals(selection.rangeRef());
+                || ChatPassages.AUTO_SELECTION.equals(selection.rangeRef())
+                || mayOmitDiscovery(selection);
+    }
+
+    @Override
+    public boolean mayOmitDiscovery(ResourceSelection selection) {
+        return ChatPassages.SUPPLEMENT.equals(selection.rangeRef());
+    }
+
+    public static List<ResourceVersionRef> supplementalEvidence(String canonical, List<ResourceSelection> required,
+                                                               List<ResourceVersionRef> candidates, int limit) {
+        return ArticleChatSupplement.uncovered(canonical, required, candidates, limit);
     }
 
     @Override

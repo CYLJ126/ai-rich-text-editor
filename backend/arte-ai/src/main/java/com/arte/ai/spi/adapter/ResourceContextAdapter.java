@@ -54,6 +54,10 @@ public interface ResourceContextAdapter {
         return false;
     }
 
+    default boolean mayOmitDiscovery(ResourceSelection selection) {
+        return false;
+    }
+
     /** 仅用于新预检，按已授权的用户意图生成可独立复核的固定源。 */
     default Mono<List<ResourceVersionRef>> discover(ResourceSelection selection, String question, ExecutionContext context) {
         return Mono.error(new org.springframework.security.access.AccessDeniedException("AI source unavailable"));

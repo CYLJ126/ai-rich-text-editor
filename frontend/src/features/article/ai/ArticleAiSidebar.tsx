@@ -39,6 +39,7 @@ import ArticleAiPanel, {articleAiCompactControlsTheme, type ArticleAiPanelProps}
 import ArticleChatProposal, {
   articleRejection,
   type CapturedChatCursor,
+  type CapturedChatSpan,
   type ChatAdoption,
   readPendingArticleAdoption
 } from './ArticleChatProposal';
@@ -66,6 +67,7 @@ type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'share
   focusRequest: number;
   savedArticleRevision: number;
   captureChatCursor?: () => CapturedChatCursor | undefined;
+  captureChatSpan?: () => CapturedChatSpan | undefined;
   onNavigate: (open: () => void, description?: string) => void;
   canInsertImage?: boolean;
   onInsertImage?: (result: ArticleImageResult) => Promise<void>;
@@ -795,6 +797,7 @@ export default function ArticleAiSidebar(props: Props) {
                                                                                          clean={props.clean}
                                                                                          chapters={props.chapters}
                                                                                          captureCursor={props.captureChatCursor}
+                                                                                         captureSpan={props.captureChatSpan}
                                                                                          capture={props.capture}/>,
                                }}/>
             </div>}

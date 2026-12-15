@@ -2,8 +2,11 @@ package com.arte.article.application;
 
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.utils.ContentDigests;
+import com.arte.ai.pojo.context.ResourceSelection;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -41,7 +44,29 @@ class ArticleChatMarkdownTest {
         assertThrows(AccessDeniedException.class, () -> material("range:condition:1:2"));
         assertEquals("## 退款\n\n**先**", material("before:condition:1:2"));
         assertEquals("**确认**\n\n检查", material("after:condition:3:2"));
-        assertThrows(AccessDeniedException.class, () -> material("after:condition:3:6"));
+        assertTrue(material("after:condition:3:6").contains("## 其他"));
+        assertThrows(AccessDeniedException.class, () -> material("after:condition:3:21"));
+    }
+
+    @Test
+    void keepsCompleteListsAndTablesInsideCrossNodeSelection() {
+        String selected = material("span:condition:1:compare:1");
+        assertTrue(selected.startsWith("**🙂确认**"));
+        assertTrue(selected.contains("4. 检查"));
+        assertTrue(selected.contains("| 金额 |"));
+        assertTrue(selected.endsWith("## 其"));
+        assertThrows(AccessDeniedException.class, () -> material("span:condition:2:compare:1"));
+        assertThrows(AccessDeniedException.class, () -> material("span:compare:0:condition:3"));
+    }
+
+    @Test
+    void omitsRetrievalEvidenceAlreadyCoveredByARequiredChapter() {
+        String digest = ContentDigests.sha256(DOCUMENT);
+        var chapter = new ResourceSelection("article", "doc", "1", null, null, "@md1:chapter:refund", null);
+        var covered = new ResourceVersionRef("article", "doc", "1", null, "@md1:evidence:refund:condition", digest);
+        var independent = new ResourceVersionRef("article", "doc", "1", null, "@md1:evidence:compare:compare", digest);
+        assertEquals(List.of(independent), ArticleAiContextAdapter.supplementalEvidence(DOCUMENT, List.of(chapter),
+                List.of(covered, independent, independent), 10));
     }
 
     @Test

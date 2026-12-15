@@ -664,6 +664,7 @@ public final class ChatCommandService {
         var resources = authorization.resourceContexts();
         var dynamic = intent.resources().stream().filter(resources::discoversMaterials).toList();
         return com.arte.ai.application.context.ChatMaterialPreparation.within(intent.conversationId(), intent.binding(), intent.capability(),
+                intent.resources(),
                 budgets.account(ExecutionOwners.from(current), intent.modelBudgetRef())
                 .switchIfEmpty(Mono.error(new AdmissionException(AI_BUDGET_NOT_AVAILABLE))).flatMap(account -> {
                     require(account.rateVersion().equals(limit.rate()) && account.limit().currency().equals(limit.maximum().currency()), AI_RATE_MISMATCH);
@@ -681,6 +682,7 @@ public final class ChatCommandService {
                                                 selection, intent.capability(), intent.binding(), intent.generation(), options);
                                         Function<InvocationSubmission<GenerationRequest>, Mono<Prepared>> qualify = submission -> {
                                             for (var material : dynamic) {
+                                                if (resources.mayOmitDiscovery(material)) continue;
                                                 require(submission.snapshot().fragments().stream().anyMatch(fragment -> {
                                                     var ref = fragment.source().resource();
                                                     return material.resourceType().equals(ref.resourceType())

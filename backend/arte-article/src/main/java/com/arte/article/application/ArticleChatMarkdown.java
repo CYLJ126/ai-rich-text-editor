@@ -37,6 +37,10 @@ final class ArticleChatMarkdown {
         if (range.length == 3 && (range[0].equals("evidence") || range[0].equals("trial-evidence"))) {
             return renderEvidence(canonical, List.of(reference)).getFirst();
         }
+        if (range.length == 5 && range[0].equals("span")) {
+            return ArticleChatSpan.render(ArticleAnchors.document(canonical), range[1], Integer.parseInt(range[2]),
+                    range[3], Integer.parseInt(range[4]), ArticleChatMarkdown::block, ArticleChatMarkdown::slice);
+        }
         if (range.length != 4) throw unavailable();
         JsonNode document = ArticleAnchors.document(canonical);
         var blocks = new ArrayList<JsonNode>();
@@ -56,7 +60,7 @@ final class ArticleChatMarkdown {
             if (first >= second) throw unavailable();
             return slice(anchor, first, second);
         }
-        if ((!range[0].equals("before") && !range[0].equals("after")) || second < 1 || second > 5) throw unavailable();
+        if ((!range[0].equals("before") && !range[0].equals("after")) || second < 1 || second > 20) throw unavailable();
         boolean before = range[0].equals("before");
         String adjacent = before ? slice(anchor, 0, first) : slice(anchor, first, text.length());
         List<String> result = new ArrayList<>();

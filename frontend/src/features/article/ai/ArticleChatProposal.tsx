@@ -26,6 +26,14 @@ const actionLabels: Record<ArticleChatAction, string> = {
 };
 
 export type CapturedChatCursor = { base: ArticleAiBase; insertion: ArticleAiInsertion; hasBefore?: boolean; hasAfter?: boolean };
+export type CapturedChatSpan = {
+  base: ArticleAiBase;
+  start: ArticleAiInsertion;
+  end: ArticleAiInsertion;
+  text: string;
+  hasBefore: boolean;
+  hasAfter: boolean;
+};
 export type ChatAdoption = {
   evidence: ChatResultEvidence;
   availability: Availability;
