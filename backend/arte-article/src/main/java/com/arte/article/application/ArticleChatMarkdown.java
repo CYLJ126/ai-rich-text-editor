@@ -30,6 +30,19 @@ final class ArticleChatMarkdown {
             if (section == null) throw unavailable();
             return block(ArticleAnchors.document(section));
         }
+        if (range.length == 3 && range[0].equals("evidence")) {
+            List<String> blocks = new ArrayList<>();
+            boolean inside = false;
+            for (JsonNode node : ArticleAnchors.document(canonical).path("content")) {
+                String id = node.path("attrs").path("nodeId").asString();
+                inside |= id.equals(range[1]);
+                if (inside) {
+                    blocks.add(block(node));
+                    if (id.equals(range[2])) return String.join("\n\n", blocks);
+                }
+            }
+            throw unavailable();
+        }
         if (range.length != 4) throw unavailable();
         JsonNode document = ArticleAnchors.document(canonical);
         var blocks = new ArrayList<JsonNode>();

@@ -47,6 +47,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     private static final int CONTEXT_PER_SIDE = 112;
 
     private final ReactiveSources reactiveSources;
+    private final ChatPassages chatPassages;
 
     private static final Object PREPARED_ARTICLE = new Object();
 
@@ -106,7 +107,29 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     public ArticleAiContextAdapter(ReactiveSources source) {
+        this(source, null);
+    }
+
+    public ArticleAiContextAdapter(ReactiveSources source, ChatPassages chatPassages) {
         this.reactiveSources = java.util.Objects.requireNonNull(source);
+        this.chatPassages = chatPassages;
+    }
+
+    public interface ChatPassages {
+        Mono<List<ResourceVersionRef>> find(ResourceSelection selection, String question, ExecutionContext context);
+    }
+
+    @Override
+    public boolean discoversMaterials(ResourceSelection selection) {
+        return "@retrieve-v1".equals(selection.rangeRef());
+    }
+
+    @Override
+    public Mono<List<ResourceVersionRef>> discover(ResourceSelection selection, String question, ExecutionContext context) {
+        if (!discoversMaterials(selection) || chatPassages == null || selection.draftId() != null || selection.reference() != null) {
+            return Mono.error(unavailable());
+        }
+        return chatPassages.find(selection, question, context);
     }
 
     @Override
@@ -119,6 +142,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         String range = reference.rangeRef();
         if (range == null || !range.startsWith(ArticleChatMarkdown.PREFIX)) return MaterialFit.LEGACY;
         return range.startsWith(ArticleChatMarkdown.PREFIX + "before:") || range.startsWith(ArticleChatMarkdown.PREFIX + "after:")
+                || range.startsWith(ArticleChatMarkdown.PREFIX + "evidence:")
                 ? MaterialFit.OPTIONAL_COMPLETE : MaterialFit.REQUIRED_COMPLETE;
     }
 

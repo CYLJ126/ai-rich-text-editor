@@ -123,6 +123,7 @@ public class ConversationExceptionHandler {
                 case AI_CONVERSATION_CONFIGURATION_NOT_SUPPORTED -> HttpStatus.CONFLICT;
                 case AI_CURSOR_EXPIRED -> HttpStatus.GONE;
                 case AI_DEADLINE_EXCEEDED -> HttpStatus.GATEWAY_TIMEOUT;
+                case AI_ARTICLE_INDEX_NOT_READY, AI_ARTICLE_RETRIEVAL_FAILED -> HttpStatus.SERVICE_UNAVAILABLE;
                 default -> HttpStatus.BAD_REQUEST;
             };
         }

@@ -230,6 +230,9 @@ public enum ResultCodeEnum {
 
     AI_ACTION_NOT_FOUND("205059", "result.ai.action.notFound"),
     AI_INVALID_ACTION_INPUT("205060", "result.ai.action.invalidInput"),
+    AI_ARTICLE_INDEX_NOT_READY("205061", "result.ai.article.indexNotReady"),
+    AI_ARTICLE_NO_MATCH("205062", "result.ai.article.noMatch"),
+    AI_ARTICLE_RETRIEVAL_FAILED("205063", "result.ai.article.retrievalFailed"),
 
     AI_SEARCH_EXPIRED("205044", "result.ai.search.expired"),
     AI_SEARCH_LIMIT_REACHED("205045", "result.ai.search.limitReached"),

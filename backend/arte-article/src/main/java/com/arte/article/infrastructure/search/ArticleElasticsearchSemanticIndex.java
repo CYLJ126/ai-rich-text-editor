@@ -221,6 +221,25 @@ public final class ArticleElasticsearchSemanticIndex implements ArticleSemanticI
                 "should", List.of(questionTextQuery(question)), "minimum_should_match", 1)), true);
     }
 
+    @Override
+    public Mono<List<Hit>> articleKeywords(Model model, PassageScope scope, String question, int limit) {
+        return search(model, limit, "query", Map.of("bool", Map.of("filter", fixedPassageFilters(scope),
+                "must", questionTextQuery(question))), false);
+    }
+
+    @Override
+    public Mono<List<Hit>> articleVectors(Model model, PassageScope scope, float[] query, int limit) {
+        return search(model, limit, "knn", List.of(Map.of("field", "vector", "query_vector", query, "k", limit,
+                "num_candidates", limit * 3, "filter", fixedPassageFilters(scope))), false);
+    }
+
+    private static List<Object> fixedPassageFilters(PassageScope scope) {
+        Target target = scope.target();
+        return List.of(term("scope", scope(target.scope())), term("article_id", target.articleId()),
+                term("revision", scope.revision()),
+                term("article_key", ArticleSemanticIndex.articleKey(target.articleId(), scope.version(), scope.fence())));
+    }
+
     static Map<String, Object> questionTextQuery(String question) {
         Map<String, Object> lexical = Map.of("match", Map.of("content", Map.of("query", question, "analyzer", "ik_smart",
                 "operator", "or", "minimum_should_match", "2<-85%")));
@@ -320,7 +339,7 @@ public final class ArticleElasticsearchSemanticIndex implements ArticleSemanticI
         return ContentDigests.key(scope.tenantId(), scope.workspaceId());
     }
 
-    private static Map<String, Object> term(String field, String value) {
+    private static Map<String, Object> term(String field, Object value) {
         return Map.of("term", Map.of(field, value));
     }
 

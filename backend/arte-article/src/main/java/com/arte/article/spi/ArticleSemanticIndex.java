@@ -47,6 +47,21 @@ public interface ArticleSemanticIndex {
     record Hit(Target target, long version, long fence, long revision, String chunkId, int from, int to, double score) {
     }
 
+    /** 聊天片段检索在召回前固定文章、正文修订和已发布的索引工作代次。 */
+    record PassageScope(Target target, long revision, long version, long fence) {
+        public boolean contains(Hit hit) {
+            return target.equals(hit.target()) && revision == hit.revision() && version == hit.version() && fence == hit.fence();
+        }
+    }
+
+    default Mono<List<Hit>> articleKeywords(Model model, PassageScope scope, String question, int limit) {
+        return Mono.error(new UnsupportedOperationException("Fixed article passage search unavailable"));
+    }
+
+    default Mono<List<Hit>> articleVectors(Model model, PassageScope scope, float[] query, int limit) {
+        return Mono.error(new UnsupportedOperationException("Fixed article passage search unavailable"));
+    }
+
     Map<String, float[]> existing(Model model, Target target, Collection<String> digests);
 
     void put(Model model, Target target, long version, long fence, long revision, List<Passage> passages);

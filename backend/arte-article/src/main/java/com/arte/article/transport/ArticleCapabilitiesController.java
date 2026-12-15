@@ -24,6 +24,8 @@ import java.util.Map;
 @RestController("articleCapabilitiesController")
 @PreAuthorize("isAuthenticated()")
 public class ArticleCapabilitiesController {
+    @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.enabled:false}")
+    private boolean chatRetrievalEnabled;
 
     /**
      * 前端可查询的文章协议版本和已装配能力。
@@ -94,6 +96,7 @@ public class ArticleCapabilitiesController {
                 Map.entry("foundation", true), Map.entry("writing", writing), Map.entry("organization", organized),
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
                 Map.entry("semanticSearch", search != null && semantic != null && semantic.semanticAvailable()), Map.entry("aiWriting", aiWriting),
+                Map.entry("chatPassageSearch", chatRetrievalEnabled && aiWriting && semantic != null && semantic.semanticAvailable()),
                 Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
                 Map.entry("publication", collaborative), Map.entry("publicTags", organized),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),

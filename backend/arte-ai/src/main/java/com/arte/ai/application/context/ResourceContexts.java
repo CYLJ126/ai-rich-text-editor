@@ -45,6 +45,23 @@ public final class ResourceContexts {
                 .distinct().collectList().map(List::copyOf);
     }
 
+    public boolean discoversMaterials(ResourceSelection selection) {
+        var adapter = adapters.get(selection.resourceType());
+        return adapter != null && adapter.discoversMaterials(selection);
+    }
+
+    public Mono<List<ResourceVersionRef>> prepare(List<ResourceSelection> selections, String question, ExecutionContext context) {
+        return Flux.fromIterable(selections).concatMap(selection -> {
+            if (!discoversMaterials(selection)) return pin(List.of(selection), context);
+            return adapter(selection.resourceType()).discover(selection, question, context)
+                    .filter(refs -> !refs.isEmpty() && refs.stream().allMatch(ref -> ref.contentDigest() != null
+                            && selection.resourceType().equals(ref.resourceType()) && selection.resourceId().equals(ref.resourceId())
+                            && selection.version().equals(ref.version()) && java.util.Objects.equals(selection.draftId(), ref.draftId())
+                            && java.util.Objects.equals(selection.draftRevision(), ref.draftRevision())))
+                    .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_ARTICLE_NO_MATCH)));
+        }).flatMapIterable(java.util.function.Function.identity()).distinct().collectList().map(List::copyOf);
+    }
+
     public Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef ref, ContextBudget budget, ExecutionContext context) {
         return Mono.defer(() -> verifyResolved(ref, adapter(ref.resourceType()).resolve(ref, budget, context)));
     }

@@ -2,6 +2,7 @@ package com.arte.article.configuration;
 
 import com.arte.ai.spi.gateway.LocalEmbeddingModel;
 import com.arte.article.application.ArticleProjectionService;
+import com.arte.article.application.ArticlePassageRetrieval;
 import com.arte.article.application.ArticleSemanticProjection;
 import com.arte.article.application.ArticleSemanticSearchService;
 import com.arte.article.infrastructure.LocalArticleEmbedding;
@@ -16,7 +17,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -58,6 +62,17 @@ class ArticleSearchConfiguration {
                                                                   ArticleSearchIndex titles,
                                                                   @Value("${arte.article.search.cursor-key:}") String cursorKey) {
             return new ArticleSemanticSearchService(projection, index, titles, cursorKey);
+        }
+
+        @Bean(destroyMethod = "dispose", defaultCandidate = false)
+        Scheduler articlePassageScheduler() {
+            return Schedulers.newBoundedElastic(4, 32, "article-passage");
+        }
+
+        @Bean
+        ArticlePassageRetrieval articlePassageRetrieval(ArticleSemanticProjection projection, ArticleSemanticIndex index,
+                                                        @Qualifier("articlePassageScheduler") Scheduler scheduler) {
+            return new ArticlePassageRetrieval(projection, index, scheduler);
         }
     }
 

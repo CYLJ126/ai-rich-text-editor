@@ -327,7 +327,7 @@ public final class ChatCommandService {
                             trusted.deadline(), null, preparationBudget(intent, settings), trusted.releaseRef(),
                             CanonicalJson.key("public-chat-preview-v1", confirmation));
                     return authorization.preparePreview(previewContext, SEND_SCOPES, preview ->
-                                    prepare(intent, settings, session, preview, confirmation, true))
+                                    prepare(intent, settings, session, preview, confirmation, true, null))
                             .flatMap(prepared -> saveTicket(c, confirmation, prepared.plan(), prepared.snapshotExpiry())
                                     .flatMap(ticket -> confirmedScope(c).map(java.util.Optional::of)
                                             .defaultIfEmpty(java.util.Optional.empty()).map(scope -> {
@@ -374,7 +374,7 @@ public final class ChatCommandService {
                         var validation = new ExecutionContext(ids.executionId(), trusted.traceId(), trusted.authorization(),
                                 trusted.deadline(), null, preparationBudget(intent, settings), trusted.releaseRef(), ids.downstreamKey());
                         return authorization.prepare(validation, SEND_SCOPES, true, checked ->
-                                        prepare(intent, settings, session, checked, ids.turnId(), false))
+                                        prepare(intent, settings, session, checked, ids.turnId(), false, ticket.plan()))
                                 .flatMap(prepared -> {
                                     require(ticket.plan().equals(prepared.plan()), AI_VERSION_CONFLICT);
                                     RegistrationIds registrationIds = prepared.originalTurnId() == null ? ids
@@ -522,7 +522,7 @@ public final class ChatCommandService {
                 var fixed = new ExecutionContext(original.executionId(), trusted.traceId(), trusted.authorization(),
                         original.deadline(), null, null, original.releaseRef(), original.downstreamKey());
                 var prepared = authorization.prepare(fixed, SEND_SCOPES, true, refreshed ->
-                        prepare(intent, original.plan().settings(), session, refreshed, original.turnId(), false));
+                        prepare(intent, original.plan().settings(), session, refreshed, original.turnId(), false, original.plan()));
                 return prepared.flatMap(plan -> {
                     // S1 pending plans lack the resource and candidate evidence required by this version.
                     require(original.plan().equals(plan.plan()), AI_VERSION_CONFLICT);
@@ -555,7 +555,7 @@ public final class ChatCommandService {
     }
 
     private Mono<Prepared> prepare(Intent intent, Settings settings, ToolManagementAccess.Session session,
-                                   ExecutionContext current, String turnId, boolean preview) {
+                                   ExecutionContext current, String turnId, boolean preview, Plan fixedPlan) {
         if (intent.imageGeneration()) {
             return imageGeneration(intent, settings, current, turnId);
         }
@@ -584,7 +584,7 @@ public final class ChatCommandService {
                             }
                             require(!Boolean.TRUE.equals(intent.readOnlyTools()), AI_CHAT_SELECTION_NOT_SUPPORTED);
                             require(configured(gateways).supportsTextChat(entitlement.binding(), entitlement.connection()), AI_UNSUPPORTED_CAPABILITY);
-                            return text(intent, settings, current, turnId, entitlement.binding(), limit, scope, policy.maxOutputBytes(), preview);
+                            return text(intent, settings, current, turnId, entitlement.binding(), limit, scope, policy.maxOutputBytes(), preview, fixedPlan);
                         }
                         require(intent.content().isEmpty() && intent.resources().isEmpty()
                                 && intent.rewriteSource() == null, AI_CONTEXT_SELECTION_NOT_SUPPORTED);
@@ -650,7 +650,7 @@ public final class ChatCommandService {
 
     private Mono<Prepared> text(Intent intent, Settings settings, ExecutionContext current, String turnId,
                                 ResolvedBinding model, ExecutionOptions.SpendLimit limit,
-                                String scope, long maxOutputBytes, boolean preview) {
+                                String scope, long maxOutputBytes, boolean preview, Plan fixedPlan) {
         var context = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), current.deadline(),
                 null, intent.modelBudgetRef(), current.releaseRef(), current.idempotencyKey());
         boolean sharesPreparation = context.equals(current);
@@ -659,18 +659,32 @@ public final class ChatCommandService {
         var end = clock.instant().plus(timeout);
         var options = new ExecutionOptions(context.deadline().isBefore(end) ? context.deadline() : end,
                 1, maxOutputBytes, 0, 0, timeout, limit);
+        var resources = authorization.resourceContexts();
+        var dynamic = intent.resources().stream().filter(resources::discoversMaterials).toList();
         return budgets.account(ExecutionOwners.from(current), intent.modelBudgetRef())
                 .switchIfEmpty(Mono.error(new AdmissionException(AI_BUDGET_NOT_AVAILABLE))).flatMap(account -> {
                     require(account.rateVersion().equals(limit.rate()) && account.limit().currency().equals(limit.maximum().currency()), AI_RATE_MISMATCH);
                     require(account.available().compareTo(limit.maximum().amount()) >= 0, AI_INSUFFICIENT_BUDGET);
                     Function<ExecutionContext, Mono<Prepared>> assemble = trusted ->
-                            authorization.resourceContexts().pin(intent.resources(), trusted).flatMap(refs ->
+                            Mono.defer(() -> {
+                                if (dynamic.isEmpty()) return resources.pin(intent.resources(), trusted);
+                                if (preview) return resources.prepare(intent.resources(), intent.text(), trusted);
+                                return Mono.just(fixedPlan.materials().resolved());
+                            }).flatMap(refs ->
                                     content(intent, trusted).flatMap(parts -> {
                                         ChatMessage message = new ChatMessage(turnId, ChatMessage.Role.USER, parts, List.of(), null);
                                         ContextRequest selection = new ContextRequest(List.of(message), null, List.of(), refs, null, budget, historyMode(intent), intent.rewriteSource());
                                         EntryRequests.Chat request = new EntryRequests.Chat(intent.conversationId(), intent.conversationVersion(), null, null,
                                                 selection, intent.capability(), intent.binding(), intent.generation(), options);
                                         Function<InvocationSubmission<GenerationRequest>, Mono<Prepared>> qualify = submission -> {
+                                            for (var material : dynamic) {
+                                                require(submission.snapshot().fragments().stream().anyMatch(fragment -> {
+                                                    var ref = fragment.source().resource();
+                                                    return material.resourceType().equals(ref.resourceType())
+                                                            && material.resourceId().equals(ref.resourceId())
+                                                            && material.version().equals(ref.version());
+                                                }), AI_CONTEXT_CAPACITY_EXCEEDED);
+                                            }
                                             for (ResourceVersionRef ref : refs) {
                                                 if (com.arte.ai.pojo.context.ResourceSelection.CHAT_DOCUMENT.equals(ref.resourceType())) {
                                                     require(submission.snapshot().fragments().stream().anyMatch(fragment ->

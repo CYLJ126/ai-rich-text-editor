@@ -106,6 +106,9 @@ arte.article.search.elasticsearch.namespace=local
 arte.article.search.semantic.enabled=false
 # 隔离评测需要执行文章检索问答时启用。
 arte.article.search.qa-enabled=false
+# 当前文章聊天检索。完成 Top K 对照前只在隔离环境显式配置并启用。
+arte.article.search.chat.enabled=false
+# arte.article.search.chat.top-k=10
 # ============= 文章检索配置 end =============
 
 # ============= 文章附件配置 start =============

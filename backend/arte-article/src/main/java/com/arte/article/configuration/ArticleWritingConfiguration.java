@@ -10,6 +10,7 @@ import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleCanvasController;
 import com.arte.article.transport.ArticleWritingController;
 import com.arte.article.transport.ArticleWritingErrors;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -38,8 +39,9 @@ class ArticleWritingConfiguration {
 
     @Bean
     @ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
-    ArticleAiContextAdapter articleAiContextAdapter(ArticleAiContextAdapter.ReactiveSources sources) {
-        return new ArticleAiContextAdapter(sources);
+    ArticleAiContextAdapter articleAiContextAdapter(ArticleAiContextAdapter.ReactiveSources sources,
+                                                    ObjectProvider<ArticleAiContextAdapter.ChatPassages> passages) {
+        return new ArticleAiContextAdapter(sources, passages.getIfAvailable());
     }
 
     @Bean

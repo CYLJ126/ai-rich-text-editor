@@ -247,7 +247,7 @@ class R2dbcArticleAiFlowIT {
                                 "arte_article_canvas_ai_turn", "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material",
                                 "arte_article_canvas_draft", "arte_article_ai_operation",
                                 "arte_article_ai_conversation", "arte_article_writing_profile", "arte_article_collection_item", "arte_article_collection",
-                                "arte_article_draft", "arte_article_location", "arte_article_notice",
+                                "arte_article_draft", "arte_article_location", "arte_article_notice", "arte_article_semantic_work",
                                 "arte_article_revision", "arte_article_document", "arte_platform_resource_access", "arte_platform_command",
                                 "arte_platform_audit", "arte_platform_workspace_member", "arte_platform_workspace_policy", "arte_platform_workspace",
                                 "arte_platform_tenant_member", "arte_platform_tenant_policy", "arte_platform_tenant"))
@@ -648,6 +648,43 @@ class R2dbcArticleAiFlowIT {
         assertEquals(document.json(), adapter.resolve(old, BUDGET, owner).block(WAIT).text());
         allowEgress(false);
         assertThrows(AccessDeniedException.class, () -> adapter.resolveForAdmission(pinned, BUDGET, owner).block(WAIT));
+    }
+
+    @Test
+    void chatPassagesRequireACompletedVectorProjectionBeforeRecall() {
+        var engine = mock(com.arte.article.application.ArticlePassageRetrieval.class);
+        beans.addBean("chatPassageEngine", engine);
+        when(engine.modelKey()).thenReturn("c".repeat(64));
+        var passages = new R2dbcArticleChatPassages(db, transactions, sources,
+                beans.getBeanProvider(com.arte.article.application.ArticlePassageRetrieval.class), 10);
+        var selection = new com.arte.ai.pojo.context.ResourceSelection("article", article.articleId(), "1", null, null,
+                "@retrieve-v1", null);
+        var owner = context(subject, scope);
+        db.sql("""
+                INSERT IGNORE INTO arte_article_semantic_work
+                    (article_id, tenant_id, workspace_id, source_version, state, attempts, fencing, run_at)
+                SELECT id, tenant_id, workspace_id, version, 'PENDING', 0, 1, UTC_TIMESTAMP(6)
+                FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("article", article.articleId())
+                .fetch().rowsUpdated().block(WAIT);
+        var facts = db.sql("""
+                UPDATE arte_article_semantic_work
+                SET applied_model = :model, applied_version = source_version, applied_fence = fencing, state = :state
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                """).bind("model", "c".repeat(64)).bind("tenant", scope.tenantId())
+                .bind("space", scope.workspaceId()).bind("article", article.articleId());
+        facts.bind("state", "RUNNING").fetch().rowsUpdated().block(WAIT);
+        assertEquals(com.arte.core.enums.ResultCodeEnum.AI_ARTICLE_INDEX_NOT_READY,
+                assertThrows(com.arte.ai.application.support.AdmissionException.class,
+                        () -> passages.find(selection, "开始", owner).block(WAIT)).getResultCode());
+        verify(engine, never()).find(any(), any(), anyString(), anyInt());
+
+        facts.bind("state", "DONE").fetch().rowsUpdated().block(WAIT);
+        when(engine.find(any(), any(), eq("开始"), eq(10))).thenReturn(Mono.just(List.of(
+                reference(article.articleId(), null, "@md1:evidence:paragraph-a:paragraph-a", document.digest()))));
+        var result = passages.find(selection, "开始", owner).block(WAIT);
+        assertEquals(1, result.size());
+        assertEquals("开始🙂结束", adapter.resolveForAdmission(result.getFirst(), BUDGET, owner).block(WAIT).text());
     }
 
     @Test
