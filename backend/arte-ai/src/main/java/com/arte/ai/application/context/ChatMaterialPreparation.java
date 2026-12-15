@@ -2,6 +2,7 @@ package com.arte.ai.application.context;
 
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Mono;
 import reactor.util.context.ContextView;
 
@@ -12,15 +13,20 @@ import java.util.concurrent.ConcurrentHashMap;
 /** 为一次聊天资料准备提供会话归属及已核对的摘录。 */
 public final class ChatMaterialPreparation {
     private final String conversationId;
+    private final DefinitionRef binding;
+    private final DefinitionRef capability;
     private final Map<ResourceVersionRef, String> excerpts = new ConcurrentHashMap<>();
     private ExecutionContext owner;
 
-    private ChatMaterialPreparation(String conversationId) {
+    private ChatMaterialPreparation(String conversationId, DefinitionRef binding, DefinitionRef capability) {
         this.conversationId = conversationId;
+        this.binding = binding;
+        this.capability = capability;
     }
 
-    public static <T> Mono<T> within(String conversationId, Mono<T> work) {
-        return Mono.defer(() -> work.contextWrite(values -> values.put(ChatMaterialPreparation.class, new ChatMaterialPreparation(conversationId))));
+    public static <T> Mono<T> within(String conversationId, DefinitionRef binding, DefinitionRef capability, Mono<T> work) {
+        return Mono.defer(() -> work.contextWrite(values -> values.put(ChatMaterialPreparation.class,
+                new ChatMaterialPreparation(conversationId, binding, capability))));
     }
 
     public static ChatMaterialPreparation current(ContextView context) {
@@ -29,6 +35,14 @@ public final class ChatMaterialPreparation {
 
     public String conversationId() {
         return conversationId;
+    }
+
+    public DefinitionRef binding() {
+        return binding;
+    }
+
+    public DefinitionRef capability() {
+        return capability;
     }
 
     public synchronized void remember(ExecutionContext context, List<ResourceVersionRef> refs, List<String> texts) {

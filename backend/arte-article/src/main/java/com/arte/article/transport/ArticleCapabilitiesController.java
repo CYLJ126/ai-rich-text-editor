@@ -28,6 +28,8 @@ public class ArticleCapabilitiesController {
     private boolean chatRetrievalEnabled;
     @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.trial-enabled:false}")
     private boolean chatTrialEnabled;
+    @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.auto-enabled:false}")
+    private boolean chatAutoEnabled;
 
     /**
      * 前端可查询的文章协议版本和已装配能力。
@@ -100,6 +102,7 @@ public class ArticleCapabilitiesController {
                 Map.entry("semanticSearch", search != null && semantic != null && semantic.semanticAvailable()), Map.entry("aiWriting", aiWriting),
                 Map.entry("chatPassageSearch", chatRetrievalEnabled && aiWriting && semantic != null && semantic.semanticAvailable()),
                 Map.entry("chatPassageTrial", chatTrialEnabled && chatRetrievalEnabled && aiWriting && semantic != null && semantic.semanticAvailable()),
+                Map.entry("chatArticleAuto", chatAutoEnabled && chatRetrievalEnabled && aiWriting && semantic != null && semantic.semanticAvailable()),
                 Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
                 Map.entry("publication", collaborative), Map.entry("publicTags", organized),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),

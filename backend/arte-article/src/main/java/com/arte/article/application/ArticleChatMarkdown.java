@@ -14,6 +14,7 @@ import java.util.Set;
 final class ArticleChatMarkdown {
     static final String PREFIX = "@md1:";
     static final String SUMMARY = PREFIX + "summary";
+    static final String OVERVIEW = PREFIX + "overview";
 
     private ArticleChatMarkdown() {
     }
@@ -24,6 +25,7 @@ final class ArticleChatMarkdown {
             return switch (range[0]) {
                 case "whole" -> block(ArticleAnchors.document(canonical));
                 case "summary" -> summary == null ? "" : ArticlePortableDocument.escape(summary);
+                case "overview" -> overview(ArticleAnchors.document(canonical), summary);
                 default -> throw unavailable();
             };
         }
@@ -65,6 +67,24 @@ final class ArticleChatMarkdown {
             if (!part.isBlank()) result.add(part);
         }
         return String.join("\n\n", before ? result.reversed() : result);
+    }
+
+    private static String overview(JsonNode document, String summary) {
+        List<String> headings = new ArrayList<>();
+        List<String> samples = new ArrayList<>();
+        for (JsonNode node : document.path("content")) {
+            String kind = type(node);
+            if (kind.equals("heading") && headings.size() < 80) headings.add(block(node));
+            if (kind.equals("paragraph") && samples.size() < 3) {
+                String rendered = block(node);
+                if (!rendered.isBlank() && rendered.length() <= 1_200) samples.add(rendered);
+            }
+        }
+        List<String> parts = new ArrayList<>();
+        if (!headings.isEmpty()) parts.add("目录\n" + String.join("\n", headings));
+        if (summary != null && !summary.isBlank()) parts.add("已保存摘要\n" + ArticlePortableDocument.escape(summary));
+        if (!samples.isEmpty()) parts.add("正文摘录\n" + String.join("\n\n", samples));
+        return String.join("\n\n", parts);
     }
 
     static List<String> renderEvidence(String canonical, List<String> references) {

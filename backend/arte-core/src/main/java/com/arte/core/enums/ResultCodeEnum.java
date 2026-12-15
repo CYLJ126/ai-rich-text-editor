@@ -235,6 +235,7 @@ public enum ResultCodeEnum {
     AI_ARTICLE_RETRIEVAL_FAILED("205063", "result.ai.article.retrievalFailed"),
     AI_ARTICLE_TRIAL_EXPIRED("205064", "result.ai.article.trialExpired"),
     AI_ARTICLE_TRIAL_RATE_LIMIT("205065", "result.ai.article.trialRateLimit"),
+    AI_ARTICLE_AUTO_UNCERTAIN("205066", "result.ai.article.autoUncertain"),
 
     AI_SEARCH_EXPIRED("205044", "result.ai.search.expired"),
     AI_SEARCH_LIMIT_REACHED("205045", "result.ai.search.limitReached"),

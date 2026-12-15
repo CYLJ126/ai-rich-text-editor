@@ -111,6 +111,8 @@ arte.article.search.chat.enabled=false
 # arte.article.search.chat.top-k=10
 arte.article.search.chat.trial-enabled=false
 arte.article.search.chat.trial-ttl=PT3M
+# 启用前执行 arte-article/scripts/arte-article-chat-automatic-ddl-mysql.sql。
+arte.article.search.chat.auto-enabled=false
 # arte.article.search.chat.trial-active-key=v1
 # arte.article.search.chat.trial-keys=v1=<base64url-secret>
 # ============= 文章检索配置 end =============

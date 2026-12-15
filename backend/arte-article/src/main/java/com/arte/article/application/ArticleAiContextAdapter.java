@@ -123,12 +123,14 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     public interface ChatPassages {
         String DISCOVER = "@retrieve-v1";
         String TRIAL_SELECTION = "@trial-fixed-v1";
+        String AUTO_SELECTION = "@auto-classified-v1";
         Mono<List<ResourceVersionRef>> find(ResourceSelection selection, String question, ExecutionContext context);
     }
 
     @Override
     public boolean discoversMaterials(ResourceSelection selection) {
-        return ChatPassages.DISCOVER.equals(selection.rangeRef()) || ChatPassages.TRIAL_SELECTION.equals(selection.rangeRef());
+        return ChatPassages.DISCOVER.equals(selection.rangeRef()) || ChatPassages.TRIAL_SELECTION.equals(selection.rangeRef())
+                || ChatPassages.AUTO_SELECTION.equals(selection.rangeRef());
     }
 
     @Override
@@ -294,7 +296,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     public static boolean selectsSavedSummary(ResourceVersionRef ref) {
-        return ArticleChatMarkdown.SUMMARY.equals(ref.rangeRef());
+        return ArticleChatMarkdown.SUMMARY.equals(ref.rangeRef()) || ArticleChatMarkdown.OVERVIEW.equals(ref.rangeRef());
     }
 
     public static boolean selectsEvidence(ResourceVersionRef ref) {

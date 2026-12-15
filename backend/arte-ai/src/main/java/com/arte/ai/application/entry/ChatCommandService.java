@@ -663,7 +663,7 @@ public final class ChatCommandService {
                 1, maxOutputBytes, 0, 0, timeout, limit);
         var resources = authorization.resourceContexts();
         var dynamic = intent.resources().stream().filter(resources::discoversMaterials).toList();
-        return com.arte.ai.application.context.ChatMaterialPreparation.within(intent.conversationId(),
+        return com.arte.ai.application.context.ChatMaterialPreparation.within(intent.conversationId(), intent.binding(), intent.capability(),
                 budgets.account(ExecutionOwners.from(current), intent.modelBudgetRef())
                 .switchIfEmpty(Mono.error(new AdmissionException(AI_BUDGET_NOT_AVAILABLE))).flatMap(account -> {
                     require(account.rateVersion().equals(limit.rate()) && account.limit().currency().equals(limit.maximum().currency()), AI_RATE_MISMATCH);
