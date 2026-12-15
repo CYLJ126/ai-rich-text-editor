@@ -537,19 +537,20 @@ it('按最长标签判断显示方式，极窄时保留图标和可访问名称�
       width = next;
       act(() => callbacks.forEach(callback => callback([], {} as ResizeObserver)));
     };
-    resize(350);
+    resize(410);
     expect(tab.querySelector('svg')).toBeNull();
     expect(parseFloat(screen.getByRole('tab', {name: '会话列表'}).parentElement!.style.marginInlineStart)).toBe(0);
-    resize(334);
+    resize(398);
     const iconTab = screen.getByRole('tab', {name: '写作任务'});
     expect(iconTab.querySelector('svg')).not.toBeNull();
     fireEvent.click(screen.getByRole('tab', {name: '会话列表'}));
     resize(180);
     expect(screen.getByRole('tab', {name: '会话列表'})).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', {name: '文章生图'}).querySelector('svg')).not.toBeNull();
-    resize(340);
+    expect(screen.getByRole('tab', {name: '知识库引用'}).querySelector('svg')).not.toBeNull();
+    resize(404);
     expect(screen.getByRole('tab', {name: '写作任务'}).querySelector('svg')).not.toBeNull();
-    resize(350);
+    resize(410);
     expect(screen.getByRole('tab', {name: '写作任务'}).querySelector('svg')).toBeNull();
   } finally {
     cleanup();

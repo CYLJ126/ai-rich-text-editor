@@ -18,6 +18,7 @@ type Attachment = {
 function materialLabel({label, selection}: ComposerMaterial) {
   if (selection.resourceType !== 'article') return `资料 · ${label}`;
   if (!selection.rangeRef || selection.rangeRef === ARTICLE_MARKDOWN_WHOLE) return `文章 · ${label}`;
+  if (selection.rangeRef === '@retrieve-v1') return `文章 · ${label}`;
   if (selection.rangeRef.startsWith('chapter:') || selection.rangeRef.startsWith(`${ARTICLE_MARKDOWN_RANGE}chapter:`)) {
     return `章节 · ${label}`;
   }

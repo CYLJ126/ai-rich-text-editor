@@ -1,13 +1,13 @@
 import {Alert, Button, Flex, InputNumber, Select} from 'antd';
-import {useId, useState} from 'react';
+import {useEffect, useId, useState} from 'react';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
 import {ARTICLE_MARKDOWN_RANGE, type ComposerMaterial} from '@/features/ai/chatComposerDraft';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
-import type {ArticleTarget} from '@/services/arte-article/writing';
+import {getWritingCapabilities, type ArticleTarget} from '@/services/arte-article/writing';
 import type {CapturedRange} from './ArticleAiPanel';
 import type {CapturedChatCursor} from './ArticleChatProposal';
 
-type Kind = 'formal' | 'draft' | 'chapter' | 'range' | 'cursor' | 'summary' | 'reference';
+type Kind = 'formal' | 'draft' | 'chapter' | 'range' | 'cursor' | 'summary' | 'retrieval' | 'reference';
 type Chapter = {id: string; title: string; level?: number};
 
 function selectedChapters(chapters: Chapter[], chosen: string[]) {
@@ -58,19 +58,31 @@ export default function ArticleChatMaterials({
   const [before, setBefore] = useState(0);
   const [after, setAfter] = useState(0);
   const [error, setError] = useState('');
+  const [retrievalAvailable, setRetrievalAvailable] = useState(false);
   const windowId = useId();
+
+  useEffect(() => {
+    if (!active) return;
+    const request = new AbortController();
+    void Promise.resolve().then(() => getWritingCapabilities(request.signal)).then(result => {
+      if (!request.signal.aborted) setRetrievalAvailable(result.success && result.data.capabilities.chatPassageSearch === true);
+    }).catch(() => {
+      if (!request.signal.aborted) setRetrievalAvailable(false);
+    });
+    return () => request.abort();
+  }, [active, target.scope.tenantId, target.scope.workspaceId]);
 
   function add() {
     setError('');
     if (!kind || kind === 'reference' || disabled) return;
     try {
-      if (!clean && kind !== 'formal' && kind !== 'summary') throw new Error('请先同步修改，再选取当前编辑资料。');
+      if (!clean && kind !== 'formal' && kind !== 'summary' && kind !== 'retrieval') throw new Error('请先同步修改，再选取当前编辑资料。');
       if (kind === 'draft' && (!base.draftId || base.draftRevision == null)) throw new Error('当前没有已同步私有草稿。');
       const range = kind === 'range' ? capture() : undefined;
       const cursor = kind === 'cursor' ? captureCursor?.() : undefined;
       if (kind === 'cursor' && !cursor) throw new Error('请将光标放在已同步的正文段落或标题内。');
       const fixed = range?.base ?? cursor?.base ?? base;
-      const formal = kind === 'formal' || kind === 'summary';
+      const formal = kind === 'formal' || kind === 'summary' || kind === 'retrieval';
       const draft = !formal && !!fixed.draftId;
       const material = (label: string, selector: string, excerpt?: string): ComposerMaterial => ({
         label,
@@ -97,6 +109,10 @@ export default function ArticleChatMaterials({
       } else if (kind === 'summary') {
         if (!currentSummary?.trim()) throw new Error('当前正式修订暂无已保存摘要。');
         items.push(material('已保存摘要', 'summary', currentSummary));
+      } else if (kind === 'retrieval') {
+        if (!retrievalAvailable) throw new Error('文内检索尚不可用。');
+        const placeholder = material('文内相关段落', 'whole');
+        items.push({...placeholder, selection: {...placeholder.selection, rangeRef: '@retrieve-v1'}});
       } else {
         items.push(material(draft ? '整篇已同步草稿' : '整篇正式正文', 'whole'));
       }
@@ -120,6 +136,7 @@ export default function ArticleChatMaterials({
                 {value: 'range', label: '当前选区', disabled: !clean},
                 {value: 'cursor', label: '光标附近', disabled: !clean || !captureCursor},
                 {value: 'summary', label: '已保存摘要', disabled: !currentSummary?.trim()},
+                ...(retrievalAvailable ? [{value: 'retrieval', label: '文内相关段落'}] : []),
                 {value: 'reference', label: '同空间参考文章'},
               ]}
               onChange={value => {

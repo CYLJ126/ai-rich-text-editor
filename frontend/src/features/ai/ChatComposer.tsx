@@ -28,6 +28,7 @@ import type {ComposerMaterial, useChatComposerDraft} from './chatComposerDraft';
 import type {useChatCommands} from './useChatCommands';
 import type {BrowserContext} from './storage';
 import {ComposerChoiceLabel} from './ComposerChoiceLabel';
+import type {ChatDraftSources, ChatSourcesView} from './ChatSourcesPanel';
 
 export interface ChatPanelOptions {
   /** The host's stable workspace identifier. Remount the panel on identity changes. */
@@ -48,6 +49,8 @@ export interface ChatPanelOptions {
   composerNotice?: React.ReactNode;
   articleContextLabel?: string;
   historicalArticleMaterials?: boolean;
+  onDraftSources?: (sources: ChatDraftSources) => void;
+  onOpenSources?: (view: ChatSourcesView) => void;
   historyPrefix?: React.ReactNode;
   hasHistoryPrefix?: boolean;
   defaultArticle?: ComposerMaterial & { hasUnsavedChanges?: boolean };

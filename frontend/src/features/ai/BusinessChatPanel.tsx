@@ -717,6 +717,15 @@ export default function BusinessChatPanel({
   const regenerationBlocked = publicBlocked || (!publicSend && assistantUnavailable) || executionBusy ||
     historyUnavailable || !!configurationUnavailable || !writable || dirty || conversation.state !== 'ACTIVE';
   const tooLarge = !!option && new TextEncoder().encode(draft.trim()).length > option.limits.maxInputBytes;
+  const materialsSnapshot = JSON.stringify(materials);
+  const onDraftSources = presentation?.onDraftSources;
+
+  useEffect(() => {
+    onDraftSources?.({
+      conversationId, items: JSON.parse(materialsSnapshot), preparing: command.sending && !command.draftPreview,
+      awaitingReceipt: originalPublicSend && !command.sending, preview: command.draftPreview,
+    });
+  }, [onDraftSources, conversationId, materialsSnapshot, command.sending, command.draftPreview, originalPublicSend]);
 
   useEffect(() => {
     onInteraction({
@@ -1211,6 +1220,10 @@ export default function BusinessChatPanel({
                               [materialsKey]: !previous[materialsKey]
                             }))}/>
                   </Tooltip>}
+                {presentation?.onOpenSources && runComplete &&
+                  <Button type="link" size="small" onClick={() => presentation.onOpenSources?.({
+                    candidate: {conversationId, turnId: turn.turnId, candidate: runCandidate}, preview,
+                  })}>在资料侧栏查看</Button>}
               </Flex>
               {preview && expandedPreviews[previewKey] &&
                 <ChatPreflightDetails effective={preview} directory={directory}/>}
@@ -1332,6 +1345,10 @@ export default function BusinessChatPanel({
                                                                       ...previous,
                                                                       [materialsKey]: !previous[materialsKey]
                                                                     }))}/></Tooltip>}
+                  {presentation?.onOpenSources && candidate && answerComplete &&
+                    <Button type="link" size="small" onClick={() => presentation.onOpenSources?.({
+                      candidate: {conversationId, turnId: turn.turnId, candidate}, preview,
+                    })}>在资料侧栏查看</Button>}
                   <Tooltip title={detailsLabel}>
                     <Button type="text" size="small" aria-label={detailsLabel} aria-expanded={detailsExpanded}
                             aria-controls={detailsId} icon={<DownOutlined rotate={detailsExpanded ? 180 : 0}/>}

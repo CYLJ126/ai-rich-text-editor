@@ -64,6 +64,7 @@ import {
 } from '@/features/ai/conversationConfiguration';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
+import ChatSourcesPanel, {type ChatDraftSources, type ChatSourcesView} from '@/features/ai/ChatSourcesPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
 import {CHAT_FILE_FORMAT_NOTICE} from '@/services/arte-ai/images';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
@@ -137,6 +138,8 @@ function WorkspaceChat({
   const {saved: preparedModel} = useModelChatHandoff(context);
   const conversations = useConversationDirectory(workspace.scope, context);
   const selectedId = conversations.selectedId ?? '';
+  const [draftSources, setDraftSources] = useState<ChatDraftSources>();
+  const [resultSources, setResultSources] = useState<ChatSourcesView>();
   const configurationKey = storageKey(context, 'configuration', selectedId);
   const [articleOrigin, setArticleOrigin] = useState<ArticleAiLink | null>(null);
   const linkedConversation = !!selectedId && (articleConversation === selectedId || articleOrigin?.conversationId === selectedId);
@@ -992,7 +995,9 @@ function WorkspaceChat({
         key: 'knowledge',
         label: '',
         icon: <Tooltip title='知识库引用'><FileWordOutlined aria-label="知识库引用"/></Tooltip>,
-        children: <Typography.Paragraph>知识库引用将在后续版本开放，当前回答不会从文章知识库检索。</Typography.Paragraph>
+        children: layout.visible.settings && tab === 'knowledge' &&
+          <ChatSourcesPanel context={context} conversationId={conversations.selected?.conversationId}
+                            draft={draftSources} result={resultSources} onReturnToDraft={() => setResultSources(undefined)}/>
       },
     ]}/>
   </Flex>;
@@ -1054,6 +1059,12 @@ function WorkspaceChat({
               onInitialImagesConsumed={() => setNewImageFiles({files: []})}
               presentation={{
                 workArea: 'chat', publicSend,
+                onDraftSources: setDraftSources,
+                onOpenSources: view => {
+                  setResultSources(view);
+                  setTab('knowledge');
+                  layout.open('settings');
+                },
                 configurationPendingMessage,
                 configurationUnavailableMessage,
                 onConfigurationUnavailable: reloadChatOptions,

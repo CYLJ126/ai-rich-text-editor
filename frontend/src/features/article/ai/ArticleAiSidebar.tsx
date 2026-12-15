@@ -1,9 +1,10 @@
 import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, theme, Tooltip, Typography} from 'antd';
-import {FilePenLine, Image as ImageIcon, MessageSquareText, MessagesSquare, Settings2} from 'lucide-react';
+import {FilePenLine, FileSearch, Image as ImageIcon, MessageSquareText, MessagesSquare, Settings2} from 'lucide-react';
 import {history} from '@umijs/max';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {MyDynamicIcon as DynamicIcon} from '@/components/DynamicIcon';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
+import ChatSourcesPanel, {type ChatDraftSources, type ChatSourcesView} from '@/features/ai/ChatSourcesPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
 import {CHAT_FILE_FORMAT_NOTICE} from '@/services/arte-ai/images';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
@@ -49,16 +50,17 @@ import ArticleChatParameters, {type ArticleChatParameterValues} from './ArticleC
 import {useArticleModelSelection} from './useArticleModelSelection';
 import './articleAiSidebar.css';
 
-type Tab = 'tasks' | 'images' | 'directory' | 'settings' | 'messages';
+type Tab = 'tasks' | 'images' | 'directory' | 'settings' | 'messages' | 'sources';
 type ConversationTab = 'settings' | 'messages';
 type ArticleConversation = { articleKey: string; id: string };
 type PreparedArticleChat = { key: string; input: NewArticleConversation; question?: string };
 const questionKey = (context: BrowserContext, articleId: string, conversationId: string) =>
   storageKey(context, 'article-chat-initial-question', JSON.stringify([articleId, conversationId]));
 const tabLabels: Record<Tab, string> = {
-  tasks: '写作任务', images: '文章生图', directory: '会话列表', settings: '会话配置', messages: '消息列表',
+  tasks: '写作任务', images: '文章生图', directory: '会话列表', settings: '会话配置', messages: '消息列表', sources: '知识库引用',
 };
-const tabIcons = {tasks: FilePenLine, images: ImageIcon, directory: MessagesSquare, settings: Settings2, messages: MessageSquareText};
+const tabIcons = {tasks: FilePenLine, images: ImageIcon, directory: MessagesSquare, settings: Settings2,
+  messages: MessageSquareText, sources: FileSearch};
 type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'sharedConfig'> & {
   active: boolean;
   focusRequest: number;
@@ -98,7 +100,7 @@ export default function ArticleAiSidebar(props: Props) {
   const lastQuickConfiguration = useRef(0);
   const tabMeasure = useRef<HTMLDivElement>(null);
   const hasImageTab = !!props.onInsertImage;
-  const tabs: Tab[] = ['tasks', ...(hasImageTab ? ['images' as const] : []), 'directory', 'settings', 'messages'];
+  const tabs: Tab[] = ['tasks', ...(hasImageTab ? ['images' as const] : []), 'directory', 'settings', 'messages', 'sources'];
   const iconsOnly = useSidebarTabIcons(sidebar, tabMeasure, tabs.length, 16, active);
   const [sidebarTop, setSidebarTop] = useState(0);
   const height = useComponentHeight(sidebarTop, 0);
@@ -143,6 +145,8 @@ export default function ArticleAiSidebar(props: Props) {
   const [modelRevision, setModelRevision] = useState(0);
   const [workspace, setWorkspace] = useState<{ name: string; writable: boolean }>();
   const [tab, setTab] = useState<Tab>('tasks');
+  const [draftSources, setDraftSources] = useState<ChatDraftSources>();
+  const [resultSources, setResultSources] = useState<ChatSourcesView>();
   const [query, setQuery] = useState('');
   const [title, setTitle] = useState('');
   const [searchRevision, setSearchRevision] = useState(0);
@@ -741,6 +745,11 @@ export default function ArticleAiSidebar(props: Props) {
                                  onInitialQuestionUsed: initialQuestionKey ? () => removeValue(initialQuestionKey) : undefined,
                                  articleContextLabel: foreignArticle ? `会话关联《${foreignArticle.title}》` : undefined,
                                  historicalArticleMaterials: true,
+                                 onDraftSources: setDraftSources,
+                                 onOpenSources: view => {
+                                   setResultSources(view);
+                                   setTab('sources');
+                                 },
                                  hasHistoryPrefix: hasCopiedHistory,
                                  historyPrefix: hasCopiedHistory &&
                                    <ArticleCopiedChatHistory context={context} target={target}
@@ -802,6 +811,14 @@ export default function ArticleAiSidebar(props: Props) {
               </ConfigProvider>
             </div>}
         </>)
+      },
+      {
+        key: 'sources',
+        label: tabLabel('sources'),
+        disabled: creating,
+        children: pane('sources', active && tab === 'sources' &&
+          <ChatSourcesPanel context={context} conversationId={conversation?.conversationId}
+                            draft={draftSources} result={resultSources} onReturnToDraft={() => setResultSources(undefined)}/>),
       },
     ]}/>
     {visited && !result && !adoptionRecovery &&

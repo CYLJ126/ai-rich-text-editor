@@ -70,6 +70,7 @@ export function useChatCommands(
   const [refreshProblem, setRefreshProblem] = useState('');
   const [storageError, setStorageError] = useState(initial.damaged);
   const [previews, setPreviews] = useState<Record<string, ChatPreview>>({});
+  const [prepared, setPrepared] = useState<{revision: string; identity: string; plan: ChatPreview}>();
   const previewByOperation = useRef(new Map<string, ChatPreview>());
   const [correction, setCorrection] = useState<'tool-history' | 'tool-settings' | null>(null);
   const observed = useRef(new Set<string>());
@@ -310,6 +311,7 @@ export function useChatCommands(
       const versioned = {...intent, defaultsVersion: settings.version};
       const plan = await preflightChat({scope: context.scope, intent: versioned}, {signal});
       signal.throwIfAborted();
+      setPrepared({revision, identity, plan});
       if (plan.requiresImageConfirmation || plan.requiresDocumentConfirmation) {
         if (!confirmFee || !await confirmFee(plan)) {
           return;
@@ -382,6 +384,8 @@ export function useChatCommands(
     unregistered,
     lastReceipt,
     previews,
+    draftPreview: prepared && prepared.revision === draftRevision && prepared.identity === configurationIdentity &&
+      !expired(prepared.plan.expiresAt) ? prepared.plan : undefined,
     reload,
     start,
     recover,
