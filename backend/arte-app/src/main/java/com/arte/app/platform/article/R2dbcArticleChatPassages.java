@@ -87,9 +87,9 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
         return Mono.deferContextual(values -> {
             var preparation = ChatMaterialPreparation.current(values);
             if (ArticleAiContextAdapter.ChatPassages.RETAINED_VERSION.equals(selection.rangeRef())) {
-                var retained = versions == null ? null : versions.getIfAvailable();
-                if (retained == null || selection.credential() != null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
-                return rewrite(question, preparation, context).flatMap(effective -> retained.find(selection, effective, topK, context));
+                if (selection.credential() != null) return Mono.error(ArticleChatTrialCache.invalid());
+                return rewrite(question, preparation, context).flatMap(effective ->
+                        findRetained(selection, effective, preparation, context));
             }
             if (ArticleAiContextAdapter.ChatPassages.AUTO_SELECTION.equals(selection.rangeRef())) {
                 var auto = automatic == null ? null : automatic.getIfAvailable();
@@ -132,22 +132,37 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
     private Mono<List<ResourceVersionRef>> findCurrent(ResourceSelection selection, String question,
                                                        ChatMaterialPreparation preparation, ExecutionContext context) {
         if (contextualBm25) {
-            var retained = versions == null ? null : versions.getIfAvailable();
-            if (retained == null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
-            return currentFormal(selection, context).then(retained.find(selection, question, topK, context))
+            return currentFormal(selection, context).then(findRetained(selection, question, preparation, context))
                     .delayUntil(refs -> currentFormal(selection, context));
         }
         var query = query(selection, question, context);
         if (preparation != null && trialCache != null) {
-            return cached(query, preparation.conversationId(), context).map(result -> {
-                var entries = result.data().items();
-                var refs = entries.stream().map(ArticleChatTrialCache.Evidence::reference).toList();
-                preparation.remember(context, refs, entries.stream().map(ArticleChatTrialCache.Evidence::markdown).toList());
-                return refs;
-            });
+            return cached(query, preparation.conversationId(), context).map(result -> remember(result, preparation, context));
         }
         return authorized(query, context, true).flatMap(ready ->
                 query.engine().find(ready.scope(), ready.document(), question, topK).delayUntil(refs -> recheck(query, context, ready)));
+    }
+
+    private Mono<List<ResourceVersionRef>> findRetained(ResourceSelection selection, String question,
+                                                        ChatMaterialPreparation preparation, ExecutionContext context) {
+        var versionIndex = versionIndex();
+        if (preparation == null || trialCache == null) return versionIndex.find(selection, question, topK, context);
+        return cachedVersion(versionIndex, selection, question, null, preparation.conversationId(), context)
+                .map(result -> remember(result, preparation, context));
+    }
+
+    private static List<ResourceVersionRef> remember(TrialResult result, ChatMaterialPreparation preparation,
+                                                      ExecutionContext context) {
+        var entries = result.data().items();
+        var refs = entries.stream().map(ArticleChatTrialCache.Evidence::reference).toList();
+        preparation.remember(context, refs, entries.stream().map(ArticleChatTrialCache.Evidence::markdown).toList());
+        return refs;
+    }
+
+    private ArticleChatVersionIndex versionIndex() {
+        var versionIndex = versions == null ? null : versions.getIfAvailable();
+        if (versionIndex == null) throw new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
+        return versionIndex;
     }
 
     private Mono<List<ResourceVersionRef>> supplement(ResourceSelection selection, String question, ChatMaterialPreparation prepared,
@@ -168,11 +183,17 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
         }).onErrorResume(ArticleFailure.class, failure -> failure.code() == INDEX_NOT_READY ? Mono.just(List.of()) : Mono.error(failure));
     }
 
-    public Mono<TrialPreview> trial(ResourceSelection selection, String question, String conversation, ExecutionContext context) {
+    public Mono<TrialPreview> trial(ResourceSelection selection, String question, String chapter, String conversation,
+                                    ExecutionContext context) {
         return Mono.defer(() -> {
             if (trialCache == null) return Mono.error(ArticleChatTrialCache.invalid());
-            var query = query(selection, question, context);
-            return trialCache.permit(audience(selection, conversation, context)).then(cached(query, conversation, context))
+            return trialCache.permit(audience(selection, conversation, context)).then(Mono.defer(() -> {
+                        if (retained(selection)) return cachedVersion(versionIndex(), selection, question, chapter, conversation, context);
+                        if (contextualBm25) return currentFormal(selection, context)
+                                .then(cachedVersion(versionIndex(), selection, question, chapter, conversation, context))
+                                .delayUntil(result -> currentFormal(selection, context));
+                        return cached(query(selection, question, context), chapter, conversation, context);
+                    }))
                     .map(TrialResult::preview)
                     .timeout(Duration.between(Instant.now(), context.deadline()),
                             Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED)));
@@ -191,18 +212,45 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                 var chosen = IntStream.range(0, entries.size()).filter(indices::contains).mapToObj(entries::get).toList();
                 if (chosen.isEmpty()) return Mono.error(ArticleChatTrialCache.invalid());
                 var refs = chosen.stream().map(ArticleChatTrialCache.Evidence::reference).toList();
-                return currentFormal(selection, context).then(sources.contents(refs, context)).map(texts -> {
+                var check = retained(selection) ? sources.pin(new ResourceSelection(selection.resourceType(), selection.resourceId(),
+                        selection.version(), selection.draftId(), selection.draftRevision(), null, null), context).then()
+                        : currentFormal(selection, context);
+                return check.then(sources.contents(refs, context)).map(texts -> {
                     var fixed = IntStream.range(0, refs.size()).mapToObj(i -> {
                         String digest = ContentDigests.sha256(texts.get(i));
                         if (!digest.equals(ContentDigests.sha256(chosen.get(i).markdown()))) throw ArticleChatTrialCache.invalid();
                         return new ArticleChatTrialCache.SignedEvidence(ArticleAiContextAdapter.requiredEvidence(refs.get(i)), digest);
                     }).toList();
                     var credential = trialCache.sign(new ArticleChatTrialCache.Proof(audience, fixed));
-                    return new ResourceSelection(selection.resourceType(), selection.resourceId(), selection.version(), null, null,
+                    return new ResourceSelection(selection.resourceType(), selection.resourceId(), selection.version(),
+                            selection.draftId(), selection.draftRevision(),
                             ArticleAiContextAdapter.ChatPassages.TRIAL_SELECTION, null, credential);
                 });
             });
         });
+    }
+
+    private Mono<TrialResult> cachedVersion(ArticleChatVersionIndex versionIndex, ResourceSelection selection, String question,
+                                             String chapter, String conversation, ExecutionContext context) {
+        var audience = audience(selection, conversation, context);
+        return versionIndex.ready(selection, context).flatMap(work -> {
+            var engine = retrieval.getIfAvailable();
+            if (engine == null) return Mono.error(new ArticleFailure(INDEX_NOT_READY));
+            String fingerprint = ContentDigests.key("article-chat-md1", engine.strategyVersion(), work.key(),
+                    Long.toString(work.fence()), Integer.toString(topK), java.util.Objects.toString(chapter, ""));
+            String key = trialCache.key(audience, fingerprint, question);
+            return trialCache.prepare(key, audience, () -> versionIndex.search(work, question, topK, chapter)
+                            .flatMap(refs -> sources.contents(refs, context).map(texts ->
+                                    IntStream.range(0, refs.size()).mapToObj(i ->
+                                            new ArticleChatTrialCache.Evidence(refs.get(i), texts.get(i))).toList()))
+                            .delayUntil(result -> versionIndex.recheck(selection, work, context)))
+                    .delayUntil(result -> versionIndex.recheck(selection, work, context))
+                    .map(cached -> new TrialResult(key, topK, cached));
+        });
+    }
+
+    private static boolean retained(ResourceSelection selection) {
+        return ArticleAiContextAdapter.ChatPassages.RETAINED_VERSION.equals(selection.rangeRef());
     }
 
     private Mono<List<ResourceVersionRef>> fixed(ResourceSelection selection, ChatMaterialPreparation prepared, ExecutionContext context) {
@@ -221,16 +269,21 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
     }
 
     private Mono<TrialResult> cached(Query query, String conversation, ExecutionContext context) {
+        return cached(query, null, conversation, context);
+    }
+
+    private Mono<TrialResult> cached(Query query, String chapter, String conversation, ExecutionContext context) {
         var audience = audience(query.selection(), conversation, context);
         return authorized(query, context, false).flatMap(facts -> {
             var scope = facts.scope();
             String fingerprint = ContentDigests.key("article-chat-md1", query.engine().strategyVersion(), query.model(), facts.digest(),
-                    Long.toString(scope.version()), Long.toString(scope.fence()), Integer.toString(topK));
+                    Long.toString(scope.version()), Long.toString(scope.fence()), Integer.toString(topK),
+                    java.util.Objects.toString(chapter, ""));
             String key = trialCache.key(audience, fingerprint, query.question());
             return trialCache.prepare(key, audience, () -> authorized(query, context, true)
                             .filter(body -> sameIndex(facts, body))
                             .switchIfEmpty(Mono.error(() -> new ArticleFailure(SOURCE_CHANGED)))
-                            .flatMap(ready -> query.engine().find(ready.scope(), ready.document(), query.question(), topK)
+                            .flatMap(ready -> query.engine().find(ready.scope(), ready.document(), query.question(), topK, chapter)
                                     .publishOn(Schedulers.boundedElastic()).map(refs -> {
                                         var texts = ArticleAiContextAdapter.fixedEvidence(refs, ready.document().json());
                                         return IntStream.range(0, refs.size())
@@ -282,7 +335,8 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
     }
 
     private static ArticleChatTrialCache.Audience audience(ResourceSelection selection, String conversation, ExecutionContext context) {
-        return ArticleChatTrialCache.Audience.from(context, conversation, selection.resourceId(), selection.version());
+        return ArticleChatTrialCache.Audience.from(context, conversation, selection.resourceId(), selection.version(),
+                selection.draftId(), selection.draftRevision());
     }
 
     public record TrialEvidence(int index, ResourceVersionRef reference, String markdown, int characters) {

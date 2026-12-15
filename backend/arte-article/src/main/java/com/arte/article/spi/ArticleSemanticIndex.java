@@ -9,6 +9,7 @@ import reactor.core.scheduler.Schedulers;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 正式正文块的全文与向量索引，返回候选和原文位置。
@@ -48,9 +49,18 @@ public interface ArticleSemanticIndex {
     }
 
     /** 聊天片段检索在召回前固定文章、正文修订和已发布的索引工作代次。 */
-    record PassageScope(Target target, long revision, long version, long fence) {
+    record PassageScope(Target target, long revision, long version, long fence, Set<String> chapterChunks) {
+        public PassageScope(Target target, long revision, long version, long fence) {
+            this(target, revision, version, fence, Set.of());
+        }
+
+        public PassageScope {
+            chapterChunks = Set.copyOf(chapterChunks);
+        }
+
         public boolean contains(Hit hit) {
-            return target.equals(hit.target()) && revision == hit.revision() && version == hit.version() && fence == hit.fence();
+            return target.equals(hit.target()) && revision == hit.revision() && version == hit.version() && fence == hit.fence()
+                    && (chapterChunks.isEmpty() || chapterChunks.contains(hit.chunkId()));
         }
     }
 

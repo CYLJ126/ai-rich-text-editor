@@ -30,6 +30,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -155,6 +156,12 @@ class ArticleElasticsearchSemanticIndexTest {
                 assertEquals(1, fixedVectors.size());
                 assertTrue(fixed.contains(fixedText.getFirst()));
                 assertTrue(fixed.contains(fixedVectors.getFirst()));
+                var selected = new PassageScope(article, 2, 2, 2, Set.of("c1"));
+                var excluded = new PassageScope(article, 2, 2, 2, Set.of("other-chapter"));
+                assertEquals(fixedText, index.articleKeywords(model, selected, "撤销文章共享权限", 10).block(Duration.ofSeconds(5)));
+                assertEquals(fixedVectors, index.articleVectors(model, selected, new float[]{1, 0, 0}, 10).block(Duration.ofSeconds(5)));
+                assertTrue(index.articleKeywords(model, excluded, "撤销文章共享权限", 10).block(Duration.ofSeconds(5)).isEmpty());
+                assertTrue(index.articleVectors(model, excluded, new float[]{1, 0, 0}, 10).block(Duration.ofSeconds(5)).isEmpty());
                 index.prune(model, article, 2, 2);
                 hits = index.nearest(model, List.of(article.scope()), new float[]{1, 0, 0}, List.of(), 10);
                 assertEquals(1, hits.size());

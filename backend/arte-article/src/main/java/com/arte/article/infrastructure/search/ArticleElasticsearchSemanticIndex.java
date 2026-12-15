@@ -235,9 +235,11 @@ public final class ArticleElasticsearchSemanticIndex implements ArticleSemanticI
 
     private static List<Object> fixedPassageFilters(PassageScope scope) {
         Target target = scope.target();
-        return List.of(term("scope", scope(target.scope())), term("article_id", target.articleId()),
+        List<Object> filters = new ArrayList<>(List.of(term("scope", scope(target.scope())), term("article_id", target.articleId()),
                 term("revision", scope.revision()),
-                term("article_key", ArticleSemanticIndex.articleKey(target.articleId(), scope.version(), scope.fence())));
+                term("article_key", ArticleSemanticIndex.articleKey(target.articleId(), scope.version(), scope.fence()))));
+        if (!scope.chapterChunks().isEmpty()) filters.add(Map.of("terms", Map.of("chunk_id", scope.chapterChunks().stream().sorted().toList())));
+        return List.copyOf(filters);
     }
 
     static Map<String, Object> questionTextQuery(String question) {

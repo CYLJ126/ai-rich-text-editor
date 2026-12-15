@@ -7,7 +7,8 @@ import {getWritingCapabilities} from '@/services/arte-article/writing';
 import type {ComposerMaterial} from './chatComposerDraft';
 import type {ChatDraftSources} from './ChatSourcesPanel';
 
-const materialKey = (item: ComposerMaterial) => JSON.stringify([item.selection.resourceId, item.selection.version]);
+const materialKey = ({selection}: ComposerMaterial) =>
+  JSON.stringify([selection.resourceId, selection.version, selection.draftId, selection.draftRevision, selection.rangeRef]);
 
 export default function ArticleTrialPanel({scope, draft, onApply}: {
   scope: AiScope;
@@ -16,7 +17,8 @@ export default function ArticleTrialPanel({scope, draft, onApply}: {
 }) {
   const [enabled, setEnabled] = useState(false);
   const [choice, setChoice] = useState<string>();
-  const eligible = draft.items.filter(({selection}) => selection.resourceType === 'article' && !selection.draftId &&
+  const eligible = draft.items.filter(({selection}) => selection.resourceType === 'article' &&
+    (!selection.draftId || selection.rangeRef === '@retrieve-version-v1') &&
     Number.isSafeInteger(Number(selection.version)) && Number(selection.version) > 0);
   const article = eligible.find(item => materialKey(item) === choice) ?? eligible[0];
   const articleKey = article ? JSON.stringify(article.selection) : '';
@@ -56,7 +58,11 @@ export default function ArticleTrialPanel({scope, draft, onApply}: {
 
   if (!enabled || !article) return null;
   const target = {scope, conversationId: draft.conversationId,
-    articleId: article.selection.resourceId, revision: Number(article.selection.version)};
+    articleId: article.selection.resourceId, revision: Number(article.selection.version),
+    ...(article.selection.rangeRef?.startsWith('@md1:chapter:') ? {chapter: article.selection.rangeRef.slice('@md1:chapter:'.length)} : {}),
+    ...(article.selection.rangeRef === '@retrieve-version-v1' ? {
+      retained: true, draftId: article.selection.draftId, draftRevision: article.selection.draftRevision,
+    } : {})};
 
   async function operate(kind: 'search' | 'apply') {
     request.current?.abort();

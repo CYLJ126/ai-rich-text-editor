@@ -204,6 +204,7 @@ export const articleConversationOrigin = (scope: AiScope, conversationId: string
   call<{ link: ArticleAiLink | null }>('conversations/origin', {scope, conversationId}, options);
 
 type ArticleTrialTarget = ArticleTarget & {conversationId: string; revision: number};
+type ArticleTrialVersionTarget = ArticleTrialTarget & {retained?: boolean; draftId?: string | null; draftRevision?: number | null; chapter?: string};
 export interface ArticleTrialPreview {
   token: string;
   topK: number;
@@ -216,9 +217,9 @@ export interface ArticleTrialPreview {
   }>;
 }
 
-export const prepareArticleChatTrial = (target: ArticleTrialTarget, question: string, signal: AbortSignal) =>
+export const prepareArticleChatTrial = (target: ArticleTrialVersionTarget, question: string, signal: AbortSignal) =>
   call<ArticleTrialPreview>('chat-trial/prepare', {target, question}, {signal});
-export const applyArticleChatTrial = (target: ArticleTrialTarget, token: string, items: number[], signal: AbortSignal) =>
+export const applyArticleChatTrial = (target: ArticleTrialVersionTarget, token: string, items: number[], signal: AbortSignal) =>
   call<import('@/services/arte-ai/chatCommands').ResourceSelection>('chat-trial/apply', {target, token, items}, {signal});
 
 export interface ArticleAutoQuote {

@@ -149,7 +149,8 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     @Override
     public Mono<List<ResourceVersionRef>> discover(ResourceSelection selection, String question, ExecutionContext context) {
         if (!discoversMaterials(selection) || chatPassages == null || selection.reference() != null
-                || selection.draftId() != null && !ChatPassages.RETAINED_VERSION.equals(selection.rangeRef())) {
+                || selection.draftId() != null && !ChatPassages.RETAINED_VERSION.equals(selection.rangeRef())
+                && !ChatPassages.TRIAL_SELECTION.equals(selection.rangeRef())) {
             return Mono.error(unavailable());
         }
         return chatPassages.find(selection, question, context);
@@ -321,8 +322,9 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     public static ResourceVersionRef requiredEvidence(ResourceVersionRef ref) {
         String prefix = ArticleChatMarkdown.PREFIX + "evidence:";
         if (!selectsEvidence(ref) || !ref.rangeRef().startsWith(prefix)) throw unavailable();
-        return new ResourceVersionRef(ref.resourceType(), ref.resourceId(), ref.version(), null,
-                ArticleChatMarkdown.PREFIX + "trial-evidence:" + ref.rangeRef().substring(prefix.length()), ref.contentDigest());
+        return new ResourceVersionRef(ref.resourceType(), ref.resourceId(), ref.version(), ref.draftId(),
+                ArticleChatMarkdown.PREFIX + "trial-evidence:" + ref.rangeRef().substring(prefix.length()), ref.contentDigest(),
+                ref.draftRevision());
     }
 
     public static List<String> fixedEvidence(List<ResourceVersionRef> refs, String canonical) {

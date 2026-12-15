@@ -57,7 +57,7 @@ public final class ArticleChatVersionIndex {
     record Entry(Scope scope, ResourceVersionRef source, String draftOwner, String model) {
     }
 
-    private record Work(String key, Entry entry, String state, long fence, Instant expiresAt) {
+    record Work(String key, Entry entry, String state, long fence, Instant expiresAt) {
         PassageScope indexScope() {
             return new PassageScope(new Target(entry.scope(), key), ArticleAiContextAdapter.fixedVersion(entry.source().version()), 1, fence);
         }
@@ -71,18 +71,30 @@ public final class ArticleChatVersionIndex {
     }
 
     Mono<List<ResourceVersionRef>> find(ResourceSelection selection, String question, int topK, ExecutionContext context) {
+        return ready(selection, context).flatMap(work -> search(work, question, topK, null)
+                .delayUntil(refs -> recheck(selection, work, context)));
+    }
+
+    Mono<Work> ready(ResourceSelection selection, ExecutionContext context) {
         return authorized(selection, context).flatMap(entry -> ensure(entry, false)).flatMap(work -> {
             if (!work.state().equals("DONE") || !Instant.now().isBefore(work.expiresAt())) {
                 return Mono.error(new AdmissionException(ResultCodeEnum.AI_ARTICLE_INDEX_NOT_READY));
             }
-            return document(work.entry()).flatMap(body ->
-                    retrieval.findRetainedVersion(work.indexScope(), body, work.entry().source(), question, topK))
-                    .delayUntil(refs -> authorized(selection, context).filter(entry -> entry.equals(work.entry()))
-                            .switchIfEmpty(Mono.error(unavailable())).then(load(work.key()))
-                            .filter(current -> current.fence() == work.fence() && current.state().equals("DONE")
-                                    && Instant.now().isBefore(current.expiresAt()))
-                            .switchIfEmpty(Mono.error(unavailable())));
+            return Mono.just(work);
         });
+    }
+
+    Mono<List<ResourceVersionRef>> search(Work work, String question, int topK, String chapter) {
+        return document(work.entry()).flatMap(body ->
+                retrieval.findRetainedVersion(work.indexScope(), body, work.entry().source(), question, topK, chapter));
+    }
+
+    Mono<Void> recheck(ResourceSelection selection, Work work, ExecutionContext context) {
+        return authorized(selection, context).filter(entry -> entry.equals(work.entry()))
+                .switchIfEmpty(Mono.error(unavailable())).then(load(work.key()))
+                .filter(current -> current.fence() == work.fence() && current.state().equals("DONE")
+                        && Instant.now().isBefore(current.expiresAt()))
+                .switchIfEmpty(Mono.error(unavailable())).then();
     }
 
     private Mono<Entry> authorized(ResourceSelection input, ExecutionContext context) {

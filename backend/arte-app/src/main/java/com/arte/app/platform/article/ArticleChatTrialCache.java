@@ -66,10 +66,13 @@ public final class ArticleChatTrialCache {
         if (!keys.containsKey(activeKey)) throw new IllegalArgumentException("Missing active article trial signing key");
     }
 
-    record Audience(String tenant, String workspace, String subject, String conversation, String article, String revision) {
-        static Audience from(ExecutionContext context, String conversation, String article, String revision) {
+    record Audience(String tenant, String workspace, String subject, String conversation, String article, String revision,
+                    String draftId, Long draftRevision) {
+        static Audience from(ExecutionContext context, String conversation, String article, String revision,
+                             String draftId, Long draftRevision) {
             var auth = context.authorization();
-            return new Audience(auth.tenantId(), auth.workspaceId(), auth.principal().subjectId(), conversation, article, revision);
+            return new Audience(auth.tenantId(), auth.workspaceId(), auth.principal().subjectId(), conversation, article, revision,
+                    draftId, draftRevision);
         }
     }
 

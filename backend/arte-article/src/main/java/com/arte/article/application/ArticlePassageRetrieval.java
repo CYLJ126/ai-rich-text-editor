@@ -7,22 +7,28 @@ import com.arte.article.spi.ArticleSemanticIndex.Hit;
 import com.arte.article.spi.ArticleSemanticIndex.Model;
 import com.arte.article.spi.ArticleSemanticIndex.PassageScope;
 import com.arte.core.pojo.reference.ResourceVersionRef;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
+import static com.arte.article.contract.ArticleErrorCode.SOURCE_CHANGED;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /** 按服务端校验的单篇正式修订检索，并将索引命中映射回稳定正文节点。 */
 public final class ArticlePassageRetrieval {
+    private static final Logger LOG = LoggerFactory.getLogger(ArticlePassageRetrieval.class);
     private static final int RECALL_WINDOW = 128;
     private static final int LEXICAL_RANKS = 10;
     public static final int MAX_EVIDENCE = 32;
@@ -63,7 +69,11 @@ public final class ArticlePassageRetrieval {
     }
 
     public Mono<List<ResourceVersionRef>> find(PassageScope scope, Document document, String question, int topK) {
-        return find(scope, document, question, topK, projection.model());
+        return find(scope, document, question, topK, null);
+    }
+
+    public Mono<List<ResourceVersionRef>> find(PassageScope scope, Document document, String question, int topK, String chapter) {
+        return find(scope, document, question, topK, projection.model(), chapter);
     }
 
     public String retainedVersionModelKey() {
@@ -83,33 +93,80 @@ public final class ArticlePassageRetrieval {
     }
 
     public Mono<List<ResourceVersionRef>> findRetainedVersion(PassageScope indexScope, Document body, ResourceVersionRef source,
-                                                              String question, int topK) {
-        return find(indexScope, body, question, topK, projection.versionModel()).map(refs -> refs.stream().map(ref ->
+                                                              String question, int topK, String chapter) {
+        return find(indexScope, body, question, topK, projection.versionModel(), chapter).map(refs -> refs.stream().map(ref ->
                 new ResourceVersionRef(source.resourceType(), source.resourceId(), source.version(), source.draftId(),
                         ref.rangeRef(), source.contentDigest(), source.draftRevision())).toList());
     }
 
-    private Mono<List<ResourceVersionRef>> find(PassageScope scope, Document document, String question, int topK, Model model) {
+    private Mono<List<ResourceVersionRef>> find(PassageScope scope, Document document, String question, int topK, Model model, String chapter) {
         if (topK < 1 || topK > MAX_EVIDENCE || question.isBlank()) {
             return Mono.error(new IllegalArgumentException("Invalid article retrieval input"));
         }
         return Mono.defer(() -> {
             modelKey();
-            var queries = ArticleRetrievalStrategy.queries(question, multiChapter);
-            return Flux.fromIterable(queries).concatMap(query -> branch(model, scope, query), 1).collectList()
-                    .publishOn(scheduler).map(branches -> {
-                        var ranked = branches.size() == 1 ? branches.getFirst().stream().limit(MAX_EVIDENCE).toList()
-                                : ArticleRetrievalStrategy.merge(branches, MAX_EVIDENCE);
-                        if (ranked.isEmpty()) return List.of();
-                        var chunks = projection.chunks(scope.target(), document).stream()
-                                .collect(Collectors.toMap(TiptapJsonParser.Chunk::id, chunk -> chunk));
-                        if (rerank) ranked = ArticleRetrievalStrategy.rerank(question, ranked, hit -> {
-                            var chunk = chunks.get(hit.chunkId());
-                            return valid(hit, chunk) ? chunk.text().substring(hit.from(), hit.to()) : "";
-                        });
-                        return evidence(scope, document, ranked, chunks, topK);
-                    });
+            if (chapter == null) return findCandidates(scope, document, question, topK, model, null);
+            return Mono.fromCallable(() -> indexedChunks(scope, document)).subscribeOn(scheduler).flatMap(chunks -> {
+                var eligible = chapterChunks(document, chapter, chunks);
+                if (eligible.isEmpty()) return Mono.just(List.of());
+                var restricted = new PassageScope(scope.target(), scope.revision(), scope.version(), scope.fence(), eligible);
+                return findCandidates(restricted, document, question, topK, model, chunks);
+            });
         });
+    }
+
+    private Mono<List<ResourceVersionRef>> findCandidates(PassageScope scope, Document document, String question, int topK,
+                                                           Model model, Map<String, TiptapJsonParser.Chunk> prepared) {
+        var queries = ArticleRetrievalStrategy.queries(question, multiChapter);
+        long started = System.nanoTime();
+        return Flux.fromIterable(queries).concatMap(query -> branch(model, scope, query), 1).collectList()
+                .publishOn(scheduler).map(branches -> {
+                    var ranked = branches.size() == 1 ? branches.getFirst().stream().limit(MAX_EVIDENCE).toList()
+                            : ArticleRetrievalStrategy.merge(branches, MAX_EVIDENCE);
+                    if (ranked.isEmpty()) return List.of();
+                    var chunks = prepared == null ? indexedChunks(scope, document) : prepared;
+                    var ordered = rerank ? ArticleRetrievalStrategy.rerank(question, ranked, hit -> {
+                        var chunk = chunks.get(hit.chunkId());
+                        return valid(hit, chunk) ? chunk.text().substring(hit.from(), hit.to()) : "";
+                    }) : ranked;
+                    var sources = evidence(scope, document, ordered, chunks, topK);
+                    if (LOG.isDebugEnabled()) {
+                        LOG.debug("Article chat retrieval revision={}, model={}, generation={}, fence={}, strategy={}, topK={}, "
+                                        + "branchCandidates={}, fusedOrder={}, finalOrder={}, included={}, elapsedMs={}",
+                                scope.revision(), model.key(), scope.version(), scope.fence(), strategyVersion(), topK,
+                                branches.stream().map(List::size).toList(),
+                                ranked.stream().map(ArticlePassageRetrieval::passageIdentity).toList(),
+                                ordered.stream().map(ArticlePassageRetrieval::passageIdentity).toList(),
+                                sources.size(), (System.nanoTime() - started) / 1_000_000);
+                    }
+                    return sources;
+                });
+    }
+
+    private static String passageIdentity(Hit hit) {
+        return hit.chunkId() + ":" + hit.from() + ":" + hit.to();
+    }
+
+    private Map<String, TiptapJsonParser.Chunk> indexedChunks(PassageScope scope, Document document) {
+        return projection.chunks(scope.target(), document).stream()
+                .collect(Collectors.toMap(TiptapJsonParser.Chunk::id, chunk -> chunk));
+    }
+
+    private static Set<String> chapterChunks(Document document, String chapter, Map<String, TiptapJsonParser.Chunk> chunks) {
+        if (!(ArticleAnchors.document(document.json()).path("content") instanceof ArrayNode blocks)) return Set.of();
+        int end = ArticleSections.end(blocks, chapter);
+        if (end < 0) throw new ArticleFailure(SOURCE_CHANGED);
+        Map<String, String> mapped = new HashMap<>();
+        boolean active = false;
+        for (int index = 0; index < end; index++) {
+            var block = blocks.get(index);
+            String id = block.path("attrs").path("nodeId").asString(null);
+            active |= chapter.equals(id);
+            if (active) mapBlocks(block, chapter, mapped);
+        }
+        return chunks.values().stream().filter(chunk -> !chunk.sources().isEmpty()
+                        && chunk.sources().stream().allMatch(source -> mapped.containsKey(source.nodeId())))
+                .map(TiptapJsonParser.Chunk::id).collect(Collectors.toUnmodifiableSet());
     }
 
     private Mono<List<Hit>> branch(Model model, PassageScope scope, String query) {

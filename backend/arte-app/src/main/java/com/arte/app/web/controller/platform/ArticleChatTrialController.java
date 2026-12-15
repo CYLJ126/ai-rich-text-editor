@@ -8,6 +8,7 @@ import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.web.AiHttpContext;
 import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.request.ConversationRequests;
+import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.app.platform.article.R2dbcArticleChatPassages;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
@@ -16,6 +17,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -54,9 +57,16 @@ public class ArticleChatTrialController {
     public record Target(@Valid @NotNull ConversationRequests.Scope scope,
                          @NotBlank @Size(max = 256) String conversationId,
                          @NotBlank @Size(max = 256) String articleId,
-                         @Positive long revision) {
+                         @Positive long revision, Boolean retained,
+                         @Size(max = 64) String draftId, @PositiveOrZero Long draftRevision,
+                         @Size(max = 128) @Pattern(regexp = "[A-Za-z0-9_-]+") String chapter) {
         ResourceSelection selection() {
-            return new ResourceSelection("article", articleId, Long.toString(revision), null, null, "@retrieve-v1", null);
+            if ((draftId == null) != (draftRevision == null) || draftId != null && !Boolean.TRUE.equals(retained)) {
+                throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
+            }
+            String range = Boolean.TRUE.equals(retained) ? ArticleAiContextAdapter.ChatPassages.RETAINED_VERSION
+                    : ArticleAiContextAdapter.ChatPassages.DISCOVER;
+            return new ResourceSelection("article", articleId, Long.toString(revision), draftId, draftRevision, range, null);
         }
     }
 
@@ -74,7 +84,7 @@ public class ArticleChatTrialController {
         return http.preparePreview(auth, target.scope(), SCOPES, Duration.ofSeconds(15), context ->
                         conversations.find(target.conversationId(), context).flatMap(conversation -> {
                             requireActive(conversation);
-                            return passages.trial(target.selection(), request.question().trim(), target.conversationId(), context);
+                            return passages.trial(target.selection(), request.question().trim(), target.chapter(), target.conversationId(), context);
                         }))
                 .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
