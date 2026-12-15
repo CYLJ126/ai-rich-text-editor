@@ -139,9 +139,11 @@ public final class ArticleChatVersionIndex {
     public Mono<Void> poll() {
         return Mono.defer(() -> db.sql("""
                 SELECT index_key,scope_data,state,fence,expires_at FROM arte_article_chat_version_index
-                WHERE state='PENDING' OR (state='RUNNING' AND lease_until <= UTC_TIMESTAMP(6))
+                WHERE (state='PENDING' OR (state='RUNNING' AND lease_until <= UTC_TIMESTAMP(6)))
+                  AND JSON_UNQUOTE(JSON_EXTRACT(scope_data,'$.model')) = :model
                 ORDER BY expires_at,index_key LIMIT 2
-                """).map((row, meta) -> work(row)).all().concatMap(this::build, 1).then(cleanExpired()));
+                """).bind("model", retrieval.retainedVersionModelKey()).map((row, meta) -> work(row)).all()
+                .concatMap(this::build, 1).then(cleanExpired()));
     }
 
     private Mono<Void> build(Work candidate) {
