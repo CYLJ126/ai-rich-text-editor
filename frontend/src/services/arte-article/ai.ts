@@ -246,6 +246,11 @@ export const confirmArticleChatAuto = (scope: AiScope, quote: ArticleAutoQuote, 
 export const getArticleChatAuto = (scope: AiScope, preparationId: string, signal: AbortSignal) =>
   call<ArticleAutoStatus>('chat-auto/status', {scope, preparationId}, {signal});
 
+export const prepareArticleChatVersion = (input: {
+  scope: AiScope; articleId: string; revision: number; draftId?: string; draftRevision?: number; retry?: boolean;
+}, signal: AbortSignal) =>
+  call<{state: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'EXPIRED'; expiresAt: string}>('chat-version/index', input, {signal});
+
 export const openArticleImageSession = (target: ArticleTarget, options?: AiRequestOptions) =>
   call<ArticleAiLink>('images/session', target, options);
 

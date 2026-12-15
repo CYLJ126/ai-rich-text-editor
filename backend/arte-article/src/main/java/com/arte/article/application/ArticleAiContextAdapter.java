@@ -125,13 +125,14 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         String TRIAL_SELECTION = "@trial-fixed-v1";
         String AUTO_SELECTION = "@auto-classified-v1";
         String SUPPLEMENT = "@retrieve-plus-v1";
+        String RETAINED_VERSION = "@retrieve-version-v1";
         Mono<List<ResourceVersionRef>> find(ResourceSelection selection, String question, ExecutionContext context);
     }
 
     @Override
     public boolean discoversMaterials(ResourceSelection selection) {
         return ChatPassages.DISCOVER.equals(selection.rangeRef()) || ChatPassages.TRIAL_SELECTION.equals(selection.rangeRef())
-                || ChatPassages.AUTO_SELECTION.equals(selection.rangeRef())
+                || ChatPassages.AUTO_SELECTION.equals(selection.rangeRef()) || ChatPassages.RETAINED_VERSION.equals(selection.rangeRef())
                 || mayOmitDiscovery(selection);
     }
 
@@ -147,7 +148,8 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     @Override
     public Mono<List<ResourceVersionRef>> discover(ResourceSelection selection, String question, ExecutionContext context) {
-        if (!discoversMaterials(selection) || chatPassages == null || selection.draftId() != null || selection.reference() != null) {
+        if (!discoversMaterials(selection) || chatPassages == null || selection.reference() != null
+                || selection.draftId() != null && !ChatPassages.RETAINED_VERSION.equals(selection.rangeRef())) {
             return Mono.error(unavailable());
         }
         return chatPassages.find(selection, question, context);
@@ -312,7 +314,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     public static boolean selectsEvidence(ResourceVersionRef ref) {
-        return ref.draftId() == null && ref.rangeRef() != null && (ref.rangeRef().startsWith(ArticleChatMarkdown.PREFIX + "evidence:")
+        return ref.rangeRef() != null && (ref.rangeRef().startsWith(ArticleChatMarkdown.PREFIX + "evidence:")
                 || ref.rangeRef().startsWith(ArticleChatMarkdown.PREFIX + "trial-evidence:"));
     }
 

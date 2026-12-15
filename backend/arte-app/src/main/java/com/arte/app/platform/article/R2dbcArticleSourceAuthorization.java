@@ -209,13 +209,14 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
             if (!texts.isEmpty()) return Mono.just(texts);
             return inExecutionSnapshot(context, (principal, snapshot) ->
                     requireAccess(principal, snapshot, refs, Purpose.PREPARE, false, false)
-                            .then(formalText(snapshot.workspace().scope(), first)))
+                            .then(first.draftId() == null ? formalText(snapshot.workspace().scope(), first)
+                                    : draftText(principal, snapshot.workspace().scope(), first, ArticleAiContextAdapter.fixedVersion(first.version()))))
                     .publishOn(Schedulers.boundedElastic()).map(canonical -> ArticleAiContextAdapter.fixedEvidence(refs, canonical));
         });
     }
 
     private static ResourceVersionRef evidenceRevision(ResourceVersionRef ref) {
-        return new ResourceVersionRef(ref.resourceType(), ref.resourceId(), ref.version(), null, null, ref.contentDigest());
+        return new ResourceVersionRef(ref.resourceType(), ref.resourceId(), ref.version(), ref.draftId(), null, ref.contentDigest(), ref.draftRevision());
     }
 
     @Override

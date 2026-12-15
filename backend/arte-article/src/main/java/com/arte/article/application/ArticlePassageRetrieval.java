@@ -4,6 +4,7 @@ import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.article.spi.ArticleSemanticIndex.Hit;
+import com.arte.article.spi.ArticleSemanticIndex.Model;
 import com.arte.article.spi.ArticleSemanticIndex.PassageScope;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import reactor.core.publisher.Mono;
@@ -41,12 +42,38 @@ public final class ArticlePassageRetrieval {
     }
 
     public Mono<List<ResourceVersionRef>> find(PassageScope scope, Document document, String question, int topK) {
+        return find(scope, document, question, topK, projection.model());
+    }
+
+    public String retainedVersionModelKey() {
+        modelKey();
+        return projection.versionModel().key();
+    }
+
+    public Mono<Void> writeRetainedVersion(PassageScope scope, Document document) {
+        return Mono.defer(() -> {
+            modelKey();
+            return projection.writeVersion(scope, document, scheduler);
+        });
+    }
+
+    public Mono<Void> pruneRetainedVersion(PassageScope scope, String modelKey) {
+        return projection.pruneVersion(scope, modelKey);
+    }
+
+    public Mono<List<ResourceVersionRef>> findRetainedVersion(PassageScope indexScope, Document body, ResourceVersionRef source,
+                                                              String question, int topK) {
+        return find(indexScope, body, question, topK, projection.versionModel()).map(refs -> refs.stream().map(ref ->
+                new ResourceVersionRef(source.resourceType(), source.resourceId(), source.version(), source.draftId(),
+                        ref.rangeRef(), source.contentDigest(), source.draftRevision())).toList());
+    }
+
+    private Mono<List<ResourceVersionRef>> find(PassageScope scope, Document document, String question, int topK, Model model) {
         if (topK < 1 || topK > MAX_EVIDENCE || question.isBlank()) {
             return Mono.error(new IllegalArgumentException("Invalid article retrieval input"));
         }
         return Mono.defer(() -> {
             modelKey();
-            var model = projection.model();
             var lexical = index.articleKeywords(model, scope, question, RECALL_WINDOW);
             var vectors = Mono.fromCallable(() -> projection.queryVector(question)).subscribeOn(scheduler)
                     .flatMap(vector -> index.articleVectors(model, scope, vector, RECALL_WINDOW));

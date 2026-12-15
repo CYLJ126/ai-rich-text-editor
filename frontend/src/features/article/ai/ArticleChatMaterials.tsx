@@ -1,13 +1,14 @@
 import {Alert, Button, Checkbox, Flex, InputNumber, Select} from 'antd';
-import {useEffect, useId, useState} from 'react';
+import {useEffect, useId, useRef, useState} from 'react';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
 import {ARTICLE_MARKDOWN_RANGE, type ComposerMaterial} from '@/features/ai/chatComposerDraft';
-import type {ArticleAiBase} from '@/services/arte-article/ai';
+import {type ArticleAiBase, prepareArticleChatVersion} from '@/services/arte-article/ai';
 import {getWritingCapabilities, type ArticleTarget} from '@/services/arte-article/writing';
 import type {CapturedRange} from './ArticleAiPanel';
 import type {CapturedChatCursor, CapturedChatSpan} from './ArticleChatProposal';
 
-type Kind = 'formal' | 'draft' | 'chapter' | 'range' | 'cursor' | 'summary' | 'retrieval' | 'reference';
+type Kind = 'formal' | 'draft' | 'chapter' | 'range' | 'cursor' | 'summary' | 'retrieval' | 'reference'
+  | 'draftRetrieval' | 'historyRetrieval';
 type Chapter = {id: string; title: string; level?: number};
 
 function selectedChapters(chapters: Chapter[], chosen: string[]) {
@@ -62,24 +63,63 @@ export default function ArticleChatMaterials({
   const [supplement, setSupplement] = useState(false);
   const [error, setError] = useState('');
   const [retrievalAvailable, setRetrievalAvailable] = useState(false);
+  const [versionsAvailable, setVersionsAvailable] = useState(false);
+  const [historyRevision, setHistoryRevision] = useState<number>();
+  const [revisionStatus, setRevisionStatus] = useState<'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'EXPIRED'>();
+  const [indexBusy, setIndexBusy] = useState(false);
+  const indexWork = useRef<AbortController | undefined>(undefined);
+  const isVersionRetrieval = kind === 'draftRetrieval' || kind === 'historyRetrieval';
+  const indexRevision = kind === 'draftRetrieval' ? base.revisionNo : historyRevision;
   const windowId = useId();
 
   useEffect(() => {
     if (!active) return;
     const request = new AbortController();
     void Promise.resolve().then(() => getWritingCapabilities(request.signal)).then(result => {
-      if (!request.signal.aborted) setRetrievalAvailable(result.success && result.data.capabilities.chatPassageSearch === true);
+      if (!request.signal.aborted) {
+        setRetrievalAvailable(result.success && result.data.capabilities.chatPassageSearch === true);
+        setVersionsAvailable(result.success && result.data.capabilities.chatPassageVersions === true);
+      }
     }).catch(() => {
       if (!request.signal.aborted) setRetrievalAvailable(false);
     });
     return () => request.abort();
   }, [active, target.scope.tenantId, target.scope.workspaceId]);
 
+  useEffect(() => {
+    indexWork.current?.abort();
+    setIndexBusy(false);
+    setRevisionStatus(undefined);
+    return () => indexWork.current?.abort();
+  }, [active, target.articleId, kind, indexRevision, base.draftId, base.draftRevision]);
+
+  async function checkVersion() {
+    if (!isVersionRetrieval || !indexRevision || !active) return;
+    indexWork.current?.abort();
+    const request = new AbortController();
+    indexWork.current = request;
+    setError('');
+    setIndexBusy(true);
+    try {
+      const {body: {data}} = await prepareArticleChatVersion({
+        scope: target.scope, articleId: target.articleId, revision: indexRevision, retry: revisionStatus === 'FAILED',
+        ...(kind === 'draftRetrieval' ? {draftId: base.draftId ?? undefined, draftRevision: base.draftRevision ?? undefined} : {}),
+      }, request.signal);
+      if (!request.signal.aborted) setRevisionStatus(data.state);
+    } catch (failure) {
+      if (!request.signal.aborted) setError(failure instanceof Error ? failure.message : '版本索引暂不可用。');
+    } finally {
+      if (!request.signal.aborted) setIndexBusy(false);
+    }
+  }
+
   function add() {
     setError('');
     if (!kind || kind === 'reference' || disabled) return;
     try {
-      if (!clean && kind !== 'formal' && kind !== 'summary' && kind !== 'retrieval') throw new Error('请先同步修改，再选取当前编辑资料。');
+      if (!clean && kind !== 'formal' && kind !== 'summary' && kind !== 'retrieval' && kind !== 'historyRetrieval') {
+        throw new Error('请先同步修改，再选取当前编辑资料。');
+      }
       if (kind === 'draft' && (!base.draftId || base.draftRevision == null)) throw new Error('当前没有已同步私有草稿。');
       const span = kind === 'range' ? captureSpan?.() : undefined;
       const range = kind === 'range' && !span ? capture() : undefined;
@@ -117,6 +157,13 @@ export default function ArticleChatMaterials({
       } else if (kind === 'summary') {
         if (!currentSummary?.trim()) throw new Error('当前正式修订暂无已保存摘要。');
         items.push(material('已保存摘要', 'summary', currentSummary));
+      } else if (isVersionRetrieval) {
+        if (revisionStatus !== 'DONE' || !indexRevision) throw new Error('请先准备该版本的索引。');
+        const name = kind === 'draftRetrieval' ? '同步草稿相关段落' : '历史修订相关段落';
+        items.push({label: name, selection: {
+          resourceType: 'article', resourceId: target.articleId, version: String(indexRevision), rangeRef: '@retrieve-version-v1',
+          ...(kind === 'draftRetrieval' ? {draftId: base.draftId, draftRevision: base.draftRevision} : {}),
+        }});
       } else if (kind === 'retrieval') {
         if (!retrievalAvailable) throw new Error('文内检索尚不可用。');
         const placeholder = material('文内相关段落', 'whole');
@@ -149,6 +196,10 @@ export default function ArticleChatMaterials({
                 {value: 'cursor', label: '光标附近', disabled: !clean || !captureCursor},
                 {value: 'summary', label: '已保存摘要', disabled: !currentSummary?.trim()},
                 ...(retrievalAvailable ? [{value: 'retrieval', label: '文内相关段落'}] : []),
+                ...(versionsAvailable ? [
+                  {value: 'historyRetrieval', label: '历史修订相关段落', disabled: (savedRevision ?? base.revisionNo) <= 1},
+                  {value: 'draftRetrieval', label: '同步草稿相关段落', disabled: !base.draftId || !clean},
+                ] : []),
                 {value: 'reference', label: '同空间参考文章'},
               ]}
               onChange={value => {
@@ -171,10 +222,19 @@ export default function ArticleChatMaterials({
     </Flex>}
     {retrievalAvailable && !base.draftId && (kind === 'chapter' || kind === 'range') &&
       <Checkbox checked={supplement} onChange={event => setSupplement(event.target.checked)}>同时检索相关段落</Checkbox>}
+    {isVersionRetrieval && <Flex vertical gap={6}>
+      {kind === 'historyRetrieval' && <InputNumber aria-label="指定历史修订" placeholder="输入历史修订号" value={historyRevision}
+          min={1} max={(savedRevision ?? base.revisionNo) - 1} precision={0} onChange={value => setHistoryRevision(value ?? undefined)}/>}
+      <Button size="small" loading={indexBusy} disabled={!indexRevision || disabled} onClick={() => void checkVersion()}>
+        {revisionStatus === 'FAILED' ? '重试构建索引' : revisionStatus === 'PENDING' || revisionStatus === 'RUNNING' ? '刷新索引状态' : '准备版本索引'}
+      </Button>
+      {revisionStatus && <span role="status">{({DONE: '索引已就绪', PENDING: '索引已排队', RUNNING: '索引构建中',
+        FAILED: '索引构建失败', EXPIRED: '索引已过期'})[revisionStatus]}</span>}
+    </Flex>}
     {kind === 'reference' && active && <ChatArticlePicker scope={target.scope} excludeArticleId={target.articleId}
                                                           materials={materials} onChange={onChange} disabled={disabled}
                                                           onClose={onClose}/>}
-    {kind && kind !== 'reference' && <Button size="small" disabled={disabled || (kind === 'chapter' && !chosen.length) ||
+    {kind && kind !== 'reference' && <Button size="small" disabled={disabled || isVersionRetrieval && revisionStatus !== 'DONE' || (kind === 'chapter' && !chosen.length) ||
       (kind === 'cursor' && !before && !after)}
                        onMouseDown={event => event.preventDefault()} onClick={add}>添加资料</Button>}
       {!!materials.length &&

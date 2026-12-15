@@ -44,6 +44,7 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
     private final ObjectProvider<ArticlePassageRetrieval> retrieval;
     private final ArticleChatTrialCache trialCache;
     private final ObjectProvider<ArticleChatAutoPreparation> automatic;
+    private final ObjectProvider<ArticleChatVersionIndex> versions;
     private final ArticleContextRouter router = new ArticleContextRouter();
     private final int topK;
 
@@ -52,13 +53,15 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                                     R2dbcArticleSourceAuthorization sources, ObjectProvider<ArticlePassageRetrieval> retrieval,
                                     @Value("${arte.article.search.chat.top-k:0}") int topK,
                                     ObjectProvider<ArticleChatTrialCache> trialCache,
-                                    ObjectProvider<ArticleChatAutoPreparation> automatic) {
-        this(database, transactions, sources, retrieval, topK, trialCache.getIfAvailable(), automatic);
+                                    ObjectProvider<ArticleChatAutoPreparation> automatic,
+                                    ObjectProvider<ArticleChatVersionIndex> versions) {
+        this(database, transactions, sources, retrieval, topK, trialCache.getIfAvailable(), automatic, versions);
     }
 
     public R2dbcArticleChatPassages(DatabaseClient database, PublicTransactionRunner transactions,
                                     R2dbcArticleSourceAuthorization sources, ObjectProvider<ArticlePassageRetrieval> retrieval,
-                                    int topK, ArticleChatTrialCache trialCache, ObjectProvider<ArticleChatAutoPreparation> automatic) {
+                                    int topK, ArticleChatTrialCache trialCache, ObjectProvider<ArticleChatAutoPreparation> automatic,
+                                    ObjectProvider<ArticleChatVersionIndex> versions) {
         if (topK < 1 || topK > ArticlePassageRetrieval.MAX_EVIDENCE) {
             throw new IllegalArgumentException("Configure a valid arte.article.search.chat.top-k before enabling article chat retrieval");
         }
@@ -69,12 +72,18 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
         this.topK = topK;
         this.trialCache = trialCache;
         this.automatic = automatic;
+        this.versions = versions;
     }
 
     @Override
     public Mono<List<ResourceVersionRef>> find(ResourceSelection selection, String question, ExecutionContext context) {
         return Mono.deferContextual(values -> {
             var preparation = ChatMaterialPreparation.current(values);
+            if (ArticleAiContextAdapter.ChatPassages.RETAINED_VERSION.equals(selection.rangeRef())) {
+                var retained = versions == null ? null : versions.getIfAvailable();
+                if (retained == null || selection.credential() != null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
+                return retained.find(selection, question, topK, context);
+            }
             if (ArticleAiContextAdapter.ChatPassages.AUTO_SELECTION.equals(selection.rangeRef())) {
                 var auto = automatic == null ? null : automatic.getIfAvailable();
                 if (preparation == null || auto == null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));

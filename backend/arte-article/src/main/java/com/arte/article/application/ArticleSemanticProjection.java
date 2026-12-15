@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
@@ -87,6 +88,31 @@ public final class ArticleSemanticProjection {
 
     Model model() {
         return model;
+    }
+
+    Model versionModel() {
+        return new Model(ContentDigests.key(model.key(), "article-chat-retained-version-v1"), model.dimension());
+    }
+
+    /** 将单个旧修订或同步草稿写入与最新正式稿分离的版本索引。 */
+    Mono<Void> writeVersion(PassageScope scope, Document document, Scheduler scheduler) {
+        var model = versionModel();
+        var work = new Work(scope.target(), scope.version(), scope.fence(), 0);
+        return Mono.fromCallable(() -> {
+            var selected = chunks(scope.target(), document).stream().flatMap(chunk -> inputs(chunk).stream())
+                    .limit(513).toList();
+            if (selected.size() > 512) throw new IllegalArgumentException("Article version exceeds passage limit");
+            return selected;
+        }).subscribeOn(scheduler).flatMapMany(Flux::fromIterable).buffer(BATCH).concatMap(batch ->
+                Mono.fromCallable(() -> batch.stream().map(input -> new Vector(passageId(work, input), vector(input.text()))).toList())
+                        .subscribeOn(scheduler).flatMap(vectors ->
+                                index.putReactive(model, work.target(), work.version(), work.fence(), scope.revision(),
+                                        batch.stream().map(input -> passage(work, input)).toList())
+                                        .then(index.putVectorsReactive(model, vectors))), 1).then();
+    }
+
+    Mono<Void> pruneVersion(PassageScope scope, String modelKey) {
+        return index.pruneReactive(new Model(modelKey, model.dimension()), scope.target(), scope.version(), scope.fence());
     }
 
     public boolean semanticAvailable() {

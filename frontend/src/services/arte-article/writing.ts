@@ -129,6 +129,7 @@ export const getWritingCapabilities = (signal?: AbortSignal) =>
         chatPassageSearch?: boolean;
         chatPassageTrial?: boolean;
         chatArticleAuto?: boolean;
+        chatPassageVersions?: boolean;
       }
     }
   }>(`${ARTICLE_API}/capabilities`,
