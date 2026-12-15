@@ -11,12 +11,14 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import io.r2dbc.spi.R2dbcException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
 
 import java.time.Duration;
 import java.util.List;
@@ -132,7 +134,7 @@ public class AiChatCommandController {
         return contexts.read(authentication, request.scope(), READ, controlTimeout, false,
                         current -> commands.existing(request.intent(), request.confirmation(), request.mode(), key, current))
                 .filter(value -> value.state() != State.PENDING)
-                .switchIfEmpty(write).map(value -> success(value, locale));
+                .switchIfEmpty(write).retryWhen(mysqlDeadlock()).map(value -> success(value, locale));
     }
 
     @PostMapping("/status")
@@ -181,7 +183,7 @@ public class AiChatCommandController {
                 current -> commands.continueSend(request.conversationId(), key, session, current));
         return contexts.read(authentication, request.scope(), READ, controlTimeout, false, current -> commands.status(request.conversationId(), key, current))
                 .filter(value -> value.state() != State.PENDING)
-                .switchIfEmpty(write).map(value -> success(value, locale));
+                .switchIfEmpty(write).retryWhen(mysqlDeadlock()).map(value -> success(value, locale));
     }
 
     @PostMapping("/reconcile")
@@ -207,6 +209,14 @@ public class AiChatCommandController {
 
     private static Duration shorter(Duration first, Duration second) {
         return first.compareTo(second) <= 0 ? first : second;
+    }
+
+    private static Retry mysqlDeadlock() {
+        // 只重试数据库已明确回滚的死锁。重读同一操作键后沿用原登记或已受理回执。
+        return Retry.backoff(2, Duration.ofMillis(40)).maxBackoff(Duration.ofMillis(160))
+                .filter(error -> org.springframework.core.NestedExceptionUtils.getMostSpecificCause(error) instanceof R2dbcException sql
+                        && "40001".equals(sql.getSqlState()) && sql.getErrorCode() == 1213)
+                .onRetryExhaustedThrow((spec, signal) -> signal.failure());
     }
 
     private static <T> ResultContext<T> success(T value, Locale locale) {
