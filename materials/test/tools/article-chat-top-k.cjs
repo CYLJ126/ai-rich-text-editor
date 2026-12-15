@@ -48,10 +48,10 @@ function reserve(directory, cap) {
     };
 }
 
-async function capture(base, token, item, file, resources, settings, hold, expected) {
+async function capture(base, token, item, file, resources, settings, hold, expected, conversationId) {
     const existed = fs.existsSync(file);
     const identity = digest({base, item, resources, settings});
-    const journal = existed ? readJson(file) : {identity, createKey: randomUUID(), operationKey: randomUUID()};
+    const journal = existed ? readJson(file) : {identity, createKey: randomUUID(), operationKey: randomUUID(), conversationId};
     assert.equal(journal.identity, identity, '评测条件和原记录不一致');
     const save = () => saveCapture(file, journal);
     if (!existed) {
@@ -131,26 +131,61 @@ async function capture(base, token, item, file, resources, settings, hold, expec
     return journal;
 }
 
+async function frozenTrial(base, token, item, file) {
+    const identity = digest({base, item});
+    const trial = fs.existsSync(file) ? readJson(file) : {identity, operationKey: randomUUID()};
+    assert.equal(trial.identity, identity, '同一冻结记录的条件发生变化');
+    const save = () => saveCapture(file, trial);
+    if (trial.selections) return trial;
+    if (!trial.conversationId) {
+        save();
+        const created = await post(base, '/article/ai/conversations/public-create', {
+            target: item.target, title: `固定候选评测 ${item.id}`, settings: {assistant: null, tools: []},
+        }, token, trial.operationKey);
+        trial.conversationId = created.conversationId;
+        save();
+    }
+    const target = {...item.target, revision: item.revision, conversationId: trial.conversationId};
+    const result = await post(base, '/article/ai/chat-trial/prepare', {target, question: item.text}, token);
+    assert.equal(result.topK, 32, '固定候选须从 Top 32 实例取得');
+    const candidates = result.evidence.map(item => item.reference);
+    assert(candidates.length && candidates.every(ref => ref.resourceId === target.articleId
+        && ref.version === String(target.revision) && ref.contentDigest && ref.rangeRef?.startsWith('@md1:evidence:')),
+    '候选超出固定文章或修订');
+    const selections = {};
+    for (const k of [5, 10, 20]) {
+        const items = result.evidence.slice(0, k).map(item => item.index);
+        selections[k] = await post(base, '/article/ai/chat-trial/apply', {target, token: result.token, items}, token);
+    }
+    trial.candidates = candidates;
+    trial.selections = selections;
+    save();
+    return trial;
+}
+
 async function main() {
     const {values} = parseArgs({options: {
         'base-url': {type: 'string'}, plan: {type: 'string'}, credentials: {type: 'string'},
         output: {type: 'string'}, k: {type: 'string', default: 'all'}, send: {type: 'boolean'}, help: {type: 'boolean'},
         'top5-url': {type: 'string'}, 'top10-url': {type: 'string'}, 'top20-url': {type: 'string'}, seed: {type: 'boolean'},
-        'max-cny': {type: 'string'}, 'parallel-actors': {type: 'string', default: '1'},
+        'max-cny': {type: 'string'}, 'parallel-actors': {type: 'string', default: '1'}, 'trial-paired': {type: 'boolean'},
     }});
     if (values.help) {
         console.log('node materials/test/tools/article-chat-top-k.cjs --plan FILE --credentials FILE --output DIR [--seed --base-url URL | --k 5|10|20|all --top5-url URL --top10-url URL --top20-url URL] [--send --max-cny AMOUNT]');
+        console.log('Use --trial-paired --base-url URL to replay three prefixes of one authorized Top 32 trial in the same conversation, with conversation history disabled.');
         return;
     }
     assert(!(values.seed && values.send), '候选冻结阶段只运行本地预检');
+    assert(!(values.seed && values['trial-paired']), '候选冻结方式互斥');
     assert(!values.send || values['max-cny'], '真实发送须指定批次总报价上限');
     const plan = readJson(values.plan);
     const accounts = readAccounts(values.credentials);
     const output = path.resolve(values.output);
     const ks = values.k === 'all' ? [5, 10, 20] : [Number(values.k)];
     assert(ks.every(k => [5, 10, 20].includes(k)), '只能手工指定 Top 5、10 或 20');
-    const base = values.seed ? endpoint(values['base-url']) : null;
-    const instances = new Map(values.seed ? [] : ks.map(k => [k, endpoint(values[`top${k}-url`])]));
+    const trialPaired = values['trial-paired'];
+    const base = values.seed || trialPaired ? endpoint(values['base-url']) : null;
+    const instances = new Map(values.seed ? [] : ks.map(k => [k, trialPaired ? base : endpoint(values[`top${k}-url`])]));
     assert(Array.isArray(plan.cases) && plan.cases.length > 0, '缺少专项样本');
     assert(new Set(plan.cases.map(item => item.id)).size === plan.cases.length, '专项样本 ID 重复');
     const concurrency = Number(values['parallel-actors']);
@@ -175,6 +210,20 @@ async function main() {
                 const {actor, target, settings} = item;
                 const dynamic = {resourceType: 'article', resourceId: target.articleId, version: String(item.revision), rangeRef: '@retrieve-v1'};
                 try {
+                    if (trialPaired) {
+                        const token = await loginFor(base, actor);
+                        const trial = await frozenTrial(base, token, item, path.join(output, item.id + '-trial.json'));
+                        for (const k of ks) {
+                            const refs = trial.candidates.slice(0, k).map(ref => ({
+                                ...ref, rangeRef: ref.rangeRef.replace('@md1:evidence:', '@md1:trial-evidence:'),
+                            }));
+                            const run = await capture(base, token, item, path.join(output, `${item.id}-top${k}.json`),
+                                [trial.selections[k]], settings, hold, refs, trial.conversationId);
+                            if (values.send && run.status?.state !== 'SUCCEEDED') unfinished++;
+                            console.log(`${item.id} Top ${k} ${run.status?.state ?? run.receipt?.state ?? 'PREFLIGHT'}，固定候选 ${refs.length}，选入 ${run.plan.materials.included.length}`);
+                        }
+                        continue;
+                    }
                     const file = path.join(output, item.id + '-candidates.json');
                     const seed = base ? await capture(base, await loginFor(base, actor), item, file, [dynamic], settings, false)
                         : readJson(file);
