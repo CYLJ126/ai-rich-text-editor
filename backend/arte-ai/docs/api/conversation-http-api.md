@@ -165,7 +165,8 @@ ID，同键改变日期会产生幂等冲突。需要自定义初始名时使用
 
 Item 字段：`conversationId/title/metadataVersion/pinned/titleManuallyEdited/autoTitleResolved/previewText/`
 `userMessageCount/lastMessageGeneratedAt/sortActivityAt/createdAt/statisticsReady`。 不返回 owner、完整消息、资料或执行快照。时间是
-UTC Instant，投影和排序保留微秒精度；前端按约定时区展示 yy-MM。 无消息时 `lastMessageGeneratedAt=null`，排序才回退
+UTC Instant，投影和排序保留微秒精度。前端按上海时区显示最后消息时间，当天为 `HH:mm`，今年其他日期为 `MM-dd`，跨年为
+`yy-MM-dd`。无消息时 `lastMessageGeneratedAt=null`，排序才回退
 createdAt。尚未回填的消息数／时间可以是 null，不能显示成已知的 0。
 `statisticsReady=false` 表示回填未完成或历史证据不完整，不得把未知日期伪装成创建日期。
 

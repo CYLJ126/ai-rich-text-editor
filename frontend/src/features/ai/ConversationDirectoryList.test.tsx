@@ -91,6 +91,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -152,15 +153,40 @@ it('keeps focus/draft and blocks other editors or selection after an uncertain s
   expect(api.getConversation).not.toHaveBeenCalled();
   expect(api.changeConversationMetadata).toHaveBeenCalledTimes(1);
 });
-it('shows a style-only search and server date/message counts without filtering or querying', async () => {
+it('shows a style-only search and server message counts without filtering or querying', async () => {
   await load();
   fireEvent.change(screen.getByLabelText('搜索会话'), {target: {value: '不存在的名称'}});
   expect(screen.getAllByRole('listitem')).toHaveLength(20);
   expect(screen.getByText('0轮')).toBeInTheDocument();
-  expect(screen.getAllByText('26-10')).toHaveLength(19);
-  expect(screen.getByText('—')).toBeInTheDocument();
   expect(api.queryConversationWindow).toHaveBeenCalledTimes(1);
   expect(api.listConversationsCursor).not.toHaveBeenCalled();
+});
+it('formats the last message in Shanghai time and updates the label when the local day changes', async () => {
+  vi.useFakeTimers({toFake: ['Date']});
+  vi.setSystemTime(new Date('2026-12-15T15:59:59Z'));
+  const timestamps = [null, '2026-12-15T05:19:42Z', '2026-12-14T15:59:00Z',
+    '2025-12-15T08:00:00Z', '2026-12-14T16:00:00Z'];
+  const records = timestamps.map((lastMessageGeneratedAt, n) => ({...item(n), lastMessageGeneratedAt}));
+  vi.mocked(api.queryConversationWindow).mockResolvedValue(reply({
+    normal: {records, hasMore: false, nextCursor: null, total: records.length},
+    pinned: {records: [], hasMore: false, nextCursor: null, total: 0},
+    anchorFallback: false,
+    anchorConversationId: null
+  }));
+  await load();
+
+  const labels = screen.getAllByRole('time');
+  expect(labels.map(label => label.textContent)).toEqual(['—', '13:19', '12-14', '25-12-15', '00:00']);
+  expect(labels[0]).not.toHaveAttribute('datetime');
+  expect(labels[1]).toHaveAttribute('datetime', timestamps[1]);
+  fireEvent.mouseEnter(labels[1].parentElement!);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('2026-12-15 13:19:42');
+  fireEvent.mouseLeave(labels[1].parentElement!);
+
+  vi.setSystemTime(new Date('2026-12-15T16:00:00Z'));
+  fireEvent(window, new Event('focus'));
+  expect(labels.map(label => label.textContent)).toEqual(['—', '12-15', '12-14', '25-12-15', '12-15']);
+  expect(api.queryConversationWindow).toHaveBeenCalledTimes(1);
 });
 it('compensates the exact removed height and only a user scroll to the recycled top reloads database page one', async () => {
   await load();

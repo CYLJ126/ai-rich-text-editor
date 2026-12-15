@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Alert, Button, Dropdown, Tooltip} from 'antd';
+import {Alert, Button, Dropdown, theme, Tooltip} from 'antd';
 import {MyDynamicIcon as DynamicIcon} from '@/components/DynamicIcon';
 import WorkspaceQuickSelect from '@/features/workspace/WorkspaceQuickSelect';
 import type {AiScope} from '@/services/arte-ai';
@@ -28,8 +28,10 @@ export default function ConversationDirectoryHeader({
   workspaceSelectOpen?: boolean; onWorkspaceSelectOpenChange?: (open: boolean) => void;
   onConnect: (scope: AiScope) => void; onPlatformConfig: () => void;
 }) {
+  const {token: {colorTextTertiary}} = theme.useToken();
   const [notice, setNotice] = useState('');
   const createLabel = pendingCreate ? '确认原创建操作' : '新建会话';
+  const createDisabled = !writable || creating;
   return <>
     <header className="ai-directory-header">
       <WorkspaceQuickSelect userId={userId} scope={scope} name={name}
@@ -42,9 +44,10 @@ export default function ConversationDirectoryHeader({
                   onClick={onRefresh}/>
         </Tooltip>
         <Tooltip title={createLabel}>
-          <Button type="text" size="small" aria-label={createLabel} disabled={!writable || creating}
+          <Button type="text" size="small" aria-label={createLabel} disabled={createDisabled}
                   loading={creating}
-                  icon={<DynamicIcon iconName="MessageTwoTone" size={18}/>}
+                  icon={<DynamicIcon iconName="MessageTwoTone" size={18}
+                                     twoToneColor={createDisabled ? colorTextTertiary : '#64bd89'}/>}
                   onClick={onCreate}/>
         </Tooltip>
         <Tooltip title="临时会话（暂未开放）">

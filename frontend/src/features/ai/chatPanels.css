@@ -1591,6 +1591,7 @@
 .ai-directory-date time {
   display: inline-block;
   line-height: 26px;
+  white-space: nowrap;
 }
 
 .ai-directory-date .ant-btn {
@@ -1600,7 +1601,7 @@
   opacity: 0;
 }
 
-.ai-directory-date:hover time, .ai-directory-date:focus-within time, .ai-directory-date.is-open time {
+.ai-directory-date:has(.ant-btn):is(:hover, :focus-within, .is-open) time {
   visibility: hidden;
 }
 
@@ -1680,11 +1681,19 @@
 }
 
 @media (hover: none) {
-  .ai-directory-date time {
-    visibility: hidden;
+  .ai-directory-date {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .ai-directory-date:has(.ant-btn):is(:hover, :focus-within, .is-open) time {
+    visibility: visible;
   }
 
   .ai-directory-date .ant-btn {
+    position: static;
     opacity: 1;
   }
 }

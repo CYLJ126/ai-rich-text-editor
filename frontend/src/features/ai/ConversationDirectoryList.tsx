@@ -1,6 +1,6 @@
 import './chatPanels.css';
 import React, {memo, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {Alert, Avatar, Button, Dropdown, Empty, Flex, Input, Spin, Typography} from 'antd';
+import {Alert, Avatar, Button, Dropdown, Empty, Flex, Input, Spin, Tooltip, Typography} from 'antd';
 import {MyDynamicIcon as DynamicIcon} from '@/components/DynamicIcon';
 import type {ConversationListItem} from '@/services/arte-ai';
 import type {ConversationDirectory, DirectoryAnchor, TitleEditor} from './useConversationDirectory';
@@ -17,14 +17,26 @@ interface RowActions {
   cancel: () => void;
 }
 
-function dateLabel(value: string | null) {
-  if (!value || !Number.isFinite(Date.parse(value))) return '—';
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Shanghai',
-    year: '2-digit',
-    month: '2-digit'
-  }).formatToParts(new Date(value));
-  return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}`;
+const dateFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
+function timestampParts(value: number) {
+  const {year, month, day, hour, minute, second} = Object.fromEntries(
+    dateFormatter.formatToParts(value).map(part => [part.type, part.value]),
+  );
+  return {date: `${year.padStart(4, '0')}-${month}-${day}`, hour, minute, second};
+}
+
+function dateLabel(value: string | null, today: string) {
+  const timestamp = value ? Date.parse(value) : NaN;
+  if (!Number.isFinite(timestamp)) return null;
+  const {date, hour, minute, second} = timestampParts(timestamp);
+  const time = `${hour}:${minute}`;
+  const sameYear = date.slice(0, 4) === today.slice(0, 4);
+  const short = date === today ? time : date.slice(sameYear ? 5 : 2);
+  return {short, full: `${date} ${time}:${second}`};
 }
 
 export interface DirectoryPresentation {
@@ -40,6 +52,7 @@ export interface DirectoryPresentation {
 
 const DirectoryRow = memo(function DirectoryRow({
                                                   item,
+                                                  today,
                                                   selected,
                                                   editor,
                                                   actions,
@@ -53,13 +66,14 @@ const DirectoryRow = memo(function DirectoryRow({
                                                   canConfigure,
                                                   hideUnavailableActions,
                                                 }: {
-  item: ConversationListItem; selected: boolean; editor: TitleEditor | null;
+  item: ConversationListItem; today: string; selected: boolean; editor: TitleEditor | null;
   actions: React.RefObject<RowActions>; writable: boolean; pinFull: boolean; busy: boolean;
   menuOpen: boolean; onMenu: (id: string | null) => void;
   canRename: boolean; canPin: boolean; canConfigure: boolean; hideUnavailableActions: boolean;
 }) {
   const input = useRef<import('antd').InputRef>(null);
   const composing = useRef(false);
+  const date = dateLabel(item.lastMessageGeneratedAt, today);
   useEffect(() => {
     if (editor && editor.status !== 'saving') input.current?.focus({preventScroll: true});
   }, [!!editor, editor?.status, editor?.error]);
@@ -136,46 +150,48 @@ const DirectoryRow = memo(function DirectoryRow({
                             className="ai-directory-preview">{item.previewText || (item.userMessageCount === 0 ? '暂无消息……' : '—')}</Typography.Paragraph>
     </div>
     <div className="ai-directory-facts">
-      <div className={`ai-directory-date${menuOpen ? ' is-open' : ''}`} onClick={event => event.stopPropagation()}>
-        {/* 会话日期 */}
-        <time dateTime={item.lastMessageGeneratedAt ?? undefined}>{dateLabel(item.lastMessageGeneratedAt)}</time>
-        {/* 会话下拉操作列表 */}
-        {(canPin || canRename || !hideUnavailableActions) &&
-          <Dropdown trigger={['click']} placement="bottomRight" classNames={{root: 'ai-directory-menu'}}
-                  open={menuOpen} onOpenChange={open => onMenu(open ? item.conversationId : null)}
-                  menu={{
-                    items: [
-                      ...(canPin ? [{
-                        key: 'pin', label: item.pinned ? '取消置顶' : '置顶',
-                        icon: <DynamicIcon iconName={item.pinned ? 'PushpinFilled' : 'PushpinOutlined'}/>,
-                        title: !item.pinned && pinFull ? '置顶已达7个上限，请先取消一个置顶。' : undefined,
-                        disabled: !writable || busy || (!item.pinned && pinFull)
-                      }] : []),
-                      ...(canRename ? [{
-                        key: 'edit', label: '编辑', icon: <DynamicIcon iconName="EditOutlined"/>,
-                        disabled: !writable || busy
-                      }] : []),
-                      ...(!hideUnavailableActions ? [{
-                        key: 'archive', label: '归档', icon: <DynamicIcon iconName="InboxOutlined"/>,
-                        title: '归档（暂未开放）', disabled: true
-                      },
-                        {type: 'divider' as const},
-                      {
-                        key: 'delete', label: '删除', icon: <DynamicIcon iconName="DeleteOutlined"/>,
-                        title: '删除（暂未开放）', danger: true, disabled: true
-                      }] : []),
-                    ], onClick: ({key, domEvent}) => {
-                      domEvent.stopPropagation();
-                      onMenu(null);
-                      if (key === 'pin') actions.current.pin(item);
-                      if (key === 'edit') actions.current.edit(item.conversationId);
-                    }
-                  }}>
-          {/* 会话操作...图标，悬浮展示下拉操作列表 */}
-          <Button type="text" size="small" aria-label={`会话操作：${item.title}`}
-                  icon={<DynamicIcon iconName="MoreOutlined" size={18}/>}/>
-          </Dropdown>}
-      </div>
+      <Tooltip title={menuOpen ? null : date?.full}>
+        <div className={`ai-directory-date${menuOpen ? ' is-open' : ''}`} onClick={event => event.stopPropagation()}>
+          {/* 会话日期 */}
+          <time dateTime={date ? item.lastMessageGeneratedAt ?? undefined : undefined}>{date?.short ?? '—'}</time>
+          {/* 会话下拉操作列表 */}
+          {(canPin || canRename || !hideUnavailableActions) &&
+            <Dropdown trigger={['click']} placement="bottomRight" classNames={{root: 'ai-directory-menu'}}
+                      open={menuOpen} onOpenChange={open => onMenu(open ? item.conversationId : null)}
+                      menu={{
+                        items: [
+                          ...(canPin ? [{
+                            key: 'pin', label: item.pinned ? '取消置顶' : '置顶',
+                            icon: <DynamicIcon iconName={item.pinned ? 'PushpinFilled' : 'PushpinOutlined'}/>,
+                            title: !item.pinned && pinFull ? '置顶已达7个上限，请先取消一个置顶。' : undefined,
+                            disabled: !writable || busy || (!item.pinned && pinFull)
+                          }] : []),
+                          ...(canRename ? [{
+                            key: 'edit', label: '编辑', icon: <DynamicIcon iconName="EditOutlined"/>,
+                            disabled: !writable || busy
+                          }] : []),
+                          ...(!hideUnavailableActions ? [{
+                            key: 'archive', label: '归档', icon: <DynamicIcon iconName="InboxOutlined"/>,
+                            title: '归档（暂未开放）', disabled: true
+                          },
+                            {type: 'divider' as const},
+                            {
+                              key: 'delete', label: '删除', icon: <DynamicIcon iconName="DeleteOutlined"/>,
+                              title: '删除（暂未开放）', danger: true, disabled: true
+                            }] : []),
+                        ], onClick: ({key, domEvent}) => {
+                          domEvent.stopPropagation();
+                          onMenu(null);
+                          if (key === 'pin') actions.current.pin(item);
+                          if (key === 'edit') actions.current.edit(item.conversationId);
+                        }
+                      }}>
+              {/* 会话操作...图标，悬浮展示下拉操作列表 */}
+              <Button type="text" size="small" aria-label={`会话操作：${item.title}`}
+                      icon={<DynamicIcon iconName="MoreOutlined" size={18}/>}/>
+            </Dropdown>}
+        </div>
+      </Tooltip>
       {canConfigure && <Button type="text" size="small" aria-label={`配置会话：${item.title}`}
                                onClick={event => {
                                  event.stopPropagation();
@@ -197,7 +213,25 @@ export default function ConversationDirectoryList({directory, writable, readBloc
   const scroller = useRef<HTMLElement>(null);
   const latest = useRef(directory);
   latest.current = directory;
+  const [today, setToday] = useState(() => timestampParts(Date.now()).date);
   const [menu, setMenu] = useState<string | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const updateToday = () => {
+      clearTimeout(timer);
+      const now = Date.now();
+      const {date, hour, minute, second} = timestampParts(now);
+      setToday(date);
+      const elapsedSeconds = Number(hour) * 3600 + Number(minute) * 60 + Number(second);
+      timer = setTimeout(updateToday, (86_400 - elapsedSeconds) * 1000 - now % 1000);
+    };
+    updateToday();
+    window.addEventListener('focus', updateToday);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', updateToday);
+    };
+  }, []);
   const clickTimer = useRef<number | undefined>(undefined);
   const cancelClick = React.useCallback(() => {
     window.clearTimeout(clickTimer.current);
@@ -295,7 +329,7 @@ export default function ConversationDirectoryList({directory, writable, readBloc
       observer.disconnect();
     };
   }, [directory.revision, directory.listLoading, directory.loadingMore, directory.paused, directory.moreError]);
-  const renderRow = (item: ConversationListItem) => <DirectoryRow key={item.conversationId} item={item}
+  const renderRow = (item: ConversationListItem) => <DirectoryRow key={item.conversationId} item={item} today={today}
                                                                   selected={directory.selectedId === item.conversationId}
                                                                   editor={directory.editor?.target.conversationId === item.conversationId ? directory.editor : null}
                                                                   actions={actions}

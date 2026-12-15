@@ -15,6 +15,8 @@ const ordinaryChat = 'chat-ordinary';
 const preparedChat = 'chat-prepared';
 const adoptAtCursor = process.env.ARTICLE_AC8_ADOPT_AT_CURSOR === '1';
 const time = new Date().toISOString();
+const ordinaryMessageTime = '2024-12-15T05:19:42Z';
+const ordinaryDateSelector = `[data-conversation-id="${ordinaryChat}"] .ai-directory-date`;
 const digest = 'a'.repeat(64);
 const records = new Map([
   [originalChat, [{question: 'A 的历史提问', answer: 'A 的历史回答'}]],
@@ -112,13 +114,17 @@ const fixture = await startArticleFixture(({
         summary: {revisionNo: 1, title: body.target.articleId === originalId ? originalTitle : copyTitle},
         document: document('固定版本正文'), metadata: article.metadata
       });
+    case '/arte/ai/conversation/queryConversationWindow':
     case '/arte/article/ai/conversations/window': {
-      assert.equal(body.target.articleId, target.articleId);
-      if (typeof body.workspace !== 'boolean') {
-        send({code: 'BAD_QUERY', message: '会话范围参数缺失'}, 400);
-        return true;
+      const articleDirectory = path.startsWith('/arte/article/');
+      if (articleDirectory) {
+        assert.equal(body.target.articleId, target.articleId);
+        if (typeof body.workspace !== 'boolean') {
+          send({code: 'BAD_QUERY', message: '会话范围参数缺失'}, 400);
+          return true;
+        }
       }
-      const visible = [...records.keys()].filter(key => (body.workspace === true || key !== originalChat) &&
+      const visible = [...records.keys()].filter(key => (!articleDirectory || body.workspace === true || key !== originalChat) &&
         chatTitle(key).includes(body.title ?? ''));
       const rows = visible.map(key => ({
         conversationId: key,
@@ -127,7 +133,7 @@ const fixture = await startArticleFixture(({
         pinned: false,
         previewText: null,
         userMessageCount: records.get(key).length,
-        lastMessageGeneratedAt: null,
+        lastMessageGeneratedAt: key === ordinaryChat ? ordinaryMessageTime : null,
         sortActivityAt: time,
         createdAt: time,
         statisticsReady: true,
@@ -336,6 +342,24 @@ const click = label => until(label, () => evaluate(`(() => {
   row.click(); return true;
 })()`));
 const has = value => evaluate(`document.body.innerText.includes(${JSON.stringify(value)})`);
+const expectHoverTooltip = (selector, label) => until(`Tooltip 显示 ${label}`, async () => {
+  const point = await evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element?.getClientRects().length) return null;
+    const bounds = element.getBoundingClientRect();
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    return element.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
+  })()`);
+  if (!point) return false;
+  await call('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
+  return has(label);
+});
+const expectOrdinaryDate = () => until('列表显示跨年时间标签', () => evaluate(`(() => {
+  const time = document.querySelector(${JSON.stringify(ordinaryDateSelector + ' time')});
+  if (!time?.getClientRects().length || time.dateTime !== ${JSON.stringify(ordinaryMessageTime)}) return false;
+  return getComputedStyle(time).visibility === 'visible' && time.textContent === '24-12-15';
+})()`));
 try {
   const port = await until('Chrome', () => readFile(join(profile, 'DevToolsActivePort'), 'utf8')
     .then(value => Number(value.split('\n')[0])).catch(() => null));
@@ -372,6 +396,21 @@ try {
   })()`);
   await click('AI');
   await click('会话列表');
+  await expectOrdinaryDate();
+  await expectHoverTooltip(ordinaryDateSelector, '2024-12-15 13:19:42');
+  const ordinaryMenuLabel = '会话操作：本文普通会话';
+  await click(ordinaryMenuLabel);
+  await until('更多菜单打开时隐藏完整时间提示', () => evaluate(`(() => {
+    const shown = selector => [...document.querySelectorAll(selector)].some(element =>
+      element.getClientRects().length && getComputedStyle(element).visibility === 'visible');
+    return shown('.ai-directory-menu [role="menuitem"]') && !shown('[role="tooltip"]');
+  })()`));
+  await click(ordinaryMenuLabel);
+  await call('Emulation.setTouchEmulationEnabled', {enabled: true});
+  await until('启用触屏模式', () => evaluate("matchMedia('(hover: none)').matches"));
+  await expectOrdinaryDate();
+  await call('Emulation.setTouchEmulationEnabled', {enabled: false});
+  await call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 1, y: 1});
   await click('打开会话：本文普通会话');
   await until('普通会话的历史回答正常出现', () => has('本文普通回答'));
   assert.equal(historyReads.includes(ordinaryChat), false);
@@ -420,23 +459,10 @@ try {
   assert.ok(Math.round(articleScope.width) >= iconWidth);
   assert.ok(Math.round(articleScope.createWidth) >= iconWidth);
   assert.deepEqual(articleScope.gaps.map(Math.round), [12, 9, 9, 12]);
-  const expectToolbarTooltip = (selector, label) => until(`工具栏 Tooltip 显示 ${label}`, async () => {
-    const point = await evaluate(`(() => {
-      const button = document.querySelector('${selector}');
-      if (!button?.getClientRects().length) return null;
-      const bounds = button.getBoundingClientRect();
-      const x = bounds.x + bounds.width / 2;
-      const y = bounds.y + bounds.height / 2;
-      return button.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
-    })()`);
-    if (!point) return false;
-    await call('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
-    return has(label);
-  });
-  await expectToolbarTooltip(createSelector, '创建新会话');
-  await expectToolbarTooltip(scopeSelector, scopeLabel);
+  await expectHoverTooltip(createSelector, '创建新会话');
+  await expectHoverTooltip(scopeSelector, scopeLabel);
   await click(scopeLabel);
-  await expectToolbarTooltip(scopeSelector, '显示本空间会话');
+  await expectHoverTooltip(scopeSelector, '显示本空间会话');
   const spaceScope = await scopeState();
   assert.equal(spaceScope.pressed, 'false');
   assert.equal(spaceScope.text, '');
@@ -626,6 +652,17 @@ try {
     })()`));
     assert.equal(defaultsCount, 1, `${title} 应只显示一组会话默认值`);
   }
+  await call('Page.navigate', {
+    url: fixture.url + `/AI/Chat?articleConversation=${copyChat}&tenantId=tenant-r1&workspaceId=workspace-shared`,
+  });
+  await until('聊天页新建会话图标显示绿色', () => evaluate(`(() => {
+    const button = document.querySelector('.ai-directory-header button[aria-label="新建会话"]');
+    if (!button?.getClientRects().length || button.disabled) return false;
+    const outline = button.querySelector('[data-icon="message"] path:last-child');
+    return !!outline && getComputedStyle(outline).fill === 'rgb(100, 189, 137)';
+  })()`));
+  await expectOrdinaryDate();
+  await expectHoverTooltip(ordinaryDateSelector, '2024-12-15 13:19:42');
   console.log(`PASS browser fixture: the two-source RAG answer can be ${adoptAtCursor ? 'inserted at the cursor' : 'appended'}, and copied history survives reload.`);
 } catch (error) {
   if (socket?.readyState === WebSocket.OPEN) {
