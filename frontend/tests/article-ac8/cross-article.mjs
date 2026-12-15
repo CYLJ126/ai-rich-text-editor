@@ -360,6 +360,21 @@ const expectOrdinaryDate = () => until('列表显示跨年时间标签', () => e
   if (!time?.getClientRects().length || time.dateTime !== ${JSON.stringify(ordinaryMessageTime)}) return false;
   return getComputedStyle(time).visibility === 'visible' && time.textContent === '24-12-15';
 })()`));
+const expectAttachmentMenuColors = async () => {
+  const add = 'button[aria-label="添加附件或资料"]';
+  await expectHoverTooltip(add, '上传图片');
+  await until('添加菜单使用默认文字与图标颜色', () => evaluate(`(() => {
+    const trigger = document.querySelector(${JSON.stringify(add)});
+    const menu = document.getElementById(trigger?.getAttribute('aria-controls'));
+    if (!menu?.getClientRects().length) return false;
+    const actions = [...menu.querySelectorAll('button[aria-disabled="false"]')];
+    const menuColor = getComputedStyle(menu).color;
+    return actions.length > 0 && getComputedStyle(trigger).color !== menuColor &&
+      actions.every(action => getComputedStyle(action).color === menuColor &&
+        getComputedStyle(action.querySelector('svg')).color === menuColor);
+  })()`));
+  await call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 1, y: 1});
+};
 try {
   const port = await until('Chrome', () => readFile(join(profile, 'DevToolsActivePort'), 'utf8')
     .then(value => Number(value.split('\n')[0])).catch(() => null));
@@ -497,6 +512,7 @@ try {
   await until('关闭提示后仍选中 B', async () =>
     !(await has(`本轮引用《${copyTitle}》`)) && await evaluate(`!!document.querySelector(
       '.article-ai-sidebar .ai-composer-attachments [aria-label="移除文章 · ${copyTitle}"]')`));
+  await expectAttachmentMenuColors();
   const textarea = '.article-ai-sidebar textarea[aria-label="输入问题"]';
   await evaluate(`document.querySelector('${textarea}').focus()`);
   await call('Input.insertText', {text: '请对照副本 B'});
@@ -663,6 +679,7 @@ try {
   })()`));
   await expectOrdinaryDate();
   await expectHoverTooltip(ordinaryDateSelector, '2024-12-15 13:19:42');
+  await expectAttachmentMenuColors();
   console.log(`PASS browser fixture: the two-source RAG answer can be ${adoptAtCursor ? 'inserted at the cursor' : 'appended'}, and copied history survives reload.`);
 } catch (error) {
   if (socket?.readyState === WebSocket.OPEN) {

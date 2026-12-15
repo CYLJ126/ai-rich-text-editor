@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useId, useRef, useState} from 'react';
 import {FileOutlined, LeftOutlined, LinkOutlined, PictureOutlined, PlusOutlined} from '@ant-design/icons';
-import {Button, Flex, Popover, Typography} from 'antd';
+import {Button, ConfigProvider, Flex, Popover, theme, Typography} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
 import {
   CHAT_FILE_FORMAT_NOTICE,
@@ -93,6 +93,7 @@ export function ChatAttachmentMenu({unavailable, onFiles, renderMaterials, mater
   materialsUnavailable?: string;
   currentArticle?: { selected: boolean; unavailable?: string; onAdd: () => void };
 }) {
+  const {token: {colorText, colorFillTertiary}} = theme.useToken();
   const [page, setPage] = useState<'actions' | 'materials'>();
   const trigger = useRef<React.ComponentRef<typeof Button>>(null);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -160,16 +161,28 @@ export function ChatAttachmentMenu({unavailable, onFiles, renderMaterials, mater
             close();
           }
         }}>
-        {page === 'actions' ? <Flex vertical gap={2}>
-          {action('image', '上传图片', <PictureOutlined aria-hidden/>, unavailable.image, () => pick('image'))}
-          {action('document', '上传文档', <FileOutlined aria-hidden/>, unavailable.document, () => pick('document'))}
-          {currentArticle && action('current-article', '引用当前文章', <LinkOutlined aria-hidden/>,
-            currentArticle.selected ? '已引用' : currentArticle.unavailable, () => {
-              currentArticle.onAdd();
-              close();
-            })}
-          {renderMaterials && action('materials', '引用资料', <LinkOutlined aria-hidden/>, materialsUnavailable, () => showPage('materials'))}
-        </Flex> : <Flex vertical gap={8}>
+        {page === 'actions' ? <ConfigProvider theme={{
+          components: {
+            Button: {
+              textTextColor: colorText,
+              textTextHoverColor: colorText,
+              textTextActiveColor: colorText,
+              textHoverBg: colorFillTertiary,
+            }
+          }
+        }}>
+          <Flex vertical gap={2}>
+            {action('image', '上传图片', <PictureOutlined aria-hidden/>, unavailable.image, () => pick('image'))}
+            {action('document', '上传文档', <FileOutlined aria-hidden/>, unavailable.document, () => pick('document'))}
+            {currentArticle && action('current-article', '引用当前文章', <LinkOutlined aria-hidden/>,
+              currentArticle.selected ? '已引用' : currentArticle.unavailable, () => {
+                currentArticle.onAdd();
+                close();
+              })}
+            {renderMaterials && action('materials', '引用资料', <LinkOutlined
+              aria-hidden/>, materialsUnavailable, () => showPage('materials'))}
+          </Flex>
+        </ConfigProvider> : <Flex vertical gap={8}>
           <Button type="text" size="small" icon={<LeftOutlined aria-hidden/>} onClick={() => showPage('actions')}>返回添加选项</Button>
           {renderMaterials?.(close)}
         </Flex>}
