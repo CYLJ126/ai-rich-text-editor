@@ -44,6 +44,15 @@ public interface ResourceContextAdapter {
         return Mono.error(new org.springframework.security.access.AccessDeniedException("AI source unavailable"));
     }
 
+    enum MaterialFit {
+        LEGACY, REQUIRED_COMPLETE, OPTIONAL_COMPLETE
+    }
+
+    /** 由资源提供方声明固定摘录是否必须完整入模。 */
+    default MaterialFit materialFit(ResourceVersionRef resource) {
+        return MaterialFit.LEGACY;
+    }
+
     enum Purpose {
         PREPARE, ADMISSION, DISPATCH, EXTERNAL_SEND, REPLAY, HISTORY, CONVERSATION
     }

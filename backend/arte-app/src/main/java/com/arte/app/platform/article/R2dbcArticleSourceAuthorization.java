@@ -295,6 +295,16 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
         }
         var canonical = ref.draftId() == null ? formal : draftText(principal, scope, ref,
                 ref.version() == null ? null : ArticleAiContextAdapter.fixedVersion(ref.version()));
+        if (ArticleAiContextAdapter.selectsSavedSummary(ref)) {
+            if (ref.draftId() != null || ref.version() == null) return Mono.error(unavailable());
+            return canonical.flatMap(text -> article(scope, ref, """
+                    SELECT metadata_snapshot FROM arte_article_revision
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :version
+                    """).bind("version", ArticleAiContextAdapter.fixedVersion(ref.version())).mapValue(String.class).one()
+                    .switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable))
+                    .publishOn(Schedulers.boundedElastic()).map(metadata -> ArticleAiContextAdapter.fixedText(ref, text,
+                            ArticleDocumentCodec.readRevisionMetadata(metadata).metadata().summary())));
+        }
         return canonical.publishOn(Schedulers.boundedElastic()).map(text -> ArticleAiContextAdapter.fixedText(ref, text));
     }
 

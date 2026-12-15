@@ -166,7 +166,7 @@ class R2dbcArticleAiFlowIT {
         assumeTrue(url != null, "Set ARTE_R2_TEST_R2DBC_URL to the isolated MySQL instance");
         var options = ConnectionFactoryOptions.parse(url);
         assertTrue(Set.of("127.0.0.1", "localhost").contains(options.getRequiredValue(ConnectionFactoryOptions.HOST).toString()));
-        assertTrue(Set.of("arte", "arte_verify").contains(options.getRequiredValue(ConnectionFactoryOptions.DATABASE).toString()));
+        assertTrue(Set.of("arte", "arte_verify", "arte_ai_rag_verify").contains(options.getRequiredValue(ConnectionFactoryOptions.DATABASE).toString()));
         var factory = ConnectionFactories.get(options.mutate()
                 .option(ConnectionFactoryOptions.USER, System.getenv("ARTE_R2_TEST_MYSQL_USER"))
                 .option(ConnectionFactoryOptions.PASSWORD, System.getenv("ARTE_R2_TEST_MYSQL_PASSWORD")).build());
@@ -632,6 +632,22 @@ class R2dbcArticleAiFlowIT {
         assertThrows(AccessDeniedException.class, () -> adapter.authorize(List.of(pinned), ResourceContextAdapter.Purpose.ADMISSION, alice).block(WAIT));
         allowEgress(false);
         assertThrows(AccessDeniedException.class, () -> adapter.pin(formal, alice).block(WAIT));
+    }
+
+    @Test
+    void usesVersionedMarkdownForNewChatSelectionsAndKeepsLegacyJson() {
+        var owner = context(subject, scope);
+        var whole = new com.arte.ai.pojo.context.ResourceSelection("article", article.articleId(), "1", null,
+                null, "@md1:whole", null);
+        var pinned = adapter.pin(whole, owner).block(WAIT);
+        assertEquals("开始🙂结束", adapter.resolveForAdmission(pinned, BUDGET, owner).block(WAIT).text());
+        var range = new com.arte.ai.pojo.context.ResourceSelection("article", article.articleId(), "1", draftId,
+                0L, "@md1:range:paragraph-a:2:4", null);
+        assertEquals("🙂", adapter.resolve(adapter.pin(range, owner).block(WAIT), BUDGET, owner).block(WAIT).text());
+        var old = reference(article.articleId(), null, null, document.digest());
+        assertEquals(document.json(), adapter.resolve(old, BUDGET, owner).block(WAIT).text());
+        allowEgress(false);
+        assertThrows(AccessDeniedException.class, () -> adapter.resolveForAdmission(pinned, BUDGET, owner).block(WAIT));
     }
 
     @Test

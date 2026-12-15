@@ -17,6 +17,7 @@ import com.arte.ai.pojo.control.AiExecutionPolicy;
 import com.arte.ai.pojo.control.ResolvedBinding;
 import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.adapter.ResourceContextAdapter.MaterialFit;
 import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ai.spi.assistant.AssistantContextAccess;
 import com.arte.ai.spi.control.AiExecutionPolicyProvider;
@@ -190,10 +191,10 @@ public final class TextContextService implements ContextService {
     }
 
     private Mono<List<ContextSnapshot.Fragment>> resolveResources(ContextRequest request, ExecutionContext context) {
-        // 先编入必需目标及整篇正文，剩余容量按用户选择顺序分配给参考范围。
+        // 先编入必需目标和完整资料，再按用户选择顺序分配可选资料预算。
         List<ResourceVersionRef> references = Stream.concat(Stream.ofNullable(request.target()),
-                Stream.concat(request.resources().stream().filter(ref -> ref.rangeRef() == null),
-                        request.resources().stream().filter(ref -> ref.rangeRef() != null))).distinct().toList();
+                Stream.concat(request.resources().stream().filter(this::requiresComplete),
+                        request.resources().stream().filter(ref -> !requiresComplete(ref)))).distinct().toList();
         if (references.size() > ResourceContexts.MAX_REFERENCES) {
             return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED));
         }
@@ -231,9 +232,11 @@ public final class TextContextService implements ContextService {
         List<ContextSnapshot.Fragment> included = new ArrayList<>();
         List<ContextSnapshot.Truncation> truncations = new ArrayList<>();
         for (ContextSnapshot.Fragment selection : selected) {
-            boolean required = selection.origin() == ContextSnapshot.Origin.TARGET || selection.source().resource().rangeRef() == null;
+            ResourceVersionRef reference = selection.source().resource();
+            boolean required = selection.origin() == ContextSnapshot.Origin.TARGET || requiresComplete(reference);
+            boolean optionalComplete = admissionAuthorization.resourceContexts().materialFit(reference) == MaterialFit.OPTIONAL_COMPLETE;
             ContextSnapshot.Fragment fragment = parts.size() == ContractChecks.MAX_PARTS ? null
-                    : fit(selection, required, remainingBytes, remainingCharacters);
+                    : fit(selection, required || optionalComplete, remainingBytes, remainingCharacters);
             if (fragment == null && required) {
                 throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
             }
@@ -245,7 +248,7 @@ public final class TextContextService implements ContextService {
                 included.add(fragment);
             }
             long omitted = selection.originalCharacters() - (fragment == null ? 0 : fragment.text().length());
-            if (omitted > 0) {
+            if (omitted > 0 && !optionalComplete) {
                 truncations.add(new ContextSnapshot.Truncation(selection.source().citationId(), ContextSnapshot.TruncationReason.CAPACITY, omitted));
             }
         }
@@ -263,6 +266,10 @@ public final class TextContextService implements ContextService {
                 request.budget(), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER, truncations,
                 TextInputs.snapshotDigest(messages, included, truncations, loaded.sources(), loaded.lineage()),
                 now, now.plus(limits.snapshotRetention()), loaded.assistant(), loaded.sources(), loaded.lineage());
+    }
+
+    private boolean requiresComplete(ResourceVersionRef reference) {
+        return reference.rangeRef() == null || admissionAuthorization.resourceContexts().materialFit(reference) == MaterialFit.REQUIRED_COMPLETE;
     }
 
     private static ContextSnapshot.Fragment fit(ContextSnapshot.Fragment fragment, boolean required, long bytes, long characters) {

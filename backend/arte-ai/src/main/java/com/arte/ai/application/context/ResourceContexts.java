@@ -49,6 +49,11 @@ public final class ResourceContexts {
         return Mono.defer(() -> verifyResolved(ref, adapter(ref.resourceType()).resolve(ref, budget, context)));
     }
 
+    ResourceContextAdapter.MaterialFit materialFit(ResourceVersionRef ref) {
+        var adapter = adapters.get(ref.resourceType());
+        return adapter == null ? ResourceContextAdapter.MaterialFit.LEGACY : adapter.materialFit(ref);
+    }
+
     private static Mono<ContextSnapshot.Fragment> verifyResolved(ResourceVersionRef ref, Mono<ContextSnapshot.Fragment> resolved) {
         return resolved.switchIfEmpty(Mono.error(unavailable())).map(fragment -> {
             if (!fragment.source().resource().equals(ref) || fragment.truncated()

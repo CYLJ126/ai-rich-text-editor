@@ -114,6 +114,14 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         return ARTICLE.value();
     }
 
+    @Override
+    public MaterialFit materialFit(ResourceVersionRef reference) {
+        String range = reference.rangeRef();
+        if (range == null || !range.startsWith(ArticleChatMarkdown.PREFIX)) return MaterialFit.LEGACY;
+        return range.startsWith(ArticleChatMarkdown.PREFIX + "before:") || range.startsWith(ArticleChatMarkdown.PREFIX + "after:")
+                ? MaterialFit.OPTIONAL_COMPLETE : MaterialFit.REQUIRED_COMPLETE;
+    }
+
     /**
      * 节点内 UTF-16 半开区间，正式版本和草稿均使用同一范围规则。
      */
@@ -239,12 +247,26 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     /** 复核正文摘要并解析文章节点、选区或集合限定。 */
     public static String fixedText(ResourceVersionRef ref, String canonical) {
+        return fixedText(ref, canonical, null);
+    }
+
+    public static boolean selectsSavedSummary(ResourceVersionRef ref) {
+        return ArticleChatMarkdown.SUMMARY.equals(ref.rangeRef());
+    }
+
+    public static String fixedText(ResourceVersionRef ref, String canonical, String savedSummary) {
         if (ref.contentDigest() == null || !ref.contentDigest().equals(ContentDigests.sha256(canonical))) {
             throw unavailable();
         }
+        String range = ref.rangeRef();
+        if (range != null && range.startsWith(ArticleChatMarkdown.PREFIX)) {
+            String markdown = ArticleChatMarkdown.render(canonical, range, savedSummary);
+            if (markdown.isBlank()) throw unavailable();
+            return markdown;
+        }
         Scope source = searchScope(ref);
         String text = source != null ? searchText(ref, canonical, source)
-                : ref.rangeRef() == null || collectionQualifier(ref.rangeRef()) != null ? canonical : rangeText(canonical, ref.rangeRef());
+                : range == null || collectionQualifier(range) != null ? canonical : rangeText(canonical, range);
         if (text == null || text.isBlank()) throw unavailable();
         return text;
     }
