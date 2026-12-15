@@ -656,7 +656,7 @@ class R2dbcArticleAiFlowIT {
         beans.addBean("chatPassageEngine", engine);
         when(engine.modelKey()).thenReturn("c".repeat(64));
         var passages = new R2dbcArticleChatPassages(db, transactions, sources,
-                beans.getBeanProvider(com.arte.article.application.ArticlePassageRetrieval.class), 10);
+                beans.getBeanProvider(com.arte.article.application.ArticlePassageRetrieval.class), 10, (ArticleChatTrialCache) null);
         var selection = new com.arte.ai.pojo.context.ResourceSelection("article", article.articleId(), "1", null, null,
                 "@retrieve-v1", null);
         var owner = context(subject, scope);

@@ -32,7 +32,7 @@ final class ArticleChatMarkdown {
             if (section == null) throw unavailable();
             return block(ArticleAnchors.document(section));
         }
-        if (range.length == 3 && range[0].equals("evidence")) {
+        if (range.length == 3 && (range[0].equals("evidence") || range[0].equals("trial-evidence"))) {
             return renderEvidence(canonical, List.of(reference)).getFirst();
         }
         if (range.length != 4) throw unavailable();

@@ -663,7 +663,8 @@ public final class ChatCommandService {
                 1, maxOutputBytes, 0, 0, timeout, limit);
         var resources = authorization.resourceContexts();
         var dynamic = intent.resources().stream().filter(resources::discoversMaterials).toList();
-        return budgets.account(ExecutionOwners.from(current), intent.modelBudgetRef())
+        return com.arte.ai.application.context.ChatMaterialPreparation.within(intent.conversationId(),
+                budgets.account(ExecutionOwners.from(current), intent.modelBudgetRef())
                 .switchIfEmpty(Mono.error(new AdmissionException(AI_BUDGET_NOT_AVAILABLE))).flatMap(account -> {
                     require(account.rateVersion().equals(limit.rate()) && account.limit().currency().equals(limit.maximum().currency()), AI_RATE_MISMATCH);
                     require(account.available().compareTo(limit.maximum().amount()) >= 0, AI_INSUFFICIENT_BUDGET);
@@ -729,7 +730,7 @@ public final class ChatCommandService {
                     if (sharesPreparation) return assemble.apply(current);
                     return preview ? authorization.preparePreview(context, SEND_SCOPES, assemble)
                             : authorization.prepare(context, SEND_SCOPES, true, assemble);
-                });
+                }));
     }
 
     private Mono<Prepared> run(Intent intent, Settings settings, ToolManagementAccess.Session session, ExecutionContext current,

@@ -121,12 +121,14 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     public interface ChatPassages {
+        String DISCOVER = "@retrieve-v1";
+        String TRIAL_SELECTION = "@trial-fixed-v1";
         Mono<List<ResourceVersionRef>> find(ResourceSelection selection, String question, ExecutionContext context);
     }
 
     @Override
     public boolean discoversMaterials(ResourceSelection selection) {
-        return "@retrieve-v1".equals(selection.rangeRef());
+        return ChatPassages.DISCOVER.equals(selection.rangeRef()) || ChatPassages.TRIAL_SELECTION.equals(selection.rangeRef());
     }
 
     @Override
@@ -236,6 +238,10 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     @Override
     public Mono<ResourceVersionRef> pin(ResourceSelection selection, ExecutionContext context) {
+        if (selection.credential() != null || selection.rangeRef() != null
+                && selection.rangeRef().startsWith(ArticleChatMarkdown.PREFIX + "trial-evidence:")) {
+            return Mono.error(unavailable());
+        }
         return reactiveSources.pin(selection, context);
     }
 
@@ -292,7 +298,15 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     public static boolean selectsEvidence(ResourceVersionRef ref) {
-        return ref.draftId() == null && ref.rangeRef() != null && ref.rangeRef().startsWith(ArticleChatMarkdown.PREFIX + "evidence:");
+        return ref.draftId() == null && ref.rangeRef() != null && (ref.rangeRef().startsWith(ArticleChatMarkdown.PREFIX + "evidence:")
+                || ref.rangeRef().startsWith(ArticleChatMarkdown.PREFIX + "trial-evidence:"));
+    }
+
+    public static ResourceVersionRef requiredEvidence(ResourceVersionRef ref) {
+        String prefix = ArticleChatMarkdown.PREFIX + "evidence:";
+        if (!selectsEvidence(ref) || !ref.rangeRef().startsWith(prefix)) throw unavailable();
+        return new ResourceVersionRef(ref.resourceType(), ref.resourceId(), ref.version(), null,
+                ArticleChatMarkdown.PREFIX + "trial-evidence:" + ref.rangeRef().substring(prefix.length()), ref.contentDigest());
     }
 
     public static List<String> fixedEvidence(List<ResourceVersionRef> refs, String canonical) {

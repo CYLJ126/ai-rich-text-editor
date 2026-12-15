@@ -109,6 +109,10 @@ arte.article.search.qa-enabled=false
 # 当前文章聊天检索。完成 Top K 对照前只在隔离环境显式配置并启用。
 arte.article.search.chat.enabled=false
 # arte.article.search.chat.top-k=10
+arte.article.search.chat.trial-enabled=false
+arte.article.search.chat.trial-ttl=PT3M
+# arte.article.search.chat.trial-active-key=v1
+# arte.article.search.chat.trial-keys=v1=<base64url-secret>
 # ============= 文章检索配置 end =============
 
 # ============= 文章附件配置 start =============

@@ -203,10 +203,15 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
 
     private Mono<List<String>> readEvidence(List<ResourceVersionRef> refs, ExecutionContext context) {
         ResourceVersionRef first = refs.getFirst();
-        return inExecutionSnapshot(context, (principal, snapshot) ->
-                requireAccess(principal, snapshot, refs, Purpose.PREPARE, false, false)
-                        .then(formalText(snapshot.workspace().scope(), first)))
-                .publishOn(Schedulers.boundedElastic()).map(canonical -> ArticleAiContextAdapter.fixedEvidence(refs, canonical));
+        return Mono.deferContextual(values -> {
+            var prepared = com.arte.ai.application.context.ChatMaterialPreparation.current(values);
+            var texts = prepared == null ? List.<String>of() : prepared.find(context, refs);
+            if (!texts.isEmpty()) return Mono.just(texts);
+            return inExecutionSnapshot(context, (principal, snapshot) ->
+                    requireAccess(principal, snapshot, refs, Purpose.PREPARE, false, false)
+                            .then(formalText(snapshot.workspace().scope(), first)))
+                    .publishOn(Schedulers.boundedElastic()).map(canonical -> ArticleAiContextAdapter.fixedEvidence(refs, canonical));
+        });
     }
 
     private static ResourceVersionRef evidenceRevision(ResourceVersionRef ref) {

@@ -1,6 +1,7 @@
 package com.arte.app.platform.article;
 
 import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.application.context.ChatMaterialPreparation;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.article.application.ArticleAiContextAdapter;
@@ -13,16 +14,22 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.IntStream;
 
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.SOURCE_CHANGED;
@@ -35,11 +42,20 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
     private final PublicTransactionRunner transactions;
     private final R2dbcArticleSourceAuthorization sources;
     private final ObjectProvider<ArticlePassageRetrieval> retrieval;
+    private final ArticleChatTrialCache trialCache;
     private final int topK;
+
+    @Autowired
+    public R2dbcArticleChatPassages(DatabaseClient database, PublicTransactionRunner transactions,
+                                    R2dbcArticleSourceAuthorization sources, ObjectProvider<ArticlePassageRetrieval> retrieval,
+                                    @Value("${arte.article.search.chat.top-k:0}") int topK,
+                                    ObjectProvider<ArticleChatTrialCache> trialCache) {
+        this(database, transactions, sources, retrieval, topK, trialCache.getIfAvailable());
+    }
 
     public R2dbcArticleChatPassages(DatabaseClient database, PublicTransactionRunner transactions,
                                     R2dbcArticleSourceAuthorization sources, ObjectProvider<ArticlePassageRetrieval> retrieval,
-                                    @Value("${arte.article.search.chat.top-k:0}") int topK) {
+                                    int topK, ArticleChatTrialCache trialCache) {
         if (topK < 1 || topK > ArticlePassageRetrieval.MAX_EVIDENCE) {
             throw new IllegalArgumentException("Configure a valid arte.article.search.chat.top-k before enabling article chat retrieval");
         }
@@ -48,27 +64,31 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
         this.sources = sources;
         this.retrieval = retrieval;
         this.topK = topK;
+        this.trialCache = trialCache;
     }
 
     @Override
     public Mono<List<ResourceVersionRef>> find(ResourceSelection selection, String question, ExecutionContext context) {
-        return Mono.defer(() -> {
-            var engine = retrieval.getIfAvailable();
-            if (engine == null) return Mono.error(new ArticleFailure(INDEX_NOT_READY));
-            String model = engine.modelKey();
-            var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
-            var target = new Target(scope, selection.resourceId());
-            long revision = ArticleAiContextAdapter.fixedVersion(selection.version());
-            var whole = new ResourceSelection(selection.resourceType(), selection.resourceId(), selection.version(), null,
-                    null, null, null);
+        return Mono.deferContextual(values -> {
+            var preparation = ChatMaterialPreparation.current(values);
+            if (ArticleAiContextAdapter.ChatPassages.TRIAL_SELECTION.equals(selection.rangeRef())) {
+                if (preparation == null || trialCache == null) return Mono.error(ArticleChatTrialCache.invalid());
+                return fixed(selection, preparation, context);
+            }
+            if (selection.credential() != null) return Mono.error(new AccessDeniedException("Invalid dynamic article selection"));
             var duration = Duration.between(Instant.now(), context.deadline());
             if (duration.isNegative() || duration.isZero()) return Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED));
-            return transactions.readOnly(() -> sources.pin(whole, context).flatMap(ref -> state(target, revision, model, true)))
-                    .flatMap(ready -> engine.find(ready.scope(), ready.document(), question, topK).flatMap(refs ->
-                            transactions.readOnly(() -> sources.pin(whole, context)
-                                    .flatMap(ref -> state(target, revision, model, false))
-                                    .flatMap(current -> current.scope().equals(ready.scope()) && current.digest().equals(ready.digest())
-                                            ? Mono.just(refs) : Mono.error(new ArticleFailure(SOURCE_CHANGED))))))
+            var query = query(selection, question, context);
+            if (preparation != null && trialCache != null) {
+                return cached(query, preparation.conversationId(), context).map(result -> {
+                    var entries = result.data().items();
+                    var refs = entries.stream().map(ArticleChatTrialCache.Evidence::reference).toList();
+                    preparation.remember(context, refs, entries.stream().map(ArticleChatTrialCache.Evidence::markdown).toList());
+                    return refs;
+                }).timeout(duration, Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED)));
+            }
+            return authorized(query, context, true).flatMap(ready -> query.engine().find(ready.scope(), ready.document(), question, topK)
+                            .delayUntil(refs -> recheck(query, context, ready)))
                     .timeout(duration, Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED)));
         }).onErrorMap(ArticleFailure.class, failure -> new AdmissionException(failure.code() == SOURCE_CHANGED
                         ? ResultCodeEnum.AI_VERSION_CONFLICT : ResultCodeEnum.AI_ARTICLE_INDEX_NOT_READY))
@@ -76,6 +96,146 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                                 && !(error instanceof org.springframework.security.access.AccessDeniedException)
                                 && !(error instanceof com.arte.core.exception.platform.PlatformException),
                         error -> new AdmissionException(ResultCodeEnum.AI_ARTICLE_RETRIEVAL_FAILED));
+    }
+
+    public Mono<TrialPreview> trial(ResourceSelection selection, String question, String conversation, ExecutionContext context) {
+        return Mono.defer(() -> {
+            if (trialCache == null) return Mono.error(ArticleChatTrialCache.invalid());
+            var query = query(selection, question, context);
+            return trialCache.permit(audience(selection, conversation, context)).then(cached(query, conversation, context))
+                    .map(TrialResult::preview)
+                    .timeout(Duration.between(Instant.now(), context.deadline()),
+                            Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED)));
+        }).onErrorMap(ArticleFailure.class, failure -> new AdmissionException(failure.code() == SOURCE_CHANGED
+                ? ResultCodeEnum.AI_VERSION_CONFLICT : ResultCodeEnum.AI_ARTICLE_INDEX_NOT_READY));
+    }
+
+    public Mono<ResourceSelection> apply(ResourceSelection selection, String token, Set<Integer> indices,
+                                  String conversation, ExecutionContext context) {
+        return Mono.defer(() -> {
+            if (trialCache == null) return Mono.error(ArticleChatTrialCache.invalid());
+            var audience = audience(selection, conversation, context);
+            return trialCache.get(token, audience).switchIfEmpty(Mono.error(ArticleChatTrialCache::invalid)).flatMap(result -> {
+                var entries = result.items();
+                if (indices.stream().anyMatch(index -> index < 0 || index >= entries.size())) return Mono.error(ArticleChatTrialCache.invalid());
+                var chosen = IntStream.range(0, entries.size()).filter(indices::contains).mapToObj(entries::get).toList();
+                if (chosen.isEmpty()) return Mono.error(ArticleChatTrialCache.invalid());
+                var refs = chosen.stream().map(ArticleChatTrialCache.Evidence::reference).toList();
+                return currentFormal(selection, context).then(sources.contents(refs, context)).map(texts -> {
+                    var fixed = IntStream.range(0, refs.size()).mapToObj(i -> {
+                        String digest = ContentDigests.sha256(texts.get(i));
+                        if (!digest.equals(ContentDigests.sha256(chosen.get(i).markdown()))) throw ArticleChatTrialCache.invalid();
+                        return new ArticleChatTrialCache.SignedEvidence(ArticleAiContextAdapter.requiredEvidence(refs.get(i)), digest);
+                    }).toList();
+                    var credential = trialCache.sign(new ArticleChatTrialCache.Proof(audience, fixed));
+                    return new ResourceSelection(selection.resourceType(), selection.resourceId(), selection.version(), null, null,
+                            ArticleAiContextAdapter.ChatPassages.TRIAL_SELECTION, null, credential);
+                });
+            });
+        });
+    }
+
+    private Mono<List<ResourceVersionRef>> fixed(ResourceSelection selection, ChatMaterialPreparation prepared, ExecutionContext context) {
+        var audience = audience(selection, prepared.conversationId(), context);
+        var proof = trialCache.verify(selection.credential(), audience);
+        var refs = proof.items().stream().map(ArticleChatTrialCache.SignedEvidence::reference).toList();
+        return sources.contents(refs, context).map(texts -> {
+            for (int i = 0; i < refs.size(); i++) {
+                if (!ContentDigests.sha256(texts.get(i)).equals(proof.items().get(i).excerptDigest())) {
+                    throw ArticleChatTrialCache.invalid();
+                }
+            }
+            prepared.remember(context, refs, texts);
+            return refs;
+        });
+    }
+
+    private Mono<TrialResult> cached(Query query, String conversation, ExecutionContext context) {
+        var audience = audience(query.selection(), conversation, context);
+        return authorized(query, context, false).flatMap(facts -> {
+            var scope = facts.scope();
+            String fingerprint = ContentDigests.key("article-chat-md1", query.model(), facts.digest(),
+                    Long.toString(scope.version()), Long.toString(scope.fence()), Integer.toString(topK));
+            String key = trialCache.key(audience, fingerprint, query.question());
+            return trialCache.prepare(key, audience, () -> authorized(query, context, true)
+                            .filter(body -> sameIndex(facts, body))
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(SOURCE_CHANGED)))
+                            .flatMap(ready -> query.engine().find(ready.scope(), ready.document(), query.question(), topK)
+                                    .publishOn(Schedulers.boundedElastic()).map(refs -> {
+                                        var texts = ArticleAiContextAdapter.fixedEvidence(refs, ready.document().json());
+                                        return IntStream.range(0, refs.size())
+                                                .mapToObj(i -> new ArticleChatTrialCache.Evidence(refs.get(i), texts.get(i))).toList();
+                                    }).delayUntil(result -> recheck(query, context, facts))))
+                    .delayUntil(result -> recheck(query, context, facts))
+                    .map(cached -> new TrialResult(key, topK, cached));
+        });
+    }
+
+    private Mono<Void> recheck(Query query, ExecutionContext context, Ready before) {
+        return authorized(query, context, false).filter(current -> sameIndex(before, current))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(SOURCE_CHANGED))).then();
+    }
+
+    private static boolean sameIndex(Ready before, Ready current) {
+        return before.scope().equals(current.scope()) && before.digest().equals(current.digest());
+    }
+
+    private Mono<Ready> authorized(Query query, ExecutionContext context, boolean loadBody) {
+        return transactions.readOnly(() -> sources.pin(whole(query.selection()), context)
+                .flatMap(ref -> state(query.target(), query.revision(), query.model(), loadBody)));
+    }
+
+    private Mono<Void> currentFormal(ResourceSelection selection, ExecutionContext context) {
+        var expected = ArticleAiContextAdapter.fixedVersion(selection.version());
+        var target = target(selection, context);
+        return transactions.readOnly(() -> sources.pin(whole(selection), context).then(database.sql("""
+                SELECT current_revision FROM arte_article_document
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'ACTIVE'
+                """).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
+                .bind("article", target.articleId()).mapValue(Long.class).one()))
+                .filter(rev -> rev == expected).switchIfEmpty(Mono.error(ArticleChatTrialCache::invalid)).then();
+    }
+
+    private Query query(ResourceSelection selection, String question, ExecutionContext context) {
+        var engine = retrieval.getIfAvailable();
+        if (engine == null) throw new ArticleFailure(INDEX_NOT_READY);
+        return new Query(selection, question, target(selection, context), ArticleAiContextAdapter.fixedVersion(selection.version()),
+                engine.modelKey(), engine);
+    }
+
+    private static Target target(ResourceSelection selection, ExecutionContext context) {
+        return new Target(new Scope(context.authorization().tenantId(), context.authorization().workspaceId()), selection.resourceId());
+    }
+
+    private static ResourceSelection whole(ResourceSelection selection) {
+        return new ResourceSelection(selection.resourceType(), selection.resourceId(), selection.version(), null, null, null, null);
+    }
+
+    private static ArticleChatTrialCache.Audience audience(ResourceSelection selection, String conversation, ExecutionContext context) {
+        return ArticleChatTrialCache.Audience.from(context, conversation, selection.resourceId(), selection.version());
+    }
+
+    public record TrialEvidence(int index, ResourceVersionRef reference, String markdown, int characters) {
+    }
+
+    public record TrialPreview(String token, int topK, Instant expiresAt, List<TrialEvidence> evidence) {
+    }
+
+    private record TrialResult(String token, int topK, ArticleChatTrialCache.Cached data) {
+        TrialPreview preview() {
+            var entries = data.items();
+            var visible = IntStream.range(0, entries.size()).mapToObj(i -> {
+                var entry = entries.get(i);
+                String text = entry.markdown();
+                int previewEnd = text.offsetByCodePoints(0, Math.min(2_048, text.codePointCount(0, text.length())));
+                return new TrialEvidence(i, entry.reference(), text.substring(0, previewEnd), text.length());
+            }).toList();
+            return new TrialPreview(token, topK, data.expiresAt(), visible);
+        }
+    }
+
+    private record Query(ResourceSelection selection, String question, Target target, long revision,
+                         String model, ArticlePassageRetrieval engine) {
     }
 
     private Mono<Ready> state(Target target, long revision, String model, boolean loadBody) {

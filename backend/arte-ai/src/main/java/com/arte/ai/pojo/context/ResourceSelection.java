@@ -2,6 +2,7 @@ package com.arte.ai.pojo.context;
 
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.io.Serializable;
 
@@ -13,8 +14,14 @@ import java.io.Serializable;
  */
 public record ResourceSelection(String resourceType, String resourceId, String version, String draftId,
                                 Long draftRevision, String rangeRef,
-                                ResourceVersionRef reference) implements Serializable {
+                                ResourceVersionRef reference,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) String credential) implements Serializable {
     public static final String CHAT_DOCUMENT = "chat-document";
+
+    public ResourceSelection(String resourceType, String resourceId, String version, String draftId,
+                             Long draftRevision, String rangeRef, ResourceVersionRef reference) {
+        this(resourceType, resourceId, version, draftId, draftRevision, rangeRef, reference, null);
+    }
 
     public ResourceSelection {
         ContractChecks.id(resourceType, "resourceType");
@@ -23,6 +30,7 @@ public record ResourceSelection(String resourceType, String resourceId, String v
         ContractChecks.require(!version.equalsIgnoreCase("latest"), "Select a fixed version");
         ContractChecks.optionalId(draftId, "draftId");
         ContractChecks.optionalId(rangeRef, "rangeRef");
+        if (credential != null) ContractChecks.text(credential, "resource credential", 24_576);
         ContractChecks.require(draftId == null ? draftRevision == null : draftRevision != null && draftRevision >= 0,
                 "Select a synchronized draft revision");
     }
