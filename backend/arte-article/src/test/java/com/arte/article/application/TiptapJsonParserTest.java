@@ -190,6 +190,19 @@ class TiptapJsonParserTest {
         chunks.forEach(chunk -> assertWithin(chunk, limits));
     }
 
+    @Test
+    void indexesFileNamesWithoutBlockingTheArticleOrIncludingAttachmentKeys() {
+        ObjectNode file = node("fileAttachment", "file");
+        ((ObjectNode) file.path("attrs")).put("attachmentId", "internal-file-key").put("name", "附件.pdf");
+        var document = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true).validate(
+                new DocumentInput(SCHEMA_VERSION, node("doc", null, paragraph("intro", "前文"), file, paragraph("tail", "后文")).toString()));
+        var chunks = parser.parse(TARGET, document);
+
+        assertEquals(List.of("前文", "附件.pdf", "后文"), chunks.stream().map(Chunk::text).toList());
+        assertEquals("name", chunks.get(1).sources().getFirst().attribute());
+        assertTrue(chunks.stream().noneMatch(chunk -> chunk.renderedText().contains("internal-file-key")));
+    }
+
     private Document document(JsonNode... nodes) {
         return codec.validate(new DocumentInput(SCHEMA_VERSION, node("doc", null, nodes).toString()));
     }

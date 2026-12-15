@@ -180,7 +180,7 @@ public final class TiptapJsonParser {
                 case "mermaid" -> special(paragraphs, Kind.DIAGRAM, inline(node),
                         Objects.requireNonNullElse(node.path("attrs").path("data-content-type").asString(null), "mermaid"));
                 case "blockMath" -> special(paragraphs, Kind.FORMULA, attribute(node, "latex"), "");
-                case "image", "audio", "video", "youtube", "canvasBlock" ->
+                case "image", "audio", "video", "youtube", "canvasBlock", "fileAttachment" ->
                         special(paragraphs, Kind.MEDIA, media(node), kind);
                 case "horizontalRule" -> paragraphs.flush();
                 default -> throw new IllegalArgumentException("unsupported article block: " + kind);
@@ -353,7 +353,7 @@ public final class TiptapJsonParser {
             Text part = switch (type(child)) {
                 case "paragraph", "heading", "detailsSummary", "codeBlock", "mermaid" -> inline(child);
                 case "blockMath" -> attribute(child, "latex");
-                case "image", "audio", "video", "youtube", "canvasBlock" -> media(child);
+                case "image", "audio", "video", "youtube", "canvasBlock", "fileAttachment" -> media(child);
                 case "bulletList", "orderedList", "taskList" -> listContent(child, 0);
                 default -> content(child);
             };
@@ -380,7 +380,7 @@ public final class TiptapJsonParser {
                 case "bulletList", "orderedList", "taskList" -> listContent(child, depth + 1);
                 case "paragraph", "heading", "codeBlock", "mermaid" -> inline(child);
                 case "blockMath" -> attribute(child, "latex");
-                case "image", "audio", "video", "youtube", "canvasBlock" -> media(child);
+                case "image", "audio", "video", "youtube", "canvasBlock", "fileAttachment" -> media(child);
                 default -> content(child);
             };
             if (part.value().isEmpty()) continue;
@@ -399,6 +399,9 @@ public final class TiptapJsonParser {
     }
 
     private static Text media(JsonNode node) {
+        if (type(node).equals("fileAttachment")) {
+            return attr(node, "name").isBlank() ? Text.source("[附件]", id(node), null, null) : attribute(node, "name");
+        }
         TextBuilder text = new TextBuilder();
         String title = attr(node, "title");
         String alt = attr(node, "alt");

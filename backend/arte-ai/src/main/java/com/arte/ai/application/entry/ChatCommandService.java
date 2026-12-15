@@ -654,6 +654,8 @@ public final class ChatCommandService {
         var context = new ExecutionContext(current.executionId(), current.traceId(), current.authorization(), current.deadline(),
                 null, intent.modelBudgetRef(), current.releaseRef(), current.idempotencyKey());
         boolean sharesPreparation = context.equals(current);
+        require(intent.maxInputTokens() <= model.contextWindowTokens() - intent.generation().maxOutputTokens(),
+                AI_CONTEXT_CAPACITY_EXCEEDED);
         var budget = new ContextBudget(model.contextWindowTokens(), intent.maxInputTokens(), intent.generation().maxOutputTokens(), 0);
         var timeout = Duration.ofSeconds(intent.timeoutSeconds());
         var end = clock.instant().plus(timeout);
@@ -777,7 +779,8 @@ public final class ChatCommandService {
                     .mapToLong(ContextSnapshot.Truncation::omittedCharacters).sum();
             var preview = fragment == null ? null : fragment.text().substring(0, fragment.text().offsetByCodePoints(0,
                     Math.min(512, fragment.text().codePointCount(0, fragment.text().length()))));
-            return new MaterialCoverage(ref, id, fragment == null ? 0 : fragment.text().length(), omitted, preview);
+            return new MaterialCoverage(ref, fragment == null ? null : fragment.source().citationId(),
+                    fragment == null ? 0 : fragment.text().length(), omitted, preview);
         }).toList();
         var materials = new Materials(resolved, snapshot.sources(), snapshot.truncations(), coverage, historyMode(intent),
                 lineage == null ? 0 : lineage.excluded(), lineage == null || lineage.unknown(), intent.rewriteSource());
