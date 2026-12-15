@@ -95,7 +95,7 @@ class ArticleSemanticSearchTest {
         var later = new Hit(article, 4, 2, 2, "body", 10, 20, .9);
         var evidenceVector = new Hit(article, 4, 2, 2, "body", 0, 10, .8);
 
-        assertEquals(List.of(intro, evidence, later), ArticleSemanticSearchService.rankPassages(
+        assertEquals(List.of(intro, evidence, later), ArticlePassageRanker.rank(
                 List.of(intro, evidence, evidence), List.of(later, evidenceVector)));
     }
 
@@ -111,7 +111,7 @@ class ArticleSemanticSearchTest {
         var semanticThird = new Hit(article, 4, 2, 2, "semantic-third", 0, 10, .7);
         var sharedVector = new Hit(article, 4, 2, 2, "shared", 0, 10, .6);
 
-        var ranked = ArticleSemanticSearchService.rankPassages(List.of(lexicalFirst, lexicalSecond, lexicalThird, shared),
+        var ranked = ArticlePassageRanker.rank(List.of(lexicalFirst, lexicalSecond, lexicalThird, shared),
                 List.of(semanticFirst, semanticSecond, semanticThird, sharedVector));
         assertTrue(ranked.indexOf(semanticFirst) < ranked.indexOf(shared));
     }
@@ -126,7 +126,7 @@ class ArticleSemanticSearchTest {
         var oldVersion = new Hit(article, 3, 2, 1, "old", 0, 160, .85);
 
         assertEquals(List.of(evidence, title, semanticDecoy, oldVersion),
-                ArticleSemanticSearchService.rankPassages(List.of(title), List.of(semanticDecoy, oldVersion, evidence)));
+                ArticlePassageRanker.rank(List.of(title), List.of(semanticDecoy, oldVersion, evidence)));
     }
 
     @Test
@@ -141,7 +141,7 @@ class ArticleSemanticSearchTest {
         var evidence = new Hit(independent, 4, 2, 2, "evidence", 0, 160, .8);
         var weaker = new Hit(independent, 4, 2, 2, "weaker", 0, 160, .7);
 
-        var ranked = ArticleSemanticSearchService.rankPassages(lexical, List.of(lexical.getFirst(), evidence, weaker));
+        var ranked = ArticlePassageRanker.rank(lexical, List.of(lexical.getFirst(), evidence, weaker));
 
         assertEquals(lexical.subList(0, 4), ranked.subList(0, 4));
         assertEquals(evidence, ranked.get(4));
