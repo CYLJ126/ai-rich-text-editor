@@ -50,6 +50,42 @@ beforeEach(() => {
   });
 });
 
+it('准备逐章审阅后显示覆盖范围，明确确认费用才执行首段', async () => {
+  const readyReview: AutomationRun = {
+    ...pendingOutline,
+    state: 'READY',
+    steps: [],
+    next: 'REVIEW_CHAPTER',
+    intent: {
+      ...pendingOutline.intent,
+      kind: 'CHAPTER_REVIEW',
+      sources: [{resourceType: 'article', resourceId: target.articleId, version: '5', rangeRef: '@md1:review-blocks:0:2'}],
+    },
+  };
+  post.mockImplementation(async (path: string) => {
+    if (path === 'runs/chapter-review-recent') return [];
+    if (path === 'runs/start-chapter-review') return readyReview;
+    if (path === 'runs/chapter-review-fees') return {confirmedTotal: {amount: '0', currency: 'CNY'}, steps: []};
+    if (path === 'runs/chapter-review-source') return {reference: readyReview.intent.sources?.[0], markdown: '## 固定章节'};
+    if (path === 'runs/advance') return {...readyReview, state: 'RUNNING', revision: 4};
+    throw new Error(path);
+  });
+  render(<ArticleAutomationPanel target={target} subjectId="writer" revisionNo={5} articleVersion={8} clean editable
+                                config={{...DEFAULT_CHAT_CONFIG, ...target.scope, maxInputTokens: 16_000, temperature: null, topP: null}}
+                                sources={[]} reviewOnly close={() => undefined}/>);
+  fireEvent.change(screen.getByRole('textbox', {name: '任务费用上限'}), {target: {value: '1'}});
+  fireEvent.change(screen.getByRole('textbox', {name: '预算币种'}), {target: {value: 'CNY'}});
+  fireEvent.click(screen.getByRole('button', {name: '准备审阅计划'}));
+  const start = await screen.findByRole('button', {name: '确认费用并执行首段'});
+  expect(await screen.findByText('已确认费用 0 CNY')).toBeVisible();
+  expect(post.mock.calls.some(([path]) => path === 'runs/advance')).toBe(false);
+  fireEvent.click(screen.getByRole('button', {name: '查看固定原文'}));
+  expect(await screen.findByText('## 固定章节')).toBeVisible();
+  fireEvent.click(start);
+  await waitFor(() => expect(post).toHaveBeenCalledWith('runs/advance',
+    {target, command: {id: readyReview.id, revision: readyReview.revision, confirmOutputDigest: undefined}}, expect.any(AbortSignal)));
+});
+
 it('登记任务时不启动付费步骤，读取固定提纲后显式确认其摘要', async () => {
   render(
     <ArticleAutomationPanel

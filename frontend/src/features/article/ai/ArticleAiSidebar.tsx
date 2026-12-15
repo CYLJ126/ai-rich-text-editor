@@ -34,6 +34,8 @@ import {
   type NewArticleConversation,
 } from '@/services/arte-article/ai';
 import {getWorkspace} from '@/services/platform/workspace';
+import {getWritingCapabilities} from '@/services/arte-article/writing';
+import ArticleAutomationPanel from '@/features/article/automation/ArticleAutomationPanel';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import ArticleAiPanel, {articleAiCompactControlsTheme, type ArticleAiPanelProps} from './ArticleAiPanel';
 import ArticleChatProposal, {
@@ -148,6 +150,8 @@ export default function ArticleAiSidebar(props: Props) {
   const [workspace, setWorkspace] = useState<{ name: string; writable: boolean }>();
   const [tab, setTab] = useState<Tab>('tasks');
   const [draftSources, setDraftSources] = useState<ChatDraftSources>();
+  const [chapterReviewEnabled, setChapterReviewEnabled] = useState(false);
+  const [chapterReviewOpen, setChapterReviewOpen] = useState(false);
   const [resultSources, setResultSources] = useState<ChatSourcesView>();
   const [query, setQuery] = useState('');
   const [title, setTitle] = useState('');
@@ -279,6 +283,16 @@ export default function ArticleAiSidebar(props: Props) {
   const showModelFeedback = !conversationOpening || tab === 'tasks';
   const {model, requestedModel, selectedModel, compatibleBudgets, budget} = modelSettings;
   const showModel = tab === 'tasks' || tab === 'settings' && !!conversation && !creation && !conversationOpening;
+  useEffect(() => {
+    if (!active || tab !== 'sources' || !props.automation) return;
+    const request = new AbortController();
+    void getWritingCapabilities(request.signal).then(({data}) => {
+      if (!request.signal.aborted) setChapterReviewEnabled(data.capabilities.chatChapterReview === true);
+    }).catch(() => {
+      if (!request.signal.aborted) setChapterReviewEnabled(false);
+    });
+    return () => request.abort();
+  }, [active, tab, props.automation]);
   const showModelStatus = showModel && (loading || !!requestedModel || !modelSettings.config || (tab === 'settings' && !!edit));
   const modelDisabled = !ready || (tab !== 'tasks' && (!writable || !!edit || !!interaction.unsafeToLeave));
   useEffect(() => {
@@ -820,10 +834,20 @@ export default function ArticleAiSidebar(props: Props) {
         label: tabLabel('sources'),
         disabled: creating,
         children: pane('sources', active && tab === 'sources' &&
-          <ChatSourcesPanel context={context} conversationId={conversation?.conversationId}
-                            draft={draftSources} result={resultSources} onReturnToDraft={() => setResultSources(undefined)}/>),
+          <Flex vertical gap={10}>
+            {props.automation && chapterReviewEnabled && writable && props.savedArticleRevision > 0 &&
+              <Button size="small" onClick={() => setChapterReviewOpen(true)}>逐章审阅</Button>}
+            <ChatSourcesPanel context={context} conversationId={conversation?.conversationId}
+                              draft={draftSources} result={resultSources} onReturnToDraft={() => setResultSources(undefined)}/>
+          </Flex>),
       },
     ]}/>
+    {active && props.automation && chapterReviewEnabled && chapterReviewOpen &&
+      <ArticleAutomationPanel key={articleKey} target={target} subjectId={props.subjectId}
+                              revisionNo={props.savedArticleRevision} articleVersion={props.base.articleVersion}
+                              clean={props.clean} editable={props.editable} config={dirty ? null : chat.config ?? null}
+                              sources={[]} reviewOnly initialInstruction={draftSources?.question} chapters={props.chapters}
+                              close={() => setChapterReviewOpen(false)}/>}
     {visited && !result && !adoptionRecovery &&
       (adoption.value || adoption.warning) &&
       <Button size="small" onClick={() => setAdoptionRecovery(true)}>核对原采纳操作</Button>}

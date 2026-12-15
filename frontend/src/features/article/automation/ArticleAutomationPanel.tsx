@@ -18,11 +18,13 @@ import {
 } from '@/services/arte-article/automation';
 import type {ArticleTarget, DraftReceipt,} from '@/services/arte-article/writing';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
+import ArticleChapterReviewCoverage from './ArticleChapterReviewCoverage';
 
 const kinds = {
   SKILL_TRIAL: 'Skill 试用',
   DRAFTING: '资料起草',
   REVIEW_AGENT: '证据审阅',
+  CHAPTER_REVIEW: '逐章审阅',
 };
 const states = {
   READY: '可继续',
@@ -42,6 +44,8 @@ const steps = {
   IDENTIFY_GAPS: '检查缺口',
   COMPARE: '比较证据',
   SUGGEST: '修订建议',
+  REVIEW_CHAPTER: '审阅原文区间',
+  REVIEW_SUMMARY: '汇总逐章结果',
 };
 const skillStates = {
   DRAFT: '草稿',
@@ -88,6 +92,9 @@ export default function ArticleAutomationPanel({
                                                  config,
                                                  sources,
                                                  agent,
+                                                 reviewOnly,
+                                                 initialInstruction,
+                                                 chapters,
                                                  close,
                                                }: {
   target: ArticleTarget;
@@ -99,11 +106,14 @@ export default function ArticleAutomationPanel({
   config: ChatTestConfig | null;
   sources: ArticleReference[];
   agent?: boolean;
+  reviewOnly?: boolean;
+  initialInstruction?: string;
+  chapters?: Array<{id: string; title: string}>;
   close(): void;
 }) {
   const storage = storageKey(
     {userId: subjectId, scope: target.scope},
-    'article-automation-pending',
+    reviewOnly ? 'article-chapter-review-pending' : 'article-automation-pending',
     target.articleId,
   );
   const [pending, setPending] = useState(
@@ -118,8 +128,9 @@ export default function ArticleAutomationPanel({
     step: number;
     value: AutomationOutput;
   }>();
-  const [kind, setKind] = useState<AutomationKind>('DRAFTING');
-  const [instruction, setInstruction] = useState('');
+  const [kind, setKind] = useState<AutomationKind>(reviewOnly ? 'CHAPTER_REVIEW' : 'DRAFTING');
+  const [chapterIds, setChapterIds] = useState<string[]>([]);
+  const [instruction, setInstruction] = useState(() => initialInstruction?.slice(0, 400).replace(/[\uD800-\uDBFF]$/, '') ?? '');
   const [draftInstruction, setDraftInstruction] = useState('');
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('');
@@ -152,29 +163,30 @@ export default function ArticleAutomationPanel({
     const scopeTarget = {articleId, scope: {tenantId, workspaceId}};
     const token = currentAiCredential();
     void Promise.all([
-      automationPost<SkillVersion[]>(
+      reviewOnly ? Promise.resolve([] as SkillVersion[]) : automationPost<SkillVersion[]>(
         'skills/list',
         scopeTarget,
         controller.signal,
       ),
       automationPost<AutomationRun[]>(
-        'runs/recent',
+        reviewOnly ? 'runs/chapter-review-recent' : 'runs/recent',
         scopeTarget,
         controller.signal,
       ),
     ])
       .then(([versions, history]) => {
         if (!controller.signal.aborted && currentAiCredential() === token) {
+          const matching = history.filter(value => (value.intent.kind === 'CHAPTER_REVIEW') === !!reviewOnly);
           setSkills(versions);
-          setRuns(history);
-          setRun((current) => current ?? history[0]);
+          setRuns(matching);
+          setRun((current) => current ?? matching[0]);
         }
       })
       .catch((failure) => {
         if (!controller.signal.aborted) setError(message(failure));
       });
     return () => controller.abort();
-  }, [articleId, tenantId, workspaceId, subjectId]);
+  }, [articleId, tenantId, workspaceId, subjectId, reviewOnly]);
 
   function operate(work: (signal?: AbortSignal) => Promise<void>) {
     if (mutation.current) return;
@@ -238,6 +250,8 @@ export default function ArticleAutomationPanel({
           removeValue(storage);
           setPending(undefined);
         }
+        if (reviewOnly && failure instanceof AiApiError && failure.code === '205010')
+          throw new Error('当前资料超过单任务容量，请缩小章节范围或提高模型输入额度。');
         throw failure;
       }
     });
@@ -250,7 +264,7 @@ export default function ArticleAutomationPanel({
       !clean ||
       !validTimeout ||
       !choice ||
-      sources.length > 8
+      (!reviewOnly && sources.length > 8)
     )
       return;
     const body: AutomationStart = {
@@ -283,7 +297,15 @@ export default function ArticleAutomationPanel({
       timeoutSeconds: timeout,
       instruction,
     };
-    create({path: 'runs/start', body, key: crypto.randomUUID()});
+    if (reviewOnly) {
+      const {target, revisionNo, capability, binding, budgetRef, maxCost, outputTokens, timeoutSeconds, instruction} = body;
+      create({path: 'runs/start-chapter-review', key: crypto.randomUUID(), body: {
+        target, revisionNo, capability, binding, budgetRef, maxCost, outputTokens, timeoutSeconds, instruction,
+        inputTokens: Math.min(config.maxInputTokens, 32_000), chapterIds,
+      }});
+    } else {
+      create({path: 'runs/start', body, key: crypto.randomUUID()});
+    }
   }
 
   function draft() {
@@ -425,10 +447,10 @@ export default function ArticleAutomationPanel({
     run.steps[0]?.outputDigest === output.value.digest;
 
   return (
-    <Drawer title="写作自动化" size="large" open onClose={close}>
+    <Drawer title={reviewOnly ? '逐章审阅' : '写作自动化'} size="large" open onClose={close}>
       <div className="space-y-4">
         {error && <Alert type="error" title={error}/>}
-        <details>
+        {!reviewOnly && <details>
           <summary>Skill 版本</summary>
           <div className="space-y-2">
             <Select
@@ -504,17 +526,21 @@ export default function ArticleAutomationPanel({
               )}
             </Space>
           </div>
-        </details>
+        </details>}
 
         {!config && (
-          <Alert type="info" title="先在文章 AI 中应用模型和预算配置。"/>
+          <Alert type="info" title={reviewOnly ? '请先在会话配置中应用模型和预算。' : '先在文章 AI 中应用模型和预算配置。'}/>
         )}
         <div>
-          目标为整篇文章的已保存修订 {revisionNo}，附带 {sources.length}{' '}
-          篇已选参考资料。
+          {reviewOnly ? `审阅已保存修订 ${revisionNo}。先查看区间和费用上限，再确认执行。`
+            : `目标为整篇文章的已保存修订 ${revisionNo}，附带 ${sources.length} 篇已选参考资料。`}
         </div>
+        {reviewOnly && !!chapters?.length &&
+          <Select mode="multiple" aria-label="审阅章节" placeholder="选择章节，留空审阅全文"
+                  options={chapters.map(chapter => ({label: chapter.title, value: chapter.id}))}
+                  maxCount={24} className="w-full" value={chapterIds} onChange={setChapterIds}/>}
         <Space wrap>
-          <Select
+          {!reviewOnly && <Select
             aria-label="自动化类型"
             value={kind}
             onChange={setKind}
@@ -525,7 +551,7 @@ export default function ArticleAutomationPanel({
               value: value as AutomationKind,
               label: kinds[value as AutomationKind],
             }))}
-          />
+          />}
           <Input
             aria-label="任务费用上限"
             placeholder="费用上限"
@@ -599,11 +625,11 @@ export default function ArticleAutomationPanel({
                 !money ||
                 !validTimeout ||
                 !choice ||
-                sources.length > 8
+                (reviewOnly ? config.maxInputTokens < 12_000 : sources.length > 8)
               }
               onClick={start}
             >
-              登记任务
+              {reviewOnly ? '准备审阅计划' : '登记任务'}
             </Button>
           )}
           {runs.length > 0 && (
@@ -649,12 +675,13 @@ export default function ArticleAutomationPanel({
               />
             )}
             {run.next && <div>下一步 {steps[run.next]}</div>}
+            {run.intent.kind === 'CHAPTER_REVIEW' && <ArticleChapterReviewCoverage key={run.id} run={run} target={target}/>}
             <ol className="space-y-1">
               {run.steps.map((step, index) => {
                 const label =
                   step.kind === 'DRAFT'
                     ? `起草第 ${index} 段`
-                    : steps[step.kind];
+                    : step.kind === 'REVIEW_CHAPTER' ? `审阅区间 ${index + 1}` : steps[step.kind];
                 return (
                   <li key={step.requestDigest}>
                     <Space wrap>
@@ -723,7 +750,7 @@ export default function ArticleAutomationPanel({
                     disabled={busy}
                     onClick={() => stepCommand('advance')}
                   >
-                    执行下一步
+                    {reviewOnly && run.steps.length === 0 ? '确认费用并执行首段' : '执行下一步'}
                   </Button>
                 )}
               {run.state === 'ADMITTING' &&
