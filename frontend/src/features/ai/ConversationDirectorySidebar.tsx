@@ -1,6 +1,6 @@
 import './chatPanels.css';
 import React, {useRef, useState} from 'react';
-import {Button, Flex, Input} from 'antd';
+import {Button, Flex, Input, theme, Tooltip} from 'antd';
 import {MyDynamicIcon as DynamicIcon} from '@/components/DynamicIcon';
 import type {ConversationDirectory} from './useConversationDirectory';
 import ConversationDirectoryList, {type DirectoryPresentation} from './ConversationDirectoryList';
@@ -36,10 +36,12 @@ export default function ConversationDirectorySidebar({
   titleSearch?: DirectorySearchInput & { results: ConversationDirectory };
   search?: ConversationSearch; onSearchOpen?: (row: ConversationSearchItem, mode: 'message' | 'conversation') => void;
 }) {
+  const {token: {colorTextTertiary}} = theme.useToken();
   const [search, setSearch] = useState('');
   const input = controller ?? titleSearch;
   const composing = useRef(false);
   const createLabel = directory.hasPendingCreate ? '确认原创建操作' : createActionLabel ?? '新建会话';
+  const createDisabled = readBlocked || !writable || directory.creating;
   const searchInput = <Input aria-label="搜索会话"
                              placeholder={controller ? '搜索会话或消息' : titleSearch ? '搜索会话标题' : '搜索（暂未开放）'}
                              maxLength={titleSearch ? 256 : undefined}
@@ -66,13 +68,18 @@ export default function ConversationDirectorySidebar({
 
   return <Flex component="aside" vertical gap={12} className="ai-sidebar ai-directory" aria-label="会话列表">
     <Flex vertical gap={12} className="ai-directory-top">
-      {createBesideSearch ? <Flex align="center" gap={8}>
+      {createBesideSearch ? <Flex align="center" className="ai-directory-search-toolbar">
         {searchInput}
         {scopeControl}
-        <Button aria-label={createLabel} title={createLabel} disabled={readBlocked || !writable || directory.creating}
-                loading={directory.creating} onClick={onCreate} icon={<DynamicIcon iconName="PlusOutlined"/>}/>
+        <Tooltip title={directory.hasPendingCreate ? createLabel : '创建新会话'} trigger={['hover', 'focus']}>
+          <Button type="text" aria-label={createLabel} disabled={createDisabled}
+                  loading={directory.creating} aria-busy={directory.creating} onClick={onCreate}
+                  icon={<DynamicIcon iconName="PlusSquareOutlined"
+                                     color={createDisabled ? colorTextTertiary : '#64bd89'}
+                                     style={{fontSize: '2em'}} aria-hidden="true"/>}/>
+        </Tooltip>
       </Flex> : <>
-        {header ?? <Button block type="primary" disabled={readBlocked || !writable || directory.creating}
+        {header ?? <Button block type="primary" disabled={createDisabled}
                            loading={directory.creating} onClick={onCreate}>{createLabel}</Button>}
         {searchInput}
       </>}

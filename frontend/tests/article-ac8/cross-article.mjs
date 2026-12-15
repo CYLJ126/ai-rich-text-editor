@@ -25,6 +25,7 @@ const creates = [];
 const historyReads = [];
 let archiveFailedOnce = false;
 let staleArchivedResult = false;
+let completeConversationCreation;
 let adopted, proposal, archived;
 const ref = id => ({resourceType: 'article', resourceId: id, version: '1', contentDigest: digest});
 const source = (id, citationId) => ({resource: ref(id), citationId, excerptDigest: digest});
@@ -144,8 +145,12 @@ const fixture = await startArticleFixture(({
     case '/arte/article/ai/conversations/public-create':
       assert.equal(body.target.articleId, target.articleId);
       creates.push(request.headers['idempotency-key']);
-      records.set(preparedChat, []);
-      return reply(origin(preparedChat));
+      completeConversationCreation = () => {
+        completeConversationCreation = undefined;
+        records.set(preparedChat, []);
+        reply(origin(preparedChat));
+      };
+      return true;
     case '/arte/ai/configuration/discoverChatOptions':
       return reply({modelOptions: [model]});
     case '/arte/ai/conversation/getConversation':
@@ -353,7 +358,7 @@ try {
   await call('Runtime.enable');
   await call('Page.enable');
   await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
-  await call('Page.navigate', {url: fixture.url + '/?articleId=article-r1-demo'});
+  await call('Page.navigate', {url: fixture.url + '/?articleId=article-r1-demo&colorTextTertiary=%23a8a8a8'});
   await until('B 已打开', () => evaluate("!!document.querySelector('.tiptap[contenteditable=true]')"));
   await evaluate(`(() => {
     const value = {tenantId: 'tenant-r1', workspaceId: 'workspace-shared', bindingId: 'deepseek', bindingVersion: 'v1',
@@ -372,8 +377,74 @@ try {
   assert.equal(historyReads.includes(ordinaryChat), false);
   assert.equal(await has('暂时无法查看此会话的复制历史。'), false);
   await click('会话列表');
-  await click('会话范围：本文');
-  await click('本空间');
+  const scopeLabel = '只显示当前文章会话';
+  const scopeSelector = `button[aria-label="${scopeLabel}"]`;
+  const createSelector = 'button[aria-label="为本文新建会话"]';
+  const searchSelector = 'input[aria-label="搜索会话"]';
+  await evaluate(`document.querySelector('${searchSelector}').focus()`);
+  await call('Input.insertText', {text: '原文'});
+  const scopeState = () => evaluate(`(() => {
+    const button = document.querySelector('${scopeSelector}');
+    const icon = button?.querySelector('[data-icon="file-done"]');
+    const createButton = document.querySelector('${createSelector}');
+    const createIcon = createButton?.querySelector('[data-icon="plus-square"]');
+    const search = document.querySelector('${searchSelector}')?.closest('.ant-input-affix-wrapper');
+    const directory = button?.closest('.ai-directory');
+    if (!icon || !createIcon || !search || !directory) return null;
+    const bounds = button.getBoundingClientRect();
+    const searchBounds = search.getBoundingClientRect();
+    const scopeIconBounds = icon.getBoundingClientRect();
+    const createIconBounds = createIcon.getBoundingClientRect();
+    const directoryBounds = directory.getBoundingClientRect();
+    const style = getComputedStyle(button);
+    const createStyle = getComputedStyle(createIcon);
+    const visibleBorder = style => style.borderTopStyle !== 'none' && style.borderTopWidth !== '0px' && style.borderTopColor !== 'rgba(0, 0, 0, 0)';
+    return {pressed: button.getAttribute('aria-pressed'), text: button.textContent.trim(),
+      color: getComputedStyle(icon).color, createColor: createStyle.color, createStroke: createStyle.stroke,
+      hasBorder: visibleBorder(style), createHasBorder: visibleBorder(getComputedStyle(createButton)),
+      width: bounds.width, iconWidth: scopeIconBounds.width,
+      createWidth: createButton.getBoundingClientRect().width, createIconWidth: createIconBounds.width,
+      gaps: [searchBounds.left - directoryBounds.left, scopeIconBounds.left - searchBounds.right,
+        createIconBounds.left - scopeIconBounds.right, directoryBounds.right - createIconBounds.right]};
+  })()`);
+  const articleScope = await until('显示本文范围图标', scopeState);
+  assert.equal(articleScope.pressed, 'true');
+  assert.equal(articleScope.text, '');
+  assert.equal(articleScope.color, 'rgb(100, 189, 137)');
+  assert.equal(articleScope.createColor, articleScope.color);
+  assert.equal(articleScope.createStroke, 'none');
+  assert.equal(articleScope.createHasBorder, false);
+  assert.equal(articleScope.hasBorder, false);
+  const iconWidth = Math.round(articleScope.iconWidth);
+  assert.equal(iconWidth, Math.round(articleScope.createIconWidth));
+  assert.ok(Math.round(articleScope.width) >= iconWidth);
+  assert.ok(Math.round(articleScope.createWidth) >= iconWidth);
+  assert.deepEqual(articleScope.gaps.map(Math.round), [12, 9, 9, 12]);
+  const expectToolbarTooltip = (selector, label) => until(`工具栏 Tooltip 显示 ${label}`, async () => {
+    const point = await evaluate(`(() => {
+      const button = document.querySelector('${selector}');
+      if (!button?.getClientRects().length) return null;
+      const bounds = button.getBoundingClientRect();
+      const x = bounds.x + bounds.width / 2;
+      const y = bounds.y + bounds.height / 2;
+      return button.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
+    })()`);
+    if (!point) return false;
+    await call('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
+    return has(label);
+  });
+  await expectToolbarTooltip(createSelector, '创建新会话');
+  await expectToolbarTooltip(scopeSelector, scopeLabel);
+  await click(scopeLabel);
+  await expectToolbarTooltip(scopeSelector, '显示本空间会话');
+  const spaceScope = await scopeState();
+  assert.equal(spaceScope.pressed, 'false');
+  assert.equal(spaceScope.text, '');
+  assert.equal(spaceScope.color, 'rgb(168, 168, 168)');
+  assert.equal(spaceScope.createColor, articleScope.createColor);
+  assert.equal(spaceScope.hasBorder, false);
+  assert.equal(Math.round(spaceScope.iconWidth), iconWidth);
+  assert.equal(await evaluate(`document.querySelector('${searchSelector}').value`), '原文');
   await until('本空间出现 A', () => has('原文讨论'));
   await until('双击原会话行', () => evaluate(`(() => {
     const open = document.querySelector('[aria-label="打开会话：原文讨论"]');
@@ -429,6 +500,15 @@ try {
   await adoptAnswer('A 的历史回答');
   await until('只引用 A 的旧回答阻止采纳', () => has(`此回答使用了《${originalTitle}》的资料，未引用本文，无法采纳到本文。`));
   await click('在本文新建会话并带入问题');
+  await until('创建请求已发出', () => !!completeConversationCreation);
+  const pendingCreateButton = 'button[aria-label="确认原创建操作"]';
+  await until('请求期间加号加载且不可用', () => evaluate(`(() => {
+    const button = document.querySelector('${pendingCreateButton}');
+    return button?.disabled && button.getAttribute('aria-busy') === 'true';
+  })()`));
+  await evaluate(`document.querySelector('${pendingCreateButton}').click()`);
+  assert.equal(creates.length, 1);
+  completeConversationCreation();
   await until('一次点击后直接进入本文会话并带入原问题', () => evaluate(`document.querySelector('${textarea}')?.value === 'A 的历史提问' &&
     document.body.innerText.includes('会话：本文提问草稿') &&
     !!document.querySelector('.article-ai-sidebar [aria-label="移除文章 · ${copyTitle}"]')`));
@@ -553,6 +633,7 @@ try {
   }
   throw error;
 } finally {
+  completeConversationCreation?.();
   socket?.close();
   chrome.kill();
   await fixture.server.close();

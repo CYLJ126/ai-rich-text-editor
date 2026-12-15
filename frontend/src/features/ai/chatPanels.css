@@ -1418,17 +1418,32 @@
 
 /* 目录仅保留最多 100 条真实行；关闭原生锚定，由窗口提交统一恢复滚动锚点。 */
 .ai-directory.ant-flex {
+  --ai-directory-padding: 12px;
   box-sizing: border-box;
   min-height: 0;
   position: relative;
   overflow: hidden;
-  padding: 12px;
+  padding: var(--ai-directory-padding);
 }
 
 /* 顶部工具和搜索保持自然高度，仅下方列表占用剩余空间。 */
 .ai-directory-top.ant-flex,
 .ai-directory-top > * {
   flex-shrink: 0;
+  min-width: 0;
+}
+
+.ai-directory-search-toolbar {
+  gap: calc(var(--ai-directory-padding) - 3px);
+}
+
+.ai-directory-search-toolbar > .ant-input-affix-wrapper {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-directory-search-toolbar > .ant-btn-icon-only {
+  flex: 0 0 2em;
   min-width: 0;
 }
 

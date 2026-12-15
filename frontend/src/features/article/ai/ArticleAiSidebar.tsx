@@ -1,7 +1,8 @@
-import {Alert, Button, ConfigProvider, Dropdown, Flex, Input, Select, Tabs, Tooltip, Typography} from 'antd';
-import {ChevronDown, FilePenLine, Image as ImageIcon, MessageSquareText, MessagesSquare, Settings2} from 'lucide-react';
+import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, theme, Tooltip, Typography} from 'antd';
+import {FilePenLine, Image as ImageIcon, MessageSquareText, MessagesSquare, Settings2} from 'lucide-react';
 import {history} from '@umijs/max';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {MyDynamicIcon as DynamicIcon} from '@/components/DynamicIcon';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
 import {CHAT_FILE_FORMAT_NOTICE} from '@/services/arte-ai/images';
@@ -90,6 +91,7 @@ function defaultConversationTitle(title: string) {
 
 export default function ArticleAiSidebar(props: Props) {
   const {target, active, focusRequest} = props;
+  const {token: {colorTextTertiary}} = theme.useToken();
   const sidebar = useRef<HTMLElement>(null);
   const writingConfiguration = useRef<HTMLDivElement>(null);
   const lastQuickConfiguration = useRef(0);
@@ -606,19 +608,17 @@ export default function ArticleAiSidebar(props: Props) {
         label: tabLabel('directory'),
         disabled: creating,
         children: pane('directory', <ConversationDirectorySidebar
-          directory={{...directory, hasPendingCreate: pendingCreate}} writable={writable}
+          directory={{...directory, creating: creating || directory.creating, hasPendingCreate: pendingCreate}}
+          writable={writable}
           readBlocked={directoryRestricted} createBesideSearch
           createActionLabel="为本文新建会话"
-          scopeControl={<Dropdown trigger={['click']} menu={{
-            selectable: true, selectedKeys: [workspaceDirectory ? 'space' : 'article'],
-            items: [{key: 'article', label: '本文'}, {key: 'space', label: '本空间'}],
-            onClick: ({key}) => setWorkspaceDirectoryKey(key === 'space' ? articleKey : undefined)
-          }}>
-            <Button aria-label={`会话范围：${workspaceDirectory ? '本空间' : '本文'}`} icon={<ChevronDown size={14}/>}
-                    iconPlacement="end">
-              {workspaceDirectory ? '本空间' : '本文'}
-            </Button>
-          </Dropdown>}
+          scopeControl={<Tooltip title={workspaceDirectory ? '显示本空间会话' : '只显示当前文章会话'}
+                                 trigger={['hover', 'focus']}>
+            <Button type="text" aria-label="只显示当前文章会话" aria-pressed={!workspaceDirectory}
+                    icon={<DynamicIcon iconName="FileDoneOutlined" style={{fontSize: '2em'}}
+                                       color={workspaceDirectory ? colorTextTertiary : '#64bd89'} aria-hidden="true"/>}
+                    onClick={() => setWorkspaceDirectoryKey(workspaceDirectory ? undefined : articleKey)}/>
+          </Tooltip>}
           onCreate={() => beginCreation()}
           onOpen={id => void open(id, 'messages')}
           presentation={{
