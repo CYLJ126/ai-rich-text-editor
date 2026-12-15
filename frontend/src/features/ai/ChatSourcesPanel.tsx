@@ -1,8 +1,9 @@
 import {Alert, Button, Flex, Tag, Typography} from 'antd';
-import type {ChatPreview, ChatResultCandidate} from '@/services/arte-ai/chatCommands';
+import type {ChatPreview, ChatResultCandidate, ResourceSelection} from '@/services/arte-ai/chatCommands';
 import type {ComposerMaterial} from './chatComposerDraft';
 import ChatResultActions from './ChatResultActions';
 import type {BrowserContext} from './storage';
+import ArticleTrialPanel from './ArticleTrialPanel';
 
 export interface ChatDraftSources {
   conversationId: string;
@@ -10,6 +11,9 @@ export interface ChatDraftSources {
   preparing: boolean;
   awaitingReceipt: boolean;
   preview?: ChatPreview;
+  question?: string;
+  canApplyTrial?: boolean;
+  onApplyTrial?: (original: ComposerMaterial, selection: ResourceSelection) => boolean;
 }
 
 export interface ChatSourcesView {
@@ -43,6 +47,8 @@ export default function ChatSourcesPanel({context, conversationId, draft, result
           <Tag key={JSON.stringify(selection)} style={{alignSelf: 'flex-start', maxWidth: '100%', whiteSpace: 'normal'}}>
             {label}
           </Tag>) : <Typography.Text type="secondary">请在输入区添加或改选资料。</Typography.Text>}
+        {current?.onApplyTrial && <ArticleTrialPanel key={conversationId} scope={context.scope} draft={current}
+                                                    onApply={current.onApplyTrial}/>}
       </>}
     {!!plan?.materials?.coverage.length && <>
       <Typography.Text strong>预检计划</Typography.Text>

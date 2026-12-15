@@ -15,9 +15,10 @@ export interface ResourceSelection {
   draftRevision?: number | null;
   rangeRef?: string | null;
   reference?: FixedResourceReference | null;
+  credential?: string | null;
 }
 
-export interface FixedResourceReference extends Omit<ResourceSelection, 'reference'> {
+export interface FixedResourceReference extends Omit<ResourceSelection, 'reference' | 'credential'> {
   contentDigest: string | null;
 }
 

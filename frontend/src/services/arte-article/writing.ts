@@ -127,6 +127,7 @@ export const getWritingCapabilities = (signal?: AbortSignal) =>
         esProjection?: boolean;
         semanticSearch?: boolean;
         chatPassageSearch?: boolean;
+        chatPassageTrial?: boolean;
       }
     }
   }>(`${ARTICLE_API}/capabilities`,

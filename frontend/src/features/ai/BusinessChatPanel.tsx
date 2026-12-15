@@ -719,13 +719,22 @@ export default function BusinessChatPanel({
   const tooLarge = !!option && new TextEncoder().encode(draft.trim()).length > option.limits.maxInputBytes;
   const materialsSnapshot = JSON.stringify(materials);
   const onDraftSources = presentation?.onDraftSources;
+  const canApplyTrial = publicSend && !materialsUnavailable && !originalPublicSend && !command.busy && !executionBusy;
+  const applyTrial = useRef<(original: ComposerMaterial, selection: ComposerMaterial['selection']) => boolean>(() => false);
+  applyTrial.current = (original, selection) => {
+    const key = JSON.stringify(original.selection);
+    if (!canApplyTrial || !materials.some(item => JSON.stringify(item.selection) === key)) return false;
+    updateMaterials(materials.map(item => JSON.stringify(item.selection) === key ? {...item, selection} : item));
+    return true;
+  };
 
   useEffect(() => {
     onDraftSources?.({
       conversationId, items: JSON.parse(materialsSnapshot), preparing: command.sending && !command.draftPreview,
       awaitingReceipt: originalPublicSend && !command.sending, preview: command.draftPreview,
+      question: draft, canApplyTrial, onApplyTrial: (original, selection) => applyTrial.current(original, selection),
     });
-  }, [onDraftSources, conversationId, materialsSnapshot, command.sending, command.draftPreview, originalPublicSend]);
+  }, [onDraftSources, conversationId, materialsSnapshot, command.sending, command.draftPreview, originalPublicSend, draft, canApplyTrial]);
 
   useEffect(() => {
     onInteraction({

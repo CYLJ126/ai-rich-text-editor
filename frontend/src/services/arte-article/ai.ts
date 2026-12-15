@@ -203,6 +203,24 @@ export const listArticleConversations = (target: ArticleTarget, options?: AiRequ
 export const articleConversationOrigin = (scope: AiScope, conversationId: string, options?: AiRequestOptions) =>
   call<{ link: ArticleAiLink | null }>('conversations/origin', {scope, conversationId}, options);
 
+type ArticleTrialTarget = ArticleTarget & {conversationId: string; revision: number};
+export interface ArticleTrialPreview {
+  token: string;
+  topK: number;
+  expiresAt: string;
+  evidence: Array<{
+    index: number;
+    reference: import('@/services/arte-ai/chatCommands').FixedResourceReference;
+    markdown: string;
+    characters: number;
+  }>;
+}
+
+export const prepareArticleChatTrial = (target: ArticleTrialTarget, question: string, signal: AbortSignal) =>
+  call<ArticleTrialPreview>('chat-trial/prepare', {target, question}, {signal});
+export const applyArticleChatTrial = (target: ArticleTrialTarget, token: string, items: number[], signal: AbortSignal) =>
+  call<import('@/services/arte-ai/chatCommands').ResourceSelection>('chat-trial/apply', {target, token, items}, {signal});
+
 export const openArticleImageSession = (target: ArticleTarget, options?: AiRequestOptions) =>
   call<ArticleAiLink>('images/session', target, options);
 
