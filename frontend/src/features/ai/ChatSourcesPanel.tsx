@@ -4,6 +4,8 @@ import type {ComposerMaterial} from './chatComposerDraft';
 import ChatResultActions from './ChatResultActions';
 import type {BrowserContext} from './storage';
 import ArticleTrialPanel from './ArticleTrialPanel';
+import ArticleAutoPanel from './ArticleAutoPanel';
+import type {ChatTestConfig} from './config';
 
 export interface ChatDraftSources {
   conversationId: string;
@@ -14,6 +16,9 @@ export interface ChatDraftSources {
   question?: string;
   canApplyTrial?: boolean;
   onApplyTrial?: (original: ComposerMaterial, selection: ResourceSelection) => boolean;
+  draftRevision?: string;
+  model?: ChatTestConfig;
+  autoSelected?: boolean;
 }
 
 export interface ChatSourcesView {
@@ -49,10 +54,13 @@ export default function ChatSourcesPanel({context, conversationId, draft, result
           </Tag>) : <Typography.Text type="secondary">请在输入区添加或改选资料。</Typography.Text>}
         {current?.onApplyTrial && <ArticleTrialPanel key={conversationId} scope={context.scope} draft={current}
                                                     onApply={current.onApplyTrial}/>}
+        {current?.onApplyTrial && <ArticleAutoPanel context={context} draft={current} onApply={current.onApplyTrial}/>}
       </>}
     {!!plan?.materials?.coverage.length && <>
-      <Typography.Text strong>预检计划</Typography.Text>
+      <Typography.Text strong>{current?.autoSelected && !selected ? '资料已准备' : '预检计划'}</Typography.Text>
       <Typography.Text type="secondary">输入 {plan.inputTokens} / {plan.maxInputTokens} Token</Typography.Text>
+      {current?.autoSelected && !selected &&
+        <Typography.Text type="secondary">回答费用上限 {plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、')}</Typography.Text>}
       {plan.materials.coverage.map(({reference, citationId, includedCharacters, omittedCharacters, previewText}) =>
         <details key={JSON.stringify(reference)}>
           <summary>{citationId ? `${citationId} · 已选入` : '未选入'} · 修订 {reference.version}</summary>

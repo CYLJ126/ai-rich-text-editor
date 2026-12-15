@@ -184,6 +184,7 @@ export function ChatComposer({
                                busy,
                                reason,
                                onSend,
+                               sendLabel = '发送',
                                placeholder = '输入问题，Enter 发送，Shift+Enter 换行',
                                beforeInput,
                                onFiles,
@@ -213,6 +214,7 @@ export function ChatComposer({
   busy: boolean;
   reason: string;
   onSend: () => void;
+  sendLabel?: string;
   placeholder?: string;
   beforeInput?: React.ReactNode;
   onFiles?: (files: File[]) => void;
@@ -410,7 +412,7 @@ export function ChatComposer({
                   icon={<EllipsisOutlined/>}/>
         </Popover></> : <div className="ai-compose-controls">{controls}{modelControl}{modelActions}</div>}
         <div className="ai-compose-send">{interruptAction ||
-          <Button aria-label="发送" title="Enter 发送，Shift + Enter 换行" type="primary" shape="circle"
+          <Button aria-label={sendLabel} title={`Enter ${sendLabel}，Shift + Enter 换行`} type="primary" shape="circle"
                 icon={<svg className="ai-send-icon" viewBox="0 0 24 24" aria-hidden="true">
                   <path fill="currentColor" d="M3 3.6 21 12 3 20.4l2.3-7 9.1-1.4-9.1-1.4L3 3.6Z"/>
                 </svg>} loading={busy}

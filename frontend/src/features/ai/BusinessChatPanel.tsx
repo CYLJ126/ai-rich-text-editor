@@ -718,6 +718,8 @@ export default function BusinessChatPanel({
     historyUnavailable || !!configurationUnavailable || !writable || dirty || conversation.state !== 'ACTIVE';
   const tooLarge = !!option && new TextEncoder().encode(draft.trim()).length > option.limits.maxInputBytes;
   const materialsSnapshot = JSON.stringify(materials);
+  const modelSnapshot = JSON.stringify(config);
+  const autoSelected = materials.some(item => item.selection.rangeRef === '@auto-classified-v1');
   const onDraftSources = presentation?.onDraftSources;
   const canApplyTrial = publicSend && !materialsUnavailable && !originalPublicSend && !command.busy && !executionBusy;
   const applyTrial = useRef<(original: ComposerMaterial, selection: ComposerMaterial['selection']) => boolean>(() => false);
@@ -733,8 +735,10 @@ export default function BusinessChatPanel({
       conversationId, items: JSON.parse(materialsSnapshot), preparing: command.sending && !command.draftPreview,
       awaitingReceipt: originalPublicSend && !command.sending, preview: command.draftPreview,
       question: draft, canApplyTrial, onApplyTrial: (original, selection) => applyTrial.current(original, selection),
+      draftRevision: currentChoices.revision, model: JSON.parse(modelSnapshot) ?? undefined, autoSelected,
     });
-  }, [onDraftSources, conversationId, materialsSnapshot, command.sending, command.draftPreview, originalPublicSend, draft, canApplyTrial]);
+  }, [onDraftSources, conversationId, materialsSnapshot, command.sending, command.draftPreview, originalPublicSend, draft, canApplyTrial,
+    currentChoices.revision, modelSnapshot, autoSelected]);
 
   useEffect(() => {
     onInteraction({
@@ -1445,6 +1449,7 @@ export default function BusinessChatPanel({
       </Tooltip>}
     </Flex>
     <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
+                  sendLabel={autoSelected && !command.draftPreview ? '准备资料' : '发送'}
                   placeholder={imageMode ? '描述你想生成的图片' : undefined}
                   initiallyCompact={presentation?.initiallyCompact}
                   blocked={imageMode ? mediaBlocked : blocked || tooLarge || imageBlocked || documentBlocked || (publicSend && !sendConfigurationReady)}

@@ -221,6 +221,31 @@ export const prepareArticleChatTrial = (target: ArticleTrialTarget, question: st
 export const applyArticleChatTrial = (target: ArticleTrialTarget, token: string, items: number[], signal: AbortSignal) =>
   call<import('@/services/arte-ai/chatCommands').ResourceSelection>('chat-trial/apply', {target, token, items}, {signal});
 
+export interface ArticleAutoQuote {
+  preparationId: string;
+  quote: {maximum: {amount: string; currency: string}; fingerprint: string};
+  quoteUntil: string;
+  prepareUntil: string;
+}
+
+export interface ArticleAutoStatus {
+  preparationId: string;
+  state: string;
+  intent: 'FACT' | 'OVERVIEW' | 'REVIEW' | 'UNCERTAIN' | null;
+  reason?: string;
+}
+
+export const quoteArticleChatAuto = (input: ArticleTrialTarget & {
+  draftKey: string; draftVersion: string; question: string;
+  binding: DefinitionRef<'binding'>; capability: DefinitionRef<'capability'>; budgetRef: string;
+}, signal: AbortSignal) => call<ArticleAutoQuote>('chat-auto/quote', input, {signal});
+
+export const confirmArticleChatAuto = (scope: AiScope, quote: ArticleAutoQuote, signal: AbortSignal) =>
+  call<ArticleAutoStatus>('chat-auto/confirm', {scope, preparationId: quote.preparationId, fingerprint: quote.quote.fingerprint}, {signal});
+
+export const getArticleChatAuto = (scope: AiScope, preparationId: string, signal: AbortSignal) =>
+  call<ArticleAutoStatus>('chat-auto/status', {scope, preparationId}, {signal});
+
 export const openArticleImageSession = (target: ArticleTarget, options?: AiRequestOptions) =>
   call<ArticleAiLink>('images/session', target, options);
 

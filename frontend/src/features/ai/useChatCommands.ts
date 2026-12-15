@@ -70,7 +70,7 @@ export function useChatCommands(
   const [refreshProblem, setRefreshProblem] = useState('');
   const [storageError, setStorageError] = useState(initial.damaged);
   const [previews, setPreviews] = useState<Record<string, ChatPreview>>({});
-  const [prepared, setPrepared] = useState<{revision: string; identity: string; plan: ChatPreview}>();
+  const [prepared, setPrepared] = useState<{revision: string; identity: string; plan: ChatPreview; automaticIntent?: string}>();
   const previewByOperation = useRef(new Map<string, ChatPreview>());
   const [correction, setCorrection] = useState<'tool-history' | 'tool-settings' | null>(null);
   const observed = useRef(new Set<string>());
@@ -309,9 +309,14 @@ export function useChatCommands(
       const {receipt, settings} = await refresh(signal, false);
       if (receipt?.state === 'PENDING' || local.current) return;
       const versioned = {...intent, defaultsVersion: settings.version};
-      const plan = await preflightChat({scope: context.scope, intent: versioned}, {signal});
+      const automaticIntent = 'resources' in versioned && versioned.resources.some(resource => resource.rangeRef === '@auto-classified-v1')
+        ? JSON.stringify(versioned) : undefined;
+      const reuse = automaticIntent && prepared?.automaticIntent === automaticIntent && prepared.revision === revision
+        && prepared.identity === identity && !expired(prepared.plan.expiresAt);
+      const plan = reuse ? prepared.plan : await preflightChat({scope: context.scope, intent: versioned}, {signal});
       signal.throwIfAborted();
-      setPrepared({revision, identity, plan});
+      setPrepared({revision, identity, plan, automaticIntent});
+      if (automaticIntent && !reuse) return;
       if (plan.requiresImageConfirmation || plan.requiresDocumentConfirmation) {
         if (!confirmFee || !await confirmFee(plan)) {
           return;
