@@ -1,8 +1,11 @@
 package com.arte.app.platform.article;
 
 import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.application.support.TextInputs;
 import com.arte.ai.application.context.ChatMaterialPreparation;
 import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.reference.SourceRef;
+import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleDocumentCodec.Document;
@@ -25,6 +28,7 @@ import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -339,7 +343,7 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                 selection.draftId(), selection.draftRevision());
     }
 
-    public record TrialEvidence(int index, ResourceVersionRef reference, String markdown, int characters) {
+    public record TrialEvidence(int index, ResourceVersionRef reference, String markdown, int characters, int estimatedInputTokens) {
     }
 
     public record TrialPreview(String token, int topK, Instant expiresAt, List<TrialEvidence> evidence) {
@@ -352,7 +356,12 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                 var entry = entries.get(i);
                 String text = entry.markdown();
                 int previewEnd = text.offsetByCodePoints(0, Math.min(2_048, text.codePointCount(0, text.length())));
-                return new TrialEvidence(i, entry.reference(), text.substring(0, previewEnd), text.length());
+                var digest = ContentDigests.sha256(text);
+                var fragment = new ContextSnapshot.Fragment(ContextSnapshot.Origin.USER_SELECTED,
+                        new SourceRef(ContentDigests.key(entry.reference().resourceId(), digest), entry.reference(), digest),
+                        text, text.length());
+                int tokens = TextInputs.resourceText(fragment).getBytes(StandardCharsets.UTF_8).length;
+                return new TrialEvidence(i, entry.reference(), text.substring(0, previewEnd), text.length(), tokens);
             }).toList();
             return new TrialPreview(token, topK, data.expiresAt(), visible);
         }

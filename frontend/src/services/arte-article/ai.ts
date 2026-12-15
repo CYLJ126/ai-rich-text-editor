@@ -214,6 +214,7 @@ export interface ArticleTrialPreview {
     reference: import('@/services/arte-ai/chatCommands').FixedResourceReference;
     markdown: string;
     characters: number;
+    estimatedInputTokens?: number;
   }>;
 }
 

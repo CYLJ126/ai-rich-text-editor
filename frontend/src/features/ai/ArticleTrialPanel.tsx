@@ -57,6 +57,8 @@ export default function ArticleTrialPanel({scope, draft, onApply}: {
   }, [result]);
 
   if (!enabled || !article) return null;
+  const selectedEstimate = result?.evidence.filter(item => checked.includes(item.index))
+    .reduce((total, item) => total + (item.estimatedInputTokens ?? 0), 0) ?? 0;
   const target = {scope, conversationId: draft.conversationId,
     articleId: article.selection.resourceId, revision: Number(article.selection.version),
     ...(article.selection.rangeRef?.startsWith('@md1:chapter:') ? {chapter: article.selection.rangeRef.slice('@md1:chapter:'.length)} : {}),
@@ -110,6 +112,11 @@ export default function ArticleTrialPanel({scope, draft, onApply}: {
           命中 {result.evidence.length} 项 · Top {result.topK} · {expired ? '结果已过期' :
           `有效至 ${new Date(result.expiresAt).toLocaleTimeString()}`}
         </Typography.Text>
+        {!draft.model && <Typography.Text type="secondary">选择模型后可对照输入额度。</Typography.Text>}
+        {!!draft.model && selectedEstimate > 0 &&
+          <Typography.Text type={selectedEstimate > draft.model.maxInputTokens ? 'danger' : 'secondary'}>
+            已勾选资料约 {selectedEstimate} Token，会话输入上限 {draft.model.maxInputTokens} Token。完整输入以正式预检为准。
+          </Typography.Text>}
         {result.evidence.length === 0 && <Typography.Text>未找到足够相关的段落。</Typography.Text>}
         {result.evidence.map(item => <Flex key={item.index} vertical gap={4}>
           <Checkbox disabled={expired} checked={checked.includes(item.index)} onChange={event =>
