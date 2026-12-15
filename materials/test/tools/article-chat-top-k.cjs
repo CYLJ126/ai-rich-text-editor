@@ -75,7 +75,7 @@ async function capture(base, token, item, file, resources, settings, hold, expec
         ]);
         journal.intent = {
             conversationId: journal.conversationId, conversationVersion: current.version, defaultsVersion: defaults.version,
-            text, assistant: {mode: 'NONE', values: []}, tools: {mode: 'NONE', values: []}, historyMode: 'NONE',
+            text, assistant: {mode: 'NONE', values: []}, tools: {mode: 'NONE', values: []}, historyMode: item.historyMode ?? 'NONE',
             resources, ...modelSettings(settings),
         };
         save();
@@ -275,3 +275,5 @@ if (require.main === module) {
         process.exitCode = 1;
     });
 }
+
+module.exports = {capture, cnyUnits, reserve};
