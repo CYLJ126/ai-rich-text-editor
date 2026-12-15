@@ -3,6 +3,9 @@ import type {ChatCommandIntent, HistoryMode, ResourceSelection, ResultSelection}
 import type {ToolChatChoice} from '@/services/arte-ai/toolChat';
 import {type BrowserContext, readValue, storageKey, writeValue} from './storage';
 
+export const ARTICLE_MARKDOWN_RANGE = '@md1:';
+export const ARTICLE_MARKDOWN_WHOLE = `${ARTICLE_MARKDOWN_RANGE}whole`;
+
 export interface ComposerMaterial {
   label: string;
   selection: ResourceSelection;

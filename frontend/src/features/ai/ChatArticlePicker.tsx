@@ -1,6 +1,7 @@
 import {Alert, Button, Flex, Select, Typography} from 'antd';
 import {useEffect, useState} from 'react';
 import type {ChatPanelOptions} from './ChatComposer';
+import {ARTICLE_MARKDOWN_WHOLE} from './chatComposerDraft';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {type ArticleSummary, listWritingArticles} from '@/services/arte-article/writing';
 
@@ -59,7 +60,8 @@ export default function ChatArticlePicker({
     const selection = {
       resourceType: 'article' as const,
       resourceId: article.articleId,
-      version: String(article.revisionNo)
+      version: String(article.revisionNo),
+      rangeRef: ARTICLE_MARKDOWN_WHOLE,
     };
     if (materials.some(item => JSON.stringify(item.selection) === JSON.stringify(selection))) {
       setError('这篇文章的当前版本已添加。');

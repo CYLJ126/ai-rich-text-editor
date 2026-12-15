@@ -1,12 +1,28 @@
-import {Alert, Button, Flex, Select} from 'antd';
-import {useState} from 'react';
+import {Alert, Button, Flex, InputNumber, Select} from 'antd';
+import {useId, useState} from 'react';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
-import type {ComposerMaterial} from '@/features/ai/chatComposerDraft';
+import {ARTICLE_MARKDOWN_RANGE, type ComposerMaterial} from '@/features/ai/chatComposerDraft';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
 import type {ArticleTarget} from '@/services/arte-article/writing';
 import type {CapturedRange} from './ArticleAiPanel';
+import type {CapturedChatCursor} from './ArticleChatProposal';
 
-type Kind = 'formal' | 'draft' | 'chapter' | 'range' | 'reference';
+type Kind = 'formal' | 'draft' | 'chapter' | 'range' | 'cursor' | 'summary' | 'reference';
+type Chapter = {id: string; title: string; level?: number};
+
+function selectedChapters(chapters: Chapter[], chosen: string[]) {
+  const selected: Chapter[] = [];
+  let coveredLevel: number | undefined;
+  for (const chapter of chapters) {
+    const level = chapter.level ?? 1;
+    if (coveredLevel !== undefined && level <= coveredLevel) coveredLevel = undefined;
+    if (coveredLevel === undefined && chosen.includes(chapter.id)) {
+      selected.push(chapter);
+      coveredLevel = level;
+    }
+  }
+  return selected;
+}
 
 export default function ArticleChatMaterials({
                                                materials,
@@ -15,9 +31,12 @@ export default function ArticleChatMaterials({
                                                active,
                                                target,
                                                base,
+                                               savedRevision,
+                                               currentSummary,
                                                clean,
                                                chapters,
                                                capture,
+                                               captureCursor,
                                                onClose,
                                              }: {
   materials: ComposerMaterial[];
@@ -26,42 +45,65 @@ export default function ArticleChatMaterials({
   active: boolean;
   target: ArticleTarget;
   base: ArticleAiBase;
+  savedRevision?: number;
+  currentSummary?: string;
   clean: boolean;
-  chapters: { id: string; title: string }[];
+  chapters: Chapter[];
   capture: () => CapturedRange;
+  captureCursor?: () => CapturedChatCursor | undefined;
   onClose: () => void;
 }) {
   const [kind, setKind] = useState<Kind>();
-  const [chosen, setChosen] = useState<string>();
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [before, setBefore] = useState(0);
+  const [after, setAfter] = useState(0);
   const [error, setError] = useState('');
+  const windowId = useId();
 
   function add() {
     setError('');
-    if (!kind || kind === 'reference' || disabled || materials.length >= 16) return;
+    if (!kind || kind === 'reference' || disabled) return;
     try {
-      if (!clean && kind !== 'formal') throw new Error('请先同步修改，再选取当前编辑资料。');
+      if (!clean && kind !== 'formal' && kind !== 'summary') throw new Error('请先同步修改，再选取当前编辑资料。');
       if (kind === 'draft' && (!base.draftId || base.draftRevision == null)) throw new Error('当前没有已同步私有草稿。');
       const range = kind === 'range' ? capture() : undefined;
-      const chapter = kind === 'chapter' ? chapters.find(chapter => chapter.id === chosen) : undefined;
-      if (kind === 'chapter' && !chapter) return;
-      const fixed = range?.base ?? base;
-      const draft = kind !== 'formal' && !!fixed.draftId;
-      const excerpt = range?.text.trim().replace(/\s+/g, ' ');
-      const item: ComposerMaterial = {
-        label: range ? '正文选区' : chapter?.title ?? (draft ? '整篇已同步草稿' : '整篇正式正文'),
+      const cursor = kind === 'cursor' ? captureCursor?.() : undefined;
+      if (kind === 'cursor' && !cursor) throw new Error('请将光标放在已同步的正文段落或标题内。');
+      const fixed = range?.base ?? cursor?.base ?? base;
+      const formal = kind === 'formal' || kind === 'summary';
+      const draft = !formal && !!fixed.draftId;
+      const material = (label: string, selector: string, excerpt?: string): ComposerMaterial => ({
+        label,
         ...(excerpt ? {preview: excerpt.length > 120 ? `${excerpt.slice(0, 120).replace(/[\uD800-\uDBFF]$/, '')}…` : excerpt} : {}),
         selection: {
-          resourceType: 'article', resourceId: target.articleId, version: String(fixed.revisionNo),
+          resourceType: 'article', resourceId: target.articleId, version: String(formal ? savedRevision ?? base.revisionNo : fixed.revisionNo),
           ...(draft ? {draftId: fixed.draftId, draftRevision: fixed.draftRevision} : {}),
-          ...(range ? {rangeRef: `${range.range.nodeId}:${range.range.from}:${range.range.to}`}
-            : chapter ? {rangeRef: `chapter:${chapter.id}`} : {})
+          rangeRef: ARTICLE_MARKDOWN_RANGE + selector,
         },
-      };
-      if (materials.some(value => JSON.stringify(value.selection) === JSON.stringify(item.selection))) {
-        setError('已添加这份固定资料。');
-        return;
+      });
+      const items: ComposerMaterial[] = [];
+      if (range) {
+        const {nodeId, from, to} = range.range;
+        items.push(material('正文选区', `range:${nodeId}:${from}:${to}`, range.text.trim().replace(/\s+/g, ' ')));
+        if (before && (range.before.trim() || range.adjacentBefore?.trim())) items.push(material('选区前文', `before:${nodeId}:${from}:${before}`));
+        if (after && (range.after.trim() || range.adjacentAfter?.trim())) items.push(material('选区后文', `after:${nodeId}:${to}:${after}`));
+      } else if (cursor) {
+        const {nodeId, offset} = cursor.insertion;
+        if (before && cursor.hasBefore !== false) items.push(material('光标前文', `before:${nodeId}:${offset}:${before}`));
+        if (after && cursor.hasAfter !== false) items.push(material('光标后文', `after:${nodeId}:${offset}:${after}`));
+        if (!items.length) throw new Error('所选方向没有可引用的正文。');
+      } else if (kind === 'chapter') {
+        items.push(...selectedChapters(chapters, chosen).map(chapter => material(chapter.title, `chapter:${chapter.id}`)));
+      } else if (kind === 'summary') {
+        if (!currentSummary?.trim()) throw new Error('当前正式修订暂无已保存摘要。');
+        items.push(material('已保存摘要', 'summary', currentSummary));
+      } else {
+        items.push(material(draft ? '整篇已同步草稿' : '整篇正式正文', 'whole'));
       }
-      onChange([...materials, item]);
+      if (!items.length) return;
+      const otherMaterials = materials.filter(({selection}) => selection.resourceType !== 'article' || selection.resourceId !== target.articleId);
+      if (otherMaterials.length + items.length > 16) throw new Error('最多添加 16 项资料。');
+      onChange([...items, ...otherMaterials]);
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '当前资料无法选取。');
@@ -70,27 +112,38 @@ export default function ArticleChatMaterials({
 
   return <Flex vertical gap={8} className="ai-material-picker">
     <Select size="small" aria-label="选择资料类型" placeholder="选择资料类型" allowClear value={kind}
-              disabled={disabled || materials.length >= 16}
+              disabled={disabled}
               options={[
                 {value: 'formal', label: '整篇正式正文'},
                 {value: 'draft', label: '整篇已同步草稿', disabled: !base.draftId || !clean},
                 {value: 'chapter', label: '固定章节', disabled: !chapters.length || !clean},
                 {value: 'range', label: '当前选区', disabled: !clean},
+                {value: 'cursor', label: '光标附近', disabled: !clean || !captureCursor},
+                {value: 'summary', label: '已保存摘要', disabled: !currentSummary?.trim()},
                 {value: 'reference', label: '同空间参考文章'},
               ]}
               onChange={value => {
                 setKind(value);
-                setChosen(undefined);
+                setChosen([]);
+                setBefore(value === 'cursor' ? 1 : 0);
+                setAfter(value === 'cursor' ? 1 : 0);
                 setError('');
               }}/>
     {kind === 'chapter' &&
-      <Select size="small" aria-label="选择固定章节" value={chosen} placeholder="选择章节" onChange={setChosen}
+      <Select<string[]> size="small" mode="multiple" aria-label="选择固定章节" value={chosen} placeholder="选择章节" onChange={setChosen}
               showSearch={{optionFilterProp: 'label'}}
               options={chapters.map(chapter => ({value: chapter.id, label: chapter.title}))}/>}
+    {(kind === 'range' || kind === 'cursor') && <Flex gap={8} wrap>
+      <label htmlFor={`${windowId}-before`}>前文段落数 <InputNumber id={`${windowId}-before`} min={0} max={5} precision={0}
+          size="small" value={before} onChange={value => setBefore(value ?? 0)}/></label>
+      <label htmlFor={`${windowId}-after`}>后文段落数 <InputNumber id={`${windowId}-after`} min={0} max={5} precision={0}
+          size="small" value={after} onChange={value => setAfter(value ?? 0)}/></label>
+    </Flex>}
     {kind === 'reference' && active && <ChatArticlePicker scope={target.scope} excludeArticleId={target.articleId}
                                                           materials={materials} onChange={onChange} disabled={disabled}
                                                           onClose={onClose}/>}
-    {kind && kind !== 'reference' && <Button size="small" disabled={disabled || (kind === 'chapter' && !chosen)}
+    {kind && kind !== 'reference' && <Button size="small" disabled={disabled || (kind === 'chapter' && !chosen.length) ||
+      (kind === 'cursor' && !before && !after)}
                        onMouseDown={event => event.preventDefault()} onClick={add}>添加资料</Button>}
       {!!materials.length &&
         <Button size="small" disabled={disabled} onClick={() => onChange([])}>清除本轮资料</Button>}

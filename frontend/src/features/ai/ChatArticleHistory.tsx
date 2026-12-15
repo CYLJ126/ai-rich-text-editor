@@ -7,16 +7,21 @@ import {
 } from '@/services/arte-ai/chatCommands';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {type ArticleRevision, getWritingHistory, getWritingRevision} from '@/services/arte-article/writing';
+import {ARTICLE_MARKDOWN_RANGE, ARTICLE_MARKDOWN_WHOLE} from './chatComposerDraft';
 import type {BrowserContext} from './storage';
 
 const VersionPreview = lazy(() => import('@/components/Article/ArticleVersionView')
   .then(module => ({default: module.VersionPreview})));
 
 function articleRange(range?: string | null) {
-  if (range?.startsWith('chapter:')) return ' · 章节';
+  if (!range || range === ARTICLE_MARKDOWN_WHOLE) return ' · 整篇正文';
+  if (range === `${ARTICLE_MARKDOWN_RANGE}summary`) return ' · 已保存摘要';
+  if (range.startsWith(`${ARTICLE_MARKDOWN_RANGE}before:`)) return ' · 前文';
+  if (range.startsWith(`${ARTICLE_MARKDOWN_RANGE}after:`)) return ' · 后文';
+  if (range.startsWith('chapter:') || range.startsWith(`${ARTICLE_MARKDOWN_RANGE}chapter:`)) return ' · 章节';
   const selection = range?.match(/:(\d+):(\d+)$/);
   if (selection) return ` · 选区 ${selection[1]}–${selection[2]}`;
-  return range ? ' · 正文片段' : ' · 整篇正文';
+  return ' · 正文片段';
 }
 
 type Entry = {

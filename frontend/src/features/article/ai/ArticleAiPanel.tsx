@@ -184,7 +184,7 @@ export interface ArticleAiPanelProps {
   automation?: boolean;
   automationAgent?: boolean;
   documentBytes: number;
-  chapters: Array<{ id: string; title: string }>;
+  chapters: Array<{ id: string; title: string; level?: number }>;
 
   capture(wholeBlock?: boolean): CapturedRange;
 

@@ -881,7 +881,10 @@ function EditorSession({
       if (!child.isText && child.type.name !== 'hardBreak') return undefined;
     }
     const offset = node.textBetween(0, $from.parentOffset, '', '\n').length;
-    return {base: aiBase, insertion: {nodeId: node.attrs.nodeId, offset}};
+    const textBefore = selection.$from.doc.textBetween(0, $from.pos, '\n', '\n');
+    const textAfter = selection.$from.doc.textBetween($from.pos, selection.$from.doc.content.size, '\n', '\n');
+    return {base: aiBase, insertion: {nodeId: node.attrs.nodeId, offset},
+      hasBefore: !!textBefore.trim(), hasAfter: !!textAfter.trim()};
   };
   const captureAiRange = (wholeBlock = false, atInsertPoint = false, synchronized = true): CapturedRange => {
     if (!editor || synchronized && !canCaptureAiRange) throw new Error(aiRangeSyncHint);
@@ -2036,7 +2039,7 @@ function EditorSession({
   const showRecovery = ['conflict', 'failed', 'offline', 'uncertain'].includes(status);
   const headings = (model.json.content ?? []).filter(node => node.type === 'heading');
   const aiChapters = headings.flatMap(node => typeof node.attrs?.nodeId === 'string'
-    ? [{id: node.attrs.nodeId, title: text(node) || '未命名章节'}] : []);
+    ? [{id: node.attrs.nodeId, title: text(node) || '未命名章节', level: Number(node.attrs.level) || 1}] : []);
   const insertMenu = !classicLayout && editor ? [
     {key: 'ordered', label: '有序列表', onClick: () => editor.chain().focus().toggleOrderedList().run()},
     {key: 'task', label: '任务列表', onClick: () => editor.chain().focus().toggleTaskList().run()},

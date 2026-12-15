@@ -42,6 +42,7 @@ import ArticleChatProposal, {
   readPendingArticleAdoption
 } from './ArticleChatProposal';
 import ArticleChatMaterials from './ArticleChatMaterials';
+import {ARTICLE_MARKDOWN_WHOLE} from '@/features/ai/chatComposerDraft';
 import ArticleCopiedChatHistory from './ArticleCopiedChatHistory';
 import ArticleImageGeneration, {type ArticleImageResult} from './ArticleImageGeneration';
 import ArticleChatParameters, {type ArticleChatParameterValues} from './ArticleChatParameters';
@@ -773,15 +774,18 @@ export default function ArticleAiSidebar(props: Props) {
                                    label: props.title,
                                    selection: {
                                      resourceType: 'article', resourceId: target.articleId,
-                                     version: String(props.savedArticleRevision)
+                                     version: String(props.savedArticleRevision), rangeRef: ARTICLE_MARKDOWN_WHOLE,
                                    },
                                    hasUnsavedChanges: !props.clean || !!props.base.draftId,
                                  } : undefined,
                                  renderMaterialPicker: controls => <ArticleChatMaterials {...controls} target={target}
                                                                                          base={props.base}
+                                                                                         savedRevision={props.savedArticleRevision}
+                                                                                         currentSummary={props.currentSummary}
                                                                                          active={messagesVisible}
                                                                                          clean={props.clean}
                                                                                          chapters={props.chapters}
+                                                                                         captureCursor={props.captureChatCursor}
                                                                                          capture={props.capture}/>,
                                }}/>
             </div>}

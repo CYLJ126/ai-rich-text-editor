@@ -82,7 +82,7 @@ import {
 } from './ChatComposer';
 import {useChatCommands} from './useChatCommands';
 import {type ChatResultEvidence, type VisionChatPart} from '@/services/arte-ai/chatCommands';
-import {type ComposerMaterial, useChatComposerDraft} from './chatComposerDraft';
+import {ARTICLE_MARKDOWN_WHOLE, type ComposerMaterial, useChatComposerDraft} from './chatComposerDraft';
 import {ChatComposerAttachments} from './ChatComposerAttachments';
 import {
   ChatAttachmentMenu,
@@ -308,7 +308,8 @@ export default function BusinessChatPanel({
       return;
     }
     const isFormalArticle = ({selection}: ComposerMaterial) => selection.resourceType === 'article' &&
-      selection.resourceId === defaultArticle.selection.resourceId && !selection.draftId && !selection.rangeRef;
+      selection.resourceId === defaultArticle.selection.resourceId && selection.version === defaultArticle.selection.version &&
+      !selection.draftId && (!selection.rangeRef || selection.rangeRef === ARTICLE_MARKDOWN_WHOLE);
     const includesArticle = items.some(isFormalArticle);
     const changed = includesArticle !== !!articleInTurn;
     if (changed) {

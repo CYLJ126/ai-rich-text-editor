@@ -443,7 +443,7 @@ it('从添加菜单引用当前文章的固定选区', async () => {
   const presentation = vi.mocked(BusinessChatPanel).mock.lastCall?.[0].presentation;
   expect(presentation?.defaultArticle).toEqual({
     label: props.title,
-    selection: {resourceType: 'article', resourceId: target.articleId, version: '3'},
+    selection: {resourceType: 'article', resourceId: target.articleId, version: '3', rangeRef: '@md1:whole'},
     hasUnsavedChanges: false,
   });
   const picker = presentation?.renderMaterialPicker;
@@ -463,9 +463,33 @@ it('从添加菜单引用当前文章的固定选区', async () => {
   expect(onChange).toHaveBeenCalledWith([{
     label: '正文选区',
     preview: '选中文字',
-    selection: {resourceType: 'article', resourceId: target.articleId, version: '1', rangeRef: 'paragraph:2:5'},
+    selection: {resourceType: 'article', resourceId: target.articleId, version: '1', rangeRef: '@md1:range:paragraph:2:5'},
   }]);
   expect(add).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('改选光标附近会替换默认全文并保留其他文章', async () => {
+  const captureChatCursor = vi.fn(() => ({base: props.base, insertion: {nodeId: 'paragraph', offset: 2},
+    hasBefore: true, hasAfter: true}));
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  render(<ArticleAiSidebar {...props} captureChatCursor={captureChatCursor} savedArticleRevision={3}/>);
+  await screen.findByText('已打开文章聊天');
+  const presentation = vi.mocked(BusinessChatPanel).mock.lastCall?.[0].presentation;
+  const original = presentation?.defaultArticle;
+  const reference = {label: '其他文章', selection: {resourceType: 'article', resourceId: 'other', version: '1'}};
+  const onChange = vi.fn();
+  render(<ConfigProvider theme={{token: {motion: false}}}>
+    {original && presentation?.renderMaterialPicker?.({materials: [original, reference], onChange, disabled: false, onClose: vi.fn()})}
+  </ConfigProvider>);
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择资料类型'}));
+  fireEvent.click(await screen.findByText('光标附近'));
+  fireEvent.click(screen.getByRole('button', {name: '添加资料'}));
+  expect(captureChatCursor).toHaveBeenCalledOnce();
+  expect(onChange).toHaveBeenCalledWith([
+    {label: '光标前文', selection: expect.objectContaining({resourceId: target.articleId, rangeRef: '@md1:before:paragraph:2:1'})},
+    {label: '光标后文', selection: expect.objectContaining({resourceId: target.articleId, rangeRef: '@md1:after:paragraph:2:1'})},
+    reference,
+  ]);
 });
 
 it('拒绝使用来自另一篇文章的会话进入图片或媒体聊天', async () => {

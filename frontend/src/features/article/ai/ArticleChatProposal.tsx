@@ -25,7 +25,7 @@ const actionLabels: Record<ArticleChatAction, string> = {
   SUMMARY: '采纳为文章摘要', NEW_ARTICLE: '另存为私有文章',
 };
 
-export type CapturedChatCursor = { base: ArticleAiBase; insertion: ArticleAiInsertion };
+export type CapturedChatCursor = { base: ArticleAiBase; insertion: ArticleAiInsertion; hasBefore?: boolean; hasAfter?: boolean };
 export type ChatAdoption = {
   evidence: ChatResultEvidence;
   availability: Availability;

@@ -3,7 +3,7 @@ import {CloseOutlined, LoadingOutlined} from '@ant-design/icons';
 import {Button, Popover, Typography} from 'antd';
 import {isChatDocument} from '@/services/arte-ai/images';
 import {ChatFileDraftDetail, chatFileState, type useChatImages} from './ChatImageUploads';
-import type {ComposerMaterial, useChatComposerDraft} from './chatComposerDraft';
+import {ARTICLE_MARKDOWN_RANGE, ARTICLE_MARKDOWN_WHOLE, type ComposerMaterial, type useChatComposerDraft} from './chatComposerDraft';
 
 type Attachment = {
   key: string;
@@ -17,9 +17,14 @@ type Attachment = {
 
 function materialLabel({label, selection}: ComposerMaterial) {
   if (selection.resourceType !== 'article') return `资料 · ${label}`;
-  if (selection.rangeRef?.startsWith('chapter:')) return `章节 · ${label}`;
-  if (selection.rangeRef) return label === '正文选区' ? '选区 · 正文' : `选区 · ${label}`;
-  return `文章 · ${label}`;
+  if (!selection.rangeRef || selection.rangeRef === ARTICLE_MARKDOWN_WHOLE) return `文章 · ${label}`;
+  if (selection.rangeRef.startsWith('chapter:') || selection.rangeRef.startsWith(`${ARTICLE_MARKDOWN_RANGE}chapter:`)) {
+    return `章节 · ${label}`;
+  }
+  if (selection.rangeRef.startsWith(`${ARTICLE_MARKDOWN_RANGE}before:`) ||
+      selection.rangeRef.startsWith(`${ARTICLE_MARKDOWN_RANGE}after:`) ||
+      selection.rangeRef === `${ARTICLE_MARKDOWN_RANGE}summary`) return `文章 · ${label}`;
+  return label === '正文选区' ? '选区 · 正文' : `选区 · ${label}`;
 }
 
 function reveal(row: HTMLUListElement | null, key: string | undefined, focus = false) {
