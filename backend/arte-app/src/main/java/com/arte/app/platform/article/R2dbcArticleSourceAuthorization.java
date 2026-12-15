@@ -188,6 +188,32 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     }
 
     @Override
+    public Mono<List<String>> contents(List<ResourceVersionRef> refs, ExecutionContext context) {
+        var groups = refs.stream().filter(ArticleAiContextAdapter::selectsEvidence)
+                .collect(java.util.stream.Collectors.groupingBy(R2dbcArticleSourceAuthorization::evidenceRevision,
+                        java.util.LinkedHashMap::new, java.util.stream.Collectors.toList()));
+        if (groups.isEmpty()) return ArticleAiContextAdapter.ReactiveSources.super.contents(refs, context);
+        return Flux.fromIterable(groups.values()).concatMap(group -> readEvidence(group, context)
+                        .flatMapMany(texts -> Flux.range(0, group.size()).map(i -> java.util.Map.entry(group.get(i), texts.get(i)))))
+                .collectMap(java.util.Map.Entry::getKey, java.util.Map.Entry::getValue)
+                .flatMapMany(prepared -> Flux.fromIterable(refs).concatMap(ref -> prepared.containsKey(ref)
+                        ? Mono.just(prepared.get(ref)) : content(ref, context)))
+                .collectList();
+    }
+
+    private Mono<List<String>> readEvidence(List<ResourceVersionRef> refs, ExecutionContext context) {
+        ResourceVersionRef first = refs.getFirst();
+        return inExecutionSnapshot(context, (principal, snapshot) ->
+                requireAccess(principal, snapshot, refs, Purpose.PREPARE, false, false)
+                        .then(formalText(snapshot.workspace().scope(), first)))
+                .publishOn(Schedulers.boundedElastic()).map(canonical -> ArticleAiContextAdapter.fixedEvidence(refs, canonical));
+    }
+
+    private static ResourceVersionRef evidenceRevision(ResourceVersionRef ref) {
+        return new ResourceVersionRef(ref.resourceType(), ref.resourceId(), ref.version(), null, null, ref.contentDigest());
+    }
+
+    @Override
     public Mono<String> admissionContent(ResourceVersionRef ref, ExecutionContext context) {
         if (ref.draftId() != null || ref.version() == null || ref.contentDigest() == null || isCanvasMaterial(ref)
                 || ArticleAiContextAdapter.searchScope(ref) != null) {
@@ -555,7 +581,9 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
         return Flux.fromIterable(scoped.entrySet()).concatMap(group ->
                 sourceSnapshot(principal, snapshot, group.getKey(), lock).flatMap(source ->
                         requireAccess(principal, source, group.getValue(), purpose, finalCheck, lock)
-                                .thenMany(Flux.fromIterable(group.getValue().stream().distinct().sorted(SOURCE_ORDER).toList())
+                                .thenMany(Flux.fromIterable(group.getValue().stream().map(ref ->
+                                                ArticleAiContextAdapter.selectsEvidence(ref) ? evidenceRevision(ref) : ref)
+                                        .distinct().sorted(SOURCE_ORDER).toList())
                                         .concatMap(ref -> requireFixed(principal, source, ref, finalCheck, lock, parents))).then())).then();
     }
 

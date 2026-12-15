@@ -66,6 +66,17 @@ public final class ResourceContexts {
         return Mono.defer(() -> verifyResolved(ref, adapter(ref.resourceType()).resolve(ref, budget, context)));
     }
 
+    public Mono<List<ContextSnapshot.Fragment>> resolveBatch(List<ResourceVersionRef> refs, ContextBudget budget, ExecutionContext context) {
+        return Mono.defer(() -> Flux.fromIterable(groups(refs).entrySet()).concatMap(group ->
+                        adapter(group.getKey()).resolveBatch(group.getValue(), budget, context).flatMapMany(fragments -> {
+                            if (fragments.size() != group.getValue().size()) return Flux.error(unavailable());
+                            return Flux.range(0, fragments.size()).concatMap(i ->
+                                    verifyResolved(group.getValue().get(i), Mono.just(fragments.get(i))));
+                        }))
+                .collectMap(fragment -> fragment.source().resource())
+                .map(byRef -> refs.stream().map(byRef::get).toList()));
+    }
+
     ResourceContextAdapter.MaterialFit materialFit(ResourceVersionRef ref) {
         var adapter = adapters.get(ref.resourceType());
         return adapter == null ? ResourceContextAdapter.MaterialFit.LEGACY : adapter.materialFit(ref);
@@ -103,9 +114,13 @@ public final class ResourceContexts {
             }
         }
         return authorize(snapshot.sources(), Purpose.ADMISSION, context)
-                .thenMany(Flux.fromIterable(snapshot.fragments()).concatMap(fragment ->
-                        resolve(fragment.source().resource(), snapshot.budget(), context)
-                                .doOnNext(resolved -> requireExcerpt(snapshot, fragment, resolved)))).then();
+                .then(resolveBatch(snapshot.fragments().stream().map(fragment -> fragment.source().resource()).toList(),
+                        snapshot.budget(), context))
+                .doOnNext(resolved -> {
+                    for (int i = 0; i < resolved.size(); i++) {
+                        requireExcerpt(snapshot, snapshot.fragments().get(i), resolved.get(i));
+                    }
+                }).then();
     }
 
     private static void requireExcerpt(ContextSnapshot snapshot, ContextSnapshot.Fragment fragment, ContextSnapshot.Fragment resolved) {

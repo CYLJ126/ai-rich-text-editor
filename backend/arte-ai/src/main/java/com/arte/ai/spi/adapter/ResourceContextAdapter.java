@@ -6,6 +6,7 @@ import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 
 import java.util.List;
 
@@ -30,6 +31,11 @@ public interface ResourceContextAdapter {
      * 先授权读取与外发再解析固定资源和范围，返回完整所选文本及摘要。容量裁剪由 AI 组装服务执行。
      */
     Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef resource, ContextBudget budget, ExecutionContext context);
+
+    /** 同批解析固定范围，按输入顺序返回；独立资源默认沿用单项读取。 */
+    default Mono<List<ContextSnapshot.Fragment>> resolveBatch(List<ResourceVersionRef> resources, ContextBudget budget, ExecutionContext context) {
+        return Flux.fromIterable(resources).concatMap(ref -> resolve(ref, budget, context)).collectList();
+    }
 
     /** 在受理预检时复核并读取一个固定来源。实现可在同一只读快照完成两项操作。 */
     default Mono<ContextSnapshot.Fragment> resolveForAdmission(ResourceVersionRef resource, ContextBudget budget, ExecutionContext context) {

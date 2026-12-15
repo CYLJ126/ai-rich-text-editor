@@ -5,7 +5,9 @@ import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** 文章聊天的版本化 Markdown 表示。原有导出及历史引用继续使用各自的编码。 */
@@ -31,17 +33,7 @@ final class ArticleChatMarkdown {
             return block(ArticleAnchors.document(section));
         }
         if (range.length == 3 && range[0].equals("evidence")) {
-            List<String> blocks = new ArrayList<>();
-            boolean inside = false;
-            for (JsonNode node : ArticleAnchors.document(canonical).path("content")) {
-                String id = node.path("attrs").path("nodeId").asString();
-                inside |= id.equals(range[1]);
-                if (inside) {
-                    blocks.add(block(node));
-                    if (id.equals(range[2])) return String.join("\n\n", blocks);
-                }
-            }
-            throw unavailable();
+            return renderEvidence(canonical, List.of(reference)).getFirst();
         }
         if (range.length != 4) throw unavailable();
         JsonNode document = ArticleAnchors.document(canonical);
@@ -73,6 +65,29 @@ final class ArticleChatMarkdown {
             if (!part.isBlank()) result.add(part);
         }
         return String.join("\n\n", before ? result.reversed() : result);
+    }
+
+    static List<String> renderEvidence(String canonical, List<String> references) {
+        Map<String, Integer> positions = new HashMap<>();
+        List<JsonNode> nodes = new ArrayList<>();
+        Map<Integer, String> rendered = new HashMap<>();
+        for (JsonNode node : ArticleAnchors.document(canonical).path("content")) {
+            String id = node.path("attrs").path("nodeId").asString();
+            if (!id.isEmpty()) positions.put(id, nodes.size());
+            nodes.add(node);
+        }
+        return references.stream().map(reference -> {
+            String[] range = reference.substring(PREFIX.length()).split(":", -1);
+            if (range.length != 3) throw unavailable();
+            Integer start = positions.get(range[1]);
+            Integer end = positions.get(range[2]);
+            if (start == null || end == null || start > end) throw unavailable();
+            List<String> blocks = new ArrayList<>();
+            for (int i = start; i <= end; i++) blocks.add(rendered.computeIfAbsent(i, index -> block(nodes.get(index))));
+            String text = String.join("\n\n", blocks);
+            if (text.isBlank()) throw unavailable();
+            return text;
+        }).toList();
     }
 
     private static void requireBoundary(String text, int offset) {

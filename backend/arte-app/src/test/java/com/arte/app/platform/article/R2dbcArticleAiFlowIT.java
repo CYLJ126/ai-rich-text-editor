@@ -685,6 +685,17 @@ class R2dbcArticleAiFlowIT {
         var result = passages.find(selection, "开始", owner).block(WAIT);
         assertEquals(1, result.size());
         assertEquals("开始🙂结束", adapter.resolveForAdmission(result.getFirst(), BUDGET, owner).block(WAIT).text());
+        var markdown = reference(article.articleId(), null, "@md1:whole", document.digest());
+        var resources = new com.arte.ai.application.context.ResourceContexts(List.of(adapter));
+        var resolved = resources.resolveBatch(List.of(result.getFirst(), markdown), BUDGET, owner).block(WAIT);
+        assertEquals(List.of(result.getFirst(), markdown), resolved.stream().map(fragment -> fragment.source().resource()).toList());
+        assertEquals(List.of("开始🙂结束", "开始🙂结束"), resolved.stream().map(ContextSnapshot.Fragment::text).toList());
+        facts.bind("state", "RUNNING").fetch().rowsUpdated().block(WAIT);
+        assertEquals("开始🙂结束", resources.resolveBatch(result, BUDGET, owner).block(WAIT).getFirst().text());
+        verify(engine, times(1)).find(any(), any(), anyString(), anyInt());
+        allowEgress(false);
+        assertThrows(AccessDeniedException.class, () -> resources.authorizeReferences(result,
+                ResourceContextAdapter.Purpose.ADMISSION, owner).block(WAIT));
     }
 
     @Test

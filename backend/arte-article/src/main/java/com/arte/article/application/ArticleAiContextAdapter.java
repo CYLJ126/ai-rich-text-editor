@@ -22,6 +22,7 @@ import com.arte.core.utils.ContentDigests;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 
 import java.util.List;
 import java.util.Objects;
@@ -91,6 +92,10 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         Mono<ResourceVersionRef> pin(ResourceSelection selection, ExecutionContext context);
 
         Mono<String> content(ResourceVersionRef ref, ExecutionContext context);
+
+        default Mono<List<String>> contents(List<ResourceVersionRef> refs, ExecutionContext context) {
+            return Flux.fromIterable(refs).concatMap(ref -> content(ref, context)).collectList();
+        }
 
         default Mono<String> admissionContent(ResourceVersionRef ref, ExecutionContext context) {
             return check(List.of(ref), Purpose.ADMISSION, context).then(Mono.defer(() -> content(ref, context)));
@@ -240,6 +245,14 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     @Override
+    public Mono<List<ContextSnapshot.Fragment>> resolveBatch(List<ResourceVersionRef> refs, ContextBudget budget, ExecutionContext context) {
+        return reactiveSources.contents(refs, context).map(texts -> {
+            if (texts.size() != refs.size()) throw unavailable();
+            return java.util.stream.IntStream.range(0, refs.size()).mapToObj(i -> fragment(refs.get(i), texts.get(i))).toList();
+        });
+    }
+
+    @Override
     public Mono<ContextSnapshot.Fragment> resolveForAdmission(ResourceVersionRef ref, ContextBudget budget, ExecutionContext context) {
         return reactiveSources.admissionContent(ref, context).map(excerpt -> fragment(ref, excerpt));
     }
@@ -276,6 +289,16 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     public static boolean selectsSavedSummary(ResourceVersionRef ref) {
         return ArticleChatMarkdown.SUMMARY.equals(ref.rangeRef());
+    }
+
+    public static boolean selectsEvidence(ResourceVersionRef ref) {
+        return ref.draftId() == null && ref.rangeRef() != null && ref.rangeRef().startsWith(ArticleChatMarkdown.PREFIX + "evidence:");
+    }
+
+    public static List<String> fixedEvidence(List<ResourceVersionRef> refs, String canonical) {
+        String digest = ContentDigests.sha256(canonical);
+        if (refs.stream().anyMatch(ref -> !selectsEvidence(ref) || !digest.equals(ref.contentDigest()))) throw unavailable();
+        return ArticleChatMarkdown.renderEvidence(canonical, refs.stream().map(ResourceVersionRef::rangeRef).toList());
     }
 
     public static String fixedText(ResourceVersionRef ref, String canonical, String savedSummary) {

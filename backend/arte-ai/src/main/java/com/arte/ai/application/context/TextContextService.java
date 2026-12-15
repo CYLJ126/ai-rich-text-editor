@@ -198,14 +198,15 @@ public final class TextContextService implements ContextService {
         if (references.size() > ResourceContexts.MAX_REFERENCES) {
             return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED));
         }
-        return Flux.fromIterable(references).concatMap(ref -> admissionAuthorization.resourceContexts()
-                .resolve(ref, request.budget(), context).map(resolved -> {
+        return admissionAuthorization.resourceContexts().resolveBatch(references, request.budget(), context)
+                .map(fragments -> fragments.stream().map(resolved -> {
+                    var ref = resolved.source().resource();
                     ContextSnapshot.Origin origin = ref.equals(request.target())
                             ? ContextSnapshot.Origin.TARGET : ContextSnapshot.Origin.USER_SELECTED;
                     String id = CanonicalJson.digest(CanonicalJson.fields("resource", ref, "role", origin));
                     return new ContextSnapshot.Fragment(origin, new SourceRef(id, ref, resolved.source().excerptDigest()),
                             resolved.text(), resolved.originalCharacters());
-                })).collectList();
+                }).toList());
     }
 
     private ContextSnapshot snapshot(ContextRequest request, ResolvedBinding binding, AiExecutionPolicy policy,
