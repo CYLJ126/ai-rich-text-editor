@@ -2,6 +2,7 @@ import {Button, Input, Modal, Typography} from 'antd';
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {i18nText} from '@/utils/i18n';
+import {editorDialogShortcut} from '../../components/editor/editorDialogShortcut';
 import {isAbsoluteHttpUrl} from './linkUrl';
 
 interface LinkValues {
@@ -13,6 +14,7 @@ interface LinkEditDialogOptions {
   initialText: string;
   initialUrl: string;
   isEditing: boolean;
+  articleShortcuts?: boolean;
   onSubmit: (values: LinkValues) => string | undefined;
   onRemove: () => string | undefined;
 }
@@ -32,6 +34,7 @@ function LinkEditDialog({
                           initialText,
                           initialUrl,
                           isEditing,
+                          articleShortcuts,
                           onSubmit,
                           onRemove,
                           onClosed,
@@ -40,6 +43,7 @@ function LinkEditDialog({
   const [text, setText] = useState(initialText);
   const [url, setUrl] = useState(initialUrl);
   const [error, setError] = useState<string>();
+  const shortcut = articleShortcuts ? editorDialogShortcut : undefined;
 
   const close = () => setOpen(false);
   const submit = () => {
@@ -69,6 +73,7 @@ function LinkEditDialog({
 
   return (
     <Modal
+      wrapProps={shortcut?.wrapProps}
       open={open}
       title={i18nText('app.article.mylink.c02980f4')}
       width={520}
@@ -81,6 +86,7 @@ function LinkEditDialog({
           style={{
             display: 'flex',
             justifyContent: isEditing ? 'space-between' : 'flex-end',
+            flexWrap: shortcut ? 'wrap' : undefined,
             gap: 8,
           }}
         >
@@ -100,11 +106,14 @@ function LinkEditDialog({
               {i18nText('app.article.mylink.f1798d4a')}
             </Button>
           )}
-          <div style={{display: 'flex', gap: 8}}>
-            <Button onClick={close}>
+          <div style={{
+            display: 'flex', gap: 8,
+            ...(shortcut && {flexWrap: 'wrap', justifyContent: 'flex-end', marginInlineStart: 'auto'}),
+          }}>
+            <Button {...shortcut?.cancelButtonProps} onClick={close}>
               {i18nText('app.article.mylink.30f41c89')}
             </Button>
-            <Button type="primary" onClick={submit}>
+            <Button {...shortcut?.okButtonProps} type="primary" onClick={submit}>
               {i18nText('app.article.mylink.6214de17')}
             </Button>
           </div>
@@ -136,7 +145,9 @@ function LinkEditDialog({
               setUrl(event.target.value);
               setError(undefined);
             }}
-            onPressEnter={submit}
+            onPressEnter={event => {
+              if (!shortcut || !(event.ctrlKey || event.metaKey)) submit();
+            }}
           />
         </label>
         {error && <Typography.Text type="danger">{error}</Typography.Text>}

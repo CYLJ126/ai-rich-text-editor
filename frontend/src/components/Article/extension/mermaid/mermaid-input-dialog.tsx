@@ -7,6 +7,7 @@ import {i18nText} from '@/utils/i18n';
 import {Button, Input, Modal, Typography} from "antd";
 import mermaid from "mermaid";
 import {type KeyboardEvent, useEffect, useRef, useState} from "react";
+import {useEditorDialogShortcut} from '../../components/editor/editorDialogShortcut';
 
 const {Text} = Typography;
 
@@ -39,43 +40,54 @@ export function MermaidInputDialog({
   const [code, setCode] = useState(value ?? "");
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
-  // 防止 parse 竞态
-  const parseAbortRef = useRef<boolean>(false);
+  const parseRequest = useRef<symbol | null>(null);
+  const shortcut = useEditorDialogShortcut();
 
   const handleSubmit = async () => {
+    if (parseRequest.current || !code.trim()) return;
+    const request = Symbol();
+    parseRequest.current = request;
     setError(undefined);
     setLoading(true);
-    parseAbortRef.current = false;
-    ensureMermaidInit();
 
     try {
+      ensureMermaidInit();
       // 使用 mermaid.parse 第二个参数传 { suppressErrors: false }
       await mermaid.parse(code, {suppressErrors: false});
 
-      if (!parseAbortRef.current) {
+      if (parseRequest.current === request) {
         onInsert?.(code);
       }
     } catch (err: any) {
-      if (!parseAbortRef.current) {
+      if (parseRequest.current === request) {
         const message =
           err?.message ?? err?.str ?? i18nText("app.article.mermaid.mermaidinputdialog.6f7612ef");
         setError(message);
       }
     } finally {
-      setLoading(false);
+      if (parseRequest.current === request) {
+        parseRequest.current = null;
+        setLoading(false);
+      }
     }
   };
 
   const handleCancel = () => {
-    parseAbortRef.current = true;
+    parseRequest.current = null;
+    setLoading(false);
     onOpenChange(false);
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Escape") {
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
       handleCancel();
+      return;
+    }
+
+    if (shortcut) {
+      shortcut.wrapProps.onKeyDownCapture(event);
       return;
     }
 
@@ -95,26 +107,34 @@ export function MermaidInputDialog({
     if (isOpen) {
       setCode(value ?? "");
       setError(undefined);
-    } else {
-      // 关闭时取消进行中的 parse
-      parseAbortRef.current = true;
     }
   }, [isOpen, value]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setLoading(false);
+    return () => {
+      parseRequest.current = null;
+    };
+  }, [isOpen]);
+
   return (
     <Modal
+      wrapProps={shortcut ? {onKeyDownCapture: handleKeyDown} : undefined}
       open={isOpen}
       title={i18nText("app.article.mermaid.mermaidinputdialog.f9aecd74")}
-      width="55%"
+      width={shortcut ? "max(55%, min(360px, calc(100vw - 32px)))" : "55%"}
       mask={{closable: false}} // 点击遮罩层不关闭，对应 disablePointerDismissal
       onCancel={handleCancel}
       keyboard
       closable={false}
       destroyOnHidden
       footer={
-        <div style={{display: "flex", justifyContent: "flex-end", gap: 8}}>
-          <Button onClick={handleCancel}>{i18nText("app.article.mermaid.mermaidinputdialog.cf744d77")}</Button>
+        <div style={{display: "flex", justifyContent: "flex-end", flexWrap: shortcut ? "wrap" : undefined, gap: 8}}>
+          <Button {...shortcut?.cancelButtonProps}
+                  onClick={handleCancel}>{i18nText("app.article.mermaid.mermaidinputdialog.cf744d77")}</Button>
           <Button
+            {...shortcut?.okButtonProps}
             type="primary"
             disabled={code.trim().length === 0}
             loading={loading}
@@ -130,7 +150,7 @@ export function MermaidInputDialog({
         className="overflow-auto scrollbar-none"
         autoSize={{minRows: 15, maxRows: 25}}
         value={code}
-        onKeyDown={handleKeyDown}
+        onKeyDown={shortcut ? undefined : handleKeyDown}
         onChange={(e) => {
           setCode(e.target.value);
           // 输入时清除旧错误

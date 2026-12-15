@@ -1222,6 +1222,10 @@ describe('原版文章内容页', () => {
     expect(editor.getJSON()).toEqual(before);
     fireEvent.click(run);
     await waitFor(() => expect(dialog.getByRole('button', {name: /^插\s*入$/})).toBeDisabled());
+    fireEvent.keyDown(address, {key: 'Escape'});
+    fireEvent.keyDown(dialog.getByRole('textbox', {name: 'Alt 文本'}), {key: 'Enter', ctrlKey: true});
+    expect(dialog.getByRole('textbox', {name: 'Alt 文本'})).toBeInTheDocument();
+    expect(editor.getJSON()).toEqual(before);
     finishRead(new Blob(['image'], {type: 'image/png'}));
     expect(await dialog.findByRole('status')).toHaveTextContent('已导入图片，链接地址已更新');
     expect(dialog.getByRole('textbox', {name: '图片地址'})).toBe(address);
@@ -1247,7 +1251,13 @@ describe('原版文章内容页', () => {
       scope: detail.article.scope, url: replacement,
     });
     expect(readIndependentAttachment).toHaveBeenLastCalledWith(detail.article.scope, 'remote-image-2');
-    fireEvent.click(dialog.getByRole('button', {name: /^插\s*入$/}));
+    const description = dialog.getByRole('textbox', {name: 'Alt 文本'});
+    expect(dialog.getByText('(Esc)')).toBeInTheDocument();
+    expect(dialog.getByText(/\((Ctrl|⌘) \+ Enter\)/)).toBeInTheDocument();
+    fireEvent.keyDown(description, {key: 'Enter', ctrlKey: true, isComposing: true});
+    fireEvent.keyDown(description, {key: 'Enter', ctrlKey: true, repeat: true});
+    expect(editor.getJSON()).toEqual(before);
+    fireEvent.keyDown(description, {key: 'Enter', ctrlKey: true});
     await waitFor(() => expect(screen.queryByRole('dialog', {name: '插入图片'})).not.toBeInTheDocument());
     const picture = await screen.findByRole('img', {name: '图像说明'});
     expect(picture).not.toHaveAttribute('title');
@@ -1366,10 +1376,15 @@ describe('原版文章内容页', () => {
     expect(uploadAttachment).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', {name: '选择要插入的附件'}));
-    const chooser = within(await screen.findByRole('dialog', {name: '选择要插入的附件'}));
-    fireEvent.click(chooser.getByRole('checkbox', {name: file.name}));
+    const attachmentDialog = await screen.findByRole('dialog', {name: '选择要插入的附件'});
+    const chooser = within(attachmentDialog);
+    const selection = chooser.getByRole('checkbox', {name: file.name});
+    fireEvent.keyDown(selection, {key: 'Enter', ctrlKey: true});
+    expect(uploadAttachment).not.toHaveBeenCalled();
+    fireEvent.click(selection);
     expect(chooser.getByRole('checkbox', {name: skipped.name})).toBeDisabled();
-    fireEvent.click(chooser.getByRole('button', {name: '插入所选附件'}));
+    expect(chooser.getByText(/\((Ctrl|⌘) \+ Enter\)/)).toBeInTheDocument();
+    fireEvent.keyDown(selection, {key: 'Enter', ctrlKey: true});
     expect(await screen.findByRole('button', {name: '下载 新资料.pdf'})).toBeVisible();
     await waitFor(() => expect(screen.queryByText(/正文附件剩余名额|正文附件超限|本次插入超过附件名额/)).not.toBeInTheDocument());
     expect(uploadAttachment).toHaveBeenCalledExactlyOnceWith(detail.article.scope, file);
@@ -1476,16 +1491,20 @@ describe('原版文章内容页', () => {
     fireEvent.doubleClick(area.querySelector('audio')!);
     const audio = within(await screen.findByRole('dialog', {name: '修改音频'}));
     expect(audio.getByRole('textbox', {name: '音频地址'})).toHaveAttribute('readonly');
-    fireEvent.click(audio.getByRole('checkbox', {name: '循环播放'}));
-    fireEvent.click(audio.getByRole('button', {name: /^更\s*新$/}));
+    const loop = audio.getByRole('checkbox', {name: '循环播放'});
+    fireEvent.click(loop);
+    expect(audio.getByText(/\((Ctrl|⌘) \+ Enter\)/)).toBeInTheDocument();
+    fireEvent.keyDown(loop, {key: 'Enter', ctrlKey: true});
     expect(area.editor.getJSON().content?.find(node => node.type === 'audio')?.attrs)
       .toMatchObject({attachmentId: 'private-audio', src: '', loop: true});
     await waitFor(() => expect(screen.queryByRole('dialog', {name: '修改音频'})).not.toBeInTheDocument());
     expect(area.querySelectorAll('[data-video-resize-handle]')).toHaveLength(4);
     fireEvent.doubleClick(area.querySelector('video')!);
     const video = within(await screen.findByRole('dialog', {name: '修改视频'}));
-    fireEvent.change(video.getByRole('textbox', {name: '播放器标题'}), {target: {value: '私有视频标题'}});
-    fireEvent.click(video.getByRole('button', {name: /^更\s*新$/}));
+    const playerTitle = video.getByRole('textbox', {name: '播放器标题'});
+    fireEvent.change(playerTitle, {target: {value: '私有视频标题'}});
+    expect(video.getByText('(Esc)')).toBeInTheDocument();
+    fireEvent.keyDown(playerTitle, {key: 'Enter', metaKey: true});
     expect(area.editor.getJSON().content?.find(node => node.type === 'video')?.attrs)
       .toMatchObject({attachmentId: 'private-video', src: '', title: '私有视频标题'});
     await waitFor(() => expect(screen.queryByRole('dialog', {name: '修改视频'})).not.toBeInTheDocument());
@@ -1637,6 +1656,34 @@ describe('原版文章内容页', () => {
     expect(area.querySelectorAll('table tr')).toHaveLength(3);
   });
 
+  it('在插入表格弹窗显示 Mac 键位，Esc 取消，Command + Enter 插入', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+      render(<ConfigProvider theme={{token: {motion: false}}}>{articlePage('doc', false)}</ConfigProvider>);
+      const area = (await screen.findByText('原来的正文')).closest('.tiptap')!;
+      const insertTable = screen.getByRole('button', {name: '插入表格'});
+      fireEvent.click(insertTable);
+      const dialog = await screen.findByRole('dialog', {name: '插入表格'});
+      const rows = within(dialog).getByRole('spinbutton', {name: '行数'});
+      expect(within(dialog).getByText('(Esc)')).toBeInTheDocument();
+      expect(within(dialog).getByText('(⌘ + Enter)')).toBeInTheDocument();
+      fireEvent.keyDown(rows, {key: 'Escape'});
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(area.querySelector('table')).toBeNull();
+
+      fireEvent.click(insertTable);
+      const reopened = within(await screen.findByRole('dialog', {name: '插入表格'}));
+      const columns = reopened.getByRole('spinbutton', {name: '列数'});
+      fireEvent.change(columns, {target: {value: '2'}});
+      fireEvent.keyDown(columns, {key: 'Enter', metaKey: true});
+      await waitFor(() => expect(area.querySelectorAll('table tr')).toHaveLength(3));
+      expect(area.querySelector('table tr')?.children).toHaveLength(2);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it('块级公式支持原位和弹窗编辑、删除，修订和阅读模式只允许复制与收起', async () => {
     const document = JSON.parse(detail.document.canonicalJson);
     document.content.push(
@@ -1694,7 +1741,8 @@ describe('原版文章内容页', () => {
       fireEvent.keyDown(modalInput, {key: 'Enter', ctrlKey: true});
       expect(savedLatex()).toBe('x^{3}');
       fireEvent.change(modalInput, {target: {value: 'x^4'}});
-      fireEvent.click(save);
+      expect(within(save).getByText(/\((Ctrl|⌘) \+ Enter\)/)).toBeInTheDocument();
+      fireEvent.keyDown(modalInput, {key: 'Enter', metaKey: true});
       expect(savedLatex()).toBe('x^4');
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
@@ -1742,7 +1790,8 @@ describe('原版文章内容页', () => {
   });
 
   it('代码块和 Mermaid 的图标使用顶部按钮同款提示，并保留原有操作', async () => {
-    openArticle();
+    vi.mocked(locateWritingArticle).mockResolvedValue(detail);
+    render(<ConfigProvider theme={{token: {motion: false}}}>{articlePage('doc', false)}</ConfigProvider>);
     const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
     act(() => {
       area.editor.commands.insertContent([
@@ -1762,7 +1811,22 @@ describe('原版文章内容页', () => {
     expect(area.editor.getJSON().content?.some(node => node.type === 'codeBlock')).toBe(false);
     fireEvent.click(editDiagram);
     const diagram = within(await screen.findByRole('dialog'));
-    expect(await diagram.findByDisplayValue('graph TD; A --> B')).toBeInTheDocument();
+    const source = await diagram.findByDisplayValue('graph TD; A --> B');
+    expect(diagram.getByText('(Esc)')).toBeInTheDocument();
+    expect(diagram.getByText(/\((Ctrl|⌘) \+ Enter\)/)).toBeInTheDocument();
+    fireEvent.change(source, {target: {value: 'graph TD; Cancel --> Old'}});
+    fireEvent.keyDown(source, {key: 'Escape'});
+    await waitFor(() => expect(source).not.toBeInTheDocument());
+    fireEvent.click(editDiagram);
+    const reopened = within(await screen.findByRole('dialog'));
+    const reopenedSource = await reopened.findByDisplayValue('graph TD; A --> B');
+    const changed = 'graph TD; Updated --> Diagram';
+    fireEvent.change(reopenedSource, {target: {value: changed}});
+    fireEvent.keyDown(reopenedSource, {key: 'Enter', ctrlKey: true});
+    await waitFor(() => expect(reopenedSource).not.toBeInTheDocument());
+    expect(area.editor.getJSON().content).toContainEqual(expect.objectContaining({
+      type: 'mermaid', content: [{type: 'text', text: changed}],
+    }));
   });
 
   it('自动折行只切换当前代码块的显示，阅读模式和原始代码复制仍可用', async () => {
@@ -3061,7 +3125,8 @@ describe('原版文章内容页', () => {
     expect(content.querySelector('a')).toBeNull();
 
     fireEvent.change(address, {target: {value: path}});
-    fireEvent.click(saveLink);
+    expect(within(saveLink).getByText(/\((Ctrl|⌘) \+ Enter\)/)).toBeInTheDocument();
+    fireEvent.keyDown(dialog.getByRole('textbox', {name: '显示文本'}), {key: 'Enter', ctrlKey: true});
     expect(await screen.findByRole('link', {name: '原来的正文'})).toHaveAttribute('href', path);
     await waitFor(() => expect(linkDialog).toHaveClass('ant-zoom-leave-active'));
     fireEvent.animationEnd(linkDialog);
@@ -3088,7 +3153,8 @@ describe('原版文章内容页', () => {
     expect(dialog.getByRole('alert')).toHaveTextContent('请输入有效的 HTTP(S) 地址、站内路径或锚点。');
 
     fireEvent.change(address, {target: {value: '#然而'}});
-    fireEvent.click(confirm);
+    expect(within(confirm).getByText(/\((Ctrl|⌘) \+ Enter\)/)).toBeInTheDocument();
+    fireEvent.keyDown(address, {key: 'Enter', ctrlKey: true});
     expect(await screen.findByRole('link', {name: '#然而'})).toHaveAttribute('href', '#然而');
   });
 

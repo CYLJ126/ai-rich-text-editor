@@ -2,6 +2,7 @@ import {i18nText} from '@/utils/i18n';
 import {isValidAudioUrl} from '@tiptap/extension-audio';
 import {Button, Checkbox, Input, Modal, Select, Typography} from 'antd';
 import {useEffect, useState} from 'react';
+import {useEditorDialogShortcut} from '../../components/editor/editorDialogShortcut';
 
 /**
  * preload：页面加载时提前下载多少内容
@@ -63,6 +64,7 @@ export function AudioInputDialog({
     controls: true,
   });
   const [error, setError] = useState<string>();
+  const shortcut = useEditorDialogShortcut();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -107,6 +109,7 @@ export function AudioInputDialog({
 
   return (
     <Modal
+      wrapProps={shortcut?.wrapProps}
       open={isOpen}
       title={value ? i18nText("app.article.audio.audioinputdialog.d120250b") : i18nText("app.article.audio.audioinputdialog.5ed302df")}
       width={640}
@@ -115,8 +118,9 @@ export function AudioInputDialog({
       destroyOnHidden
       footer={
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <Button onClick={() => onOpenChange(false)}>{i18nText("app.article.audio.audioinputdialog.1d70edfe")}</Button>
-          <Button type="primary" onClick={handleSubmit}>
+          <Button {...shortcut?.cancelButtonProps}
+                  onClick={() => onOpenChange(false)}>{i18nText("app.article.audio.audioinputdialog.1d70edfe")}</Button>
+          <Button {...shortcut?.okButtonProps} type="primary" onClick={handleSubmit}>
             {value ? i18nText("app.article.audio.audioinputdialog.b810e238") : i18nText("app.article.audio.audioinputdialog.b433d259")}
           </Button>
         </div>
@@ -133,7 +137,9 @@ export function AudioInputDialog({
             placeholder="https://.../audio.mp3"
             autoFocus
             onChange={(event) => updateAttribute('src', event.target.value)}
-            onPressEnter={handleSubmit}
+            onPressEnter={event => {
+              if (!shortcut || !(event.ctrlKey || event.metaKey)) handleSubmit();
+            }}
           />
           {error && <Typography.Text type="danger">{error}</Typography.Text>}
         </label>

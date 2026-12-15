@@ -5,6 +5,7 @@ import 'katex/dist/katex.min.css';
 import {Button, Modal, Radio, Space, Tabs} from 'antd';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import './MathFormulaModal.less';
+import {useEditorDialogShortcut} from '../../components/editor/editorDialogShortcut';
 import {MATH_SYMBOL_SECTIONS, type MathSymbolItem} from './mathSymbols';
 import {renderMathFormula} from './renderMathFormula';
 
@@ -114,6 +115,7 @@ const MathFormulaModal: React.FC<MathFormulaModalProps> = ({
     initialType as MathFormulaType,
   );
   const [latexCode, setLatexCode] = useState<string>(initialLatex);
+  const shortcut = useEditorDialogShortcut();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const selectionRef = useRef({
     start: initialLatex.length,
@@ -192,6 +194,7 @@ const MathFormulaModal: React.FC<MathFormulaModalProps> = ({
 
   return (
     <Modal
+      wrapProps={shortcut?.wrapProps}
       title={i18nText('app.article.mathformula.mathformulamodal.480646f1')}
       open={open}
       onCancel={onCancel}
@@ -233,7 +236,7 @@ const MathFormulaModal: React.FC<MathFormulaModalProps> = ({
               }}
               onSelect={(event) => rememberSelection(event.currentTarget)}
               onKeyUp={(event) => rememberSelection(event.currentTarget)}
-              onKeyDown={handleKeyDown}
+              onKeyDown={shortcut ? undefined : handleKeyDown}
               placeholder={i18nText(
                 'app.article.mathformula.mathformulamodal.62e2f16f',
               )}
@@ -297,10 +300,11 @@ const MathFormulaModal: React.FC<MathFormulaModalProps> = ({
         {/* 操作按钮 */}
         <div className="math-formula-modal__footer">
           <Space>
-            <Button onClick={onCancel}>
+            <Button {...shortcut?.cancelButtonProps} onClick={onCancel}>
               {i18nText('app.article.mathformula.mathformulamodal.fe95a273')}
             </Button>
             <Button
+              {...shortcut?.okButtonProps}
               type="primary"
               onClick={handleConfirm}
               disabled={!latex || !!previewError}

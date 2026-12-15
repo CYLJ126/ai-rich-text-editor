@@ -5,6 +5,7 @@ import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {ARTICLE_IMAGE_ACCEPT, isArticleImageFile} from '@/services/arte-article/collaboration';
 import {useEffect, useRef, useState} from 'react';
 import {isAbsoluteHttpUrl} from '../MyLink/linkUrl';
+import {useEditorDialogShortcut} from '../../components/editor/editorDialogShortcut';
 
 export interface ImageAttributes {
   src: string;
@@ -68,6 +69,7 @@ export function ImageInputDialog({
   const [pendingAction, setPendingAction] = useState<'import' | 'upload'>();
   const actionPending = useRef(false);
   const busy = !!pendingAction;
+  const shortcut = useEditorDialogShortcut();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -148,6 +150,7 @@ export function ImageInputDialog({
 
   return (
     <Modal
+      wrapProps={shortcut?.wrapProps}
       open={isOpen}
       title={value ? i18nText("app.article.image.imageinputdialog.aba31061") : i18nText("app.article.image.imageinputdialog.13ae2a60")}
       width={640}
@@ -158,9 +161,9 @@ export function ImageInputDialog({
       destroyOnHidden
       footer={
         <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8}}>
-          <Button disabled={busy}
+          <Button {...shortcut?.cancelButtonProps} disabled={busy}
                   onClick={() => onOpenChange(false)}>{i18nText("app.article.image.imageinputdialog.e1ce6692")}</Button>
-          <Button type="primary" disabled={busy} onClick={handleSubmit}>
+          <Button {...shortcut?.okButtonProps} type="primary" disabled={busy} onClick={handleSubmit}>
             {value ? i18nText("app.article.image.imageinputdialog.7cf8b53a") : i18nText("app.article.image.imageinputdialog.7c01f1e5")}
           </Button>
         </div>
@@ -191,7 +194,9 @@ export function ImageInputDialog({
               placeholder="https://.../image.jpg"
               autoFocus
               onChange={(event) => updateAttribute('src', event.target.value)}
-              onPressEnter={handleSubmit}
+              onPressEnter={event => {
+                if (!shortcut || !(event.ctrlKey || event.metaKey)) handleSubmit();
+              }}
             />
             {onImport &&
               <ArticleTooltip title="导入为文章附件" autoAdjustOverflow={false} placement="bottom">

@@ -2,6 +2,7 @@ import {ARTICLE_MAX_ATTACHMENT_REFERENCES} from '@/services/arte-article/contrac
 import type {Node} from '@tiptap/pm/model';
 import {Button, Checkbox, Drawer, Modal, Space, Typography} from 'antd';
 import {useMemo, useState} from 'react';
+import {editorDialogShortcut} from './components/editor/editorDialogShortcut';
 import {articleAttachmentName, isAttachmentId} from './extension/articleAttachmentReference';
 
 interface AttachmentReference {
@@ -72,9 +73,13 @@ export function ArticleAttachmentSelection({names, slots, onClose, onInsert}: {
   const [selected, setSelected] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  return <Modal open title="选择要插入的附件" okText="插入所选附件" cancelText="取消" onCancel={onClose}
-                closable={!busy} keyboard={!busy} mask={{closable: !busy}} cancelButtonProps={{disabled: busy}}
-                confirmLoading={busy} okButtonProps={{disabled: !selected.length || selected.length > slots}}
+  return <Modal {...editorDialogShortcut} open title="选择要插入的附件" okText="插入所选附件" cancelText="取消"
+                onCancel={onClose} closable={!busy} keyboard={!busy} mask={{closable: !busy}} confirmLoading={busy}
+                cancelButtonProps={{...editorDialogShortcut.cancelButtonProps, disabled: busy}}
+                okButtonProps={{
+                  ...editorDialogShortcut.okButtonProps,
+                  disabled: !selected.length || selected.length > slots
+                }}
                 onOk={async () => {
                   setBusy(true);
                   setError('');

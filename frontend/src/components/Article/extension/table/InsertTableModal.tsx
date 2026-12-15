@@ -1,11 +1,14 @@
 import {i18nText} from '@/utils/i18n';
 import {Form, InputNumber, message, Modal} from 'antd';
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useRef, useState} from 'react';
 import {Editor} from "@tiptap/core";
+import {editorDialogShortcut} from '../../components/editor/editorDialogShortcut';
 
 // ─── 插入表格弹窗 ───
 export function useInsertTable(editorRef: React.RefObject<Editor | null>) {
     const [modalOpen, setModalOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const confirmation = useRef(false);
     const [form] = Form.useForm();
 
     /** 打开插入表格弹窗 */
@@ -16,6 +19,9 @@ export function useInsertTable(editorRef: React.RefObject<Editor | null>) {
 
     /** 确认插入表格 */
     const handleInsertConfirm = useCallback(() => {
+      if (confirmation.current) return;
+      confirmation.current = true;
+      setConfirming(true);
         form
             .validateFields()
             .then((values) => {
@@ -35,14 +41,22 @@ export function useInsertTable(editorRef: React.RefObject<Editor | null>) {
             })
             .catch((error) => {
                 console.error('表单验证失败:', error);
+            })
+          .finally(() => {
+            confirmation.current = false;
+            setConfirming(false);
             });
     }, [form, editorRef]);
 
     /** 插入表格弹窗 JSX，直接渲染到组件树中 */
     const insertTableModal = (
         <Modal
+          {...editorDialogShortcut}
             title={i18nText("app.article.table.inserttablemodal.2db4cb94")}
             open={modalOpen}
+          confirmLoading={confirming}
+          keyboard={!confirming}
+          cancelButtonProps={{...editorDialogShortcut.cancelButtonProps, disabled: confirming}}
             onOk={handleInsertConfirm}
             onCancel={() => setModalOpen(false)}
             destroyOnHidden

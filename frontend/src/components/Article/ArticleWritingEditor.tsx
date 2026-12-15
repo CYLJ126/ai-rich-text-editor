@@ -128,6 +128,7 @@ import {replaceEditingBranch} from './articleEditingBranch';
 import {ArticleOrganizationControls} from './ArticleOrganizationControls';
 import {ArticleSharingPanel} from './ArticleSharingPanel';
 import {ArticleRichTextLayout} from './ArticleRichTextLayout';
+import {ArticleEditorDialogShortcuts, editorDialogShortcut} from './components/editor/editorDialogShortcut';
 import {
   useArticleAiSlot,
   useArticleDiscussionSlot,
@@ -261,8 +262,10 @@ export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
       <Button onClick={props.onBackHome}>返回主页</Button>
     </Space>
   </div>;
-  return <EditorSession {...props} recovered={recovery} recoveryConflict={recoveryConflict}
-                        skippedRecovery={skippedRecovery}/>;
+  return <ArticleEditorDialogShortcuts.Provider value={true}>
+    <EditorSession {...props} recovered={recovery} recoveryConflict={recoveryConflict}
+                   skippedRecovery={skippedRecovery}/>
+  </ArticleEditorDialogShortcuts.Provider>;
 }
 
 const labels = {
@@ -2238,7 +2241,7 @@ function EditorSession({
   const effectivePermission = currentDetail.fullControl ? 'FULL_CONTROL' : currentDetail.editable ? 'READ_WRITE'
     : currentDetail.commentable ? 'COMMENT' : 'READ';
 
-  return <div
+  return <div data-article-writing-editor
     className={`flex h-full min-h-0 w-full flex-col bg-white dark:bg-[#141414] ${classicLayout ? '' : 'gap-3 p-4'} ${fullscreen ? 'fixed inset-0 z-50' : 'relative'}`}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.defaultPrevented) {
@@ -2646,8 +2649,8 @@ function EditorSession({
       <Input aria-label="修订名称" maxLength={100} value={checkpointName}
              onChange={event => setCheckpointName(event.target.value)}/>
     </Modal>
-    <Modal open={!!media} title="插入链接" onCancel={() => setMedia(undefined)}
-           okButtonProps={{disabled: !media?.url.trim() || !canWrite}}
+      <Modal {...editorDialogShortcut} open={!!media} title="插入链接" onCancel={() => setMedia(undefined)}
+             okButtonProps={{...editorDialogShortcut.okButtonProps, disabled: !media?.url.trim() || !canWrite}}
            onOk={() => {
              if (!media || !editor || !canWrite) return;
              const value = media.url.trim();

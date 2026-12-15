@@ -137,6 +137,7 @@ export function toggleLink(editor: Editor) {
     initialText: target.text,
     initialUrl: previousUrl,
     isEditing: target.isEditing,
+    articleShortcuts: !!editor.view.dom.closest('[data-article-writing-editor]'),
     onSubmit: ({text, url}) => {
       if (editor.isDestroyed || !editor.isEditable) return '当前正文不可编辑。';
       try {

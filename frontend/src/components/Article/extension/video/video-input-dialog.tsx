@@ -2,6 +2,7 @@ import {i18nText} from '@/utils/i18n';
 import {Button, Checkbox, Input, InputNumber, Modal, Select, Typography,} from 'antd';
 import {useEffect, useState} from 'react';
 import {resolveVideoSource} from '@/components/Video';
+import {useEditorDialogShortcut} from '../../components/editor/editorDialogShortcut';
 
 export interface VideoAttributes {
   src: string;
@@ -59,6 +60,7 @@ export function VideoInputDialog({
     ...value,
   });
   const [error, setError] = useState<string>();
+  const shortcut = useEditorDialogShortcut();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -111,6 +113,7 @@ export function VideoInputDialog({
 
   return (
     <Modal
+      wrapProps={shortcut?.wrapProps}
       open={isOpen}
       title={value ? i18nText("app.article.video.videoinputdialog.455aab44") : i18nText("app.article.video.videoinputdialog.827feba9")}
       width={720}
@@ -119,8 +122,9 @@ export function VideoInputDialog({
       destroyOnHidden
       footer={
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <Button onClick={() => onOpenChange(false)}>{i18nText("app.article.video.videoinputdialog.2188df59")}</Button>
-          <Button type="primary" onClick={handleSubmit}>
+          <Button {...shortcut?.cancelButtonProps}
+                  onClick={() => onOpenChange(false)}>{i18nText("app.article.video.videoinputdialog.2188df59")}</Button>
+          <Button {...shortcut?.okButtonProps} type="primary" onClick={handleSubmit}>
             {value ? i18nText("app.article.video.videoinputdialog.c7a4068b") : i18nText("app.article.video.videoinputdialog.a1cdad55")}
           </Button>
         </div>
@@ -137,7 +141,9 @@ export function VideoInputDialog({
             placeholder={i18nText("app.article.video.videoinputdialog.b98dd22a")}
             autoFocus
             onChange={(event) => updateAttribute('src', event.target.value)}
-            onPressEnter={handleSubmit}
+            onPressEnter={event => {
+              if (!shortcut || !(event.ctrlKey || event.metaKey)) handleSubmit();
+            }}
           />
           {error && <Typography.Text type="danger">{error}</Typography.Text>}
         </label>
