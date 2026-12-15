@@ -45,6 +45,8 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
     private final ArticleChatTrialCache trialCache;
     private final ObjectProvider<ArticleChatAutoPreparation> automatic;
     private final ObjectProvider<ArticleChatVersionIndex> versions;
+    private final ObjectProvider<ArticleChatQueryRewriter> rewriter;
+    private final boolean contextualBm25;
     private final ArticleContextRouter router = new ArticleContextRouter();
     private final int topK;
 
@@ -54,14 +56,17 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                                     @Value("${arte.article.search.chat.top-k:0}") int topK,
                                     ObjectProvider<ArticleChatTrialCache> trialCache,
                                     ObjectProvider<ArticleChatAutoPreparation> automatic,
-                                    ObjectProvider<ArticleChatVersionIndex> versions) {
-        this(database, transactions, sources, retrieval, topK, trialCache.getIfAvailable(), automatic, versions);
+                                    ObjectProvider<ArticleChatVersionIndex> versions,
+                                    ObjectProvider<ArticleChatQueryRewriter> rewriter,
+                                    @Value("${arte.article.search.chat.contextual-bm25:false}") boolean contextualBm25) {
+        this(database, transactions, sources, retrieval, topK, trialCache.getIfAvailable(), automatic, versions, rewriter, contextualBm25);
     }
 
     public R2dbcArticleChatPassages(DatabaseClient database, PublicTransactionRunner transactions,
                                     R2dbcArticleSourceAuthorization sources, ObjectProvider<ArticlePassageRetrieval> retrieval,
                                     int topK, ArticleChatTrialCache trialCache, ObjectProvider<ArticleChatAutoPreparation> automatic,
-                                    ObjectProvider<ArticleChatVersionIndex> versions) {
+                                    ObjectProvider<ArticleChatVersionIndex> versions, ObjectProvider<ArticleChatQueryRewriter> rewriter,
+                                    boolean contextualBm25) {
         if (topK < 1 || topK > ArticlePassageRetrieval.MAX_EVIDENCE) {
             throw new IllegalArgumentException("Configure a valid arte.article.search.chat.top-k before enabling article chat retrieval");
         }
@@ -73,6 +78,8 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
         this.trialCache = trialCache;
         this.automatic = automatic;
         this.versions = versions;
+        this.rewriter = rewriter;
+        this.contextualBm25 = contextualBm25;
     }
 
     @Override
@@ -82,7 +89,7 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
             if (ArticleAiContextAdapter.ChatPassages.RETAINED_VERSION.equals(selection.rangeRef())) {
                 var retained = versions == null ? null : versions.getIfAvailable();
                 if (retained == null || selection.credential() != null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
-                return retained.find(selection, question, topK, context);
+                return rewrite(question, preparation, context).flatMap(effective -> retained.find(selection, effective, topK, context));
             }
             if (ArticleAiContextAdapter.ChatPassages.AUTO_SELECTION.equals(selection.rangeRef())) {
                 var auto = automatic == null ? null : automatic.getIfAvailable();
@@ -103,20 +110,11 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
             if (duration.isNegative() || duration.isZero()) return Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED));
             if (ArticleAiContextAdapter.ChatPassages.SUPPLEMENT.equals(selection.rangeRef())) {
                 if (preparation == null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED));
-                return supplement(selection, question, preparation, context)
+                return rewrite(question, preparation, context).flatMap(effective -> supplement(selection, effective, preparation, context))
                         .timeout(duration, Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED)));
             }
-            var query = query(selection, question, context);
-            if (preparation != null && trialCache != null) {
-                return cached(query, preparation.conversationId(), context).map(result -> {
-                    var entries = result.data().items();
-                    var refs = entries.stream().map(ArticleChatTrialCache.Evidence::reference).toList();
-                    preparation.remember(context, refs, entries.stream().map(ArticleChatTrialCache.Evidence::markdown).toList());
-                    return refs;
-                }).timeout(duration, Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED)));
-            }
-            return authorized(query, context, true).flatMap(ready -> query.engine().find(ready.scope(), ready.document(), question, topK)
-                            .delayUntil(refs -> recheck(query, context, ready)))
+            return rewrite(question, preparation, context).flatMap(effective ->
+                            findCurrent(selection, effective, preparation, context))
                     .timeout(duration, Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED)));
         }).onErrorMap(ArticleFailure.class, failure -> new AdmissionException(failure.code() == SOURCE_CHANGED
                         ? ResultCodeEnum.AI_VERSION_CONFLICT : ResultCodeEnum.AI_ARTICLE_INDEX_NOT_READY))
@@ -124,6 +122,32 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                                 && !(error instanceof org.springframework.security.access.AccessDeniedException)
                                 && !(error instanceof com.arte.core.exception.platform.PlatformException),
                         error -> new AdmissionException(ResultCodeEnum.AI_ARTICLE_RETRIEVAL_FAILED));
+    }
+
+    private Mono<String> rewrite(String question, ChatMaterialPreparation preparation, ExecutionContext context) {
+        var policy = rewriter == null ? null : rewriter.getIfAvailable();
+        return policy == null ? Mono.just(question) : policy.rewrite(question, preparation, context);
+    }
+
+    private Mono<List<ResourceVersionRef>> findCurrent(ResourceSelection selection, String question,
+                                                       ChatMaterialPreparation preparation, ExecutionContext context) {
+        if (contextualBm25) {
+            var retained = versions == null ? null : versions.getIfAvailable();
+            if (retained == null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
+            return currentFormal(selection, context).then(retained.find(selection, question, topK, context))
+                    .delayUntil(refs -> currentFormal(selection, context));
+        }
+        var query = query(selection, question, context);
+        if (preparation != null && trialCache != null) {
+            return cached(query, preparation.conversationId(), context).map(result -> {
+                var entries = result.data().items();
+                var refs = entries.stream().map(ArticleChatTrialCache.Evidence::reference).toList();
+                preparation.remember(context, refs, entries.stream().map(ArticleChatTrialCache.Evidence::markdown).toList());
+                return refs;
+            });
+        }
+        return authorized(query, context, true).flatMap(ready ->
+                query.engine().find(ready.scope(), ready.document(), question, topK).delayUntil(refs -> recheck(query, context, ready)));
     }
 
     private Mono<List<ResourceVersionRef>> supplement(ResourceSelection selection, String question, ChatMaterialPreparation prepared,
@@ -200,7 +224,7 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
         var audience = audience(query.selection(), conversation, context);
         return authorized(query, context, false).flatMap(facts -> {
             var scope = facts.scope();
-            String fingerprint = ContentDigests.key("article-chat-md1", query.model(), facts.digest(),
+            String fingerprint = ContentDigests.key("article-chat-md1", query.engine().strategyVersion(), query.model(), facts.digest(),
                     Long.toString(scope.version()), Long.toString(scope.fence()), Integer.toString(topK));
             String key = trialCache.key(audience, fingerprint, query.question());
             return trialCache.prepare(key, audience, () -> authorized(query, context, true)

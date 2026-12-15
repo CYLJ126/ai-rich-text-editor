@@ -8,6 +8,7 @@ import com.arte.article.spi.ArticleSemanticIndex.Model;
 import com.arte.article.spi.ArticleSemanticIndex.PassageScope;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.JsonNode;
 
@@ -29,13 +30,33 @@ public final class ArticlePassageRetrieval {
     private final ArticleSemanticProjection projection;
     private final ArticleSemanticIndex index;
     private final Scheduler scheduler;
+    private final boolean multiChapter;
+    private final boolean rerank;
 
     public ArticlePassageRetrieval(ArticleSemanticProjection projection, ArticleSemanticIndex index, Scheduler scheduler) {
+        this(projection, index, scheduler, false, false);
+    }
+
+    public ArticlePassageRetrieval(ArticleSemanticProjection projection, ArticleSemanticIndex index, Scheduler scheduler,
+                                   boolean multiChapter, boolean rerank) {
         this.projection = projection;
         this.index = index;
         this.scheduler = scheduler;
+        this.multiChapter = multiChapter;
+        this.rerank = rerank;
     }
 
+    public String strategyVersion() {
+        return "hybrid-v1:" + (multiChapter ? "branches-v1" : "single") + ":" + (rerank ? "coverage-v1" : "no-rerank");
+    }
+
+    public static String rewriteFollowUp(String question, String previousQuestion) {
+        return ArticleRetrievalStrategy.rewrite(question, previousQuestion);
+    }
+
+    public static boolean isFollowUp(String question) {
+        return ArticleRetrievalStrategy.isFollowUp(question);
+    }
     public String modelKey() {
         if (!projection.semanticAvailable()) throw new ArticleFailure(INDEX_NOT_READY);
         return projection.model().key();
@@ -74,22 +95,34 @@ public final class ArticlePassageRetrieval {
         }
         return Mono.defer(() -> {
             modelKey();
-            var lexical = index.articleKeywords(model, scope, question, RECALL_WINDOW);
-            var vectors = Mono.fromCallable(() -> projection.queryVector(question)).subscribeOn(scheduler)
-                    .flatMap(vector -> index.articleVectors(model, scope, vector, RECALL_WINDOW));
-            return Mono.zip(lexical, vectors).publishOn(scheduler).map(branches -> {
-                List<Hit> ranked = ArticlePassageRanker.rank(
-                        branches.getT1().stream().filter(scope::contains).limit(LEXICAL_RANKS).toList(),
-                        branches.getT2().stream().filter(scope::contains).toList());
-                return evidence(scope, document, ranked.stream().limit(MAX_EVIDENCE).toList(), topK);
-            });
+            var queries = ArticleRetrievalStrategy.queries(question, multiChapter);
+            return Flux.fromIterable(queries).concatMap(query -> branch(model, scope, query), 1).collectList()
+                    .publishOn(scheduler).map(branches -> {
+                        var ranked = branches.size() == 1 ? branches.getFirst().stream().limit(MAX_EVIDENCE).toList()
+                                : ArticleRetrievalStrategy.merge(branches, MAX_EVIDENCE);
+                        if (ranked.isEmpty()) return List.of();
+                        var chunks = projection.chunks(scope.target(), document).stream()
+                                .collect(Collectors.toMap(TiptapJsonParser.Chunk::id, chunk -> chunk));
+                        if (rerank) ranked = ArticleRetrievalStrategy.rerank(question, ranked, hit -> {
+                            var chunk = chunks.get(hit.chunkId());
+                            return valid(hit, chunk) ? chunk.text().substring(hit.from(), hit.to()) : "";
+                        });
+                        return evidence(scope, document, ranked, chunks, topK);
+                    });
         });
     }
 
-    private List<ResourceVersionRef> evidence(PassageScope scope, Document document, List<Hit> hits, int topK) {
-        if (hits.isEmpty()) return List.of();
-        var chunks = projection.chunks(scope.target(), document).stream()
-                .collect(Collectors.toMap(TiptapJsonParser.Chunk::id, chunk -> chunk));
+    private Mono<List<Hit>> branch(Model model, PassageScope scope, String query) {
+        var lexical = index.articleKeywords(model, scope, query, RECALL_WINDOW);
+        var vectors = Mono.fromCallable(() -> projection.queryVector(query)).subscribeOn(scheduler)
+                .flatMap(vector -> index.articleVectors(model, scope, vector, RECALL_WINDOW));
+        return Mono.zip(lexical, vectors).publishOn(scheduler).map(branches -> ArticlePassageRanker.rank(
+                branches.getT1().stream().filter(scope::contains).limit(LEXICAL_RANKS).toList(),
+                branches.getT2().stream().filter(scope::contains).toList()));
+    }
+
+    private List<ResourceVersionRef> evidence(PassageScope scope, Document document, List<Hit> hits,
+                                               Map<String, TiptapJsonParser.Chunk> chunks, int topK) {
         Map<String, String> sourceBlocks = new HashMap<>();
         for (JsonNode node : ArticleAnchors.document(document.json()).path("content")) {
             String id = node.path("attrs").path("nodeId").asString(null);
@@ -98,7 +131,7 @@ public final class ArticlePassageRetrieval {
         var refs = new LinkedHashSet<ResourceVersionRef>();
         for (Hit hit : hits) {
             var chunk = chunks.get(hit.chunkId());
-            if (chunk == null || hit.from() < 0 || hit.to() <= hit.from() || hit.to() > chunk.text().length()) continue;
+            if (!valid(hit, chunk)) continue;
             var sources = chunk.sources().stream()
                     .filter(range -> range.textStart() < hit.to() && range.textEnd() > hit.from())
                     .map(range -> sourceBlocks.get(range.nodeId())).filter(java.util.Objects::nonNull).distinct().toList();
@@ -109,6 +142,10 @@ public final class ArticlePassageRetrieval {
             if (refs.size() == topK) break;
         }
         return List.copyOf(refs);
+    }
+
+    private static boolean valid(Hit hit, TiptapJsonParser.Chunk chunk) {
+        return chunk != null && hit.from() >= 0 && hit.to() > hit.from() && hit.to() <= chunk.text().length();
     }
 
     private static void mapBlocks(JsonNode node, String block, Map<String, String> result) {

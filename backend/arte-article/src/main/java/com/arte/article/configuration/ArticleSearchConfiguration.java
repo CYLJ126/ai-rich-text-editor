@@ -53,8 +53,9 @@ class ArticleSearchConfiguration {
 
         @Bean
         ArticleSemanticProjection articleSemanticProjection(ObjectProvider<LocalArticleEmbedding> embedding, ArticleSemanticIndex index,
-                                                            ArticleSemanticProjection.ReactiveState reactiveState) {
-            return new ArticleSemanticProjection(embedding.getIfAvailable(), index, Clock.systemUTC(), reactiveState);
+                                                            ArticleSemanticProjection.ReactiveState reactiveState,
+                                                            @Value("${arte.article.search.chat.contextual-bm25:false}") boolean contextualBm25) {
+            return new ArticleSemanticProjection(embedding.getIfAvailable(), index, Clock.systemUTC(), reactiveState, contextualBm25);
         }
 
         @Bean
@@ -71,8 +72,10 @@ class ArticleSearchConfiguration {
 
         @Bean
         ArticlePassageRetrieval articlePassageRetrieval(ArticleSemanticProjection projection, ArticleSemanticIndex index,
-                                                        @Qualifier("articlePassageScheduler") Scheduler scheduler) {
-            return new ArticlePassageRetrieval(projection, index, scheduler);
+                                                        @Qualifier("articlePassageScheduler") Scheduler scheduler,
+                                                        @Value("${arte.article.search.chat.multi-chapter:false}") boolean multiChapter,
+                                                        @Value("${arte.article.search.chat.rerank:false}") boolean rerank) {
+            return new ArticlePassageRetrieval(projection, index, scheduler, multiChapter, rerank);
         }
     }
 

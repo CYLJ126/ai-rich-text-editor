@@ -2,6 +2,7 @@ package com.arte.ai.application.context;
 
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.pojo.context.ResourceSelection;
+import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Mono;
@@ -17,20 +18,26 @@ public final class ChatMaterialPreparation {
     private final DefinitionRef binding;
     private final DefinitionRef capability;
     private final List<ResourceSelection> selections;
+    private final long conversationVersion;
+    private final ContextRequest.HistoryMode historyMode;
     private final Map<ResourceVersionRef, String> excerpts = new ConcurrentHashMap<>();
     private ExecutionContext owner;
 
-    private ChatMaterialPreparation(String conversationId, DefinitionRef binding, DefinitionRef capability, List<ResourceSelection> selections) {
+    private ChatMaterialPreparation(String conversationId, DefinitionRef binding, DefinitionRef capability, List<ResourceSelection> selections,
+                                    long conversationVersion, ContextRequest.HistoryMode historyMode) {
         this.conversationId = conversationId;
         this.binding = binding;
         this.capability = capability;
         this.selections = List.copyOf(selections);
+        this.conversationVersion = conversationVersion;
+        this.historyMode = historyMode;
     }
 
     public static <T> Mono<T> within(String conversationId, DefinitionRef binding, DefinitionRef capability,
-                                     List<ResourceSelection> selections, Mono<T> work) {
+                                     List<ResourceSelection> selections, long conversationVersion,
+                                     ContextRequest.HistoryMode historyMode, Mono<T> work) {
         return Mono.defer(() -> work.contextWrite(values -> values.put(ChatMaterialPreparation.class,
-                new ChatMaterialPreparation(conversationId, binding, capability, selections))));
+                new ChatMaterialPreparation(conversationId, binding, capability, selections, conversationVersion, historyMode))));
     }
 
     public static ChatMaterialPreparation current(ContextView context) {
@@ -51,6 +58,14 @@ public final class ChatMaterialPreparation {
 
     public List<ResourceSelection> selections() {
         return selections;
+    }
+
+    public long conversationVersion() {
+        return conversationVersion;
+    }
+
+    public boolean usesHistory() {
+        return historyMode == ContextRequest.HistoryMode.DEFAULT;
     }
 
     public synchronized void remember(ExecutionContext context, List<ResourceVersionRef> refs, List<String> texts) {

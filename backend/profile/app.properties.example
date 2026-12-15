@@ -116,6 +116,11 @@ arte.article.search.chat.auto-enabled=false
 # 启用前执行 arte-article/scripts/arte-article-chat-version-index-ddl-mysql.sql。
 arte.article.search.chat.version-enabled=false
 arte.article.search.chat.version-ttl=PT30M
+arte.article.search.chat.follow-up-rewrite=false
+arte.article.search.chat.multi-chapter=false
+arte.article.search.chat.rerank=false
+# 上下文化 BM25 使用独立版本投影，启用时同时开启 version-enabled。
+arte.article.search.chat.contextual-bm25=false
 # arte.article.search.chat.trial-active-key=v1
 # arte.article.search.chat.trial-keys=v1=<base64url-secret>
 # ============= 文章检索配置 end =============

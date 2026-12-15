@@ -70,15 +70,22 @@ public final class ArticleSemanticProjection {
     private final Clock clock;
     private final Model model;
     private final ReactiveState reactiveState;
+    private final boolean contextualBm25;
 
     private record Input(Chunk chunk, int from, int to, String text, String digest) {
     }
 
     public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, Clock clock, ReactiveState reactiveState) {
+        this(embedding, index, clock, reactiveState, false);
+    }
+
+    public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, Clock clock,
+                                     ReactiveState reactiveState, boolean contextualBm25) {
         this.embedding = embedding;
         this.index = index;
         this.clock = clock;
         this.reactiveState = java.util.Objects.requireNonNull(reactiveState);
+        this.contextualBm25 = contextualBm25;
         int dimension = embedding == null ? 0 : embedding.dimension();
         String modelVersion = embedding == null ? "full-text" : embedding.modelVersion();
         this.model = new Model(ContentDigests.key(modelVersion, Integer.toString(dimension),
@@ -91,7 +98,8 @@ public final class ArticleSemanticProjection {
     }
 
     Model versionModel() {
-        return new Model(ContentDigests.key(model.key(), "article-chat-retained-version-v1"), model.dimension());
+        return new Model(ContentDigests.key(model.key(), contextualBm25
+                ? "article-chat-contextual-bm25-v1" : "article-chat-retained-version-v1"), model.dimension());
     }
 
     /** 将单个旧修订或同步草稿写入与最新正式稿分离的版本索引。 */
@@ -107,7 +115,7 @@ public final class ArticleSemanticProjection {
                 Mono.fromCallable(() -> batch.stream().map(input -> new Vector(passageId(work, input), vector(input.text()))).toList())
                         .subscribeOn(scheduler).flatMap(vectors ->
                                 index.putReactive(model, work.target(), work.version(), work.fence(), scope.revision(),
-                                        batch.stream().map(input -> passage(work, input)).toList())
+                                        batch.stream().map(input -> passage(work, input, contextualBm25)).toList())
                                         .then(index.putVectorsReactive(model, vectors))), 1).then();
     }
 
@@ -196,13 +204,17 @@ public final class ArticleSemanticProjection {
     }
 
     private static Passage passage(Work work, Input input) {
+        return passage(work, input, false);
+    }
+
+    private static Passage passage(Work work, Input input, boolean contextual) {
         Chunk chunk = input.chunk();
         List<Heading> headingPath = chunk.headings().stream()
                 .map(heading -> new Heading(heading.nodeId(), heading.level(), headingTitle(heading.title()))).toList();
         String part = chunk.text().substring(input.from(), input.to());
         String overlap = input.from() == 0 ? chunk.overlap() : tail(chunk.text(), input.from());
         // The overlap lets adjacent passages match short phrases that cross a split.
-        String content = overlap + part;
+        String content = contextual ? prefix(chunk.context(), overlap + part) : overlap + part;
         return new Passage(passageId(work, input), chunk.id(), chunk.ordinal(), chunk.kind().name(), headingPath,
                 sourceRanges(chunk, input.from(), input.to()), input.from(), input.to(), input.digest(), content);
     }
