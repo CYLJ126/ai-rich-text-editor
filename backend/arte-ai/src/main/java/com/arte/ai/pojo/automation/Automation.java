@@ -20,11 +20,11 @@ public final class Automation {
     private Automation() {
     }
 
-    public enum Kind {SKILL_TRIAL, DRAFTING, REVIEW_AGENT}
+    public enum Kind {SKILL_TRIAL, DRAFTING, REVIEW_AGENT, CHAPTER_REVIEW}
 
     public enum State {READY, ADMITTING, RUNNING, WAITING_CONFIRMATION, UNKNOWN, COMPLETED, STOPPED, FAILED}
 
-    public enum StepKind {TRIAL, OUTLINE, DRAFT, VALIDATE, IDENTIFY_GAPS, COMPARE, SUGGEST}
+    public enum StepKind {TRIAL, OUTLINE, DRAFT, VALIDATE, IDENTIFY_GAPS, COMPARE, SUGGEST, REVIEW_CHAPTER, REVIEW_SUMMARY}
 
     public record Start(Kind kind, DefinitionRef skill, ResourceVersionRef target, List<ResourceVersionRef> sources,
                         DefinitionRef capability, DefinitionRef binding, String budgetRef, Money maxCost,
@@ -37,7 +37,7 @@ public final class Automation {
             }
             ContractChecks.require(kind != Kind.SKILL_TRIAL || skill != null, "Trial requires a fixed Skill version");
             WritingSkill.fixed(target);
-            sources = ContractChecks.list(sources, "sources", 0, 8);
+            sources = ContractChecks.list(sources, "sources", 0, kind == Kind.CHAPTER_REVIEW ? 24 : 8);
             sources.forEach(WritingSkill::fixed);
             ContractChecks.unique(sources, "sources");
             Objects.requireNonNull(capability).requireType("capability");
@@ -46,8 +46,13 @@ public final class Automation {
             Objects.requireNonNull(maxCost);
             ContractChecks.range(inputTokens, "inputTokens", 1, 1_000_000);
             ContractChecks.range(outputTokens, "outputTokens", 1, 512);
-            ContractChecks.range(maxSteps, "maxSteps", 1, kind == Kind.DRAFTING ? 4 : 3);
-            ContractChecks.range(maxSources, "maxSources", 1, 8);
+            int stepLimit = switch (kind) {
+                case DRAFTING -> 4;
+                case CHAPTER_REVIEW -> 25;
+                default -> 3;
+            };
+            ContractChecks.range(maxSteps, "maxSteps", 1, stepLimit);
+            ContractChecks.range(maxSources, "maxSources", 1, kind == Kind.CHAPTER_REVIEW ? 24 : 8);
             ContractChecks.range(timeoutSeconds, "timeoutSeconds", 15, 3600);
             instruction = instruction == null ? "" : instruction.strip();
             draftInstruction = draftInstruction == null ? "" : draftInstruction.strip();
@@ -55,6 +60,13 @@ public final class Automation {
             ContractChecks.require(draftInstruction.length() <= 200 && (kind == Kind.DRAFTING || draftInstruction.isEmpty()),
                     "Draft instruction is available only for drafting");
             ContractChecks.require(kind != Kind.DRAFTING || maxSteps >= 3, "Drafting requires an outline, a draft and validation");
+            if (kind == Kind.CHAPTER_REVIEW) {
+                ContractChecks.require(skill == null && target.draftId() == null && !sources.isEmpty() && maxSteps == sources.size() + 1
+                        && sources.stream().allMatch(source -> source.resourceId().equals(target.resourceId())
+                        && source.resourceType().equals(target.resourceType()) && source.version().equals(target.version())
+                        && source.draftId() == null && source.contentDigest().equals(target.contentDigest()) && source.rangeRef() != null),
+                        "Chapter review requires ordered ranges of one formal revision and a summary step");
+            }
         }
 
         public Start reviseDraft(String instruction, Money newLimit, int timeout) {
@@ -105,6 +117,15 @@ public final class Automation {
                          List<ResourceVersionRef> sources) {
         public Output {
             sources = List.copyOf(sources);
+        }
+    }
+
+    public record StepFee(int step, String state, Money charge) {
+    }
+
+    public record ReviewFees(Money confirmedTotal, List<StepFee> steps) {
+        public ReviewFees {
+            steps = List.copyOf(steps);
         }
     }
 }

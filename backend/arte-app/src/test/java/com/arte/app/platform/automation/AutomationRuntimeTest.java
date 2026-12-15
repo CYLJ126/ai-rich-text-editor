@@ -14,6 +14,7 @@ import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.common.reference.SourceRef;
 import com.arte.ai.pojo.automation.Automation.*;
 import com.arte.ai.pojo.automation.WritingSkill;
 import com.arte.ai.pojo.budget.Money;
@@ -22,6 +23,7 @@ import com.arte.ai.pojo.control.ResolvedBinding;
 import com.arte.ai.pojo.entry.EntryRequests;
 import com.arte.ai.pojo.execution.*;
 import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.pojo.generation.ModelResult;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.control.PublishedAiCatalog;
@@ -160,6 +162,38 @@ class AutomationRuntimeTest {
         } else if (database != null) {
             database.execute("DROP ALL OBJECTS");
         }
+    }
+
+    @Test
+    void chapterReviewUsesTheSameFixedRangeAcrossPreparationDispatchAndRecovery() {
+        var context = context("writer", "space", "chapter-review");
+        var target = new ResourceVersionRef("article", "target", "1", null, null, DIGEST);
+        var first = new ResourceVersionRef("article", "target", "1", null, "@md1:review-blocks:0:1", DIGEST);
+        var second = new ResourceVersionRef("article", "target", "1", null, "@md1:review-blocks:1:2", DIGEST);
+        var intent = new Start(Kind.CHAPTER_REVIEW, null, target, List.of(first, second), CAPABILITY, BINDING, "budget",
+                money("1"), 16_000, 100, 3, 2, 180, "逐章核对", "");
+        var run = workflow.start(intent, context).block(WAIT);
+        assertNotNull(run);
+        assertTrue(dispatched.isEmpty());
+        assertTrue(workflow.recent("article", "target", context).block(WAIT).isEmpty());
+        assertEquals(List.of(run), workflow.recentChapterReviews("article", "target", context).block(WAIT));
+        loseReceipt.set(true);
+        var ready = run;
+        assertThrows(IllegalStateException.class, () -> advance(ready, null, context));
+        run = runtime().refresh(run.id(), context).block(WAIT);
+        assertEquals(first, dispatched.getFirst().target());
+        assertEquals(64 * 1024, dispatched.getFirst().options().maxOutputBytes());
+        complete(run, "第一段结论", InvocationBudgetState.SETTLED);
+        run = workflow.refresh(run.id(), context).block(WAIT);
+        run = advance(run, null, context);
+        assertEquals(second, dispatched.get(1).target());
+        complete(run, "第二段结论", InvocationBudgetState.SETTLED);
+        run = workflow.refresh(run.id(), context).block(WAIT);
+        assertEquals(StepKind.REVIEW_SUMMARY, run.next());
+        run = advance(run, null, context);
+        assertEquals(3, dispatched.size());
+        complete(run, "汇总结果", InvocationBudgetState.SETTLED);
+        assertEquals(State.COMPLETED, workflow.refresh(run.id(), context).block(WAIT).state());
     }
 
     @Test
@@ -325,6 +359,14 @@ class AutomationRuntimeTest {
         when(invocation.state()).thenReturn(Invocation.State.SUCCEEDED);
         when(invocation.result()).thenReturn(new ResultRef("result-" + invocationId, "model-result", 1, DIGEST, false));
         var message = new ChatMessage("answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text(text)), List.of(), null);
+        if (run.intent().kind() == Kind.CHAPTER_REVIEW) {
+            var invocationRequest = mock(InvocationRequest.class);
+            var requestData = mock(GenerationRequest.class);
+            when(invocation.request()).thenReturn(invocationRequest);
+            when(invocationRequest.input()).thenReturn(requestData);
+            int stepIndex = run.steps().getLast().kind() == StepKind.REVIEW_SUMMARY ? 0 : run.steps().size() - 1;
+            when(requestData.sources()).thenReturn(List.of(new SourceRef("citation", run.intent().sources().get(stepIndex), DIGEST)));
+        }
         var result = new ModelResult("answer", new ModelResult.ModelIdentity("provider", "model", null), List.of(message),
                 ModelResult.FinishReason.STOP, true, null, new Usage(Usage.Basis.PROVIDER_REPORTED, 10L, 5L, 15L), List.of());
         snapshots.put(invocationId, new ExecutionEventService.InvocationSnapshot(invocationId, invocation, budget, new InvocationResult.Generation(result)));
@@ -336,7 +378,7 @@ class AutomationRuntimeTest {
 
     private DefaultAutomationRuntime runtime(boolean agentEnabled) {
         return new DefaultAutomationRuntime(new R2dbcAutomationStateStore(database.client(), database.transactions()),
-                authorization, bindings, catalog, actions, receipts, events, control, CLOCK, Duration.ofSeconds(60), agentEnabled);
+                authorization, bindings, catalog, actions, receipts, events, control, CLOCK, Duration.ofSeconds(60), agentEnabled, null, null);
     }
 
     private static Start intent(Kind kind, DefinitionRef skill, int maxSteps, String amount) {

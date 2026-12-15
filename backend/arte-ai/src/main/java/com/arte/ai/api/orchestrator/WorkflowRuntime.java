@@ -20,9 +20,13 @@ public interface WorkflowRuntime {
 
     Mono<List<Automation.Run>> recent(String resourceType, String resourceId, ExecutionContext context);
 
+    Mono<List<Automation.Run>> recentChapterReviews(String resourceType, String resourceId, ExecutionContext context);
+
     Mono<Automation.Run> refresh(String id, ExecutionContext context);
 
     Mono<Automation.Run> stop(Automation.Advance command, ExecutionContext context);
 
     Mono<Automation.Output> output(String id, int step, ExecutionContext context);
+
+    Mono<Automation.ReviewFees> reviewFees(String id, ExecutionContext context);
 }

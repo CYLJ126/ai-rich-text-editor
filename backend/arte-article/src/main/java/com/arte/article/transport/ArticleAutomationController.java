@@ -10,7 +10,9 @@ import com.arte.ai.pojo.automation.WritingSkill;
 import com.arte.ai.pojo.budget.Money;
 import com.arte.article.application.ArticleAiExecutionContext;
 import com.arte.article.application.ArticleAiExecutionContext.Operation;
+import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAutomationDrafts;
+import com.arte.article.application.ArticleChapterReviewPlan;
 import com.arte.article.contract.ArticleAi.Reference;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
@@ -38,6 +40,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import org.springframework.beans.factory.annotation.Value;
 
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
 import static com.arte.article.contract.ArticleErrorCode.*;
@@ -66,6 +69,8 @@ public class ArticleAutomationController {
     private final Scheduler scheduler;
     private final ArticleAutomationDrafts drafts;
     private final String releaseRef;
+    @Value("${arte.article.search.chat.chapter-review-enabled:false}")
+    private boolean chapterReviewEnabled;
 
     public ArticleAutomationController(ArticleWritingQueries queries, WorkflowRuntime workflow,
                                        ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
@@ -116,6 +121,7 @@ public class ArticleAutomationController {
                                                      @RequestHeader("Idempotency-Key") String key) {
         ContractChecks.id(key, "operationKey");
         ContractChecks.range(input.timeoutSeconds(), "timeoutSeconds", 15, 3600);
+        ContractChecks.require(input.kind() != Automation.Kind.CHAPTER_REVIEW, "Chapter review requires server-planned ranges");
         return actors.resolve(auth)
                 .flatMap(actor -> authorized(auth, actor, input.target(), true, input.timeoutSeconds(), key, context ->
                         fixed(auth, actor, input.target(), input.revisionNo()).flatMap(target ->
@@ -134,6 +140,26 @@ public class ArticleAutomationController {
                                     }
                                     return workflow.start(intent, context);
                                 })));
+    }
+
+    /** 冻结章节与总报价，首次推进时才受理付费步骤。 */
+    @PostMapping("/runs/start-chapter-review")
+    public Mono<ResultContext<Automation.Run>> startChapterReview(Authentication auth, @RequestBody StartChapterReview input,
+                                                                  @RequestHeader("Idempotency-Key") String key) {
+        if (!chapterReviewEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        ContractChecks.id(key, "operationKey");
+        ContractChecks.range(input.timeoutSeconds(), "timeoutSeconds", 15, 3600);
+        ContractChecks.range(input.inputTokens(), "inputTokens", 1, 1_000_000);
+        return scoped(auth, input.target(), true, input.timeoutSeconds(), key, context ->
+                queries.revision(auth, input.target(), input.revisionNo()).publishOn(scheduler).map(revision -> {
+                    String canonical = revision.document().canonicalJson();
+                    var target = formalRef(input.target(), input.revisionNo(), canonical);
+                    var chapters = input.chapterIds() == null ? List.<String>of() : ContractChecks.list(input.chapterIds(), "chapters", 0, 24);
+                    var ranges = ArticleChapterReviewPlan.freeze(target, canonical, input.inputTokens(), chapters);
+                    return new Automation.Start(Automation.Kind.CHAPTER_REVIEW, null, target, ranges,
+                            input.capability(), input.binding(), input.budgetRef(), input.maxCost(), input.inputTokens(),
+                            input.outputTokens(), ranges.size() + 1, ranges.size(), input.timeoutSeconds(), input.instruction(), null);
+                }).flatMap(intent -> workflow.start(intent, context)));
     }
 
     /** 复用原提纲并登记新的起草任务。 */
@@ -158,11 +184,21 @@ public class ArticleAutomationController {
         return scoped(auth, target, false, 30, null, context -> workflow.recent(ARTICLE.value(), target.articleId(), context));
     }
 
+    @PostMapping("/runs/chapter-review-recent")
+    public Mono<ResultContext<List<Automation.Run>>> recentChapterReviews(Authentication auth, @RequestBody Target target) {
+        return scoped(auth, target, false, 30, null, context -> workflow.recentChapterReviews(ARTICLE.value(), target.articleId(), context));
+    }
+
     /** 确认或推进当前任务步骤。 */
     @PostMapping("/runs/advance")
     public Mono<ResultContext<Automation.Run>> advance(Authentication auth, @RequestBody Advance input) {
         return scoped(auth, input.target(), true, 180, null, context ->
-                checkTarget(input.target(), input.command().id(), context).then(workflow.advance(input.command(), context)));
+                checkTarget(input.target(), input.command().id(), context).flatMap(run -> {
+                    if (run.intent().kind() != Automation.Kind.CHAPTER_REVIEW) return workflow.advance(input.command(), context);
+                    if (!chapterReviewEnabled && run.state() == Automation.State.READY)
+                        return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+                    return checkedReviewRevision(auth, input.target(), run).then(workflow.advance(input.command(), context));
+                }));
     }
 
     /** 请求停止任务并保留原调用信息。 */
@@ -177,6 +213,36 @@ public class ArticleAutomationController {
     public Mono<ResultContext<Automation.Output>> output(Authentication auth, @RequestBody OutputQuery input) {
         return scoped(auth, input.target(), false, 30, null, context ->
                 checkTarget(input.target(), input.id(), context).then(workflow.output(input.id(), input.step(), context)));
+    }
+
+    /** 核对已受理步骤的结算事实。 */
+    @PostMapping("/runs/chapter-review-fees")
+    public Mono<ResultContext<Automation.ReviewFees>> reviewFees(Authentication auth, @RequestBody RunQuery input) {
+        return scoped(auth, input.target(), false, 30, null, context ->
+                checkTarget(input.target(), input.id(), context).then(workflow.reviewFees(input.id(), context)));
+    }
+
+    /** 从固定修订只读定位指定审阅区间。 */
+    @PostMapping("/runs/chapter-review-source")
+    public Mono<ResultContext<ReviewSource>> reviewSource(Authentication auth, @RequestBody OutputQuery input) {
+        return scoped(auth, input.target(), false, 30, null, context -> checkTarget(input.target(), input.id(), context)
+                .flatMap(run -> {
+                    if (run.intent().kind() != Automation.Kind.CHAPTER_REVIEW
+                            || input.step() < 0 || input.step() >= run.intent().sources().size())
+                        return Mono.error(new ArticleFailure(NOT_FOUND));
+                    var ref = run.intent().sources().get(input.step());
+                    return checkedReviewRevision(auth, input.target(), run)
+                            .map(canonical -> new ReviewSource(ref, ArticleAiContextAdapter.fixedText(ref, canonical)));
+                }));
+    }
+
+    private Mono<String> checkedReviewRevision(Authentication auth, Target target, Automation.Run run) {
+        var fixed = run.intent().target();
+        return queries.revision(auth, target, Long.parseLong(fixed.version())).publishOn(scheduler).map(revision -> {
+            String canonical = revision.document().canonicalJson();
+            if (!fixed.contentDigest().equals(ContentDigests.sha256(canonical))) throw new ArticleFailure(SOURCE_CHANGED);
+            return canonical;
+        });
     }
 
     /** 将已确认的结果追加到私有草稿。 */
@@ -205,8 +271,12 @@ public class ArticleAutomationController {
 
     private Mono<ResourceVersionRef> fixed(Authentication auth, TrustedActor actor, Target target, long revision) {
         var stored = queries.revision(auth, target, revision);
-        return stored.publishOn(scheduler).map(value -> new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(revision),
-                null, null, ContentDigests.sha256(value.document().canonicalJson())));
+        return stored.publishOn(scheduler).map(value -> formalRef(target, revision, value.document().canonicalJson()));
+    }
+
+    private static ResourceVersionRef formalRef(Target target, long revision, String canonical) {
+        return new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(revision),
+                null, null, ContentDigests.sha256(canonical));
     }
 
     private <T> Mono<ResultContext<T>> scoped(Authentication auth, Target target, boolean write, int timeout, String key,
@@ -273,6 +343,11 @@ public class ArticleAutomationController {
                         String draftInstruction) {
     }
 
+    public record StartChapterReview(Target target, long revisionNo, DefinitionRef capability, DefinitionRef binding,
+                                     String budgetRef, Money maxCost, long inputTokens, int outputTokens,
+                                     int timeoutSeconds, String instruction, List<String> chapterIds) {
+    }
+
     /**
      * 按任务标识查询文章自动化任务的请求。
      *
@@ -308,6 +383,9 @@ public class ArticleAutomationController {
      * @param step 要查看或采纳的自动化任务步骤序号
      */
     public record OutputQuery(Target target, String id, int step) {
+    }
+
+    public record ReviewSource(ResourceVersionRef reference, String markdown) {
     }
 
     /**

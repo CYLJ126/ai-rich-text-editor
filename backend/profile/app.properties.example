@@ -157,6 +157,7 @@ arte.ai.images.storage=local
 # ============= AI 自动化配置 start =============
 # 启用 AI 自动化后，文章写作入口可使用工作流。
 arte.ai.automation.enabled=false
+arte.article.search.chat.chapter-review-enabled=false
 arte.ai.automation.agent-enabled=false
 # ============= AI 自动化配置 end =============
 

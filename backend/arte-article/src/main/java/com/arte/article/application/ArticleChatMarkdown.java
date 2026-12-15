@@ -37,6 +37,19 @@ final class ArticleChatMarkdown {
         if (range.length == 3 && (range[0].equals("evidence") || range[0].equals("trial-evidence"))) {
             return renderEvidence(canonical, List.of(reference)).getFirst();
         }
+        if (range.length == 3 && range[0].equals("review-blocks")) {
+            var blocks = children(ArticleAnchors.document(canonical));
+            int from = Integer.parseInt(range[1]);
+            int to = Integer.parseInt(range[2]);
+            if (from < 0 || from >= to || to > blocks.size()) throw unavailable();
+            return renderBlocks(blocks.subList(from, to));
+        }
+        if (range.length == 4 && range[0].equals("review-text")) {
+            var blocks = children(ArticleAnchors.document(canonical));
+            int index = Integer.parseInt(range[1]);
+            if (index < 0 || index >= blocks.size()) throw unavailable();
+            return reviewText(blocks.get(index), Integer.parseInt(range[2]), Integer.parseInt(range[3]));
+        }
         if (range.length == 5 && range[0].equals("span")) {
             return ArticleChatSpan.render(ArticleAnchors.document(canonical), range[1], Integer.parseInt(range[2]),
                     range[3], Integer.parseInt(range[4]), ArticleChatMarkdown::block, ArticleChatMarkdown::slice);
@@ -154,6 +167,32 @@ final class ArticleChatMarkdown {
             }
         }
         return result.toString().stripTrailing();
+    }
+
+    static String renderBlocks(List<JsonNode> blocks) {
+        return String.join("\n\n", blocks.stream().map(ArticleChatMarkdown::block).toList());
+    }
+
+    static String reviewTextSource(JsonNode node) {
+        if (type(node).equals("codeBlock") || type(node).equals("mermaid")) return joinedRaw(node);
+        if (!type(node).equals("paragraph") && !type(node).equals("heading")) return "";
+        if (children(node).stream().anyMatch(child -> !type(child).equals("text") && !type(child).equals("hardBreak"))) return "";
+        StringBuilder text = new StringBuilder();
+        for (JsonNode child : node.path("content")) {
+            text.append(type(child).equals("hardBreak") ? "\n" : child.path("text").asString());
+        }
+        return text.toString();
+    }
+
+    static String reviewText(JsonNode node, int from, int to) {
+        String text = reviewTextSource(node);
+        requireBoundary(text, from);
+        requireBoundary(text, to);
+        if (from >= to) throw unavailable();
+        if (type(node).equals("codeBlock") || type(node).equals("mermaid")) {
+            return fence(text.substring(from, to), type(node).equals("mermaid") ? "mermaid" : node.path("attrs").path("language").asString(""));
+        }
+        return slice(node, from, to);
     }
 
     private static String block(JsonNode node) {

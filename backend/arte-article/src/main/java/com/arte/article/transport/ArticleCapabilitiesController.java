@@ -32,6 +32,8 @@ public class ArticleCapabilitiesController {
     private boolean chatAutoEnabled;
     @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.version-enabled:false}")
     private boolean chatVersionEnabled;
+    @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.chapter-review-enabled:false}")
+    private boolean chapterReviewEnabled;
 
     /**
      * 前端可查询的文章协议版本和已装配能力。
@@ -110,6 +112,7 @@ public class ArticleCapabilitiesController {
                 Map.entry("publication", collaborative), Map.entry("publicTags", organized),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null),
+                Map.entry("chatChapterReview", automated && chapterReviewEnabled),
                 Map.entry("canvasWriting", canvas != null && canvas.enabled()), Map.entry("canvasHandwriting", canvas != null && canvas.handwritingEnabled()),
                 Map.entry("canvasAi", canvasAi.getIfAvailable() != null && canvasAi.getIfAvailable().enabled()),
                 Map.entry("canvasAiHistory", canvasAi.getIfAvailable() != null && canvasAi.getIfAvailable().historyAvailable()),

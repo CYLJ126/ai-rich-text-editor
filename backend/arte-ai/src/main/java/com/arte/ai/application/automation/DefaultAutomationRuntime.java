@@ -5,6 +5,7 @@ import com.arte.ai.api.entry.AiActionService;
 import com.arte.ai.api.entry.ExecutionReceiptService;
 import com.arte.ai.api.execution.ExecutionControl;
 import com.arte.ai.api.execution.ExecutionEventService;
+import com.arte.ai.api.execution.BudgetService;
 import com.arte.ai.api.orchestrator.WorkflowRuntime;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.execution.GenerationPricing;
@@ -19,9 +20,11 @@ import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.pojo.entry.EntryRequests;
 import com.arte.ai.pojo.execution.*;
 import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.control.PublishedAiCatalog;
 import com.arte.ai.spi.persistence.AutomationStateStore;
+import com.arte.ai.spi.persistence.ExecutionLookupStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
@@ -30,6 +33,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -46,6 +50,7 @@ import static com.arte.ai.application.auth.AdmissionAuthorization.READ;
  * @since 2026/11/12 18:20 ✾
  */
 public final class DefaultAutomationRuntime implements WorkflowRuntime {
+    private static final int REVIEW_OUTPUT_LEDGER_BYTES = 64 * 1024;
 
     private final AutomationStateStore store;
     private final AdmissionAuthorization authorization;
@@ -55,6 +60,8 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
     private final ExecutionReceiptService receipts;
     private final ExecutionEventService events;
     private final ExecutionControl control;
+    private final ExecutionLookupStore executions;
+    private final BudgetService budgets;
     private final Clock clock;
     private final Duration maxStepTimeout;
     private final boolean agentEnabled;
@@ -62,7 +69,8 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
     public DefaultAutomationRuntime(AutomationStateStore store, AdmissionAuthorization authorization, BindingManager bindings,
                                     PublishedAiCatalog catalog, AiActionService actions, ExecutionReceiptService receipts,
                                     ExecutionEventService events, ExecutionControl control, Clock clock,
-                                    Duration maxStepTimeout, boolean agentEnabled) {
+                                    Duration maxStepTimeout, boolean agentEnabled, ExecutionLookupStore executions,
+                                    BudgetService budgets) {
         this.store = store;
         this.authorization = authorization;
         this.bindings = bindings;
@@ -71,6 +79,8 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         this.receipts = receipts;
         this.events = events;
         this.control = control;
+        this.executions = executions;
+        this.budgets = budgets;
         this.clock = clock;
         this.maxStepTimeout = maxStepTimeout;
         this.agentEnabled = agentEnabled;
@@ -159,6 +169,14 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
     }
 
     @Override
+    public Mono<List<Run>> recentChapterReviews(String resourceType, String resourceId, ExecutionContext context) {
+        ContractChecks.id(resourceType, "resourceType");
+        ContractChecks.id(resourceId, "resourceId");
+        return authorization.requireFreshRead(context, READ)
+                .then(Mono.defer(() -> store.recentChapterReviews(ExecutionOwners.from(context), resourceType, resourceId)));
+    }
+
+    @Override
     public Mono<Run> refresh(String id, ExecutionContext context) {
         return get(id, context).flatMap(run -> switch (run.state()) {
             case ADMITTING -> recover(run, context).flatMap(accepted -> markAccepted(run, accepted, context))
@@ -204,7 +222,8 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         }
         Instant deadline = stepDeadline(run, context);
         ExecutionContext stepContext = stepContext(run, run.steps().size(), deadline, context);
-        return request(run, run.next(), context, stepContext).flatMap(request -> actions.requestDigest(request, stepContext)
+        return request(run, run.next(), run.steps().size(), context, stepContext).flatMap(request ->
+                authorization.prepare(stepContext, Set.of(INVOKE), true, current -> actions.requestDigest(request, current))
                 .flatMap(digest -> mutate(context, INVOKE, () -> require(context, run.id()).flatMap(current -> {
                     if (current.revision() != run.revision()) {
                         return Mono.just(current);
@@ -226,26 +245,33 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
             }
             Step step = run.steps().getLast();
             ExecutionContext stepContext = stepContext(run, run.steps().size() - 1, step.deadline(), context);
-            return request(run, step.kind(), context, stepContext).flatMap(request ->
-                    actions.requestDigest(request, stepContext).flatMap(actual -> {
+            return request(run, step.kind(), run.steps().size() - 1, context, stepContext).flatMap(request ->
+                    authorization.prepare(stepContext, Set.of(INVOKE), true, current -> actions.requestDigest(request, current)).flatMap(actual -> {
                         if (!step.requestDigest().equals(actual)) {
                             return Mono.error(failure(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT));
                         }
                         return get(run.id(), context).flatMap(current -> current.revision() != run.revision() ? Mono.just(current)
-                                : actions.execute(request, stepContext).flatMap(value -> markAccepted(run, value, context)));
+                                : authorization.prepare(stepContext, Set.of(INVOKE), true, ready -> actions.execute(request, ready))
+                                        .flatMap(value -> markAccepted(run, value, context)));
                     }));
         }));
     }
 
-    private Mono<EntryRequests.Action> request(Run run, StepKind kind, ExecutionContext context, ExecutionContext stepContext) {
+    private Mono<EntryRequests.Action> request(Run run, StepKind kind, int stepIndex,
+                                               ExecutionContext context, ExecutionContext stepContext) {
         int previousIndex = switch (kind) {
             case DRAFT, COMPARE -> 0;
             case SUGGEST -> (int) run.steps().stream().filter(step -> step.outputDigest() != null).count() - 1;
             default -> -1;
         };
+        int summaryChars = kind == StepKind.REVIEW_SUMMARY
+                ? (int) Math.min(120, (run.intent().inputTokens() - 4_096) / 8 / run.intent().sources().size()) : 0;
         Mono<String> previous = kind == StepKind.VALIDATE
                 ? Flux.range(1, run.intent().maxSteps() - 2).concatMap(index -> output(run, index, context).map(Output::text))
                 .collect(Collectors.joining("\n\n"))
+                : kind == StepKind.REVIEW_SUMMARY
+                ? Flux.range(0, run.intent().sources().size()).concatMap(index -> output(run, index, context).map(value ->
+                                "第 " + (index + 1) + " 段｜" + bounded(value.text(), summaryChars))).collect(Collectors.joining("\n"))
                 : previousIndex < 0 ? Mono.just("") : output(run, previousIndex, context).map(Output::text);
         return authorization.prepare(context, Set.of(INVOKE), true, current ->
                 bindings.resolve(run.intent().binding(), run.intent().capability(), current).flatMap(binding -> {
@@ -253,7 +279,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
                         return Mono.error(failure(ResultCodeEnum.AI_RATE_MISMATCH));
                     }
                     return skillInput(run, current).zipWith(previous)
-                            .map(input -> actionRequest(run, kind, input.getT1(), input.getT2(), stepContext));
+                            .map(input -> actionRequest(run, kind, stepIndex, input.getT1(), input.getT2(), stepContext));
                 }));
     }
 
@@ -266,7 +292,8 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         }).defaultIfEmpty(new SkillInput("", run.intent().sources(), null));
     }
 
-    private EntryRequests.Action actionRequest(Run run, StepKind kind, SkillInput input, String previous, ExecutionContext current) {
+    private EntryRequests.Action actionRequest(Run run, StepKind kind, int stepIndex, SkillInput input,
+                                               String previous, ExecutionContext current) {
         Start intent = run.intent();
         String task = switch (kind) {
             case TRIAL -> "按规范完成试用并返回可核对的文本。";
@@ -280,6 +307,8 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
                     "检查目标中的证据缺口。第一行只能是 COMPARE 或 FINISH。COMPARE 表示需要比较参考资料，FINISH 表示可直接给出修订建议。随后给出简明事实摘要。";
             case COMPARE -> "比较固定资料的证据，区分一致、冲突和缺失。";
             case SUGGEST -> "根据固定资料提出可审阅的修订建议，标明证据和未知项。";
+            case REVIEW_CHAPTER -> "只审阅本步的原文片段。简明归纳本段主要论点、事实风险和待核验事项。先用不超过120字给出便于跨章汇总的结论，再补充核对细节。";
+            case REVIEW_SUMMARY -> "根据各段已完成的审阅结果，按段编号汇总要点、跨段冲突和待核验事项。区分判断依据和不确定项。";
         };
         String instruction = task + "\n" + intent.instruction() + "\n" + input.guidance();
         if ((kind == StepKind.DRAFT || kind == StepKind.VALIDATE) && !intent.draftInstruction().isEmpty()) {
@@ -292,9 +321,17 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
             throw failure(ResultCodeEnum.AI_INVALID_ACTION_INPUT);
         }
         DefinitionRef action = kind == StepKind.TRIAL ? input.trialAction() : action(kind);
-        int outputBytes = kind == StepKind.DRAFT && intent.maxSteps() == 4 ? 900 : 2048;
+        // 审阅的输出 Token 仍受模型上限约束，持久化额度还要容纳每个流式事件的包装。
+        int outputBytes = intent.kind() == Kind.CHAPTER_REVIEW ? REVIEW_OUTPUT_LEDGER_BYTES
+                : kind == StepKind.DRAFT && intent.maxSteps() == 4 ? 900 : 2048;
+        var target = switch (kind) {
+            case REVIEW_CHAPTER -> intent.sources().get(stepIndex);
+            case REVIEW_SUMMARY -> intent.sources().getFirst();
+            default -> intent.target();
+        };
+        var sources = intent.kind() == Kind.CHAPTER_REVIEW ? List.<ResourceVersionRef>of() : input.references();
         return new EntryRequests.Action(action, new StructuredValue.ObjectValue(Map.of("instruction", new StructuredValue.StringValue(instruction))),
-                intent.target(), input.references(), intent.capability(), intent.binding(), intent.inputTokens(), intent.outputTokens(),
+                target, sources, intent.capability(), intent.binding(), intent.inputTokens(), intent.outputTokens(),
                 new ExecutionOptions(current.deadline(), 1, outputBytes, 0, 0, maxStepTimeout), true);
     }
 
@@ -382,6 +419,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
             case IDENTIFY_GAPS -> choice.equals("COMPARE") && !run.intent().sources().isEmpty() ? StepKind.COMPARE
                     : choice.equals("FINISH") ? StepKind.SUGGEST : null;
             case COMPARE -> StepKind.SUGGEST;
+            case REVIEW_CHAPTER -> steps.size() < run.intent().sources().size() ? StepKind.REVIEW_CHAPTER : StepKind.REVIEW_SUMMARY;
             default -> null;
         };
         if (step.kind() == StepKind.IDENTIFY_GAPS && next == null) {
@@ -424,7 +462,43 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
 
     @Override
     public Mono<Output> output(String id, int step, ExecutionContext context) {
-        return get(id, context).flatMap(run -> output(run, step, context));
+        return get(id, context).flatMap(run -> output(run, step, context).flatMap(value -> {
+            if (run.steps().get(step).kind() != StepKind.REVIEW_SUMMARY) return Mono.just(value);
+            return Flux.range(0, run.intent().sources().size()).concatMap(index -> output(run, index, context))
+                    .concatMapIterable(Output::sources).distinct().collectList()
+                    .map(sources -> new Output(value.invocationId(), value.resultId(), value.digest(), value.text(), sources));
+        }));
+    }
+
+    @Override
+    public Mono<ReviewFees> reviewFees(String id, ExecutionContext context) {
+        return get(id, context).filter(run -> run.intent().kind() == Kind.CHAPTER_REVIEW)
+                .switchIfEmpty(Mono.error(failure(ResultCodeEnum.AI_NOT_FOUND)))
+                .flatMap(run -> {
+                    var ids = run.steps().stream().map(Step::invocationId).filter(Objects::nonNull).toList();
+                    if (ids.isEmpty()) return Mono.just(new ReviewFees(new Money(BigDecimal.ZERO, run.perStep().currency()), List.of()));
+                    return events.snapshots(ids, context).flatMap(values -> {
+                        var byId = values.stream().filter(value -> value.invocation() != null)
+                                .collect(Collectors.toMap(ExecutionEventService.InvocationSnapshot::invocationId, value -> value));
+                        var owner = ExecutionOwners.from(context);
+                        return Flux.range(0, run.steps().size()).concatMap(index -> {
+                            var value = byId.get(run.steps().get(index).invocationId());
+                            if (value == null) return Mono.just(new StepFee(index, "UNCONFIRMED", null));
+                            String state = value.budgetState().name();
+                            String attempt = value.invocation().activeAttemptId();
+                            if (attempt == null) return Mono.just(new StepFee(index, state, null));
+                            return executions.findAttempt(owner, value.invocationId(), attempt)
+                                    .flatMap(item -> Mono.justOrEmpty(item.budgetReservationId()))
+                                    .flatMap(reservation -> budgets.finalSettlement(owner, reservation))
+                                    .map(settlement -> new StepFee(index, settlement.state().name(), settlement.charge()))
+                                    .defaultIfEmpty(new StepFee(index, state, null));
+                        }).collectList().map(steps -> {
+                            var total = steps.stream().map(StepFee::charge).filter(Objects::nonNull).map(Money::amount)
+                                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+                            return new ReviewFees(new Money(total, run.perStep().currency()), steps);
+                        });
+                    });
+                });
     }
 
     private Mono<Output> output(Run run, int index, ExecutionContext context) {
@@ -446,6 +520,14 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
                 throw failure(ResultCodeEnum.AI_VERSION_CONFLICT);
             }
             var generation = (InvocationResult.Generation) value.result();
+            if (run.intent().kind() == Kind.CHAPTER_REVIEW) {
+                var expected = run.intent().sources().get(step.kind() == StepKind.REVIEW_SUMMARY ? 0 : index);
+                if (!(value.invocation().request().input() instanceof GenerationRequest request)
+                        || !request.sources().stream().map(source -> source.resource()).distinct().toList().equals(List.of(expected))) {
+                    throw failure(ResultCodeEnum.AI_VERSION_CONFLICT);
+                }
+                return new Output(step.invocationId(), step.resultId(), step.outputDigest(), output, List.of(expected));
+            }
             return new Output(step.invocationId(), step.resultId(), step.outputDigest(), output,
                     generation.value().sources().stream().map(source -> source.resource()).distinct().toList());
         });
@@ -493,6 +575,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
             case SKILL_TRIAL -> StepKind.TRIAL;
             case DRAFTING -> StepKind.OUTLINE;
             case REVIEW_AGENT -> StepKind.IDENTIFY_GAPS;
+            case CHAPTER_REVIEW -> StepKind.REVIEW_CHAPTER;
         };
     }
 
@@ -501,6 +584,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
             case SKILL_TRIAL -> new DefinitionRef("workflow", "skill-trial", "1");
             case DRAFTING -> new DefinitionRef("workflow", "article-drafting", "1");
             case REVIEW_AGENT -> new DefinitionRef("agent", "article-evidence-review", "1");
+            case CHAPTER_REVIEW -> new DefinitionRef("workflow", "article-chapter-review", "1");
         };
     }
 
@@ -509,10 +593,14 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
             case OUTLINE -> "outline";
             case DRAFT -> "draft-article";
             case COMPARE -> "compare";
-            case VALIDATE, IDENTIFY_GAPS, SUGGEST -> "review";
+            case VALIDATE, IDENTIFY_GAPS, SUGGEST, REVIEW_CHAPTER, REVIEW_SUMMARY -> "review";
             case TRIAL -> throw new IllegalArgumentException("Trial requires the Skill action");
         };
         return new DefinitionRef("action", id, "1");
+    }
+
+    private static String bounded(String value, int limit) {
+        return value.substring(0, value.offsetByCodePoints(0, Math.min(limit, value.codePointCount(0, value.length()))));
     }
 
     private Mono<Run> require(ExecutionContext context, String id) {

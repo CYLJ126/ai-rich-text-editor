@@ -5,12 +5,14 @@ import com.arte.ai.api.entry.AiActionService;
 import com.arte.ai.api.entry.ExecutionReceiptService;
 import com.arte.ai.api.execution.ExecutionControl;
 import com.arte.ai.api.execution.ExecutionEventService;
+import com.arte.ai.api.execution.BudgetService;
 import com.arte.ai.api.orchestrator.AgentRuntime;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.automation.DefaultAutomationRuntime;
 import com.arte.ai.application.automation.DefaultSkillRegistry;
 import com.arte.ai.spi.control.PublishedAiCatalog;
 import com.arte.ai.spi.persistence.AutomationStateStore;
+import com.arte.ai.spi.persistence.ExecutionLookupStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -32,9 +34,10 @@ public class AiAutomationConfiguration {
     DefaultAutomationRuntime aiWorkflowRuntime(AutomationStateStore store, AdmissionAuthorization authorization,
                                                   BindingManager bindings, PublishedAiCatalog catalog, AiActionService actions,
                                                   ExecutionReceiptService receipts, ExecutionEventService events, ExecutionControl control, AiProperties properties,
+                                                  ExecutionLookupStore executions, BudgetService budgets,
                                                   @Qualifier("aiClock") Clock clock) {
         return new DefaultAutomationRuntime(store, authorization, bindings, catalog, actions, receipts, events, control, clock,
-                properties.limits().maximumTimeout(), properties.automation().agentEnabled());
+                properties.limits().maximumTimeout(), properties.automation().agentEnabled(), executions, budgets);
     }
 
     @Bean

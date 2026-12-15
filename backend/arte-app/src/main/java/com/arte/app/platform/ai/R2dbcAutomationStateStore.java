@@ -107,22 +107,38 @@ public final class R2dbcAutomationStateStore implements AutomationStateStore {
 
     @Override
     public Mono<List<Run>> recent(ExecutionOwner owner, String resourceType, String resourceId) {
+        return recentByKey(owner, CanonicalJson.key(resourceType, resourceId));
+    }
+
+    @Override
+    public Mono<List<Run>> recentChapterReviews(ExecutionOwner owner, String resourceType, String resourceId) {
+        return recentByKey(owner, chapterReviewTargetKey(resourceType, resourceId));
+    }
+
+    private Mono<List<Run>> recentByKey(ExecutionOwner owner, String targetKey) {
         return database.sql("""
                 SELECT snapshot FROM arte_ai_automation_run WHERE owner_key = :owner AND target_key = :target
                 ORDER BY updated_at DESC, id LIMIT 20
-                """).bind("owner", ownerKey(owner)).bind("target", CanonicalJson.key(resourceType, resourceId))
+                """).bind("owner", ownerKey(owner)).bind("target", targetKey)
                 .mapValue(String.class).all().publishOn(Schedulers.boundedElastic()).map(value -> JSON.readValue(value, Run.class)).collectList();
     }
 
     @Override
     public Mono<Boolean> insertRun(ExecutionOwner owner, Run run, Instant now) {
         var target = run.intent().target();
+        String targetKey = run.intent().kind() == com.arte.ai.pojo.automation.Automation.Kind.CHAPTER_REVIEW
+                ? chapterReviewTargetKey(target.resourceType(), target.resourceId())
+                : CanonicalJson.key(target.resourceType(), target.resourceId());
         return encode(run).flatMap(snapshot -> rowsChanged(runSql(owner, run.id(), """
                 INSERT INTO arte_ai_automation_run (owner_key, id, target_key, intent_hash, revision, snapshot, updated_at)
                 VALUES (:owner, :id, :target, :digest, :revision, :snapshot, :at)
-                """).bind("target", CanonicalJson.key(target.resourceType(), target.resourceId())).bind("digest", run.intentHash())
+                """).bind("target", targetKey).bind("digest", run.intentHash())
                         .bind("revision", run.revision()).bind("snapshot", snapshot).bind("at", utc(now))))
                 .onErrorReturn(DuplicateKeyException.class, false);
+    }
+
+    private static String chapterReviewTargetKey(String resourceType, String resourceId) {
+        return CanonicalJson.key("chapter-review", resourceType, resourceId);
     }
 
     @Override

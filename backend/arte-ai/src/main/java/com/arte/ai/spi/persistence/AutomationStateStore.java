@@ -34,6 +34,8 @@ public interface AutomationStateStore {
 
     Mono<List<Run>> recent(ExecutionOwner owner, String resourceType, String resourceId);
 
+    Mono<List<Run>> recentChapterReviews(ExecutionOwner owner, String resourceType, String resourceId);
+
     Mono<Boolean> insertRun(ExecutionOwner owner, Run run, Instant now);
 
     Mono<Boolean> updateRun(ExecutionOwner owner, Run run, long expected, Instant now);
