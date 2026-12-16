@@ -6,8 +6,8 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.utils.ContentDigests;
-import org.redisson.api.RedissonReactiveClient;
 import org.redisson.api.RScript;
+import org.redisson.api.RedissonReactiveClient;
 import org.redisson.client.codec.StringCodec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -30,8 +30,7 @@ import java.util.function.Supplier;
 
 /** 保存短期检索结果，并签发可脱离 Redis 复核的固定选材凭证。 */
 @Component
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.article.writing.enabled", "arte.article.search.chat.enabled",
-        "arte.article.search.chat.trial-enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.article.writing.enabled", "arte.article.search.chat.enabled"}, havingValue = "true")
 public final class ArticleChatTrialCache {
     private static final int MAX_CACHE_BYTES = 256 * 1024;
     private static final int MAX_TOKEN_CHARS = 24_576;
@@ -52,8 +51,9 @@ public final class ArticleChatTrialCache {
     public ArticleChatTrialCache(RedissonReactiveClient redis, PlatformJson json,
                                  @Value("${arte.platform.redis.key-prefix:arte}") String prefix,
                                  @Value("${arte.article.search.chat.trial-ttl:PT3M}") Duration ttl,
-                                 @Value("${arte.article.search.chat.trial-active-key:}") String activeKey,
-                                 @Value("${arte.article.search.chat.trial-keys:}") String configuredKeys) {
+                                 @Value("${arte.article.search.chat.trial-active-key:v1}") String activeKey,
+                                 @Value("${arte.article.search.chat.trial-keys:}") String configuredKeys,
+                                 @Value("${jwt.base64-secret-key:}") String jwtSecret) {
         if (ttl.compareTo(Duration.ofSeconds(5)) < 0 || ttl.compareTo(Duration.ofMinutes(15)) > 0) {
             throw new IllegalArgumentException("Invalid article trial TTL");
         }
@@ -62,7 +62,7 @@ public final class ArticleChatTrialCache {
         this.ttl = ttl;
         this.namespace = prefix + ":article:chat:trial:v1:";
         this.activeKey = activeKey;
-        this.keys = keys(configuredKeys);
+        this.keys = configuredKeys.isBlank() ? Map.of("v1", defaultSigningKey(jwtSecret)) : keys(configuredKeys);
         if (!keys.containsKey(activeKey)) throw new IllegalArgumentException("Missing active article trial signing key");
     }
 
@@ -160,6 +160,20 @@ public final class ArticleChatTrialCache {
         } catch (RuntimeException error) {
             throw invalid();
         }
+    }
+
+    private static SecretKeySpec defaultSigningKey(String jwtSecret) {
+        byte[] root;
+        try {
+            root = Base64.getDecoder().decode(jwtSecret.strip());
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException("Invalid JWT secret for article trial key derivation", error);
+        }
+        if (root.length < 64)
+            throw new IllegalArgumentException("Article trial needs a signing key or a valid JWT secret");
+        // 固定用途标签派生专用密钥，同一部署的实例和重启后的签名保持一致。
+        var key = mac(new SecretKeySpec(root, "HmacSHA256"), "arte:article:chat:trial:signing-key:v1");
+        return new SecretKeySpec(key, "HmacSHA256");
     }
 
     private static Map<String, SecretKeySpec> keys(String values) {

@@ -29,7 +29,7 @@ import static com.arte.core.enums.ResultCodeEnum.*;
 /** 登记与原会话绑定的判别报价、授权和持久化执行。 */
 @Service
 @Import(ArticleQuestionClassifier.class)
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.article.writing.enabled", "arte.article.search.chat.auto-enabled"},
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.article.writing.enabled", "arte.article.search.chat.enabled"},
         havingValue = "true")
 public final class ArticleChatAutoPreparation {
     private static final Duration QUOTE_TTL = Duration.ofMinutes(3);

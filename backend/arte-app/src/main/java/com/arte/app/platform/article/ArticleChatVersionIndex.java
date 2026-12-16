@@ -32,8 +32,7 @@ import java.util.List;
 /** 保留版本的独立语义投影。原稿、同步草稿和有效租约均由 MySQL 核对。 */
 @Service
 @ConditionalOnProperty(name = {"arte.ai.enabled", "arte.article.writing.enabled", "arte.article.search.chat.enabled",
-        "arte.article.search.chat.version-enabled", "arte.article.search.elasticsearch.enabled",
-        "arte.article.search.semantic.enabled"}, havingValue = "true")
+        "arte.article.search.elasticsearch.enabled", "arte.article.search.semantic.enabled"}, havingValue = "true")
 public final class ArticleChatVersionIndex {
     private final DatabaseClient db;
     private final PlatformJson json;

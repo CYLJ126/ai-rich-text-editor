@@ -106,22 +106,28 @@ arte.article.search.elasticsearch.namespace=local
 arte.article.search.semantic.enabled=false
 # 隔离评测需要执行文章检索问答时启用。
 arte.article.search.qa-enabled=false
-# 当前文章聊天检索。完成 Top K 对照前只在隔离环境显式配置并启用。
-arte.article.search.chat.enabled=false
-# arte.article.search.chat.top-k=20
-arte.article.search.chat.trial-enabled=false
+# 文章聊天检索总开关，统一控制文内检索、试检索、自动选材、版本索引和逐章审阅。
+# 使用前需启用文章写作、AI 和语义检索，并执行 arte-article-chat-automatic-ddl-mysql.sql、
+# arte-article-chat-version-index-ddl-mysql.sql。逐章审阅还依赖文章自动化能力。
+arte.article.search.chat.enabled=true
+# 一次检索返回的证据片段上限，取值 1–32。
+arte.article.search.chat.top-k=10
+# 试检索结果缓存和勾选窗口，PT3M 表示 3 分钟。
 arte.article.search.chat.trial-ttl=PT3M
-# 启用前执行 arte-article/scripts/arte-article-chat-automatic-ddl-mysql.sql。
-arte.article.search.chat.auto-enabled=false
-# 启用前执行 arte-article/scripts/arte-article-chat-version-index-ddl-mysql.sql。
-arte.article.search.chat.version-enabled=false
+# 按需版本索引的保留时长，从构建任务登记开始计时，PT30M 表示 30 分钟。
 arte.article.search.chat.version-ttl=PT30M
-arte.article.search.chat.follow-up-rewrite=false
-arte.article.search.chat.multi-chapter=false
-arte.article.search.chat.rerank=false
-# 上下文化 BM25 使用独立版本投影，启用时同时开启 version-enabled。
-arte.article.search.chat.contextual-bm25=false
-# arte.article.search.chat.trial-active-key=v1
+# 会话使用历史时，允许用上一条用户问题补全短追问的检索查询词。
+arte.article.search.chat.follow-up-rewrite=true
+# 对复合问题进行多路召回，在同篇文章内合并和去重。
+arte.article.search.chat.multi-chapter=true
+# 按候选排名和查询词项覆盖率进行本地重排。
+arte.article.search.chat.rerank=true
+# 将章节标题路径等上下文写入 BM25 词法字段，通过独立版本索引检索。
+arte.article.search.chat.contextual-bm25=true
+# 当前用于签发试检索选材凭证的密钥编号。使用派生密钥时为 v1。
+arte.article.search.chat.trial-active-key=v1
+# 可在运行时配置独立签名密钥，格式为 密钥编号=Base64URL密钥，多把用英文逗号分隔。
+# 留空时从部署的 JWT 密钥派生用途独立的 v1 签名密钥。
 # arte.article.search.chat.trial-keys=v1=<base64url-secret>
 # ============= 文章检索配置 end =============
 
@@ -157,7 +163,6 @@ arte.ai.images.storage=local
 # ============= AI 自动化配置 start =============
 # 启用 AI 自动化后，文章写作入口可使用工作流。
 arte.ai.automation.enabled=false
-arte.article.search.chat.chapter-review-enabled=false
 arte.ai.automation.agent-enabled=false
 # ============= AI 自动化配置 end =============
 

@@ -8,27 +8,18 @@ import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.web.AiHttpContext;
 import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.request.ConversationRequests;
-import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.app.platform.article.R2dbcArticleChatPassages;
+import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.core.enums.ResultCodeEnum;
-import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.IResult;
+import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.PositiveOrZero;
-import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
@@ -39,8 +30,7 @@ import java.util.Set;
 /** 文章聊天的试检索与勾选入口。 */
 @RestController
 @RequestMapping("/article/ai/chat-trial")
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.article.writing.enabled", "arte.article.search.chat.enabled",
-        "arte.article.search.chat.trial-enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.article.writing.enabled", "arte.article.search.chat.enabled"}, havingValue = "true")
 public class ArticleChatTrialController {
     private static final Set<String> SCOPES = Set.of(AdmissionAuthorization.CONVERSATION,
             AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);

@@ -8,9 +8,9 @@ import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.pojo.automation.Automation;
 import com.arte.ai.pojo.automation.WritingSkill;
 import com.arte.ai.pojo.budget.Money;
+import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiExecutionContext;
 import com.arte.article.application.ArticleAiExecutionContext.Operation;
-import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAutomationDrafts;
 import com.arte.article.application.ArticleChapterReviewPlan;
 import com.arte.article.contract.ArticleAi.Reference;
@@ -26,6 +26,7 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -40,7 +41,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
-import org.springframework.beans.factory.annotation.Value;
 
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
 import static com.arte.article.contract.ArticleErrorCode.*;
@@ -69,7 +69,7 @@ public class ArticleAutomationController {
     private final Scheduler scheduler;
     private final ArticleAutomationDrafts drafts;
     private final String releaseRef;
-    @Value("${arte.article.search.chat.chapter-review-enabled:false}")
+    @Value("${arte.article.search.chat.enabled:false}")
     private boolean chapterReviewEnabled;
 
     public ArticleAutomationController(ArticleWritingQueries queries, WorkflowRuntime workflow,

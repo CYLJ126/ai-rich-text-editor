@@ -1,8 +1,8 @@
 package com.arte.article.configuration;
 
 import com.arte.ai.spi.gateway.LocalEmbeddingModel;
-import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.application.ArticlePassageRetrieval;
+import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.application.ArticleSemanticProjection;
 import com.arte.article.application.ArticleSemanticSearchService;
 import com.arte.article.infrastructure.LocalArticleEmbedding;
@@ -10,6 +10,7 @@ import com.arte.article.spi.*;
 import com.arte.article.transport.ArticlePublicSearchController;
 import com.arte.article.transport.ArticleSearchController;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -17,7 +18,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ResourceLoader;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
@@ -54,7 +54,7 @@ class ArticleSearchConfiguration {
         @Bean
         ArticleSemanticProjection articleSemanticProjection(ObjectProvider<LocalArticleEmbedding> embedding, ArticleSemanticIndex index,
                                                             ArticleSemanticProjection.ReactiveState reactiveState,
-                                                            @Value("${arte.article.search.chat.contextual-bm25:false}") boolean contextualBm25) {
+                                                            @Value("${arte.article.search.chat.contextual-bm25:true}") boolean contextualBm25) {
             return new ArticleSemanticProjection(embedding.getIfAvailable(), index, Clock.systemUTC(), reactiveState, contextualBm25);
         }
 
@@ -74,7 +74,7 @@ class ArticleSearchConfiguration {
         ArticlePassageRetrieval articlePassageRetrieval(ArticleSemanticProjection projection, ArticleSemanticIndex index,
                                                         @Qualifier("articlePassageScheduler") Scheduler scheduler,
                                                         @Value("${arte.article.search.chat.multi-chapter:false}") boolean multiChapter,
-                                                        @Value("${arte.article.search.chat.rerank:false}") boolean rerank) {
+                                                        @Value("${arte.article.search.chat.rerank:true}") boolean rerank) {
             return new ArticlePassageRetrieval(projection, index, scheduler, multiChapter, rerank);
         }
     }

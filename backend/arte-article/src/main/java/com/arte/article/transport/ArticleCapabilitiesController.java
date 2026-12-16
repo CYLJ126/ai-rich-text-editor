@@ -26,14 +26,6 @@ import java.util.Map;
 public class ArticleCapabilitiesController {
     @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.enabled:false}")
     private boolean chatRetrievalEnabled;
-    @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.trial-enabled:false}")
-    private boolean chatTrialEnabled;
-    @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.auto-enabled:false}")
-    private boolean chatAutoEnabled;
-    @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.version-enabled:false}")
-    private boolean chatVersionEnabled;
-    @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.chapter-review-enabled:false}")
-    private boolean chapterReviewEnabled;
 
     /**
      * 前端可查询的文章协议版本和已装配能力。
@@ -96,6 +88,7 @@ public class ArticleCapabilitiesController {
         ArticleProjectionService search = projection.getIfAvailable();
         ArticleSemanticSearchService semantic = semanticSearch.getIfAvailable();
         boolean aiWriting = ai.getIfAvailable() != null;
+        boolean chatPassages = chatRetrievalEnabled && aiWriting && semantic != null && semantic.semanticAvailable();
         var aiSurface = aiController.getIfAvailable();
         boolean governed = governance.getIfAvailable() != null;
         boolean automated = automation.getIfAvailable() != null;
@@ -104,15 +97,15 @@ public class ArticleCapabilitiesController {
                 Map.entry("foundation", true), Map.entry("writing", writing), Map.entry("organization", organized),
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
                 Map.entry("semanticSearch", search != null && semantic != null && semantic.semanticAvailable()), Map.entry("aiWriting", aiWriting),
-                Map.entry("chatPassageSearch", chatRetrievalEnabled && aiWriting && semantic != null && semantic.semanticAvailable()),
-                Map.entry("chatPassageTrial", chatTrialEnabled && chatRetrievalEnabled && aiWriting && semantic != null && semantic.semanticAvailable()),
-                Map.entry("chatArticleAuto", chatAutoEnabled && chatRetrievalEnabled && aiWriting && semantic != null && semantic.semanticAvailable()),
-                Map.entry("chatPassageVersions", chatVersionEnabled && chatRetrievalEnabled && aiWriting && semantic != null && semantic.semanticAvailable()),
+                Map.entry("chatPassageSearch", chatPassages),
+                Map.entry("chatPassageTrial", chatPassages),
+                Map.entry("chatArticleAuto", chatPassages),
+                Map.entry("chatPassageVersions", chatPassages),
                 Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
                 Map.entry("publication", collaborative), Map.entry("publicTags", organized),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null),
-                Map.entry("chatChapterReview", automated && chapterReviewEnabled),
+                Map.entry("chatChapterReview", automated && chatRetrievalEnabled),
                 Map.entry("canvasWriting", canvas != null && canvas.enabled()), Map.entry("canvasHandwriting", canvas != null && canvas.handwritingEnabled()),
                 Map.entry("canvasAi", canvasAi.getIfAvailable() != null && canvasAi.getIfAvailable().enabled()),
                 Map.entry("canvasAiHistory", canvasAi.getIfAvailable() != null && canvasAi.getIfAvailable().historyAvailable()),

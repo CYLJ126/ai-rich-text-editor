@@ -17,11 +17,7 @@ import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextRequest;
-import com.arte.ai.pojo.execution.ExecutionOptions;
-import com.arte.ai.pojo.execution.Invocation;
-import com.arte.ai.pojo.execution.InvocationRequest;
-import com.arte.ai.pojo.execution.InvocationResult;
-import com.arte.ai.pojo.execution.InvocationSubmission;
+import com.arte.ai.pojo.execution.*;
 import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.generation.GenerationOptions;
 import com.arte.ai.pojo.generation.GenerationRequest;
@@ -48,7 +44,7 @@ import static com.arte.core.enums.ResultCodeEnum.*;
 
 /** 使用原模型发布执行独立、可查账的文章意图判别。 */
 @Service
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.article.writing.enabled", "arte.article.search.chat.auto-enabled"},
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.article.writing.enabled", "arte.article.search.chat.enabled"},
         havingValue = "true")
 public final class ArticleQuestionClassifier {
     public static final String RULE_VERSION = "article-question-v1";

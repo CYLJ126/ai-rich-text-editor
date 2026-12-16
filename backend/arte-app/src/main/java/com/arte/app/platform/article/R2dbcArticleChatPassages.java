@@ -1,8 +1,8 @@
 package com.arte.app.platform.article;
 
+import com.arte.ai.application.context.ChatMaterialPreparation;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.application.support.TextInputs;
-import com.arte.ai.application.context.ChatMaterialPreparation;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.reference.SourceRef;
 import com.arte.ai.pojo.context.ContextSnapshot;
@@ -19,12 +19,12 @@ import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
-import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -62,7 +62,7 @@ public final class R2dbcArticleChatPassages implements ArticleAiContextAdapter.C
                                     ObjectProvider<ArticleChatAutoPreparation> automatic,
                                     ObjectProvider<ArticleChatVersionIndex> versions,
                                     ObjectProvider<ArticleChatQueryRewriter> rewriter,
-                                    @Value("${arte.article.search.chat.contextual-bm25:false}") boolean contextualBm25) {
+                                    @Value("${arte.article.search.chat.contextual-bm25:true}") boolean contextualBm25) {
         this(database, transactions, sources, retrieval, topK, trialCache.getIfAvailable(), automatic, versions, rewriter, contextualBm25);
     }
 
