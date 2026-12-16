@@ -5932,7 +5932,7 @@ class R2dbcMySqlIT {
         var scope = new Scope(RUN + "-archive-import-tenant", RUN + "-archive-import-workspace");
         byte[] attachment = "原始文件正文".getBytes(StandardCharsets.UTF_8);
         var entries = new HashMap<>(Map.of(
-                "project/a.md", "# 标题\n\n[附件](../files/notes.txt)".getBytes(StandardCharsets.UTF_8),
+                "project/a.md", "# 标题\n\n[附件](../files/notes.txt)\n\n![缺图](../files/missing.png)".getBytes(StandardCharsets.UTF_8),
                 "project/sub/b.markdown", "- 第二篇".getBytes(StandardCharsets.UTF_8),
                 "files/notes.txt", attachment));
         byte[] unreferenced = new byte[7 * 1024 * 1024];
@@ -5958,14 +5958,21 @@ class R2dbcMySqlIT {
             var preview = service.previewMarkdownArchive(auth, scope, new java.io.ByteArrayInputStream(archive), archive.length).block(DEADLINE);
             assertEquals(List.of("project/a.md", "project/sub/b.markdown"), preview.paths());
             assertEquals(1, preview.attachmentCount());
+            var issue = preview.reviews().getFirst().issues().getFirst();
+            assertEquals("MISSING_RESOURCE", issue.code());
+            assertEquals(5, issue.line());
             var meta = new CommandMeta(RUN + "-archive-import", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.MARKDOWN_IMPORT_COMPATIBILITY_REQUIRED,
+                    assertThrows(ArticleFailure.class, () -> service.importMarkdownArchive(auth, meta, scope,
+                            preview.uploadId(), preview.digest(), false).block(DEADLINE)).code());
+            assertEquals(0L, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
             assertEquals("archive rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    service.importMarkdownArchive(auth, meta, scope, preview.uploadId(), preview.digest())
+                    service.importMarkdownArchive(auth, meta, scope, preview.uploadId(), preview.digest(), true)
                             .then(Mono.error(new IllegalStateException("archive rollback")))).block(DEADLINE)).getMessage());
             for (String table : List.of("arte_article_folder", "arte_article_document", "arte_article_attachment")) {
                 assertEquals(0L, countOrganizationRows(table, "tenant_id", scope.tenantId()));
             }
-            var imported = service.importMarkdownArchive(auth, meta, scope, preview.uploadId(), preview.digest()).block(DEADLINE);
+            var imported = service.importMarkdownArchive(auth, meta, scope, preview.uploadId(), preview.digest(), true).block(DEADLINE);
             assertEquals(preview.paths(), imported.value().articles().stream().map(item -> item.path()).toList());
             assertEquals(2L, countOrganizationRows("arte_article_folder", "tenant_id", scope.tenantId()));
             assertEquals(2L, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
@@ -5982,13 +5989,13 @@ class R2dbcMySqlIT {
                             """).bind("article", first.articleId()).mapValue(String.class).one().block(DEADLINE);
             var download = queries.attachmentDownload(auth, scope, file, first.articleId(), 1L, null).block(DEADLINE);
             assertArrayEquals(attachment, Flux.from(download.bytes().apply(0L, (long) attachment.length)).blockLast(DEADLINE));
-            var replay = service.importMarkdownArchive(auth, meta, scope, preview.uploadId(), preview.digest()).block(DEADLINE);
+            var replay = service.importMarkdownArchive(auth, meta, scope, preview.uploadId(), preview.digest(), true).block(DEADLINE);
             assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
             assertEquals(imported.value(), replay.value());
             assertEquals(imported.operationId(), replay.operationId());
             assertEquals(com.arte.article.contract.ArticleErrorCode.MARKDOWN_IMPORT_EXPIRED,
                     assertThrows(ArticleFailure.class, () -> service.importMarkdownArchive(auth,
-                                    new CommandMeta(RUN + "-archive-import-new-key", RUN), scope, preview.uploadId(), preview.digest())
+                                    new CommandMeta(RUN + "-archive-import-new-key", RUN), scope, preview.uploadId(), preview.digest(), true)
                             .block(DEADLINE)).code());
         } finally {
             var tenant = scope.tenantId();

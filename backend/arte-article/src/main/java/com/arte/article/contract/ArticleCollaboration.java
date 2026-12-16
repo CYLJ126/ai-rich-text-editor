@@ -1,5 +1,6 @@
 package com.arte.article.contract;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.core.pojo.platform.Scope;
@@ -273,7 +274,19 @@ public final class ArticleCollaboration {
     public record ImportedArticle(String path, String articleId) {
     }
 
-    public record ImportBatch(List<ImportedArticle> articles) {
+    public record ImportedFolder(String path, String folderId) {
+    }
+
+    public record ImportBatch(List<ImportedArticle> articles,
+                              @JsonInclude(JsonInclude.Include.NON_EMPTY)
+                              List<ImportedFolder> folders) {
+        public ImportBatch {
+            folders = folders == null ? List.of() : List.copyOf(folders);
+        }
+
+        public ImportBatch(List<ImportedArticle> articles) {
+            this(articles, List.of());
+        }
     }
 
     /**

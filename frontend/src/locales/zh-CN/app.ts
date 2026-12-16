@@ -690,7 +690,7 @@ export default {
 
   // components/Article/extension/image/image-input-dialog.tsx
   'app.article.image.imageinputdialog.uploadImage': '上传图片',
-  'app.article.image.imageinputdialog.uploadFormats': '请选择 PNG、JPEG、GIF 或 SVG 图片。',
+  'app.article.image.imageinputdialog.uploadFormats': '请选择 PNG、JPEG、GIF、WebP 或 SVG 图片。',
   'app.article.image.imageinputdialog.087fcf11': '图片高度',
   'app.article.image.imageinputdialog.0dab141a': '图片内容说明',
   'app.article.image.imageinputdialog.13ae2a60': '插入图片',
@@ -2081,7 +2081,7 @@ export default {
   'app.article.article.articlecovermodal.invalidAddress': '请输入有效的 HTTPS 图片直链或以 / 开头的站内图片路径。',
   'app.article.article.articlecovermodal.previewLoading': '正在加载封面预览…',
   'app.article.article.articlecovermodal.previewFailed': '无法加载此图片，请检查地址和访问权限。',
-  'app.article.article.articlecovermodal.invalidFile': '请选择 8 MiB 以内的 PNG、JPEG、GIF 或 SVG 图片。',
+  'app.article.article.articlecovermodal.invalidFile': '请选择 8 MiB 以内的 PNG、JPEG、GIF、WebP 或 SVG 图片。',
   'app.article.article.articlecovermodal.svgTooLarge': 'SVG 文件大小须在 1 MiB 以内。',
   'app.article.article.articlecovermodal.15c989b4': '封面保存失败',
   'app.article.article.articlecovermodal.20028740': '封面已保存',

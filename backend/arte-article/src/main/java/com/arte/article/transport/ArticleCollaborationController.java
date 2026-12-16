@@ -382,13 +382,13 @@ public class ArticleCollaborationController {
                 });
     }
 
-    public record ArchiveImport(Scope scope, String uploadId, String digest) {
+    public record ArchiveImport(Scope scope, String uploadId, String digest, boolean compatible) {
     }
 
     @PostMapping(path = "/imports/markdown-archive/commit", consumes = "application/json")
     public Mono<ResultContext<?>> importMarkdownArchive(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                                         @RequestBody ArchiveImport body) {
-        return revisions.importMarkdownArchive(authentication, meta(key), body.scope(), body.uploadId(), body.digest())
+        return revisions.importMarkdownArchive(authentication, meta(key), body.scope(), body.uploadId(), body.digest(), body.compatible())
                 .map(ResultContext::success);
     }
 

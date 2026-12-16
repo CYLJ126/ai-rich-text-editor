@@ -26,6 +26,7 @@ export default function ArticleWritingPage({
                                              publicTags,
                                              governance,
                                              collaboration,
+                                             distributedImport,
                                              canvasWriting,
                                              canvasHandwriting,
                                              canvasAi,
@@ -49,6 +50,7 @@ export default function ArticleWritingPage({
   automation?: boolean;
   automationAgent?: boolean;
   collaboration: boolean;
+  distributedImport?: boolean;
   canvasWriting?: boolean;
   canvasHandwriting?: boolean;
   canvasAi?: boolean;
@@ -127,6 +129,7 @@ export default function ArticleWritingPage({
         organization,
         governance,
         collaboration,
+        distributedImport,
         keywordSearch,
         esProjection,
         keyword,

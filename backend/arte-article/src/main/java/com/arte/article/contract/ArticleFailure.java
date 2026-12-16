@@ -37,6 +37,10 @@ public final class ArticleFailure extends RuntimeException {
         return documentIssue;
     }
 
+    public static ArticleFailure withReason(ArticleErrorCode code, String reason) {
+        return new ArticleFailure(code, new DocumentIssue(List.of(), reason));
+    }
+
     public static ArticleFailure invalidDocument(List<Integer> path, String reason) {
         return new ArticleFailure(ArticleErrorCode.INVALID_DOCUMENT, new DocumentIssue(List.copyOf(path), reason));
     }

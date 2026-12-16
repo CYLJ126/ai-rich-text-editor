@@ -137,6 +137,17 @@ arte.article.attachments.qiniu.access-key=
 arte.article.attachments.qiniu.secret-key=
 arte.article.attachments.qiniu.bucket=
 arte.article.attachments.qiniu.domain=
+
+# 批量 Markdown ZIP 的跨实例任务，所有实例使用同一个独立私有桶。
+# 先执行 arte-article-import-task-ddl-mysql.sql 并配置临时桶 3 天对象生命周期。
+arte.article.distributed-import.enabled=false
+arte.article.distributed-import.ui-enabled=true
+arte.article.distributed-import.accepting=true
+arte.article.distributed-import.qiniu.access-key=
+arte.article.distributed-import.qiniu.secret-key=
+arte.article.distributed-import.qiniu.bucket=
+arte.article.distributed-import.qiniu.domain=
+arte.article.distributed-import.qiniu.upload-origin=
 # ============= 文章附件配置 end =============
 
 # ============= AI 数据库模式配置 start =============

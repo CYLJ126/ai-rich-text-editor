@@ -8,6 +8,7 @@ import com.arte.article.application.ArticleSemanticSearchService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.core.pojo.ResultContext;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,8 +25,13 @@ import java.util.Map;
 @RestController("articleCapabilitiesController")
 @PreAuthorize("isAuthenticated()")
 public class ArticleCapabilitiesController {
-    @org.springframework.beans.factory.annotation.Value("${arte.article.search.chat.enabled:false}")
+
+    @Value("${arte.article.search.chat.enabled:false}")
     private boolean chatRetrievalEnabled;
+    @Value("${arte.article.distributed-import.enabled:false}")
+    private boolean distributedImportEnabled;
+    @Value("${arte.article.distributed-import.ui-enabled:true}")
+    private boolean distributedImportUiEnabled;
 
     /**
      * 前端可查询的文章协议版本和已装配能力。
@@ -103,7 +109,7 @@ public class ArticleCapabilitiesController {
                 Map.entry("chatPassageVersions", chatPassages),
                 Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
                 Map.entry("publication", collaborative), Map.entry("publicTags", organized),
-                Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
+                Map.entry("collaboration", collaborative), Map.entry("distributedImport", collaborative && distributedImportEnabled && distributedImportUiEnabled), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null),
                 Map.entry("chatChapterReview", automated && chatRetrievalEnabled),
                 Map.entry("canvasWriting", canvas != null && canvas.enabled()), Map.entry("canvasHandwriting", canvas != null && canvas.handwritingEnabled()),

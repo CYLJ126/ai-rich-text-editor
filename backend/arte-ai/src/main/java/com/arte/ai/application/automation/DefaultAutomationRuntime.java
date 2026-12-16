@@ -42,6 +42,9 @@ import java.util.stream.Collectors;
 
 import static com.arte.ai.application.auth.AdmissionAuthorization.INVOKE;
 import static com.arte.ai.application.auth.AdmissionAuthorization.READ;
+import static com.arte.ai.pojo.automation.Automation.STANDARD_OUTPUT_TOKENS;
+import static com.arte.ai.pojo.automation.Automation.WRITING_INSTRUCTION_CHARS;
+import static com.arte.ai.pojo.automation.Automation.WRITING_OUTPUT_LEDGER_BYTES;
 
 /**
  * 按固定意图保存检查点，付费步骤复用 AI 调用受理、结算和读取权限。

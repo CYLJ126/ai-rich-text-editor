@@ -1358,7 +1358,7 @@ describe('原版文章内容页', () => {
 
   it('只在上传超限时显示附件名额提示，选定可插入文件后关闭提示', async () => {
     const document = JSON.parse(detail.document.canonicalJson);
-    document.content.push(...Array.from({length: 255}, (_, index) => ({
+    document.content.push(...Array.from({length: 511}, (_, index) => ({
       type: 'fileAttachment',
       attrs: {nodeId: `file-block-${index}`, attachmentId: 'existing-file', name: '已有资料.pdf'},
     })));
@@ -1395,7 +1395,7 @@ describe('原版文章内容页', () => {
     const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
     act(() => {
       area.editor.commands.insertContentAt(1, '需要保留的修改。');
-      area.editor.commands.insertContentAt(area.editor.state.doc.content.size, Array.from({length: 257}, (_, index) => ({
+      area.editor.commands.insertContentAt(area.editor.state.doc.content.size, Array.from({length: 513}, (_, index) => ({
         type: 'fileAttachment', attrs: {nodeId: `overflow-${index}`, attachmentId: 'same-file', name: '同一份资料.pdf'},
       })));
     });
@@ -1405,13 +1405,14 @@ describe('原版文章内容页', () => {
     expect(submitArticleWrite).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', {name: '管理正文附件'}));
     const manager = within(await screen.findByRole('dialog', {name: '管理正文附件'}));
-    fireEvent.click(manager.getByRole('checkbox', {name: /正文第 257 处/}));
-    expect(manager.getByText(/移除后 256 \/ 256/)).toBeVisible();
+    const lastReference = manager.getByText(/正文第 513 处/).closest('label')!;
+    fireEvent.click(within(lastReference).getByRole('checkbox'));
+    expect(manager.getByText(/移除后 512 \/ 512/)).toBeVisible();
     fireEvent.click(manager.getByRole('button', {name: '移除所选引用'}));
     await waitFor(() => expect(screen.queryByText('正文附件超限')).not.toBeInTheDocument());
     expect(area.editor.getText()).toContain('需要保留的修改。');
-    expect(area.editor.getJSON().content?.some(node => node.attrs?.nodeId === 'overflow-256')).toBe(false);
-    expect(area.editor.getJSON().content?.filter(node => node.attrs?.attachmentId === 'same-file')).toHaveLength(256);
+    expect(area.editor.getJSON().content?.some(node => node.attrs?.nodeId === 'overflow-512')).toBe(false);
+    expect(area.editor.getJSON().content?.filter(node => node.attrs?.attachmentId === 'same-file')).toHaveLength(512);
     fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
     await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledTimes(1));
   });
@@ -1422,7 +1423,7 @@ describe('原版文章内容页', () => {
       id: 'new-file', name: file.name, mediaType: 'application/octet-stream', version: 1,
     });
     vi.mocked(submitArticleWrite).mockRejectedValueOnce(new AiApiError(422, {
-      code: 'ATTACHMENT_REFERENCE_LIMIT', desc: '每版正文最多引用 256 个附件',
+      code: 'ATTACHMENT_REFERENCE_LIMIT', desc: '每版正文最多引用 512 个附件',
     }));
     openArticle({}, true);
     const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
@@ -2036,9 +2037,9 @@ describe('原版文章内容页', () => {
     })));
   });
 
-  it('允许一次粘贴 256 个正文附件，超限时不请求复制附件', async () => {
+  it('允许一次粘贴 512 个正文附件，超限时不请求复制附件', async () => {
     const source = detail.article.scope;
-    const ids = Array.from({length: 256}, (_, index) => `pasted-file-${index}`);
+    const ids = Array.from({length: 512}, (_, index) => `pasted-file-${index}`);
     const from = new Editor({
       extensions: [...articleV1Extensions(true), ArticleAttachmentClipboard.configure({source})],
       content: {
@@ -2058,12 +2059,12 @@ describe('原版文章内容页', () => {
     const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
 
     fireEvent.paste(area, {clipboardData});
-    expect(await screen.findByRole('button', {name: '下载 pasted-file-255.pdf'})).toBeVisible();
+    expect(await screen.findByRole('button', {name: '下载 pasted-file-511.pdf'})).toBeVisible();
     expect(screen.queryByText(/正文附件剩余名额|正文附件超限/)).not.toBeInTheDocument();
     expect(copyAttachmentsForPaste).toHaveBeenCalledExactlyOnceWith(source, {scope: source, articleId: 'doc'}, ids);
 
     fireEvent.paste(area, {clipboardData});
-    expect(await screen.findByText(/本次要插入 256 个，还能插入 0 个/)).toBeVisible();
+    expect(await screen.findByText(/本次要插入 512 个，还能插入 0 个/)).toBeVisible();
     expect(copyAttachmentsForPaste).toHaveBeenCalledTimes(1);
   });
 
@@ -2089,7 +2090,7 @@ describe('原版文章内容页', () => {
       }
     });
     const document = JSON.parse(detail.document.canonicalJson);
-    document.content.push(...Array.from({length: 255}, (_, index) => ({
+    document.content.push(...Array.from({length: 511}, (_, index) => ({
       type: 'fileAttachment', attrs: {nodeId: `before-${index}`, attachmentId: 'existing', name: '已有.pdf'},
     })));
     openArticle({document: {...detail.document, canonicalJson: JSON.stringify(document)}}, true);
@@ -2385,6 +2386,7 @@ describe('原版文章内容页', () => {
   it.each([
     ['封面.png', 'image/png'],
     ['封面.svg', 'image/svg+xml'],
+    ['封面.webp', 'image/webp'],
   ])('上传 %s 为私有封面，重新打开可预览并能清除', async (name, mediaType) => {
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL() {
@@ -3274,7 +3276,7 @@ describe('原版文章内容页', () => {
 
   it.each([false, true])('对比后确认重新加载，远端再更新时保留本地内容（更新=%s）', async remoteChanged => {
     vi.mocked(submitArticleWrite).mockRejectedValueOnce(new AiApiError(422, {
-      code: 'ATTACHMENT_REFERENCE_LIMIT', desc: '每版正文最多引用 256 个附件',
+      code: 'ATTACHMENT_REFERENCE_LIMIT', desc: '每版正文最多引用 512 个附件',
     }));
     const remote: ArticleDetail = {
       ...detail, article: {...detail.article, articleVersion: 6, revisionNo: 4, title: '对比看到的远端标题'},

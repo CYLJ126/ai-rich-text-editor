@@ -25,6 +25,19 @@ import reactor.core.publisher.Mono;
 public class ArticlePersistenceConfiguration {
 
     @Bean
+    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.distributed-import.enabled"}, havingValue = "true")
+    ConnectionFactoryInitializer articleImportSchemaCheck(ConnectionFactory connectionFactory) {
+        ConnectionFactoryInitializer initializer = new ConnectionFactoryInitializer();
+        initializer.setConnectionFactory(connectionFactory);
+        initializer.setDatabasePopulator(connection -> Flux.just(
+                        "SELECT request_hash, cleanup_epoch FROM arte_article_import_task WHERE 1 = 0",
+                        "SELECT upload_id FROM arte_article_import_artifact WHERE 1 = 0",
+                        "SELECT security_epoch FROM arte_rbac_user WHERE 1 = 0")
+                .concatMap(sql -> probe(connection, sql), 1).then());
+        return initializer;
+    }
+
+    @Bean
     @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
     ArticleSearchFallbackGate articleSearchFallbackGate(ArticleSearchFallbackProperties properties, ObjectProvider<MeterRegistry> registries) {
         return new ArticleSearchFallbackGate(properties, registries.getIfUnique());

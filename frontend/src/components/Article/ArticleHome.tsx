@@ -549,6 +549,11 @@ export default function ArticleHome({
                                                                             workspace
                                                                           })}/>}
       {activeImport && importWorkspace && <ArticleWorkspaceCollaboration kind="import" scope={importWorkspace.scope}
+                                                                         distributedImport={capabilities.data?.distributedImport === true}
+                                                                         targetFolderId={selectedFolder && sameScope(selectedFolder.folder.scope, importWorkspace.scope)
+                                                                           ? selectedFolder.folder.id : undefined}
+                                                                         targetFolderLabel={selectedFolder && sameScope(selectedFolder.folder.scope, importWorkspace.scope)
+                                                                           ? selectedFolder.path : undefined}
                                                                          panelTitle={i18nText('app.article.article.articlehome.importTitle', {workspace: importWorkspace.name})}
                                                                          close={() => setImport()}
                                                                          onImported={() => {

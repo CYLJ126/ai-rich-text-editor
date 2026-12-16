@@ -713,7 +713,7 @@ export default {
 
   // components/Article/extension/image/image-input-dialog.tsx
   'app.article.image.imageinputdialog.uploadImage': 'Upload image',
-  'app.article.image.imageinputdialog.uploadFormats': 'Choose a PNG, JPEG, GIF, or SVG image.',
+  'app.article.image.imageinputdialog.uploadFormats': 'Choose a PNG, JPEG, GIF, WebP, or SVG image.',
   'app.article.image.imageinputdialog.087fcf11': 'Image Height',
   'app.article.image.imageinputdialog.0dab141a': 'Image Alt Text',
   'app.article.image.imageinputdialog.13ae2a60': 'Insert Image',
@@ -2170,7 +2170,7 @@ export default {
   'app.article.article.articlecovermodal.invalidAddress': 'Enter an HTTPS image URL or a site image path starting with /.',
   'app.article.article.articlecovermodal.previewLoading': 'Loading cover preview…',
   'app.article.article.articlecovermodal.previewFailed': 'This image could not be loaded. Check the address and access permissions.',
-  'app.article.article.articlecovermodal.invalidFile': 'Choose a PNG, JPEG, GIF, or SVG image of up to 8 MiB.',
+  'app.article.article.articlecovermodal.invalidFile': 'Choose a PNG, JPEG, GIF, WebP, or SVG image of up to 8 MiB.',
   'app.article.article.articlecovermodal.svgTooLarge': 'SVG files must be 1 MiB or smaller.',
   'app.article.article.articlecovermodal.15c989b4': 'Failed to Save Cover',
   'app.article.article.articlecovermodal.20028740': 'Cover Saved',

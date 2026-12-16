@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -116,6 +117,85 @@ class ArticleMarkdownImportStagingTest {
         try (var overflow = ArticleMarkdownImportStaging.Directory.create(temp.resolve("overflow"))) {
             assertCode(MARKDOWN_ARCHIVE_EXPANDED_LIMIT, () -> ArticleMarkdownArchive.parse(zip, overflow.path,
                     CODEC, true, ArticleMarkdownArchive.MAX_EXPANDED_BYTES - 1));
+        }
+    }
+
+    @Test
+    void reportsSourceLinesAndRequiresConsentForLossyConversions() throws Exception {
+        byte[] webp = Base64.getDecoder().decode("UklGRhwAAABXRUJQVlA4TA8AAAAvA4AAAAcQ/Y/+ByKi/wEA");
+        Path zip = temp.resolve("review.zip");
+        String markdown = String.join("\n", "# Sample", "", "![图](img/cover.webp)   ", "",
+                "<img src=\"img/cover.webp\" alt=\"封面\" style=\"zoom:115%\" />", "",
+                "![缺图](img/missing.webp)", "", "| A | B |", "| --- | --- |", "| 1 | 2 |", "",
+                "<script>unsafe</script>", "", "正文 <font color='#FF0000'>颜色</font> 后续", "",
+                "- ![列表图片](img/cover.webp)", "");
+        try (var output = new ZipOutputStream(Files.newOutputStream(zip))) {
+            entry(output, "sample.md", markdown.getBytes(UTF_8));
+            entry(output, "img/cover.webp", webp);
+        }
+        try (var directory = ArticleMarkdownImportStaging.Directory.create(temp.resolve("review"))) {
+            var parsed = ArticleMarkdownArchive.parse(zip, directory.path, CODEC, true,
+                    ArticleMarkdownArchive.MAX_EXPANDED_BYTES);
+            var file = parsed.reviews().getFirst();
+            assertEquals(3, file.attachmentReferences());
+            assertEquals(2, file.repairedCount());
+            assertEquals(4, file.compatibilityCount());
+            assertEquals(0, file.blockingCount());
+            assertTrue(file.issues().stream().anyMatch(issue -> issue.code().equals("EMPTY_TEXT") && issue.line() == 3));
+            assertTrue(file.issues().stream().anyMatch(issue -> issue.code().equals("HTML_IMAGE") && issue.line() == 5));
+            assertTrue(file.issues().stream().anyMatch(issue -> issue.code().equals("MISSING_RESOURCE")
+                    && issue.line() == 7 && issue.resource().equals("img/missing.webp")));
+            assertTrue(file.issues().stream().anyMatch(issue -> issue.code().equals("TABLE_AS_TEXT") && issue.line() == 9));
+            assertTrue(file.issues().stream().anyMatch(issue -> issue.code().equals("LIST_PARAGRAPH") && issue.line() == 17));
+            assertCode(MARKDOWN_IMPORT_COMPATIBILITY_REQUIRED, () -> parsed.requireConfirmation(false));
+            parsed.requireConfirmation(true);
+            assertEquals(1, parsed.assets().size());
+            assertEquals("image/webp", parsed.assets().getFirst().mediaType());
+            String result = parsed.documents().getFirst().input().canonicalJson();
+            assertTrue(result.contains("img/missing.webp"));
+            assertTrue(result.contains("| A | B |"));
+            assertTrue(result.contains("<script>unsafe</script>"));
+            assertTrue(result.contains("#FF0000"));
+            assertFalse(result.contains("<font"));
+        }
+
+        assertDoesNotThrow(() -> ArticleAttachmentService.inspect("image/webp", webp));
+        var publicImage = ArticleDeliveryService.raster(new com.arte.article.contract.ArticleCollaboration.Binary(
+                "cover.webp", "image/webp", webp));
+        assertEquals("image/png", publicImage.mediaType());
+        byte[] animated = Base64.getDecoder().decode("UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAwAAAgAAQU5JTQYAAAD/////AABBTk1G"
+                + "KAAAAAAAAAAAAAMAAAIAAGQAAAJWUDhMDwAAAC8DgAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAIAAGQAAAJWUDhM"
+                + "DwAAAC8DgAAABxDR//4HIqL/AQA=");
+        assertCode(ATTACHMENT_WEBP_ANIMATED, () -> ArticleAttachmentService.inspect("image/webp", animated));
+    }
+
+    @Test
+    void distinguishesZipEntriesFromRepeatedDocumentReferences() throws Exception {
+        Path zip = temp.resolve("boundaries.zip");
+        for (int entries : new int[]{1024, 1025}) {
+            try (var output = new ZipOutputStream(Files.newOutputStream(zip))) {
+                entry(output, "a.md", "[附件](file.txt)\n\n".repeat(512).getBytes(UTF_8));
+                entry(output, "b.md", "[附件](file.txt)\n\n".repeat(513).getBytes(UTF_8));
+                entry(output, "file.txt", "attachment".getBytes(UTF_8));
+                for (int count = 3; count < entries; count++) entry(output, "unused-" + count, new byte[]{1});
+            }
+            try (var directory = ArticleMarkdownImportStaging.Directory.create(temp.resolve("entries-" + entries))) {
+                if (entries == 1025) {
+                    assertCode(LIMIT_EXCEEDED, () -> ArticleMarkdownArchive.parse(zip, directory.path, CODEC, true,
+                            ArticleMarkdownArchive.MAX_EXPANDED_BYTES));
+                    continue;
+                }
+                var parsed = ArticleMarkdownArchive.parse(zip, directory.path, CODEC, true,
+                        ArticleMarkdownArchive.MAX_EXPANDED_BYTES);
+                assertEquals(1, parsed.documents().size());
+                assertEquals(1, parsed.assets().size());
+                assertEquals(512, parsed.reviews().getFirst().attachmentReferences());
+                assertEquals(1, parsed.reviews().getLast().blockingCount());
+                var issue = parsed.reviews().getLast().issues().getFirst();
+                assertEquals("ATTACHMENT_REFERENCE_LIMIT", issue.code());
+                assertTrue(issue.message().contains("513"));
+                assertCode(MARKDOWN_IMPORT_BLOCKED, () -> parsed.requireConfirmation(true));
+            }
         }
     }
 

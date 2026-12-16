@@ -59,6 +59,7 @@ export function ArticleWritingHome({
                                      organization,
                                      governance,
                                      collaboration,
+                                     distributedImport,
                                      keywordSearch,
                                      esProjection,
                                      keyword = '',
@@ -79,6 +80,7 @@ export function ArticleWritingHome({
   organization: boolean;
   governance?: boolean;
   collaboration?: boolean;
+  distributedImport?: boolean;
   keywordSearch?: boolean;
   esProjection?: boolean;
   keyword?: string;
@@ -492,6 +494,7 @@ export function ArticleWritingHome({
       <ArticleProjectionPanel scope={panelScope} onClose={() => setWorkspacePanel(undefined)}/>}
     {workspacePanel && workspacePanel !== 'projection' && panelScope &&
       <ArticleWorkspaceCollaboration kind={workspacePanel} scope={panelScope}
+                                                                    distributedImport={distributedImport}
                                                                     close={() => {
                                                                       setWorkspacePanel(undefined);
                                                                       if (workspacePanel === 'trash') load();

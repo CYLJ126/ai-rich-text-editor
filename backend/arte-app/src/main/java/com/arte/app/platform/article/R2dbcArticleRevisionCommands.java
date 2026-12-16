@@ -9,6 +9,7 @@ import com.arte.app.platform.article.R2dbcArticleDocumentWriteStore.RevisionChan
 import com.arte.app.platform.article.R2dbcArticleOrganizationStore.CurrentFolder;
 import com.arte.app.platform.article.R2dbcArticleOrganizationStore.FolderArticleCandidate;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService.CurrentActor;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
@@ -121,8 +122,28 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.arte.article.application.ArticleCollectionService.COLLECTION_VIEW_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.DELIVERY_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.EXPORT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.IMPORT_BATCH_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.POLICY_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.THREAD_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.TRASH_BATCH_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.TRASH_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.article.contract.ArticleOrganization.COLLECTION_RESULT;
+import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
+import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
+import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
+import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
+import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
+import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
+import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
 import static com.arte.article.contract.ArticleSearch.REBUILD_RESULT;
+import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
+import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
+import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.article.pojo.ArticleContentLimits.MAX_ATTACHMENT_REFERENCES;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
@@ -240,20 +261,23 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     @Override
     public Mono<CommandReceipt<SaveReceipt>> create(Authentication authentication, Create input) {
-        var content = codec.validate(input.document());
-        var actor = identities.requireCurrentActor(authentication);
-        var scope = input.scope();
-        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
-        var meta = input.meta();
+        return create(identities.requireCurrentActor(authentication), input);
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> create(Mono<CurrentActor> actor, Create input) {
+        Document content = codec.validate(input.document());
+        Scope scope = input.scope();
+        CommandScope range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        CommandMeta meta = input.meta();
         String digest = DefaultCommandExecutor.digest(input.sharingConfirmation() == null
                 ? Arrays.asList(input.folderId(), input.title(), content.digest())
                 : Arrays.asList(input.folderId(), input.title(), content.digest(), input.sharingConfirmation()));
         return transactions.required(() -> actor.flatMap(current -> {
-            var principal = current.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), range, "article:create", meta.operationKey());
+            Principal principal = current.actor().principal();
+            CommandIdentity identity = new CommandIdentity(principal.subjectId(), range, "article:create", meta.operationKey());
             return access.requireCreate(principal, scope, input.folderId()).flatMap(snapshot -> receipts.findCurrent(identity)
                     .flatMap(saved -> {
-                        var receipt = savedSave(saved, digest, meta);
+                        SaveReceipt receipt = savedSave(saved, digest, meta);
                         return access.requireRead(principal, new Target(scope, receipt.articleId()), snapshot).then(replayed(saved, receipt));
                     })
                     .switchIfEmpty(Mono.defer(() -> sharing.confirm(scope, ARTICLE_FOLDER, input.folderId(), principal.subjectId(), input.sharingConfirmation())
@@ -625,12 +649,19 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     @Override
     public Mono<CommandReceipt<Attachment>> createAttachmentTicket(Authentication authentication, CommandMeta meta, Scope scope,
                                                                  String name, String media, long size, String digest) {
-        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        return createAttachmentTicket(identities.requireCurrentActor(authentication), meta, scope, name, media, size, digest);
+    }
+
+    private Mono<CommandReceipt<Attachment>> createAttachmentTicket(Mono<CurrentActor> actor, CommandMeta meta, Scope scope,
+                                                                     String name, String media, long size, String digest) {
+        if (!attachmentsEnabled) {
+            return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        }
         String label = ArticleAttachmentService.validateManifest(name, media, size, digest);
         String request = DefaultCommandExecutor.digest(List.of(label, media, Long.toString(size), digest));
-        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
-            var principal = actor.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+        return transactions.required(() -> actor.flatMap(current -> {
+            Principal principal = current.actor().principal();
+            CommandIdentity identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
                     "article:attachment:ticket", meta.operationKey());
             return access.requireWorkspaceAction(principal, scope, ARTICLE_ATTACHMENT_CREATE).flatMap(snapshot ->
                     receipts.findCurrent(identity).flatMap(stored -> replayAttachment(stored, request, meta, scope, principal))
@@ -742,16 +773,21 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<CommandReceipt<Attachment>> completeAttachmentReady(Authentication authentication, CommandMeta meta, Target target,
                                                                      Attachment prepared, String originalDigest, byte[] payload, Mono<Void> parts) {
-        var scope = target.scope();
+        return completeAttachmentReady(identities.requireCurrentActor(authentication), meta, target, prepared, originalDigest, payload, parts);
+    }
+
+    private Mono<CommandReceipt<Attachment>> completeAttachmentReady(Mono<CurrentActor> actor, CommandMeta meta, Target target,
+                                                                     Attachment prepared, String originalDigest, byte[] payload, Mono<Void> parts) {
+        Scope scope = target.scope();
         String request = DefaultCommandExecutor.digest(List.of(target.articleId(), originalDigest));
-        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
-            var principal = actor.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+        return transactions.required(() -> actor.flatMap(currentActor -> {
+            Principal principal = currentActor.actor().principal();
+            CommandIdentity identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
                     "article:attachment:complete", meta.operationKey());
             return access.requireWorkspaceAction(principal, scope, ARTICLE_ATTACHMENT_CREATE)
                     .then(receipts.findCurrent(identity)).flatMap(stored -> replayAttachment(stored, request, meta, scope, principal))
                     .switchIfEmpty(Mono.defer(() -> ownedAttachment(principal, target).flatMap(current -> {
-                        var accepted = PlatformTimes.businessNow(clock);
+                        Instant accepted = PlatformTimes.businessNow(clock);
                         if (!"UPLOADING".equals(current.state()) || !current.expiresAt().isAfter(accepted)
                                 || !current.equals(prepared)) {
                             return Mono.error(new ArticleFailure(VERSION_CONFLICT));
@@ -898,14 +934,17 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     @Override
     public Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank) {
+        return createFolder(identities.requireCurrentActor(authentication), meta, scope, name, parentId, rank);
+    }
+
+    private Mono<CommandReceipt<Folder>> createFolder(Mono<CurrentActor> actor, CommandMeta meta, Scope scope, String name, String parentId, long rank) {
         String label = PlatformChecks.name(name);
         ArticleContracts.version(rank);
         String digest = DefaultCommandExecutor.digest(Arrays.asList(label, parentId, Long.toString(rank)));
-        var actor = identities.requireCurrentActor(authentication);
-        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        CommandScope range = new CommandScope(scope.tenantId(), scope.workspaceId());
         return transactions.required(() -> actor.flatMap(current -> {
-            var principal = current.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), range, "article:folder:create", meta.operationKey());
+            Principal principal = current.actor().principal();
+            CommandIdentity identity = new CommandIdentity(principal.subjectId(), range, "article:folder:create", meta.operationKey());
             return access.requireFolderCreate(principal, scope, parentId).flatMap(snapshot -> receipts.findCurrent(identity)
                     .flatMap(stored -> replayFolder(principal, snapshot, stored, digest, meta))
                     .switchIfEmpty(Mono.defer(() -> checkFolderAncestors(scope, parentId, null, 1, new HashSet<>())
@@ -1275,7 +1314,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                 .subscribeOn(Schedulers.boundedElastic())
                                 .doOnDiscard(ArticleMarkdownImportStaging.Upload.class, markdownImports::remove),
                         upload -> Mono.fromCallable(() -> {
-                            var preview = markdownImports.prepare(upload, input, length, codec, organizationEnabled);
+                            BatchImportPreview preview = markdownImports.prepare(upload, input, length, codec, organizationEnabled);
                             if (archiveAdditionalActions(upload.archive()).stream().anyMatch(action ->
                                     DefaultRolePermissions.workspace(action, snapshot) != AccessReasonEnum.ALLOWED)) {
                                 throw new ArticleFailure(ACCESS_DENIED);
@@ -1292,29 +1331,32 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     @Override
     public Mono<CommandReceipt<ImportBatch>> importMarkdownArchive(Authentication authentication, CommandMeta meta, Scope scope,
-                                                                   String uploadId, String digest) {
+                                                                   String uploadId, String digest, boolean compatible) {
         if (scope == null || uploadId == null || digest == null || !digest.matches("[a-f0-9]{64}")) {
             return Mono.error(new ArticleFailure(INVALID_DOCUMENT));
         }
-        String request = DefaultCommandExecutor.digest(List.of(digest));
+        String request = DefaultCommandExecutor.digest(compatible ? List.of(digest, "compatible") : List.of(digest));
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
-            var principal = current.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+            Principal principal = current.actor().principal();
+            CommandIdentity identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
                     "article:import-markdown-archive", meta.operationKey());
             return access.requireWorkspaceAction(principal, scope, ARTICLE_CREATE).flatMap(snapshot ->
                     receipts.findCurrent(identity)
                             .flatMap(stored -> replayArchiveImport(principal, snapshot, scope, stored, request, meta))
                             .switchIfEmpty(Mono.defer(() -> checkoutMarkdownArchive(uploadId, digest, principal.subjectId(), scope)
-                                    .flatMap(archive -> Flux.fromIterable(archiveAdditionalActions(archive))
-                                            .concatMap(action -> access.requireWorkspaceAction(principal, scope, action), 1)
-                                            .then(Mono.defer(() -> applyArchiveImport(authentication, meta, scope, archive,
-                                                    identity, request)))))));
+                                    .flatMap(archive -> {
+                                        archive.requireConfirmation(compatible);
+                                        return Flux.fromIterable(archiveAdditionalActions(archive))
+                                                .concatMap(action -> access.requireWorkspaceAction(principal, scope, action), 1)
+                                                .then(Mono.defer(() -> applyArchiveImport(authentication, meta, scope, archive,
+                                                        identity, request)));
+                                    }))));
         }));
     }
 
     private Mono<ArticleMarkdownArchive.Parsed> checkoutMarkdownArchive(String id, String digest, String owner, Scope scope) {
         return TransactionSynchronizationManager.forCurrentTransaction().map(manager -> {
-            var upload = markdownImports.checkout(id, digest, owner, scope);
+            ArticleMarkdownImportStaging.Upload upload = markdownImports.checkout(id, digest, owner, scope);
             try {
                 manager.registerSynchronization(new TransactionSynchronization() {
                     @Override
@@ -1345,8 +1387,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private List<Action> archiveAdditionalActions(ArticleMarkdownArchive.Parsed archive) {
         List<Action> actions = new ArrayList<>();
-        if (archive.documents().stream().anyMatch(document -> !document.folders().isEmpty())) actions.add(ARTICLE_FOLDER_CREATE);
-        if (!archive.assets().isEmpty()) actions.add(ARTICLE_ATTACHMENT_CREATE);
+        if (archive.documents().stream().anyMatch(document -> !document.folders().isEmpty())) {
+            actions.add(ARTICLE_FOLDER_CREATE);
+        }
+        if (!archive.assets().isEmpty()) {
+            actions.add(ARTICLE_ATTACHMENT_CREATE);
+        }
         return actions;
     }
 
@@ -1355,7 +1401,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         if (!stored.requestDigest().equals(request)) {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
         }
-        var receipt = stored.receipt();
+        CommandReceipt<?> receipt = stored.receipt();
         if (!IMPORT_BATCH_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
                 || !(receipt.value() instanceof ImportBatch result) || receipt.resultVersion() != 0) {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
@@ -1367,23 +1413,92 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<CommandReceipt<ImportBatch>> applyArchiveImport(Authentication authentication, CommandMeta meta, Scope scope,
             ArticleMarkdownArchive.Parsed archive, CommandIdentity identity, String digest) {
+        return applyArchiveImport(identities.requireCurrentActor(authentication), meta, scope, null, archive, identity, digest,
+                (operation, asset) -> storeArchiveAttachment(authentication, scope,
+                        ArticleFileExchangeService.derived(operation, "asset/" + asset.id(), meta), asset));
+    }
+
+    /** 核验任务目标目录及预览所需的文章、目录和附件创建权限。 */
+    Mono<Void> requireImportTaskAccess(Principal principal, Scope scope, String folder, ArticleImportTask.Preview preview) {
+        Mono<WorkspaceSnapshot> target = access.requireCreate(principal, scope, folder);
+        if (preview == null) {
+            return target.then();
+        }
+        return target.then(Mono.defer(() -> preview.folders()
+                        ? access.requireFolderCreate(principal, scope, folder).then() : Mono.empty()))
+                .then(Mono.defer(() -> preview.attachmentCount() > 0
+                        ? access.requireWorkspaceAction(principal, scope, ARTICLE_ATTACHMENT_CREATE).then() : Mono.empty()));
+    }
+
+    Mono<Void> requireImportTaskRead(Principal principal, Scope scope) {
+        return access.requireWorkspaceAction(principal, scope, WORKSPACE_READ).then();
+    }
+
+    Mono<Void> requireImportTaskReadInSnapshot(Principal principal, Scope scope) {
+        return access.displayWorkspaces(principal, Set.of(scope))
+                .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                .filter(snapshot -> DefaultRolePermissions.workspace(WORKSPACE_READ, snapshot) == AccessReasonEnum.ALLOWED)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .onErrorMap(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                        ? new ArticleFailure(NOT_FOUND) : failure).then();
+    }
+
+    /** 在任务的提交事务内创建整批文章，使用任务 ID 回放幂等回执。 */
+    Mono<CommandReceipt<ImportBatch>> commitImportTask(CurrentActor actor, ArticleImportTask.Row task,
+                                                       ArticleMarkdownArchive.Parsed archive) {
+        CommandMeta meta = new CommandMeta(task.id(), task.id());
+        Principal principal = actor.actor().principal();
+        Scope scope = task.scope();
+        CommandIdentity identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                "article:import-markdown-task", task.id());
+        String digest = DefaultCommandExecutor.digest(List.of(task.preview().planSha256(), task.mode().name()));
+        return transactions.requireActive().then(access.requireCreate(principal, scope, task.folder()))
+                .flatMap(snapshot -> receipts.findCurrent(identity)
+                        .flatMap(stored -> replayArchiveImport(principal, snapshot, scope, stored, digest, meta))
+                        .switchIfEmpty(Mono.defer(() -> {
+                            archive.requireConfirmation(task.mode() == ArticleImportTask.Mode.COMPATIBLE);
+                            return Flux.fromIterable(archiveAdditionalActions(archive))
+                                    .concatMap(action -> access.requireWorkspaceAction(principal, scope, action), 1)
+                                    .then(Mono.defer(() -> applyArchiveImport(Mono.just(actor), meta, scope, task.folder(),
+                                            archive, identity, digest, (operation, asset) -> storePreparedImportAttachment(actor, task, meta, asset))));
+                        })));
+    }
+
+    private Mono<String> storePreparedImportAttachment(CurrentActor actor, ArticleImportTask.Row task, CommandMeta meta,
+                                                        ArticleMarkdownArchive.Asset asset) {
+        CommandMeta nested = ArticleFileExchangeService.derived(task.id(), "asset/" + asset.id(), meta);
+        Mono<CurrentActor> current = Mono.just(actor);
+        return createAttachmentTicket(current, nested, task.scope(), asset.name(), asset.mediaType(), asset.size(), asset.digest())
+                .flatMap(ticket -> Mono.fromCallable(() -> Files.readAllBytes(asset.file())).subscribeOn(Schedulers.boundedElastic())
+                        .flatMap(payload -> completeAttachmentReady(current, nested,
+                                new Target(task.scope(), ticket.value().id()), ticket.value(), asset.digest(), payload, Mono.empty())
+                                .map(completed -> completed.value().id())));
+    }
+
+    private Mono<CommandReceipt<ImportBatch>> applyArchiveImport(Mono<CurrentActor> actor, CommandMeta meta, Scope scope, String root,
+            ArticleMarkdownArchive.Parsed archive, CommandIdentity identity, String digest,
+            BiFunction<String, ArticleMarkdownArchive.Asset, Mono<String>> storeAsset) {
         String operation = ids.nextId();
         Instant accepted = PlatformTimes.businessNow(clock);
-        Map<String, String> folders = new HashMap<>();
-        return Flux.fromIterable(archive.assets()).concatMap(asset -> storeArchiveAttachment(authentication, scope,
-                        ArticleFileExchangeService.derived(operation, "asset/" + asset.id(), meta), asset)
+        Map<String, String> folders = new LinkedHashMap<>();
+        return Flux.fromIterable(archive.assets()).concatMap(asset -> storeAsset.apply(operation, asset)
                         .map(id -> Map.entry(asset.id(), id)), 1)
                 .collectMap(Map.Entry::getKey, Map.Entry::getValue)
                 .flatMapMany(attachments -> Flux.fromIterable(archive.documents()).concatMap(document ->
-                        archiveFolder(authentication, scope, operation, meta, folders, document.folders(), 0, null)
+                        archiveFolder(actor, scope, operation, meta, folders, document.folders(), 0, root)
                                 .singleOptional().publishOn(Schedulers.boundedElastic())
-                                .flatMap(folder -> create(authentication, new Create(
+                                .flatMap(folder -> create(actor, new Create(
                                         ArticleFileExchangeService.derived(operation, "document/" + document.path(), meta),
                                         scope, folder.orElse(null), document.title(),
                                         ArticleFileExchangeService.remapImport(document.input().canonicalJson(), attachments))))
                                 .map(created -> new ImportedArticle(document.path(), created.value().articleId())), 1))
-                .collectList().flatMap(imported -> save(identity, digest, meta, operation, accepted, IMPORT_BATCH_RESULT,
-                        new ImportBatch(List.copyOf(imported)), 0));
+                .collectList().flatMap(imported -> {
+                    List<ImportedFolder> created = identity.commandType().equals("article:import-markdown-task")
+                            ? folders.entrySet().stream().map(entry -> new ImportedFolder(entry.getKey(), entry.getValue())).toList()
+                            : List.<ImportedFolder>of();
+                    return save(identity, digest, meta, operation, accepted, IMPORT_BATCH_RESULT,
+                            new ImportBatch(List.copyOf(imported), created), 0);
+                });
     }
 
     private Mono<String> storeArchiveAttachment(Authentication authentication, Scope scope, CommandMeta meta,
@@ -1396,15 +1511,17 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         R2dbcArticleRevisionCommands::closeUploadStream));
     }
 
-    private Mono<String> archiveFolder(Authentication authentication, Scope scope, String operation, CommandMeta meta,
+    private Mono<String> archiveFolder(Mono<CurrentActor> actor, Scope scope, String operation, CommandMeta meta,
             Map<String, String> folders, List<String> parts, int depth, String parent) {
-        if (depth == parts.size()) return Mono.justOrEmpty(parent);
+        if (depth == parts.size()) {
+            return Mono.justOrEmpty(parent);
+        }
         String path = String.join("/", parts.subList(0, depth + 1));
         String existing = folders.get(path);
-        var current = existing == null ? createFolder(authentication,
+        Mono<String> current = existing == null ? createFolder(actor,
                 ArticleFileExchangeService.derived(operation, "folder/" + path, meta), scope, parts.get(depth), parent, 0)
                 .map(saved -> saved.value().id()).doOnNext(id -> folders.put(path, id)) : Mono.just(existing);
-        return current.flatMap(id -> archiveFolder(authentication, scope, operation, meta, folders, parts, depth + 1, id));
+        return current.flatMap(id -> archiveFolder(actor, scope, operation, meta, folders, parts, depth + 1, id));
     }
 
     @Override

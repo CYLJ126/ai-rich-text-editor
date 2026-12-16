@@ -121,7 +121,8 @@ public final class ArticleDocumentCodec {
     public Document validate(DocumentInput input) {
         byte[] supplied = input.canonicalJson().getBytes(StandardCharsets.UTF_8);
         if (supplied.length > limits.maxUtf8Bytes()) {
-            throw new ArticleFailure(LIMIT_EXCEEDED);
+            throw ArticleFailure.withReason(LIMIT_EXCEEDED, "正文为 " + supplied.length + " 字节，上限为 "
+                    + limits.maxUtf8Bytes() + " 字节。");
         }
         JsonNode root;
         try {
@@ -139,7 +140,8 @@ public final class ArticleDocumentCodec {
         String canonicalJson = output.toString();
         byte[] bytes = canonicalJson.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > limits.maxUtf8Bytes()) {
-            throw new ArticleFailure(LIMIT_EXCEEDED);
+            throw ArticleFailure.withReason(LIMIT_EXCEEDED, "转换后的正文为 " + bytes.length + " 字节，上限为 "
+                    + limits.maxUtf8Bytes() + " 字节。");
         }
         try {
             return new Document(canonicalJson, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)),
@@ -188,8 +190,11 @@ public final class ArticleDocumentCodec {
         }
 
         void node(JsonNode input, int depth, boolean allowMarks) {
-            if (++count > limits.maxNodes() || depth > limits.maxDepth()) {
-                throw new ArticleFailure(LIMIT_EXCEEDED);
+            if (++count > limits.maxNodes()) {
+                throw ArticleFailure.withReason(LIMIT_EXCEEDED, "正文节点超过 " + limits.maxNodes() + " 个。");
+            }
+            if (depth > limits.maxDepth()) {
+                throw ArticleFailure.withReason(LIMIT_EXCEEDED, "正文嵌套超过 " + limits.maxDepth() + " 层。");
             }
             fields(input, NODE_KEYS, () -> issue("此处包含不支持的内容结构，请重新粘贴这一块。"));
             ObjectNode node = (ObjectNode) input;

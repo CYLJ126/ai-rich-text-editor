@@ -33,3 +33,4 @@ SOURCE
 SOURCE /arte-schema/article/arte-article-ac9-ddl-mysql.sql;
 SOURCE /arte-schema/article/arte-article-ac11-canvas-ddl-mysql.sql;
 SOURCE /arte-schema/article/arte-article-ac11-b2-canvas-ddl-mysql.sql;
+SOURCE /arte-schema/article/arte-article-import-task-ddl-mysql.sql;

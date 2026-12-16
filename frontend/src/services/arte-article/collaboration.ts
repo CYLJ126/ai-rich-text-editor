@@ -56,12 +56,32 @@ export interface ImportPreview {
   attachmentCount: number;
 }
 
+export interface MarkdownImportIssue {
+  kind: 'REPAIRED' | 'COMPATIBLE' | 'BLOCKING';
+  code: string;
+  line?: number | null;
+  endLine?: number | null;
+  message: string;
+  source?: string | null;
+  resource?: string | null;
+}
+
+export interface MarkdownFileReview {
+  path: string;
+  attachmentReferences?: number | null;
+  repairedCount: number;
+  compatibilityCount: number;
+  blockingCount: number;
+  issues: MarkdownImportIssue[];
+}
+
 export interface BatchImportPreview {
   uploadId: string;
   digest: string;
   paths: string[];
   warnings: string[];
   attachmentCount: number;
+  reviews: MarkdownFileReview[];
 }
 
 export interface ImportedArticle {
@@ -170,11 +190,11 @@ async function result<T>(response: Response): Promise<T> {
 }
 
 const svgMediaType = 'image/svg+xml';
-export const ARTICLE_IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/svg+xml,.svg';
+export const ARTICLE_IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,.webp,.svg';
 export const ARTICLE_MAX_SVG_BYTES = 1024 * 1024;
 
 const attachmentMedia: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: svgMediaType,
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: svgMediaType,
   wav: 'audio/wav', mp3: 'audio/mpeg',
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
 };
@@ -270,9 +290,10 @@ export async function previewMarkdownArchive(scope: ArticleScope, file: File, si
   return result(await authenticated('imports/markdown-archive/preview', scope, {}, signal, file));
 }
 
-export function importMarkdownArchive(scope: ArticleScope, uploadId: string, digest: string, key: string) {
+export function importMarkdownArchive(scope: ArticleScope, uploadId: string, digest: string, key: string,
+                                     compatible = false) {
   return articlePost<CommandReceipt<{ articles: ImportedArticle[] }>>(
-    'imports/markdown-archive/commit', {scope, uploadId, digest}, undefined, key);
+    'imports/markdown-archive/commit', {scope, uploadId, digest, compatible}, undefined, key);
 }
 
 export function cancelMarkdownArchive(scope: ArticleScope, uploadId: string) {

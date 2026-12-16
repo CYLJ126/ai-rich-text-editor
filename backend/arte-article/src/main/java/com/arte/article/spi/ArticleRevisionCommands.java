@@ -53,8 +53,13 @@ public interface ArticleRevisionCommands {
 
     Mono<BatchImportPreview> previewMarkdownArchive(Authentication authentication, Scope scope, InputStream input, long length);
 
+    default Mono<CommandReceipt<ImportBatch>> importMarkdownArchive(Authentication authentication, CommandMeta meta, Scope scope,
+                                                                   String uploadId, String digest) {
+        return importMarkdownArchive(authentication, meta, scope, uploadId, digest, false);
+    }
+
     Mono<CommandReceipt<ImportBatch>> importMarkdownArchive(Authentication authentication, CommandMeta meta, Scope scope,
-                                                            String uploadId, String digest);
+                                                            String uploadId, String digest, boolean compatible);
 
     Mono<Void> cancelMarkdownArchive(Authentication authentication, Scope scope, String uploadId);
 

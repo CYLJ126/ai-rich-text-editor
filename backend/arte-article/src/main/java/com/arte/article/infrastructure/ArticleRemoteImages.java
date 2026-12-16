@@ -18,7 +18,7 @@ import static com.arte.article.contract.ArticleErrorCode.*;
  */
 public final class ArticleRemoteImages implements AutoCloseable {
 
-    private static final Set<String> MEDIA = Set.of("image/png", "image/jpeg", "image/gif");
+    private static final Set<String> MEDIA = Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
     private static final Set<Integer> REDIRECTS = Set.of(301, 302, 303, 307, 308);
     private static final int MAX_BYTES = 8 * 1024 * 1024;
     private final ExecutorService workers = new ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, new SynchronousQueue<>(),
@@ -82,7 +82,7 @@ public final class ArticleRemoteImages implements AutoCloseable {
                         }
                         return addresses;
                     }).build();
-            Request request = new Request.Builder().url(url).header("Accept", "image/png,image/jpeg,image/gif")
+            Request request = new Request.Builder().url(url).header("Accept", "image/png,image/jpeg,image/gif,image/webp")
                     .header("Accept-Encoding", "identity").build();
             try (Response response = pinned.newCall(request).execute()) {
                 if (REDIRECTS.contains(response.code())) {

@@ -119,6 +119,7 @@ export const getWritingCapabilities = (signal?: AbortSignal) =>
         publicTags?: boolean;
         governance?: boolean;
         collaboration?: boolean;
+        distributedImport?: boolean;
         canvasWriting?: boolean;
         canvasHandwriting?: boolean;
         canvasAi?: boolean;

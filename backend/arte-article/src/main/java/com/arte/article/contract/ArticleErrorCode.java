@@ -44,7 +44,8 @@ public enum ArticleErrorCode implements MyEnum<String> {
     INVALID_DOCUMENT(422, "文章正文无效"),
     ATTACHMENT_REFERENCE_LIMIT(422, "每版正文最多引用 " + MAX_ATTACHMENT_REFERENCES + " 个附件，请减少附件引用后重试"),
     ATTACHMENT_UPLOAD_MISMATCH(422, "服务器收到的内容与所选文件不一致，请重新选择文件后上传"),
-    ATTACHMENT_IMAGE_INVALID(422, "图片无法解码或实际格式与文件类型不符，请重新导出为 PNG、JPEG 或 GIF 后上传"),
+    ATTACHMENT_IMAGE_INVALID(422, "图片无法解码或实际格式与文件类型不符，请重新导出为 PNG、JPEG、GIF 或静态 WebP 后上传"),
+    ATTACHMENT_WEBP_ANIMATED(422, "请选择静态 WebP 或将动图转换为 GIF"),
     ATTACHMENT_IMAGE_TOO_LARGE(422, "图片超过 1600 万像素，请缩小宽高后上传"),
     ATTACHMENT_SVG_INVALID(422, "此 SVG 格式无效或包含不支持的内容，请使用不含脚本或外部资源的静态 SVG，或导出为 PNG"),
     ATTACHMENT_SVG_LIMIT(422, "SVG 必须在 1 MiB 以内，且画布尺寸和图形复杂度须在支持范围内"),
@@ -62,6 +63,9 @@ public enum ArticleErrorCode implements MyEnum<String> {
     CAPABILITY_NOT_READY(503, "文章能力尚未就绪"),
     // 检索索引尚未就绪
     INDEX_NOT_READY(503, "文章索引尚未就绪"),
+    MARKDOWN_IMPORT_BLOCKED(422, "请处理阻断问题后重新校验 ZIP"),
+    MARKDOWN_IMPORT_COMPATIBILITY_REQUIRED(409, "请确认按兼容方式导入"),
+    MARKDOWN_IMPORT_TASK_CONFLICT(409, "导入任务状态已变化，请刷新后继续"),
     MARKDOWN_IMPORT_EXPIRED(410, "导入预览已失效，请重新校验并预览"),
     MARKDOWN_ARCHIVE_EXPANDED_LIMIT(422, "ZIP 解压后的总大小超过 512 MiB"),
     // 请求超出文章限制

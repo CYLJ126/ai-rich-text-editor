@@ -1419,7 +1419,7 @@ describe('Article home', () => {
     const close = vi.fn();
     const onOpen = vi.fn();
     vi.mocked(previewMarkdownArchive).mockResolvedValue({
-      uploadId: 'staged-archive', digest: 'zip-digest', paths: ['folder/article.md'], warnings: [], attachmentCount: 1,
+      uploadId: 'staged-archive', digest: 'zip-digest', paths: ['folder/article.md'], warnings: [], attachmentCount: 1, reviews: [],
     });
     vi.mocked(importMarkdownArchive).mockResolvedValue({
       ...creationReceipt, value: {articles: [{path: 'folder/article.md', articleId: 'imported-article'}]},
@@ -1435,7 +1435,7 @@ describe('Article home', () => {
     expect(importMarkdownArchive).not.toHaveBeenCalled();
     fireEvent.click(confirm);
     fireEvent.click(await screen.findByRole('button', {name: 'folder/article.md'}));
-    expect(importMarkdownArchive).toHaveBeenCalledExactlyOnceWith(scope, 'staged-archive', 'zip-digest', expect.any(String));
+    expect(importMarkdownArchive).toHaveBeenCalledExactlyOnceWith(scope, 'staged-archive', 'zip-digest', expect.any(String), false);
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('imported-article');
     expect(cancelMarkdownArchive).not.toHaveBeenCalled();
   });
@@ -1443,7 +1443,7 @@ describe('Article home', () => {
   it('discards the staged ZIP when the import panel closes before confirmation', async () => {
     const scope = article.scope;
     vi.mocked(previewMarkdownArchive).mockResolvedValue({
-      uploadId: 'cancelled-archive', digest: 'zip-digest', paths: ['article.md'], warnings: [], attachmentCount: 0,
+      uploadId: 'cancelled-archive', digest: 'zip-digest', paths: ['article.md'], warnings: [], attachmentCount: 0, reviews: [],
     });
     const {unmount} = render(<ArticleWorkspaceCollaboration kind="import" scope={scope} close={vi.fn()}
                                                             onOpen={vi.fn()}/>);
@@ -1456,6 +1456,44 @@ describe('Article home', () => {
     await screen.findByRole('button', {name: '确认批量导入'});
     unmount();
     expect(cancelMarkdownArchive).toHaveBeenCalledExactlyOnceWith(scope, 'cancelled-archive');
+  });
+
+  it.each([false, true])('shows located ZIP review issues and only submits explicit compatibility (blocked=%s)', async blocked => {
+    const scope = article.scope;
+    vi.mocked(previewMarkdownArchive).mockResolvedValue({
+      uploadId: 'reviewed-archive', digest: 'review-digest', paths: blocked ? [] : ['folder/article.md'],
+      warnings: [], attachmentCount: 0,
+      reviews: [{
+        path: 'folder/article.md', repairedCount: 0, compatibilityCount: blocked ? 0 : 1, blockingCount: blocked ? 1 : 0,
+        issues: [{
+          kind: blocked ? 'BLOCKING' : 'COMPATIBLE', code: 'SOURCE_ISSUE', line: 12, endLine: 12,
+          message: '需要检查原始图片', source: '![图](img/missing.png)', resource: 'img/missing.png',
+        }],
+      }],
+    });
+    vi.mocked(importMarkdownArchive).mockResolvedValue({
+      ...creationReceipt, value: {articles: [{path: 'folder/article.md', articleId: 'imported-article'}]},
+    });
+    render(<ArticleWorkspaceCollaboration kind="import" scope={scope} close={vi.fn()} onOpen={vi.fn()}/>);
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.click(await screen.findByText('批量 Markdown（ZIP）'));
+    fireEvent.change(screen.getByLabelText('选择导入文件'), {
+      target: {files: [new File(['archive'], 'notes.zip', {type: 'application/zip'})]},
+    });
+    fireEvent.click(screen.getByRole('button', {name: '校验并预览'}));
+    expect(await screen.findByText('需要检查原始图片')).toBeVisible();
+    expect(screen.getByText(/第 12 行/)).toBeVisible();
+    expect(screen.getByText('![图](img/missing.png)')).toBeVisible();
+    expect(importMarkdownArchive).not.toHaveBeenCalled();
+    if (blocked) {
+      expect(screen.getByText('请处理需要调整的文件并替换 ZIP')).toBeVisible();
+      expect(screen.queryByRole('button', {name: /确认批量导入|按兼容方式导入/})).not.toBeInTheDocument();
+    } else {
+      fireEvent.click(screen.getByRole('button', {name: '按兼容方式导入 1 篇'}));
+      expect(await screen.findByText('已导入 1 篇文章')).toBeVisible();
+      expect(importMarkdownArchive).toHaveBeenCalledExactlyOnceWith(scope, 'reviewed-archive', 'review-digest',
+        expect.any(String), true);
+    }
   });
 
   it('asks for an import destination when the list is searching all workspaces', async () => {

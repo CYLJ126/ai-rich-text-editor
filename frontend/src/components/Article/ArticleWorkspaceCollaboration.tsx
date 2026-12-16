@@ -19,30 +19,40 @@ import type {ArticleScope} from '@/services/arte-article/contract';
 import {articlePost, type ArticleSummary, listArticleCreationFolders} from '@/services/arte-article/writing';
 import {i18nText} from '@/utils/i18n';
 import {ArticleSnapshot} from './ArticleSnapshot';
+import {DistributedMarkdownImport} from './DistributedMarkdownImport';
+import {MarkdownArchiveReview} from './MarkdownArchiveReview';
 import {errorText} from './ArticleDiscussionPanel';
 
 export type WorkspaceArticlePanel = 'import' | 'trash' | 'policy';
 
-export function ArticleWorkspaceCollaboration({kind, scope, close, onOpen, onImported, panelTitle}: {
+export function ArticleWorkspaceCollaboration({kind, scope, close, onOpen, onImported, panelTitle, distributedImport, targetFolderId, targetFolderLabel}: {
   kind: WorkspaceArticlePanel;
   scope: ArticleScope;
   close: () => void;
   onOpen: (id: string) => void;
   onImported?: () => void;
   panelTitle?: string;
+  distributedImport?: boolean;
+  targetFolderId?: string;
+  targetFolderLabel?: string;
 }) {
   const title = {import: '导入文章', trash: '文章回收站', policy: '文章交付政策'}[kind];
   return <Drawer open title={panelTitle ?? title} onClose={close} width={520}>
-    {kind === 'import' ? <ImportArticle scope={scope} onOpen={onOpen} onImported={onImported}/>
+    {kind === 'import' ? <ImportArticle scope={scope} onOpen={onOpen} onImported={onImported} distributedImport={distributedImport}
+        targetFolderId={targetFolderId} targetFolderLabel={targetFolderLabel}/>
       : kind === 'trash' ? <Trash scope={scope}/> : <Policy scope={scope}/>}
   </Drawer>;
 }
 
-function ImportArticle({scope, onOpen, onImported}: {
+function ImportArticle({scope, onOpen, onImported, distributedImport, targetFolderId, targetFolderLabel}: {
   scope: ArticleScope;
   onOpen: (id: string) => void;
   onImported?: () => void;
+  distributedImport?: boolean;
+  targetFolderId?: string;
+  targetFolderLabel?: string;
 }) {
+  const [startInHistory, setStartInHistory] = useState(false);
   const [format, setFormat] = useState<FileFormat | 'MARKDOWN_ARCHIVE'>('ZIP');
   const [file, setFile] = useState<File>();
   const [preview, setPreview] = useState<ImportPreview>();
@@ -67,7 +77,7 @@ function ImportArticle({scope, onOpen, onImported}: {
     };
   }, [tenantId, workspaceId, uploadId]);
 
-  const run = async (commit: boolean) => {
+  const run = async (commit: boolean, compatible = false) => {
     if (!file) return;
     setBusy(true);
     setError('');
@@ -84,11 +94,12 @@ function ImportArticle({scope, onOpen, onImported}: {
           setArchivePreview(result);
         } else if (archivePreview) {
           const {uploadId, digest} = archivePreview;
-          if (operation.current?.digest !== digest) {
-            operation.current = {title: '', digest, key: articleRandomId()};
+          const mode = compatible ? 'compatible' : 'standard';
+          if (operation.current?.digest !== digest || operation.current?.title !== mode) {
+            operation.current = {title: mode, digest, key: articleRandomId()};
           }
           submittedUpload.current = uploadId;
-          const receipt = await importMarkdownArchive(scope, uploadId, digest, operation.current.key);
+          const receipt = await importMarkdownArchive(scope, uploadId, digest, operation.current.key, compatible);
           setArchivePreview(undefined);
           setImported(receipt.value.articles);
           onImported?.();
@@ -131,14 +142,24 @@ function ImportArticle({scope, onOpen, onImported}: {
     {error && <Alert type="warning" title={error} showIcon/>}
     <Select value={format} options={[...formats, {value: 'MARKDOWN_ARCHIVE', label: '批量 Markdown（ZIP）'}]}
             disabled={busy} onChange={value => {
+      setStartInHistory(false);
       setFormat(value);
       setPreview(undefined);
       setArchivePreview(undefined);
     }}
             className="w-full"/>
+    {distributedImport && format === 'MARKDOWN_ARCHIVE'
+      ? <DistributedMarkdownImport key={`${tenantId}/${workspaceId}`} scope={scope} targetFolderId={targetFolderId}
+          targetFolderLabel={targetFolderLabel} startInHistory={startInHistory} onOpen={onOpen} onImported={onImported}/>
+      : <>
+    {distributedImport && <Button onClick={() => {
+      setStartInHistory(true);
+      setFormat('MARKDOWN_ARCHIVE');
+      setPreview(undefined);
+    }}>导入记录</Button>}
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Button variant="outlined" color="default" disabled={busy} onClick={() => fileInput.current?.click()}>
-        {i18nText('app.article.article.articlehome.importChooseFile')}
+        {archivePreview ? '替换 ZIP' : i18nText('app.article.article.articlehome.importChooseFile')}
       </Button>
       <span className="min-w-0 break-all text-sm text-gray-500" aria-live="polite">
         {file?.name ?? i18nText('app.article.article.articlehome.importNoFile')}
@@ -153,14 +174,9 @@ function ImportArticle({scope, onOpen, onImported}: {
                event.currentTarget.value = '';
              }}/>
     </div>
-    <Button disabled={!file || !!archivePreview} loading={busy} onClick={() => void run(false)}>校验并预览</Button>
-    {archivePreview && <>
-      <Typography.Text>将按文件路径创建目录和 {archivePreview.paths.length} 篇文章 ·
-        附件 {archivePreview.attachmentCount} 个</Typography.Text>
-      {archivePreview.warnings.map(warning => <Alert key={warning} type="info" title={warning}/>)}
-      <ul className="max-h-64 overflow-auto">{archivePreview.paths.map(path => <li key={path}>{path}</li>)}</ul>
-      <Button type="primary" loading={busy} onClick={() => void run(true)}>确认批量导入</Button>
-    </>}
+    {!archivePreview && <Button disabled={!file} loading={busy} onClick={() => void run(false)}>校验并预览</Button>}
+    {archivePreview && <MarkdownArchiveReview key={archivePreview.uploadId} preview={archivePreview} busy={busy}
+                                             onConfirm={compatible => void run(true, compatible)}/>}
     {preview && <>
       <Input aria-label="导入文章标题" value={title} onChange={event => setTitle(event.target.value)} maxLength={200}
              placeholder="文章标题"/>
@@ -169,6 +185,7 @@ function ImportArticle({scope, onOpen, onImported}: {
       </div>
       <Typography.Text>附件 {preview.attachmentCount} 个 · 新文章保存到工作空间根目录</Typography.Text>
       <Button type="primary" loading={busy} onClick={() => void run(true)}>确认导入</Button>
+    </>}
     </>}
   </Space>;
 }

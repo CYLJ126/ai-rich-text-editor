@@ -229,6 +229,19 @@ public final class R2dbcRbacIdentityService {
                 .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Execution actor is no longer active")));
     }
 
+    /** 读取已由当前写事务锁定的执行账号的安全代次。 */
+    public Mono<Long> currentSecurityEpoch(CurrentActor current) {
+        return transactions.requireWritable().then(database.sql("""
+                        SELECT a.security_epoch FROM arte_platform_principal_identity i
+                        JOIN arte_rbac_user a ON a.id = CAST(i.external_user_id AS SIGNED)
+                        WHERE i.provider=:provider AND i.subject_id=:subject AND a.user_name=:name
+                        FOR UPDATE OF a
+                        """).bind("provider", RbacIdentityRules.PROVIDER)
+                .bind("subject", current.actor().principal().subjectId()).bind("name", current.accountName())
+                .mapValue(Long.class).one()
+                .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Execution actor is no longer active"))));
+    }
+
     public Mono<String> displayName(String subject) {
         return transactions.requireActive().then(boundAccount(subject, null, false, (binding, account) ->
                         RbacIdentityRules.principal(binding.identity(), account).status() == PrincipalStatusEnum.ACTIVE

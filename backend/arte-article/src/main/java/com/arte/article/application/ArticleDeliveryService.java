@@ -65,7 +65,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final Set<String> DELIVERY_MEDIA = Set.of("image/png", "image/jpeg", "image/gif");
+    private static final Set<String> DELIVERY_MEDIA = Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
     private static final Set<String> FOLLOW_ORIGINS = Set.of("CREATE", "COPY", "MANUAL_SAVE", "AUTO_SAVE", "RESTORE", "METADATA", "DRAFT_COMMIT");
     private final ArticleDeliveryStore store;
     private final ArticleDocumentStore articles;

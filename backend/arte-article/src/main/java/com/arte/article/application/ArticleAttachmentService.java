@@ -86,7 +86,7 @@ public final class ArticleAttachmentService implements AutoCloseable {
      */
     private static final Map<String, String> MEDIA_BY_EXTENSION = Map.ofEntries(
             Map.entry("png", "image/png"), Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"),
-            Map.entry("gif", "image/gif"), Map.entry("svg", StaticSvg.MEDIA_TYPE),
+            Map.entry("gif", "image/gif"), Map.entry("webp", "image/webp"), Map.entry("svg", StaticSvg.MEDIA_TYPE),
             Map.entry("wav", "audio/wav"), Map.entry("mp3", "audio/mpeg"),
             Map.entry("mp4", "video/mp4"), Map.entry("m4v", "video/mp4"),
             Map.entry("mov", "video/quicktime"), Map.entry("webm", "video/webm"));
@@ -565,7 +565,7 @@ public final class ArticleAttachmentService implements AutoCloseable {
         List<LocatedReference> found = new ArrayList<>();
         collectReferences(JSON.readTree(canonical), new ArrayList<>(), found);
         if (found.size() > MAX_ATTACHMENT_REFERENCES) {
-            throw new ArticleFailure(ATTACHMENT_REFERENCE_LIMIT);
+            throw ArticleFailure.withReason(ATTACHMENT_REFERENCE_LIMIT, "实际 " + found.size() + " 处引用。");
         }
         return List.copyOf(found);
     }
@@ -755,12 +755,17 @@ public final class ArticleAttachmentService implements AutoCloseable {
             if (!readers.hasNext()) throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
             ImageReader reader = readers.next();
             try {
-                reader.setInput(input, true, true);
+                boolean webp = "image/webp".equals(expected);
+                reader.setInput(input, !webp, true);
                 String detected = "image/" + reader.getFormatName().toLowerCase(Locale.ROOT);
                 if (!detected.equals(expected)) throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
-                if ((long) reader.getWidth(0) * reader.getHeight(0) > MAX_IMAGE_PIXELS) {
-                    throw new ArticleFailure(ATTACHMENT_IMAGE_TOO_LARGE);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if ((long) width * height > MAX_IMAGE_PIXELS) {
+                    throw ArticleFailure.withReason(ATTACHMENT_IMAGE_TOO_LARGE, "实际尺寸 " + width + " × " + height
+                            + "，请缩小图片后重新上传。");
                 }
+                if (webp && reader.getNumImages(true) > 1) throw new ArticleFailure(ATTACHMENT_WEBP_ANIMATED);
                 if (reader.read(0) == null) throw new ArticleFailure(ATTACHMENT_IMAGE_INVALID);
             } finally {
                 reader.dispose();

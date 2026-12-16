@@ -54,6 +54,7 @@ function ArticleWritingContent({
     publicTags?: boolean;
     governance?: boolean;
     collaboration?: boolean;
+    distributedImport?: boolean;
     canvasWriting?: boolean;
     canvasHandwriting?: boolean;
     canvasAi?: boolean;
@@ -96,6 +97,7 @@ function ArticleWritingContent({
             publicTags: capabilities.data.capabilities.publicTags,
             governance: capabilities.data.capabilities.governance,
             collaboration: capabilities.data.capabilities.collaboration,
+            distributedImport: capabilities.data.capabilities.distributedImport,
             canvasWriting: capabilities.data.capabilities.canvasWriting,
             canvasHandwriting: capabilities.data.capabilities.canvasHandwriting,
             canvasAi: capabilities.data.capabilities.canvasAi || capabilities.data.capabilities.canvasAiHistory,
@@ -152,6 +154,7 @@ function ArticleWritingContent({
       publicTags={!!entry.publicTags}
       governance={!!entry.governance}
       collaboration={!!entry.collaboration}
+      distributedImport={entry.distributedImport}
       canvasWriting={!!entry.canvasWriting}
       canvasHandwriting={!!entry.canvasHandwriting}
       canvasAi={!!entry.canvasAi}

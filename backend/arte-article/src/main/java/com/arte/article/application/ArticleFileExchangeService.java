@@ -194,7 +194,7 @@ public final class ArticleFileExchangeService {
     }
 
     public record BatchImportPreview(String uploadId, String digest, List<String> paths, List<String> warnings,
-                                     int attachmentCount) {
+                                     int attachmentCount, List<ArticleMarkdownArchive.FileReview> reviews) {
     }
 
     public record ExportSelection(String articleId, long revisionNo) {
@@ -224,6 +224,7 @@ public final class ArticleFileExchangeService {
         if (!ArticleAnchors.digest(bytes).equals(digest)) throw new ArticleFailure(VERSION_CONFLICT);
         try (var directory = ArticleMarkdownImportStaging.Directory.create(null)) {
             var archive = markdownArchive(bytes, directory);
+            archive.requireConfirmation(false);
             return commands.execute(actor, scope, meta, "article:import-markdown-archive", IMPORT_BATCH_RESULT, ImportBatch.class,
                     List.of(digest), importGates(scope, archive), result -> result.articles().forEach(article ->
                             commands.requireCurrent(actor, scope, ref(new Target(scope, article.articleId())), ARTICLE_READ)),
@@ -340,7 +341,7 @@ public final class ArticleFileExchangeService {
     public static BatchImportPreview archivePreview(String uploadId, String digest, ArticleMarkdownArchive.Parsed archive) {
         return new BatchImportPreview(uploadId, digest,
                 archive.documents().stream().map(ArticleMarkdownArchive.Document::path).toList(),
-                archive.warnings(), archive.assets().size());
+                archive.warnings(), archive.assets().size(), archive.reviews());
     }
 
     private static List<AccessRequest> importGates(Scope scope, ArticleMarkdownArchive.Parsed archive) {
