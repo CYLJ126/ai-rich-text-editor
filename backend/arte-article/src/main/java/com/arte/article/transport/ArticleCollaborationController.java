@@ -1,7 +1,9 @@
 package com.arte.article.transport;
 
-import com.arte.article.application.*;
+import com.arte.article.application.ArticleAttachmentService;
 import com.arte.article.application.ArticleCollaborationService.TrashItem;
+import com.arte.article.application.ArticleFileExchangeService;
+import com.arte.article.application.ArticleMarkdownArchive;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -13,14 +15,13 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
-import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.core.io.buffer.DataBufferUtils;
-import reactor.core.publisher.Flux;
-
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -32,6 +33,7 @@ import java.util.UUID;
 
 import static com.arte.article.contract.ArticleCollaboration.*;
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
+import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 
 /**
  * 提供文章批注、附件、回收站和发布管理接口。
@@ -365,18 +367,38 @@ public class ArticleCollaborationController {
     @PostMapping(path = "/imports/markdown-archive/preview", consumes = "application/octet-stream")
     public Mono<ResultContext<?>> previewMarkdownArchive(Authentication authentication, @RequestParam String tenantId,
                                                           @RequestParam String workspaceId, ServerHttpRequest request) {
-        return ArticleBinaryResponse.read(request, ArticleFileExchangeService.MAX_BYTES)
-                .flatMap(bytes -> revisions.previewMarkdownArchive(authentication, new Scope(tenantId, workspaceId), bytes))
+        long length = request.getHeaders().getContentLength();
+        if (length == 0 || length > ArticleMarkdownArchive.MAX_UPLOAD_BYTES) {
+            return Mono.error(new ArticleFailure(LIMIT_EXCEEDED));
+        }
+        return Mono.using(() -> DataBufferUtils.subscriberInputStream(request.getBody(), 1),
+                input -> revisions.previewMarkdownArchive(authentication, new Scope(tenantId, workspaceId), input, length)
+                        .map(ResultContext::success), input -> {
+                    try {
+                        input.close();
+                    } catch (java.io.IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                });
+    }
+
+    public record ArchiveImport(Scope scope, String uploadId, String digest) {
+    }
+
+    @PostMapping(path = "/imports/markdown-archive/commit", consumes = "application/json")
+    public Mono<ResultContext<?>> importMarkdownArchive(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                                        @RequestBody ArchiveImport body) {
+        return revisions.importMarkdownArchive(authentication, meta(key), body.scope(), body.uploadId(), body.digest())
                 .map(ResultContext::success);
     }
 
-    @PostMapping(path = "/imports/markdown-archive/commit", consumes = "application/octet-stream")
-    public Mono<ResultContext<?>> importMarkdownArchive(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
-                                                         @RequestParam String tenantId, @RequestParam String workspaceId,
-                                                         @RequestParam String digest, ServerHttpRequest request) {
-        return ArticleBinaryResponse.read(request, ArticleFileExchangeService.MAX_BYTES)
-                .flatMap(bytes -> revisions.importMarkdownArchive(authentication, meta(key), new Scope(tenantId, workspaceId), bytes, digest))
-                .map(ResultContext::success);
+    public record ArchiveCancel(Scope scope, String uploadId) {
+    }
+
+    @PostMapping(path = "/imports/markdown-archive/cancel", consumes = "application/json")
+    public Mono<ResultContext<?>> cancelMarkdownArchive(Authentication authentication, @RequestBody ArchiveCancel body) {
+        return revisions.cancelMarkdownArchive(authentication, body.scope(), body.uploadId())
+                .thenReturn(ResultContext.success(true));
     }
 
     public record PublicationCopy(Scope scope, String publicationId, long generation, String articleId) {

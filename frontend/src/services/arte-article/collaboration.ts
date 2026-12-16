@@ -57,6 +57,7 @@ export interface ImportPreview {
 }
 
 export interface BatchImportPreview {
+  uploadId: string;
   digest: string;
   paths: string[];
   warnings: string[];
@@ -264,14 +265,18 @@ export async function commitImport(scope: ArticleScope, file: File, format: File
     file, key, title));
 }
 
-export async function previewMarkdownArchive(scope: ArticleScope, file: File): Promise<BatchImportPreview> {
-  if (!file.size || file.size > 24 * 1024 * 1024) throw new Error('导入文件大小必须在 1 字节至 24 MiB 之间');
-  return result(await authenticated('imports/markdown-archive/preview', scope, {}, undefined, file));
+export async function previewMarkdownArchive(scope: ArticleScope, file: File, signal?: AbortSignal): Promise<BatchImportPreview> {
+  if (!file.size || file.size > 256 * 1024 * 1024) throw new Error('导入文件大小必须在 1 字节至 256 MiB 之间');
+  return result(await authenticated('imports/markdown-archive/preview', scope, {}, signal, file));
 }
 
-export async function importMarkdownArchive(scope: ArticleScope, file: File, digest: string, key: string) {
-  return result<CommandReceipt<{ articles: ImportedArticle[] }>>(await authenticated(
-    'imports/markdown-archive/commit', scope, {digest}, undefined, file, key));
+export function importMarkdownArchive(scope: ArticleScope, uploadId: string, digest: string, key: string) {
+  return articlePost<CommandReceipt<{ articles: ImportedArticle[] }>>(
+    'imports/markdown-archive/commit', {scope, uploadId, digest}, undefined, key);
+}
+
+export function cancelMarkdownArchive(scope: ArticleScope, uploadId: string) {
+  return articlePost<boolean>('imports/markdown-archive/cancel', {scope, uploadId});
 }
 
 export const copyPublicArticle = (scope: ArticleScope, publicationId: string, articleId: string, generation: number,

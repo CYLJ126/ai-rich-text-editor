@@ -1,46 +1,19 @@
 package com.arte.article.spi;
 
-import com.arte.article.application.ArticleSharingService.Selection;
 import com.arte.article.application.ArticleAttachmentService.ClipboardAttachments;
-import com.arte.article.contract.ArticleOrganization.Exclusion;
-import com.arte.article.contract.ArticleOrganization.Recipient;
-import com.arte.article.contract.ArticleOrganization.RuleResult;
-import com.arte.article.contract.ArticleOrganization.ShareMode;
-import com.arte.article.application.ArticleOrganizationService.MoveItem;
-import com.arte.article.application.ArticleOrganizationService.CopyArticle;
 import com.arte.article.application.ArticleCollaborationService.TrashItem;
-import com.arte.article.contract.ArticleContracts.Create;
-import com.arte.article.contract.ArticleContracts.DocumentInput;
-import com.arte.article.contract.ArticleContracts.Save;
-import com.arte.article.contract.ArticleContracts.SaveReceipt;
-import com.arte.article.contract.ArticleContracts.SyncDraft;
-import com.arte.article.contract.ArticleCanvas;
-import com.arte.article.contract.ArticleEditPlan;
-import com.arte.article.contract.ArticleCollaboration.Anchor;
-import com.arte.article.contract.ArticleCollaboration.Comment;
-import com.arte.article.contract.ArticleCollaboration.Attachment;
-import com.arte.article.contract.ArticleCollaboration.Export;
-import com.arte.article.contract.ArticleCollaboration.ExportFormat;
-import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
-import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
-import com.arte.article.contract.ArticleCollaboration.ItemSelection;
-import com.arte.article.application.ArticleFileExchangeService.ImportPreview;
-import com.arte.article.application.ArticleFileExchangeService.BatchImportPreview;
-import com.arte.article.contract.ArticleCollaboration.ImportBatch;
 import com.arte.article.application.ArticleDeliveryService.Issued;
-import com.arte.article.contract.ArticleCollaboration.Lifecycle;
-import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
-import com.arte.article.contract.ArticleCollaboration.ThreadView;
+import com.arte.article.application.ArticleFileExchangeService.BatchImportPreview;
+import com.arte.article.application.ArticleFileExchangeService.ImportPreview;
+import com.arte.article.application.ArticleOrganizationService.CopyArticle;
+import com.arte.article.application.ArticleOrganizationService.MoveItem;
+import com.arte.article.application.ArticleSharingService.Selection;
+import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCollaboration.*;
+import com.arte.article.contract.ArticleContracts.*;
+import com.arte.article.contract.ArticleEditPlan;
+import com.arte.article.contract.ArticleOrganization.*;
 import com.arte.article.contract.ArticleSearch.Rebuild;
-import com.arte.article.contract.ArticleOrganization.Personal;
-import com.arte.article.contract.ArticleOrganization.Position;
-import com.arte.article.contract.ArticleOrganization.Positions;
-import com.arte.article.contract.ArticleOrganization.Folder;
-import com.arte.article.contract.ArticleOrganization.Restriction;
-import com.arte.article.contract.ArticleOrganization.RestrictionMode;
-import com.arte.article.contract.ArticleOrganization.DropPlacement;
-import com.arte.article.contract.ArticleOrganization.CollectionView;
-import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
@@ -48,14 +21,14 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleRemoteImages.Image;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
 import com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility;
+import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
 import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
-import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
 import com.arte.core.pojo.collection.CollectionMemberChange;
 import com.arte.core.pojo.collection.ResourceCollection;
+import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.security.core.Authentication;
@@ -78,10 +51,12 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<ArticleEditPlan.Applied>> applyEditPlan(Authentication authentication, CommandMeta meta,
                                                                ArticleEditPlan plan, String confirmationDigest);
 
-    Mono<BatchImportPreview> previewMarkdownArchive(Authentication authentication, Scope scope, byte[] bytes);
+    Mono<BatchImportPreview> previewMarkdownArchive(Authentication authentication, Scope scope, InputStream input, long length);
 
     Mono<CommandReceipt<ImportBatch>> importMarkdownArchive(Authentication authentication, CommandMeta meta, Scope scope,
-                                                             byte[] bytes, String digest);
+                                                            String uploadId, String digest);
+
+    Mono<Void> cancelMarkdownArchive(Authentication authentication, Scope scope, String uploadId);
 
     Mono<ImportPreview> previewImport(Authentication authentication, Scope scope, ExportFormat format, byte[] bytes);
 

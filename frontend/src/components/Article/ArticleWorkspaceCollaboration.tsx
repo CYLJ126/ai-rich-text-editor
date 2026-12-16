@@ -1,8 +1,10 @@
+import {AiApiError} from '@/services/arte-ai/request';
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import {Alert, Button, Drawer, Input, InputNumber, Select, Space, Switch, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 import {
   type BatchImportPreview,
+  cancelMarkdownArchive,
   collaborationWrite,
   commitImport,
   type FileFormat,
@@ -51,20 +53,43 @@ function ImportArticle({scope, onOpen, onImported}: {
   const [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const operation = useRef<{ title: string; digest: string; key: string } | undefined>(undefined);
+  const archiveRequest = useRef<AbortController | undefined>(undefined);
+  const submittedUpload = useRef<string | undefined>(undefined);
+  const {tenantId, workspaceId} = scope;
+  const uploadId = archivePreview?.uploadId;
+  useEffect(() => () => archiveRequest.current?.abort(), []);
+  useEffect(() => {
+    if (!uploadId) return;
+    return () => {
+      if (submittedUpload.current !== uploadId) {
+        void cancelMarkdownArchive({tenantId, workspaceId}, uploadId).catch(() => undefined);
+      }
+    };
+  }, [tenantId, workspaceId, uploadId]);
+
   const run = async (commit: boolean) => {
     if (!file) return;
     setBusy(true);
     setError('');
     try {
       if (format === 'MARKDOWN_ARCHIVE') {
-        if (!commit || !archivePreview) {
-          setArchivePreview(await previewMarkdownArchive(scope, file));
-        } else {
-          const {digest} = archivePreview;
+        if (!commit) {
+          const request = new AbortController();
+          archiveRequest.current = request;
+          const result = await previewMarkdownArchive(scope, file, request.signal);
+          if (request.signal.aborted) {
+            void cancelMarkdownArchive(scope, result.uploadId).catch(() => undefined);
+            return;
+          }
+          setArchivePreview(result);
+        } else if (archivePreview) {
+          const {uploadId, digest} = archivePreview;
           if (operation.current?.digest !== digest) {
             operation.current = {title: '', digest, key: articleRandomId()};
           }
-          const receipt = await importMarkdownArchive(scope, file, digest, operation.current.key);
+          submittedUpload.current = uploadId;
+          const receipt = await importMarkdownArchive(scope, uploadId, digest, operation.current.key);
+          setArchivePreview(undefined);
           setImported(receipt.value.articles);
           onImported?.();
         }
@@ -82,8 +107,14 @@ function ImportArticle({scope, onOpen, onImported}: {
         onOpen(receipt.value.articleId);
       }
     } catch (failure) {
+      if (archiveRequest.current?.signal.aborted) return;
+      if (commit) submittedUpload.current = undefined;
+      if (failure instanceof AiApiError && failure.code === 'MARKDOWN_IMPORT_EXPIRED') {
+        setArchivePreview(undefined);
+      }
       setError(errorText(failure));
     } finally {
+      archiveRequest.current = undefined;
       setBusy(false);
     }
   };
@@ -122,7 +153,7 @@ function ImportArticle({scope, onOpen, onImported}: {
                event.currentTarget.value = '';
              }}/>
     </div>
-    <Button disabled={!file} loading={busy} onClick={() => void run(false)}>校验并预览</Button>
+    <Button disabled={!file || !!archivePreview} loading={busy} onClick={() => void run(false)}>校验并预览</Button>
     {archivePreview && <>
       <Typography.Text>将按文件路径创建目录和 {archivePreview.paths.length} 篇文章 ·
         附件 {archivePreview.attachmentCount} 个</Typography.Text>

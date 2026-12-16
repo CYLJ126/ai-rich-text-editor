@@ -32,6 +32,9 @@ public record ArticleUploadFile(Path path) implements AutoCloseable {
         }
     }
 
+    /**
+     * Streams to disk up to the limit. A negative expected length denotes a streaming request without Content-Length.
+     */
     public void receive(InputStream input, long expected, long limit) throws IOException {
         try (var out = Files.newOutputStream(path)) {
             byte[] buffer = new byte[64 * 1024];
@@ -40,10 +43,10 @@ public record ArticleUploadFile(Path path) implements AutoCloseable {
             while ((read = input.read(buffer)) != -1) {
                 received += read;
                 if (received > limit) throw new ArticleFailure(LIMIT_EXCEEDED);
-                if (received > expected) throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
+                if (expected >= 0 && received > expected) throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
                 out.write(buffer, 0, read);
             }
-            if (received != expected) throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
+            if (expected >= 0 && received != expected) throw new ArticleFailure(ATTACHMENT_UPLOAD_MISMATCH);
         }
     }
 

@@ -2,24 +2,27 @@ package com.arte.article.application;
 
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.commonmark.node.*;
 import org.commonmark.parser.Parser;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.io.ByteArrayInputStream;
+import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 
-import static com.arte.article.application.ArticleFileExchangeService.MAX_BYTES;
 import static com.arte.article.contract.ArticleContracts.SCHEMA_VERSION;
-import static com.arte.article.contract.ArticleErrorCode.INVALID_DOCUMENT;
-import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
+import static com.arte.article.contract.ArticleErrorCode.*;
 
 /**
  * 将普通 Markdown 压缩包转成有目录、有附件的文章清单。
@@ -29,6 +32,9 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
  */
 public final class ArticleMarkdownArchive {
 
+    public static final int MAX_UPLOAD_BYTES = 256 * 1024 * 1024;
+    public static final int MAX_EXPANDED_BYTES = 512 * 1024 * 1024;
+
     private static final Parser MARKDOWN = Parser.builder().build();
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final int MAX_ENTRIES = 256;
@@ -36,22 +42,34 @@ public final class ArticleMarkdownArchive {
     private static final int MAX_FOLDERS = 50;
     private static final int MAX_MARKDOWN_BYTES = 2 * 1024 * 1024;
 
-    /** 包内正文及其目录路径。 */
-    public record Document(String path, List<String> folders, String title, DocumentInput input) {
+    public record Document(String path, List<String> folders, String title, Path canonicalFile) {
+        public DocumentInput input() {
+            try {
+                return new DocumentInput(SCHEMA_VERSION, Files.readString(canonicalFile));
+            } catch (IOException failure) {
+                throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+            }
+        }
     }
 
-    /** 待导入的私有附件。 */
-    public record Asset(String id, String name, String mediaType, byte[] payload) {
+    public record Asset(String id, String name, String mediaType, long size, String digest, Path file) {
+        public InputStream open() {
+            try {
+                return Files.newInputStream(file);
+            } catch (IOException failure) {
+                throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+            }
+        }
     }
 
-    /** 校验后的压缩包条目与提示。 */
     public record Parsed(List<Document> documents, List<Asset> assets, List<String> warnings) {
     }
 
-    static Parsed parse(byte[] bytes) {
-        if (bytes.length == 0 || bytes.length > MAX_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
+    // The directory belongs to this upload. ZIP entry names are only used for resolving references.
+    static Parsed parse(Path archive, Path directory, ArticleDocumentCodec codec, boolean foldersEnabled,
+                        long expandedLimit) throws IOException {
         try {
-            Map<String, byte[]> entries = entries(bytes);
+            Map<String, Path> entries = entries(archive, directory, expandedLimit);
             List<String> markdown = entries.keySet().stream().filter(ArticleMarkdownArchive::isMarkdown).sorted().toList();
             if (markdown.isEmpty()) throw new ArticleFailure(INVALID_DOCUMENT);
             if (markdown.size() > MAX_ARTICLES) throw new ArticleFailure(LIMIT_EXCEEDED);
@@ -62,49 +80,77 @@ public final class ArticleMarkdownArchive {
             for (String path : markdown) {
                 List<String> parts = List.of(path.split("/"));
                 List<String> parent = parts.subList(0, parts.size() - 1);
+                if (!parent.isEmpty() && !foldersEnabled) throw new ArticleFailure(CAPABILITY_NOT_READY);
+                parent.forEach(PlatformChecks::name);
                 for (int count = 1; count <= parent.size(); count++) {
                     folders.add(String.join("/", parent.subList(0, count)));
                 }
                 if (parent.size() > 16 || folders.size() > MAX_FOLDERS) throw new ArticleFailure(LIMIT_EXCEEDED);
                 String name = parts.getLast();
                 String title = name.substring(0, name.lastIndexOf('.')).strip();
-                String source = ArticleFileExchangeService.decode(entries.get(path));
+                if (title.length() > 500) throw new ArticleFailure(INVALID_DOCUMENT);
+                Path file = entries.get(path);
+                String source = ArticleFileExchangeService.decode(Files.readAllBytes(file));
                 if (source.startsWith("\uFEFF")) source = source.substring(1);
                 Converter converter = new Converter(path, entries, assets, warnings);
                 ArrayNode content = converter.blocks(MARKDOWN.parse(source), 0);
                 if (content.isEmpty()) content.add(block("paragraph"));
                 ObjectNode doc = node("doc");
                 doc.set("content", content);
-                documents.add(new Document(path, parent, title.isEmpty() ? "导入文章" : title,
-                        new DocumentInput(SCHEMA_VERSION, doc.toString())));
+                String canonical = codec.validate(new DocumentInput(SCHEMA_VERSION, doc.toString())).json();
+                ArticleFileExchangeService.zipAttachmentIds(canonical);
+                Files.writeString(file, canonical);
+                documents.add(new Document(path, parent, title.isEmpty() ? "导入文章" : title, file));
+            }
+            for (var entry : entries.entrySet()) {
+                if (!isMarkdown(entry.getKey()) && !assets.containsKey(entry.getKey())) {
+                    Files.delete(entry.getValue());
+                }
             }
             return new Parsed(List.copyOf(documents), List.copyOf(assets.values()), List.copyOf(warnings));
-        } catch (IOException | IllegalArgumentException failure) {
+        } catch (ZipException | EOFException | IllegalArgumentException failure) {
             throw new ArticleFailure(INVALID_DOCUMENT);
         }
     }
 
-    private static Map<String, byte[]> entries(byte[] bytes) throws IOException {
-        Map<String, byte[]> files = new HashMap<>();
+    private static Map<String, Path> entries(Path archive, Path directory, long remaining) throws IOException {
+        Map<String, Path> files = new HashMap<>();
         Set<String> names = new HashSet<>();
-        int remaining = MAX_BYTES;
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+        byte[] buffer = new byte[64 * 1024];
+        try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(archive))) {
             for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
                 String name = entry.getName();
                 if (entry.isDirectory() && name.endsWith("/")) name = name.substring(0, name.length() - 1);
                 if (names.size() >= MAX_ENTRIES || !names.add(name) || !validPath(name)) {
                     throw new ArticleFailure(INVALID_DOCUMENT);
                 }
-                int limit = entry.isDirectory() ? 0 : Math.min(remaining,
-                        isMarkdown(name) ? MAX_MARKDOWN_BYTES : ArticleAttachmentService.INLINE_BYTES);
-                byte[] payload = zip.readNBytes(limit + 1);
-                if (payload.length > limit) throw new ArticleFailure(LIMIT_EXCEEDED);
-                remaining -= payload.length;
-                if (!entry.isDirectory() && !name.startsWith("__MACOSX/") && !name.endsWith("/.DS_Store")
-                        && !name.equals(".DS_Store")) files.put(name, payload);
+                long entryLimit = entry.isDirectory() ? 0
+                        : isMarkdown(name) ? MAX_MARKDOWN_BYTES : ArticleAttachmentService.INLINE_BYTES;
+                boolean keep = !entry.isDirectory() && !name.startsWith("__MACOSX/")
+                        && !name.endsWith("/.DS_Store") && !name.equals(".DS_Store");
+                Path file = directory.resolve("entry-" + names.size());
+                try (OutputStream output = keep ? Files.newOutputStream(file) : OutputStream.nullOutputStream()) {
+                    remaining -= extract(zip, output, buffer, entryLimit, remaining);
+                }
+                if (keep) files.put(name, file);
             }
         }
         return files;
+    }
+
+    private static long extract(ZipInputStream zip, OutputStream output, byte[] buffer, long entryLimit, long remaining) throws IOException {
+        long limit = Math.min(entryLimit, remaining);
+        long size = 0;
+        int read;
+        while ((read = zip.read(buffer, 0, (int) Math.min(buffer.length, limit - size + 1))) != -1) {
+            size += read;
+            if (size > limit) {
+                throw new ArticleFailure(remaining <= entryLimit
+                        ? MARKDOWN_ARCHIVE_EXPANDED_LIMIT : LIMIT_EXCEEDED);
+            }
+            output.write(buffer, 0, read);
+        }
+        return size;
     }
 
     private static boolean validPath(String path) {
@@ -118,7 +164,7 @@ public final class ArticleMarkdownArchive {
         return lower.endsWith(".md") || lower.endsWith(".markdown");
     }
 
-    private record Converter(String document, Map<String, byte[]> entries, Map<String, Asset> assets,
+    private record Converter(String document, Map<String, Path> entries, Map<String, Asset> assets,
                              Set<String> warnings) {
 
         ArrayNode blocks(Node parent, int depth) {
@@ -264,19 +310,12 @@ public final class ArticleMarkdownArchive {
                 warnings.add("指向其他 Markdown 文件的相对链接以文本保留。");
                 return null;
             }
-            byte[] payload = entries.get(path);
-            if (payload == null) {
+            Path file = entries.get(path);
+            if (file == null) {
                 warnings.add("部分相对链接在压缩包中没有对应文件。");
                 return null;
             }
-            Asset asset = assets.computeIfAbsent(path, key -> {
-                String name = Path.of(path).getFileName().toString();
-                String mediaType = ArticleAttachmentService.mediaTypeForName(name);
-                String digest = ArticleAnchors.digest(payload);
-                ArticleAttachmentService.validateManifest(name, mediaType, payload.length, digest);
-                ArticleAttachmentService.inspect(mediaType, payload);
-                return new Asset(UUID.randomUUID().toString(), name, mediaType, payload);
-            });
+            Asset asset = assets.computeIfAbsent(path, key -> asset(key, file));
             String type = mediaNode(asset.mediaType());
             ObjectNode output = block(type);
             ObjectNode attrs = (ObjectNode) output.get("attrs");
@@ -284,6 +323,20 @@ public final class ArticleMarkdownArchive {
             if (type.equals("image")) attrs.put("alt", label.isEmpty() ? asset.name() : label);
             if (type.equals("fileAttachment")) attrs.put("name", asset.name());
             return output;
+        }
+    }
+
+    private static Asset asset(String path, Path file) {
+        String name = Path.of(path).getFileName().toString();
+        String mediaType = ArticleAttachmentService.mediaTypeForName(name);
+        try {
+            byte[] payload = Files.readAllBytes(file);
+            String digest = ArticleAnchors.digest(payload);
+            ArticleAttachmentService.validateManifest(name, mediaType, payload.length, digest);
+            ArticleAttachmentService.inspect(mediaType, payload);
+            return new Asset(UUID.randomUUID().toString(), name, mediaType, payload.length, digest, file);
+        } catch (IOException failure) {
+            throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
         }
     }
 

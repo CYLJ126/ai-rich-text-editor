@@ -95,6 +95,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.reactive.TransactionSynchronization;
+import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -119,28 +121,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.arte.article.application.ArticleCollectionService.COLLECTION_VIEW_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.DELIVERY_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.EXPORT_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.IMPORT_BATCH_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.POLICY_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.THREAD_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.TRASH_BATCH_RESULT;
-import static com.arte.article.contract.ArticleCollaboration.TRASH_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.*;
-import static com.arte.article.contract.ArticleOrganization.COLLECTION_RESULT;
-import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
-import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
-import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
-import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
-import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
-import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
-import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
 import static com.arte.article.contract.ArticleSearch.REBUILD_RESULT;
-import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
-import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
-import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.article.pojo.ArticleContentLimits.MAX_ATTACHMENT_REFERENCES;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
@@ -195,6 +177,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final R2dbcArticleDraftStore drafts;
     private final R2dbcArticleDocumentWriteStore documentWrites;
     private final R2dbcWhiteboardAssets whiteboardAssets;
+    private final ArticleMarkdownImportStaging markdownImports;
 
     @Autowired
     public R2dbcArticleRevisionCommands(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
@@ -252,6 +235,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         this.governanceEnabled = governanceEnabled;
         this.canvasStore = new R2dbcArticleCanvasWriteStore(database, json);
         this.whiteboardAssets = new R2dbcWhiteboardAssets(database, access, objects);
+        this.markdownImports = new ArticleMarkdownImportStaging(clock);
     }
 
     @Override
@@ -1284,37 +1268,79 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     @Override
-    public Mono<BatchImportPreview> previewMarkdownArchive(Authentication authentication, Scope scope, byte[] bytes) {
-        return previewImportScope(authentication, scope).flatMap(snapshot -> Mono.fromCallable(() -> {
-            var archive = ArticleFileExchangeService.parseMarkdownArchive(codec, organizationEnabled, bytes);
-            if (archiveAdditionalActions(archive).stream().anyMatch(action ->
-                    DefaultRolePermissions.workspace(action, snapshot) != AccessReasonEnum.ALLOWED)) {
-                throw new ArticleFailure(ACCESS_DENIED);
-            }
-            return ArticleFileExchangeService.archivePreview(bytes, archive);
-        }).subscribeOn(Schedulers.boundedElastic()));
+    public Mono<BatchImportPreview> previewMarkdownArchive(Authentication authentication, Scope scope, InputStream input,
+                                                           long length) {
+        return previewImportScope(authentication, scope).flatMap(snapshot ->
+                Mono.usingWhen(Mono.fromCallable(() -> markdownImports.begin(snapshot.tenant().principal().subjectId(), scope))
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .doOnDiscard(ArticleMarkdownImportStaging.Upload.class, markdownImports::remove),
+                        upload -> Mono.fromCallable(() -> {
+                            var preview = markdownImports.prepare(upload, input, length, codec, organizationEnabled);
+                            if (archiveAdditionalActions(upload.archive()).stream().anyMatch(action ->
+                                    DefaultRolePermissions.workspace(action, snapshot) != AccessReasonEnum.ALLOWED)) {
+                                throw new ArticleFailure(ACCESS_DENIED);
+                            }
+                            return preview;
+                        }).subscribeOn(Schedulers.boundedElastic()),
+                        upload -> Mono.fromRunnable(() -> markdownImports.ready(upload)),
+                        (upload, failure) -> removeMarkdownUpload(upload), this::removeMarkdownUpload));
+    }
+
+    private Mono<Void> removeMarkdownUpload(ArticleMarkdownImportStaging.Upload upload) {
+        return Mono.fromRunnable(() -> markdownImports.remove(upload)).subscribeOn(Schedulers.boundedElastic()).then();
     }
 
     @Override
     public Mono<CommandReceipt<ImportBatch>> importMarkdownArchive(Authentication authentication, CommandMeta meta, Scope scope,
-                                                                    byte[] bytes, String digest) {
-        return Mono.fromCallable(() -> {
-            if (!ContentDigests.sha256(bytes).equals(digest)) throw new ArticleFailure(VERSION_CONFLICT);
-            return ArticleFileExchangeService.parseMarkdownArchive(codec, organizationEnabled, bytes);
-        }).subscribeOn(Schedulers.boundedElastic()).flatMap(archive -> {
-            String request = DefaultCommandExecutor.digest(List.of(digest));
-            return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
-                var principal = current.actor().principal();
-                var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
-                        "article:import-markdown-archive", meta.operationKey());
-                return access.requireWorkspaceAction(principal, scope, ARTICLE_CREATE).flatMap(snapshot ->
-                        Flux.fromIterable(archiveAdditionalActions(archive))
-                                .concatMap(action -> access.requireWorkspaceAction(principal, scope, action), 1)
-                                .then(receipts.findCurrent(identity))
-                                .flatMap(stored -> replayArchiveImport(principal, snapshot, scope, stored, request, meta))
-                                .switchIfEmpty(Mono.defer(() -> applyArchiveImport(authentication, meta, scope, archive, identity, request))));
-            }));
+                                                                   String uploadId, String digest) {
+        if (scope == null || uploadId == null || digest == null || !digest.matches("[a-f0-9]{64}")) {
+            return Mono.error(new ArticleFailure(INVALID_DOCUMENT));
+        }
+        String request = DefaultCommandExecutor.digest(List.of(digest));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:import-markdown-archive", meta.operationKey());
+            return access.requireWorkspaceAction(principal, scope, ARTICLE_CREATE).flatMap(snapshot ->
+                    receipts.findCurrent(identity)
+                            .flatMap(stored -> replayArchiveImport(principal, snapshot, scope, stored, request, meta))
+                            .switchIfEmpty(Mono.defer(() -> checkoutMarkdownArchive(uploadId, digest, principal.subjectId(), scope)
+                                    .flatMap(archive -> Flux.fromIterable(archiveAdditionalActions(archive))
+                                            .concatMap(action -> access.requireWorkspaceAction(principal, scope, action), 1)
+                                            .then(Mono.defer(() -> applyArchiveImport(authentication, meta, scope, archive,
+                                                    identity, request)))))));
+        }));
+    }
+
+    private Mono<ArticleMarkdownArchive.Parsed> checkoutMarkdownArchive(String id, String digest, String owner, Scope scope) {
+        return TransactionSynchronizationManager.forCurrentTransaction().map(manager -> {
+            var upload = markdownImports.checkout(id, digest, owner, scope);
+            try {
+                manager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public Mono<Void> afterCompletion(int status) {
+                        return Mono.fromRunnable(() -> markdownImports.finish(upload, status == STATUS_COMMITTED))
+                                .subscribeOn(Schedulers.boundedElastic()).then();
+                    }
+                });
+                return upload.archive();
+            } catch (RuntimeException failure) {
+                markdownImports.finish(upload, false);
+                throw failure;
+            }
         });
+    }
+
+    @Override
+    public Mono<Void> cancelMarkdownArchive(Authentication authentication, Scope scope, String uploadId) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication))
+                .flatMap(actor -> Mono.fromRunnable(() -> markdownImports.cancel(uploadId, actor.actor().principal().subjectId(), scope))
+                        .subscribeOn(Schedulers.boundedElastic())).then();
+    }
+
+    @Scheduled(fixedDelay = 60000)
+    public Mono<Void> cleanMarkdownArchiveStaging() {
+        return Mono.fromRunnable(markdownImports::purge).subscribeOn(Schedulers.boundedElastic()).then();
     }
 
     private List<Action> archiveAdditionalActions(ArticleMarkdownArchive.Parsed archive) {
@@ -1344,9 +1370,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         String operation = ids.nextId();
         Instant accepted = PlatformTimes.businessNow(clock);
         Map<String, String> folders = new HashMap<>();
-        return Flux.fromIterable(archive.assets()).concatMap(asset -> storePackagedAttachment(authentication, scope,
-                        ArticleFileExchangeService.derived(operation, "asset/" + asset.id(), meta), asset.name(),
-                        asset.mediaType(), asset.payload()).map(id -> Map.entry(asset.id(), id)), 1)
+        return Flux.fromIterable(archive.assets()).concatMap(asset -> storeArchiveAttachment(authentication, scope,
+                        ArticleFileExchangeService.derived(operation, "asset/" + asset.id(), meta), asset)
+                        .map(id -> Map.entry(asset.id(), id)), 1)
                 .collectMap(Map.Entry::getKey, Map.Entry::getValue)
                 .flatMapMany(attachments -> Flux.fromIterable(archive.documents()).concatMap(document ->
                         archiveFolder(authentication, scope, operation, meta, folders, document.folders(), 0, null)
@@ -1358,6 +1384,16 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                 .map(created -> new ImportedArticle(document.path(), created.value().articleId())), 1))
                 .collectList().flatMap(imported -> save(identity, digest, meta, operation, accepted, IMPORT_BATCH_RESULT,
                         new ImportBatch(List.copyOf(imported)), 0));
+    }
+
+    private Mono<String> storeArchiveAttachment(Authentication authentication, Scope scope, CommandMeta meta,
+                                                ArticleMarkdownArchive.Asset asset) {
+        return createAttachmentTicket(authentication, meta, scope, asset.name(), asset.mediaType(), asset.size(), asset.digest())
+                .flatMap(ticket -> Mono.usingWhen(Mono.fromCallable(asset::open).subscribeOn(Schedulers.boundedElastic())
+                                .doOnDiscard(InputStream.class, R2dbcArticleRevisionCommands::closeInput),
+                        input -> completeAttachment(authentication, meta, scope, ticket.value().id(), input, asset.size())
+                                .map(completed -> completed.value().id()),
+                        R2dbcArticleRevisionCommands::closeUploadStream));
     }
 
     private Mono<String> archiveFolder(Authentication authentication, Scope scope, String operation, CommandMeta meta,

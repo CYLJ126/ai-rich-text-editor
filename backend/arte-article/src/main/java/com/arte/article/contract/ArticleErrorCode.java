@@ -62,6 +62,8 @@ public enum ArticleErrorCode implements MyEnum<String> {
     CAPABILITY_NOT_READY(503, "文章能力尚未就绪"),
     // 检索索引尚未就绪
     INDEX_NOT_READY(503, "文章索引尚未就绪"),
+    MARKDOWN_IMPORT_EXPIRED(410, "导入预览已失效，请重新校验并预览"),
+    MARKDOWN_ARCHIVE_EXPANDED_LIMIT(422, "ZIP 解压后的总大小超过 512 MiB"),
     // 请求超出文章限制
     LIMIT_EXCEEDED(422, "超出文章限制"),
     // 服务当前繁忙

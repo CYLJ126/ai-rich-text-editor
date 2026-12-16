@@ -21,7 +21,6 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.SynchronousTransactionRunner;
-import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.dao.DataAccessException;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
@@ -36,6 +35,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.function.Function;
 import java.util.zip.ZipEntry;
@@ -193,7 +193,8 @@ public final class ArticleFileExchangeService {
                 });
     }
 
-    public record BatchImportPreview(String digest, List<String> paths, List<String> warnings, int attachmentCount) {
+    public record BatchImportPreview(String uploadId, String digest, List<String> paths, List<String> warnings,
+                                     int attachmentCount) {
     }
 
     public record ExportSelection(String articleId, long revisionNo) {
@@ -207,40 +208,44 @@ public final class ArticleFileExchangeService {
         if (!commands.allows(actor, scope, workspace(scope), ARTICLE_CREATE)) {
             throw new ArticleFailure(ACCESS_DENIED);
         }
-        var archive = markdownArchive(bytes);
-        for (AccessRequest check : importGates(scope, archive)) {
-            if (!commands.allows(actor, scope, check.resource(), check.action())) {
-                throw new ArticleFailure(ACCESS_DENIED);
+        try (var directory = ArticleMarkdownImportStaging.Directory.create(null)) {
+            var archive = markdownArchive(bytes, directory);
+            for (AccessRequest check : importGates(scope, archive)) {
+                if (!commands.allows(actor, scope, check.resource(), check.action())) {
+                    throw new ArticleFailure(ACCESS_DENIED);
+                }
             }
+            return archivePreview(null, ArticleAnchors.digest(bytes), archive);
         }
-        return archivePreview(bytes, archive);
     }
 
     public CommandReceipt<ImportBatch> importMarkdownArchive(TrustedActor actor, Scope scope, CommandMeta meta,
                                                              byte[] bytes, String digest) {
         if (!ArticleAnchors.digest(bytes).equals(digest)) throw new ArticleFailure(VERSION_CONFLICT);
-        var archive = markdownArchive(bytes);
-        return commands.execute(actor, scope, meta, "article:import-markdown-archive", IMPORT_BATCH_RESULT, ImportBatch.class,
-                List.of(digest), importGates(scope, archive), result -> result.articles().forEach(article ->
-                        commands.requireCurrent(actor, scope, ref(new Target(scope, article.articleId())), ARTICLE_READ)),
-                operation -> {
-                    Map<String, String> folders = new HashMap<>();
-                    Map<String, String> assetIds = new HashMap<>();
-                    List<ImportedArticle> imported = new ArrayList<>();
-                    for (var asset : archive.assets()) {
-                        String id = attachments.storePackaged(actor, scope, derived(operation, "asset/" + asset.id(), meta),
-                                asset.name(), asset.mediaType(), asset.payload());
-                        assetIds.put(asset.id(), id);
-                    }
-                    for (var document : archive.documents()) {
-                        String folder = importFolder(actor, scope, meta, operation, folders, document.folders());
-                        DocumentInput input = ArticlePortableDocument.remap(document.input(), assetIds::get);
-                        var saved = writing.create(actor, new Create(derived(operation, "document/" + document.path(), meta),
-                                scope, folder, document.title(), input)).value();
-                        imported.add(new ImportedArticle(document.path(), saved.articleId()));
-                    }
-                    return new Result<>(new ImportBatch(List.copyOf(imported)), 0);
-                });
+        try (var directory = ArticleMarkdownImportStaging.Directory.create(null)) {
+            var archive = markdownArchive(bytes, directory);
+            return commands.execute(actor, scope, meta, "article:import-markdown-archive", IMPORT_BATCH_RESULT, ImportBatch.class,
+                    List.of(digest), importGates(scope, archive), result -> result.articles().forEach(article ->
+                            commands.requireCurrent(actor, scope, ref(new Target(scope, article.articleId())), ARTICLE_READ)),
+                    operation -> {
+                        Map<String, String> folders = new HashMap<>();
+                        Map<String, String> assetIds = new HashMap<>();
+                        List<ImportedArticle> imported = new ArrayList<>();
+                        for (var asset : archive.assets()) {
+                            String id = attachments.storePackaged(actor, scope, derived(operation, "asset/" + asset.id(), meta),
+                                    asset.name(), asset.mediaType(), readArchiveAsset(asset));
+                            assetIds.put(asset.id(), id);
+                        }
+                        for (var document : archive.documents()) {
+                            String folder = importFolder(actor, scope, meta, operation, folders, document.folders());
+                            DocumentInput input = ArticlePortableDocument.remap(document.input(), assetIds::get);
+                            var saved = writing.create(actor, new Create(derived(operation, "document/" + document.path(), meta),
+                                    scope, folder, document.title(), input)).value();
+                            imported.add(new ImportedArticle(document.path(), saved.articleId()));
+                        }
+                        return new Result<>(new ImportBatch(List.copyOf(imported)), 0);
+                    });
+        }
     }
 
     public CommandReceipt<SaveReceipt> copyPublication(TrustedActor actor, Scope scope, CommandMeta meta,
@@ -308,25 +313,32 @@ public final class ArticleFileExchangeService {
         return new Binary("articles.md", "text/markdown;charset=UTF-8", bytes.toByteArray());
     }
 
-    private ArticleMarkdownArchive.Parsed markdownArchive(byte[] bytes) {
-        return parseMarkdownArchive(codec, organization != null, bytes);
-    }
-
-    /** 解析 Markdown 压缩包并验证文章、附件引用和目录。 */
-    public static ArticleMarkdownArchive.Parsed parseMarkdownArchive(ArticleDocumentCodec codec, boolean foldersEnabled, byte[] bytes) {
-        var archive = ArticleMarkdownArchive.parse(bytes);
-        for (var document : archive.documents()) {
-            if (!document.folders().isEmpty() && !foldersEnabled) throw new ArticleFailure(CAPABILITY_NOT_READY);
-            if (document.title().length() > 500) throw new ArticleFailure(INVALID_DOCUMENT);
-            document.folders().forEach(PlatformChecks::name);
-            zipAttachmentIds(codec.validate(document.input()).json());
+    private ArticleMarkdownArchive.Parsed markdownArchive(byte[] bytes, ArticleMarkdownImportStaging.Directory directory) {
+        if (bytes.length == 0 || bytes.length > MAX_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
+        try {
+            var file = Files.write(directory.path.resolve("archive.zip"), bytes);
+            return ArticleMarkdownArchive.parse(file, directory.path, codec, organization != null, MAX_BYTES);
+        } catch (IOException failure) {
+            throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+        } catch (ArticleFailure failure) {
+            if (failure.code() == MARKDOWN_ARCHIVE_EXPANDED_LIMIT) throw new ArticleFailure(LIMIT_EXCEEDED);
+            throw failure;
         }
-        return archive;
     }
 
-    /** 保留压缩包预览的原摘要和条目顺序。 */
-    public static BatchImportPreview archivePreview(byte[] bytes, ArticleMarkdownArchive.Parsed archive) {
-        return new BatchImportPreview(ArticleAnchors.digest(bytes),
+    private static byte[] readArchiveAsset(ArticleMarkdownArchive.Asset asset) {
+        try (var input = asset.open()) {
+            return input.readAllBytes();
+        } catch (IOException failure) {
+            throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 返回预览和确认阶段共用的暂存标识及内容摘要。
+     */
+    public static BatchImportPreview archivePreview(String uploadId, String digest, ArticleMarkdownArchive.Parsed archive) {
+        return new BatchImportPreview(uploadId, digest,
                 archive.documents().stream().map(ArticleMarkdownArchive.Document::path).toList(),
                 archive.warnings(), archive.assets().size());
     }

@@ -5931,15 +5931,19 @@ class R2dbcMySqlIT {
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-archive-import-tenant", RUN + "-archive-import-workspace");
         byte[] attachment = "原始文件正文".getBytes(StandardCharsets.UTF_8);
-        var entries = Map.of(
+        var entries = new HashMap<>(Map.of(
                 "project/a.md", "# 标题\n\n[附件](../files/notes.txt)".getBytes(StandardCharsets.UTF_8),
                 "project/sub/b.markdown", "- 第二篇".getBytes(StandardCharsets.UTF_8),
-                "files/notes.txt", attachment);
+                "files/notes.txt", attachment));
+        byte[] unreferenced = new byte[7 * 1024 * 1024];
+        new java.util.Random(42).nextBytes(unreferenced);
+        for (int index = 0; index < 4; index++) entries.put("files/unused-" + index + ".png", unreferenced);
         byte[] archive = ResourceAclIntegrationTest.archive(entries);
+        assertTrue(archive.length > 24 * 1024 * 1024);
         try {
             seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(ArticleFailure.class, () ->
-                    service.previewMarkdownArchive(auth, scope, archive).block(DEADLINE)).code());
+                    service.previewMarkdownArchive(auth, scope, new java.io.ByteArrayInputStream(archive), archive.length).block(DEADLINE)).code());
             var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
             var allowed = new HashSet<>(rules.allowedCreationTypes());
             allowed.add(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT);
@@ -5951,17 +5955,17 @@ class R2dbcMySqlIT {
                     .bind("tenant", scope.tenantId()).bind("rules", policy).then()
                     .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
                             .bind("rules", policy).then()).block(FIXTURE_DEADLINE);
-            var preview = service.previewMarkdownArchive(auth, scope, archive).block(DEADLINE);
+            var preview = service.previewMarkdownArchive(auth, scope, new java.io.ByteArrayInputStream(archive), archive.length).block(DEADLINE);
             assertEquals(List.of("project/a.md", "project/sub/b.markdown"), preview.paths());
             assertEquals(1, preview.attachmentCount());
             var meta = new CommandMeta(RUN + "-archive-import", RUN);
             assertEquals("archive rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    service.importMarkdownArchive(auth, meta, scope, archive, preview.digest())
+                    service.importMarkdownArchive(auth, meta, scope, preview.uploadId(), preview.digest())
                             .then(Mono.error(new IllegalStateException("archive rollback")))).block(DEADLINE)).getMessage());
             for (String table : List.of("arte_article_folder", "arte_article_document", "arte_article_attachment")) {
                 assertEquals(0L, countOrganizationRows(table, "tenant_id", scope.tenantId()));
             }
-            var imported = service.importMarkdownArchive(auth, meta, scope, archive, preview.digest()).block(DEADLINE);
+            var imported = service.importMarkdownArchive(auth, meta, scope, preview.uploadId(), preview.digest()).block(DEADLINE);
             assertEquals(preview.paths(), imported.value().articles().stream().map(item -> item.path()).toList());
             assertEquals(2L, countOrganizationRows("arte_article_folder", "tenant_id", scope.tenantId()));
             assertEquals(2L, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
@@ -5978,10 +5982,14 @@ class R2dbcMySqlIT {
                             """).bind("article", first.articleId()).mapValue(String.class).one().block(DEADLINE);
             var download = queries.attachmentDownload(auth, scope, file, first.articleId(), 1L, null).block(DEADLINE);
             assertArrayEquals(attachment, Flux.from(download.bytes().apply(0L, (long) attachment.length)).blockLast(DEADLINE));
-            var replay = service.importMarkdownArchive(auth, meta, scope, archive, preview.digest()).block(DEADLINE);
+            var replay = service.importMarkdownArchive(auth, meta, scope, preview.uploadId(), preview.digest()).block(DEADLINE);
             assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
             assertEquals(imported.value(), replay.value());
             assertEquals(imported.operationId(), replay.operationId());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.MARKDOWN_IMPORT_EXPIRED,
+                    assertThrows(ArticleFailure.class, () -> service.importMarkdownArchive(auth,
+                                    new CommandMeta(RUN + "-archive-import-new-key", RUN), scope, preview.uploadId(), preview.digest())
+                            .block(DEADLINE)).code());
         } finally {
             var tenant = scope.tenantId();
             db.sql("""

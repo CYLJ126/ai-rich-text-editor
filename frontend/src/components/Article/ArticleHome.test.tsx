@@ -9,7 +9,13 @@ import {toast} from 'sonner';
 import LegacyArticleRedirect from '@/pages/Writing/BasicWriting';
 import ArticlePage from '@/pages/Article';
 import {AiApiError} from '@/services/arte-ai/request';
-import {commitImport, previewImport} from '@/services/arte-article/collaboration';
+import {
+  cancelMarkdownArchive,
+  commitImport,
+  importMarkdownArchive,
+  previewImport,
+  previewMarkdownArchive
+} from '@/services/arte-article/collaboration';
 import {
   getFolderPath,
   getJoinPreview,
@@ -89,6 +95,9 @@ vi.mock('@/services/arte-article/collaboration', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/arte-article/collaboration')>(),
   previewImport: vi.fn(),
   commitImport: vi.fn(),
+  previewMarkdownArchive: vi.fn(),
+  importMarkdownArchive: vi.fn(),
+  cancelMarkdownArchive: vi.fn(async () => true),
 }));
 vi.mock('@/services/platform/workspace', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/platform/workspace')>(),
@@ -1403,6 +1412,50 @@ describe('Article home', () => {
     }));
     expect(commitImport).toHaveBeenCalledWith(otherArticle.scope, file, 'ZIP', 'preview-digest', '导入笔记', expect.any(String));
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  });
+
+  it('uploads a Markdown ZIP for preview and confirms it using the staging ID', async () => {
+    const scope = article.scope;
+    const close = vi.fn();
+    const onOpen = vi.fn();
+    vi.mocked(previewMarkdownArchive).mockResolvedValue({
+      uploadId: 'staged-archive', digest: 'zip-digest', paths: ['folder/article.md'], warnings: [], attachmentCount: 1,
+    });
+    vi.mocked(importMarkdownArchive).mockResolvedValue({
+      ...creationReceipt, value: {articles: [{path: 'folder/article.md', articleId: 'imported-article'}]},
+    });
+    render(<ArticleWorkspaceCollaboration kind="import" scope={scope} close={close} onOpen={onOpen}/>);
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.click(await screen.findByText('批量 Markdown（ZIP）'));
+    const file = new File(['archive'], 'notes.zip', {type: 'application/zip'});
+    fireEvent.change(screen.getByLabelText('选择导入文件'), {target: {files: [file]}});
+    fireEvent.click(screen.getByRole('button', {name: '校验并预览'}));
+    const confirm = await screen.findByRole('button', {name: '确认批量导入'});
+    expect(previewMarkdownArchive).toHaveBeenCalledExactlyOnceWith(scope, file, expect.any(AbortSignal));
+    expect(importMarkdownArchive).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    fireEvent.click(await screen.findByRole('button', {name: 'folder/article.md'}));
+    expect(importMarkdownArchive).toHaveBeenCalledExactlyOnceWith(scope, 'staged-archive', 'zip-digest', expect.any(String));
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith('imported-article');
+    expect(cancelMarkdownArchive).not.toHaveBeenCalled();
+  });
+
+  it('discards the staged ZIP when the import panel closes before confirmation', async () => {
+    const scope = article.scope;
+    vi.mocked(previewMarkdownArchive).mockResolvedValue({
+      uploadId: 'cancelled-archive', digest: 'zip-digest', paths: ['article.md'], warnings: [], attachmentCount: 0,
+    });
+    const {unmount} = render(<ArticleWorkspaceCollaboration kind="import" scope={scope} close={vi.fn()}
+                                                            onOpen={vi.fn()}/>);
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.click(await screen.findByText('批量 Markdown（ZIP）'));
+    fireEvent.change(screen.getByLabelText('选择导入文件'), {
+      target: {files: [new File(['archive'], 'notes.zip', {type: 'application/zip'})]},
+    });
+    fireEvent.click(screen.getByRole('button', {name: '校验并预览'}));
+    await screen.findByRole('button', {name: '确认批量导入'});
+    unmount();
+    expect(cancelMarkdownArchive).toHaveBeenCalledExactlyOnceWith(scope, 'cancelled-archive');
   });
 
   it('asks for an import destination when the list is searching all workspaces', async () => {
