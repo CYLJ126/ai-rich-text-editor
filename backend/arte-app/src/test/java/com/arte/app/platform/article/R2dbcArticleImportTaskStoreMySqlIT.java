@@ -2,18 +2,27 @@ package com.arte.app.platform.article;
 
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcPublicTransactionRunner;
+import com.arte.article.application.ArticleAttachmentService;
 import com.arte.article.contract.ArticleCollaboration.ImportBatch;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.spi.ArticleImportTempStore;
 import com.arte.core.pojo.platform.Scope;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
 
+import reactor.core.publisher.Mono;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Random;
 import java.util.UUID;
 
 import static com.arte.app.platform.article.ArticleImportTask.*;
@@ -33,18 +42,12 @@ class R2dbcArticleImportTaskStoreMySqlIT {
 
     @Test
     void persistsLeasesAndCommitAndRechecksUnsealedCleanup() {
-        String url = System.getenv("ARTE_R2_TEST_R2DBC_URL");
-        assumeTrue(url != null, "Requires isolated MySQL");
-        ConnectionFactoryOptions base = ConnectionFactoryOptions.parse(url);
-        assumeTrue(List.of("localhost", "127.0.0.1").contains(base.getRequiredValue(ConnectionFactoryOptions.HOST).toString())
-                && (int) base.getRequiredValue(ConnectionFactoryOptions.PORT) != 3306, "Use an isolated loopback MySQL port");
-        ConnectionFactory factory = ConnectionFactories.get(base.mutate()
-                .option(ConnectionFactoryOptions.USER, System.getenv("ARTE_R2_TEST_MYSQL_USER"))
-                .option(ConnectionFactoryOptions.PASSWORD, System.getenv("ARTE_R2_TEST_MYSQL_PASSWORD")).build());
+        ConnectionFactory factory = isolatedFactory();
+        prepareSchema(factory);
         DatabaseClient db = DatabaseClient.create(factory);
         R2dbcPublicTransactionRunner tx = new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(factory), 15);
-        R2dbcArticleImportTaskStore first = new R2dbcArticleImportTaskStore(db, tx, new PlatformJson());
-        R2dbcArticleImportTaskStore other = new R2dbcArticleImportTaskStore(db, tx, new PlatformJson());
+        R2dbcArticleImportTaskStore first = new R2dbcArticleImportTaskStore(db, tx, new PlatformJson(), ArticleImportTempStore.QINIU_PREFIX);
+        R2dbcArticleImportTaskStore other = new R2dbcArticleImportTaskStore(db, tx, new PlatformJson(), ArticleImportTempStore.QINIU_PREFIX);
         String unique = UUID.randomUUID().toString();
         Create request = new Create(new Scope(unique, unique), null, "notes.zip", 42);
 
@@ -100,6 +103,57 @@ class R2dbcArticleImportTaskStoreMySqlIT {
         } finally {
             db.sql("DELETE FROM arte_article_import_task WHERE id=:id").bind("id", waiting.id()).then().block(WAIT);
         }
+    }
+
+    @Test
+    void persistsMultipartDatabaseObjectsAcrossInstances(@TempDir Path directory) throws IOException {
+        ConnectionFactory factory = isolatedFactory();
+        prepareSchema(factory);
+        DatabaseClient db = DatabaseClient.create(factory);
+        R2dbcPublicTransactionRunner tx = new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(factory), 15);
+        MysqlArticleImportTempStore writer = new MysqlArticleImportTempStore(db);
+        MysqlArticleImportTempStore reader = new MysqlArticleImportTempStore(DatabaseClient.create(factory));
+        R2dbcArticleImportTaskStore tasks = new R2dbcArticleImportTaskStore(db, tx, new PlatformJson(), writer.objectPrefix());
+        Path source = directory.resolve("source.zip");
+        Path copy = directory.resolve("copy.zip");
+        byte[] content = new byte[ArticleAttachmentService.PART_BYTES + 63];
+        new Random(1).nextBytes(content);
+        Files.write(source, content);
+        String unique = UUID.randomUUID().toString();
+        Row waiting = tasks.insert(unique, new Create(new Scope(unique, unique), null, "source.zip", content.length), HASH, HASH).block(WAIT);
+        try {
+            Row upload = tasks.startUpload(waiting).block(WAIT);
+            Artifact object = tasks.reserve(upload, Kind.SOURCE, content.length, HASH).block(WAIT);
+            String uploadId = writer.begin(object.key(), object.deadline());
+            tasks.registerUpload(upload, object, uploadId).block(WAIT);
+            assertFalse(reader.exists(object.key()));
+            writer.upload(object.key(), uploadId, object.deadline(), source);
+            assertTrue(reader.exists(object.key()));
+            reader.download(object.key(), copy, content.length);
+            assertEquals(-1, Files.mismatch(source, copy));
+            tasks.publishSource(upload, object).block(WAIT);
+            assertThrows(IOException.class, () -> writer.upload(object.key(), uploadId, object.deadline(), source));
+            reader.delete(object.key());
+            assertFalse(writer.exists(object.key()));
+        } finally {
+            db.sql("DELETE FROM arte_article_import_task WHERE id=:id").bind("id", waiting.id()).then().block(WAIT);
+        }
+    }
+
+    private static void prepareSchema(ConnectionFactory factory) {
+        Mono.usingWhen(Mono.from(factory.create()), ArticlePersistenceConfiguration::prepareImportSchema,
+                connection -> Mono.from(connection.close())).block(WAIT);
+    }
+
+    private static ConnectionFactory isolatedFactory() {
+        String url = System.getenv("ARTE_R2_TEST_R2DBC_URL");
+        assumeTrue(url != null, "Requires isolated MySQL");
+        ConnectionFactoryOptions base = ConnectionFactoryOptions.parse(url);
+        assumeTrue(List.of("localhost", "127.0.0.1").contains(base.getRequiredValue(ConnectionFactoryOptions.HOST).toString())
+                && (int) base.getRequiredValue(ConnectionFactoryOptions.PORT) != 3306, "Use an isolated loopback MySQL port");
+        return ConnectionFactories.get(base.mutate()
+                .option(ConnectionFactoryOptions.USER, System.getenv("ARTE_R2_TEST_MYSQL_USER"))
+                .option(ConnectionFactoryOptions.PASSWORD, System.getenv("ARTE_R2_TEST_MYSQL_PASSWORD")).build());
     }
 
     private static Artifact sealed(R2dbcArticleImportTaskStore store, Row row, Kind kind) {

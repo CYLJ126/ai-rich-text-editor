@@ -1,4 +1,4 @@
--- 批量 Markdown ZIP 导入任务。启用 distributed-import 前执行。
+-- 批量 Markdown ZIP 导入任务。缺表时应用使用此脚本建表，也可由数据库升级账号提前执行。
 CREATE TABLE IF NOT EXISTS arte_article_import_task
 (
     id                  CHAR(36) CHARACTER SET ascii COLLATE ascii_bin    NOT NULL COMMENT '导入任务 ID',
@@ -73,3 +73,12 @@ CREATE TABLE IF NOT EXISTS arte_article_import_artifact
     REFERENCES arte_article_import_task (id) ON DELETE CASCADE
     ) ENGINE = InnoDB
     DEFAULT CHARSET = utf8mb4 COMMENT ='批量 Markdown ZIP 导入临时文件登记，跟踪私有对象、分片会话和删除复查';
+
+CREATE TABLE IF NOT EXISTS arte_article_import_blob_part (
+    artifact_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '所属临时文件登记 ID',
+    part_no     INT NOT NULL COMMENT '分片序号，0 是完整对象的发布标记',
+    payload     MEDIUMBLOB NOT NULL COMMENT '数据库模式下按附件分片大小保存的导入临时内容',
+    PRIMARY KEY (artifact_id, part_no),
+    CONSTRAINT fk_article_import_blob_artifact FOREIGN KEY (artifact_id)
+        REFERENCES arte_article_import_artifact (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文章附件使用数据库存储时的导入临时文件分片';

@@ -66,7 +66,7 @@ async function taskRequest<T>(path: string, options: RequestInit = {}, key?: str
 
 export function listImportTasks(scope: ArticleScope, signal: AbortSignal, cursor?: string) {
   const parameters = new URLSearchParams({...scope, ...(cursor ? {cursor} : {})});
-  return taskRequest<{items: ImportTask[]; next?: string; accepting: boolean}>(`?${parameters}`, {signal});
+  return taskRequest<{items: ImportTask[]; next?: string}>(`?${parameters}`, {signal});
 }
 
 export function getImportTask(id: string, signal?: AbortSignal) {

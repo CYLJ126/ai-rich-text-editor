@@ -49,8 +49,8 @@ final class ArticleImportTask {
     record View(String id, State state, List<String> actions, String targetFolderId, String fileName, long size,
                 Instant createdAt, Instant confirmDeadlineAt, Preview preview, ImportBatch result,
                 String errorCode, String errorMessage) {}
-    /** 按游标读取的导入记录，以及当前是否接收新任务。 */
-    record Page(List<View> items, String next, boolean accepting) {}
+    /** 按游标读取的导入记录。 */
+    record Page(List<View> items, String next) {}
 
     /** 持久化任务及其业务租约、清理代次和计划指针。 */
     record Row(String id, String owner, Scope scope, String folder, String requestHash, String name, long size,

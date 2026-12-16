@@ -44,7 +44,7 @@ it('recovers a preview, confirms it after reopening, and restores the finished r
       allowedModes: ['COMPATIBLE'],
     },
   };
-  vi.mocked(listImportTasks).mockResolvedValue({items: [preview], accepting: true});
+  vi.mocked(listImportTasks).mockResolvedValue({items: [preview]});
   vi.mocked(getImportTask).mockResolvedValue(preview);
   vi.mocked(reviewImportTask).mockResolvedValue({reviews: [], warnings: []});
   const onOpen = vi.fn();
@@ -68,7 +68,7 @@ it('recovers a preview, confirms it after reopening, and restores the finished r
   const result: ImportTask = {...preview, state: 'SUCCEEDED', actions: [], result: {
     articles: [{path: 'note.md', articleId: 'article-01'}],
   }};
-  vi.mocked(listImportTasks).mockResolvedValue({items: [result], accepting: true});
+  vi.mocked(listImportTasks).mockResolvedValue({items: [result]});
   vi.mocked(getImportTask).mockResolvedValue(result);
   render(<DistributedMarkdownImport scope={scope} startInHistory onOpen={onOpen}/>);
   fireEvent.click(await screen.findByRole('button', {name: /example.zip/}));

@@ -37,7 +37,7 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 @RestController
 @RequestMapping(HTTP_PREFIX + "/imports/markdown-archive/tasks")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.distributed-import.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.article.writing.enabled", havingValue = "true")
 public class ArticleImportTaskController {
     private final R2dbcArticleImportTasks tasks;
     private final ArticleWritingErrors errors = new ArticleWritingErrors();

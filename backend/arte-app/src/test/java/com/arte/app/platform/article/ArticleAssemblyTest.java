@@ -5,6 +5,8 @@ import com.arte.article.api.ArticleCommandService;
 import com.arte.article.configuration.ArticleModuleConfiguration;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.transport.ArticleCapabilitiesController;
+import com.arte.article.transport.ArticleCollaborationController;
+import com.arte.article.transport.ArticleWritingController;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
@@ -49,7 +51,22 @@ class ArticleAssemblyTest {
                     .build().get().uri("/article/capabilities").exchange().expectStatus().isOk().expectBody()
                     .jsonPath("$.data.implementationStage").isEqualTo("AC0")
                     .jsonPath("$.data.capabilities.writing").isEqualTo(false)
+                    .jsonPath("$.data.capabilities.distributedImport").isEqualTo(false)
                     .jsonPath("$.data.capabilities.semanticSearch").isEqualTo(false);
+        }
+    }
+
+    @Test
+    void articleControllersAdvertiseImportWithoutAdditionalProperties() {
+        try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext()) {
+            ctx.registerBean(ArticleWritingController.class, () -> new ArticleWritingController(null, null));
+            ctx.registerBean(ArticleCollaborationController.class, () -> new ArticleCollaborationController(null, null, null));
+            ctx.register(ArticleCapabilitiesController.class);
+            ctx.refresh();
+
+            ArticleCapabilitiesController capabilities = ctx.getBean(ArticleCapabilitiesController.class);
+            assertTrue(capabilities.capabilities().block(Duration.ofSeconds(3)).getData()
+                    .capabilities().get("distributedImport"));
         }
     }
 

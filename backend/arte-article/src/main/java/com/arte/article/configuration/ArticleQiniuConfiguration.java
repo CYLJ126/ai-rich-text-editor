@@ -35,7 +35,7 @@ import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 public class ArticleQiniuConfiguration {
 
     @Bean
-    ArticlePrivateObjectStore articleQiniuStorage(
+    QiniuAccess articleQiniuAccess(
             @Value("${arte.article.attachments.qiniu.access-key:}") String accessKey,
             @Value("${arte.article.attachments.qiniu.secret-key:}") String secretKey,
             @Value("${arte.article.attachments.qiniu.bucket:}") String bucket,
@@ -62,8 +62,17 @@ public class ArticleQiniuConfiguration {
         } catch (QiniuException exception) {
             throw new IllegalStateException("Unable to verify Article Qiniu bucket domain", exception);
         }
-        return new QiniuObjects(bucket, origin, auth, buckets, new UploadManager(config));
+        return new QiniuAccess(bucket, origin, auth, buckets, config, new ArticleImportObjectCipher(secretKey));
     }
+
+    @Bean
+    ArticlePrivateObjectStore articleQiniuStorage(QiniuAccess access) {
+        return new QiniuObjects(access.bucket(), access.origin(), access.auth(), access.buckets(), new UploadManager(access.configuration()));
+    }
+
+    /** 文章附件和导入临时文件共用的七牛配置及区域发现入口。 */
+    record QiniuAccess(String bucket, URI origin, Auth auth, BucketManager buckets,
+                       com.qiniu.storage.Configuration configuration, ArticleImportObjectCipher importCipher) {}
 
     static void verifyBoundDomain(String[] domains, URI origin) {
         if (Arrays.stream(domains).noneMatch(origin.getHost()::equalsIgnoreCase)) {

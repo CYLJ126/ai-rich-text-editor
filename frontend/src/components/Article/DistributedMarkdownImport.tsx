@@ -60,7 +60,6 @@ export function DistributedMarkdownImport({
   const [list, setList] = useState<{
     items: ImportTask[];
     next?: string;
-    accepting: boolean;
   }>();
   const [cursor, setCursor] = useState<string>();
   const [task, setTask] = useState<ImportTask>();
@@ -248,7 +247,7 @@ export function DistributedMarkdownImport({
           preview) && (
           <Button
             onClick={() => switchView(false)}
-            disabled={busy || list?.accepting === false}
+            disabled={busy}
           >
             新建导入
           </Button>
@@ -320,7 +319,7 @@ export function DistributedMarkdownImport({
             />
           </div>
           <Button
-            disabled={!file || (list?.accepting === false && !task)}
+            disabled={!file}
             loading={busy}
             onClick={() => void start()}
           >

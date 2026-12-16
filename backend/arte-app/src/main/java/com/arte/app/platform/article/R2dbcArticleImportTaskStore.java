@@ -42,12 +42,14 @@ final class R2dbcArticleImportTaskStore {
     private final DatabaseClient db;
     private final PublicTransactionRunner tx;
     private final PlatformJson json;
+    private final String objectPrefix;
     private final String instance = UUID.randomUUID().toString();
 
-    R2dbcArticleImportTaskStore(DatabaseClient db, PublicTransactionRunner tx, PlatformJson json) {
+    R2dbcArticleImportTaskStore(DatabaseClient db, PublicTransactionRunner tx, PlatformJson json, String objectPrefix) {
         this.db = db;
         this.tx = tx;
         this.json = json;
+        this.objectPrefix = objectPrefix;
     }
 
     Mono<Row> byId(String id, boolean lock) {
@@ -239,7 +241,7 @@ final class R2dbcArticleImportTaskStore {
             case PLAN -> "plan.pack";
             case REVIEW -> "review.json.gz";
         };
-        String key = "article-import/v1/" + row.id() + "/" + id + "/" + file;
+        String key = objectPrefix + row.id() + "/" + id + "/" + file;
         return tx.required(() -> lockLease(row).then(changed(db.sql("""
                 INSERT INTO arte_article_import_artifact (id, task_id, attempt_epoch, kind, object_key, byte_size, sha256, state, write_until)
                 VALUES (:id,:task,:epoch,:kind,:key,:size,:sha,'RESERVED',
@@ -315,11 +317,6 @@ final class R2dbcArticleImportTaskStore {
     Mono<Void> deleted(Artifact file) {
         return db.sql("UPDATE " + ARTIFACTS + " SET state='DELETED', deleted_at=UTC_TIMESTAMP(6) WHERE id=:id")
                 .bind("id", file.id()).then();
-    }
-
-    Mono<Boolean> knownObject(String key) {
-        return db.sql("SELECT id FROM " + ARTIFACTS + " WHERE object_key=:key AND state<>'DELETED'")
-                .bind("key", key).mapValue(String.class).one().hasElement();
     }
 
     Mono<Void> finishCleanup(Row row, boolean failed) {

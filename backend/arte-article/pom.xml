@@ -11,6 +11,23 @@
     <packaging>jar</packaging>
     <name>arte-article</name>
 
+    <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+            </resource>
+            <resource>
+                <directory>scripts</directory>
+                <filtering>false</filtering>
+                <targetPath>article-db</targetPath>
+                <includes>
+                    <include>arte-article-import-task-ddl-mysql.sql</include>
+                </includes>
+            </resource>
+        </resources>
+    </build>
+
     <dependencies>
         <dependency>
             <groupId>com.twelvemonkeys.imageio</groupId>

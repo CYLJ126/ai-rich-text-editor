@@ -65,7 +65,7 @@ import static com.arte.article.contract.ArticleErrorCode.*;
  * @since 2026/12/16 18:39 ✾
  */
 @Service
-@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.distributed-import.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.article.writing.enabled", havingValue = "true")
 class R2dbcArticleImportTasks {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcArticleImportTasks.class);
     private static final Duration HEARTBEAT = Duration.ofSeconds(15);
@@ -82,29 +82,33 @@ class R2dbcArticleImportTasks {
     private final PlatformJson json;
     private final Semaphore uploadSlots = new Semaphore(2);
     private final Semaphore previewSlots = new Semaphore(4);
-    private final boolean accepting;
-    private String orphanCursor;
     private MeterRegistry metrics;
     private final AtomicLong cleanupCount = new AtomicLong();
     private final AtomicLong oldestCleanup = new AtomicLong();
     private final AtomicLong liveArtifacts = new AtomicLong();
 
+    @Autowired
     R2dbcArticleImportTasks(DatabaseClient db, PublicTransactionRunner tx, R2dbcTransactionManager manager,
                            R2dbcRbacIdentityService identities,
-                           R2dbcArticleRevisionCommands commands, ArticleImportTempStore objects,
+                           R2dbcArticleRevisionCommands commands, ObjectProvider<ArticleImportTempStore> objects,
                            ArticleDocumentCodec codec, PlatformJson json,
-                           @Value("${arte.article.distributed-import.accepting:true}") boolean accepting,
-                           @Value("${arte.article.writing.organization-enabled:true}") boolean folders,
-                           @Value("${arte.article.distributed-import.work-directory:${java.io.tmpdir}/arte-article-import-tasks}") String directory) {
-        this.store = new R2dbcArticleImportTaskStore(db, tx, json);
+                           @Value("${arte.article.writing.organization-enabled:true}") boolean folders) {
+        this(db, tx, manager, identities, commands, objects.getIfAvailable(() -> new MysqlArticleImportTempStore(db)),
+                codec, json, folders, Path.of(System.getProperty("java.io.tmpdir"), "arte-article-import-tasks"));
+    }
+
+    R2dbcArticleImportTasks(DatabaseClient db, PublicTransactionRunner tx, R2dbcTransactionManager manager,
+                           R2dbcRbacIdentityService identities, R2dbcArticleRevisionCommands commands,
+                           ArticleImportTempStore objects, ArticleDocumentCodec codec, PlatformJson json,
+                           boolean folders, Path directory) {
+        this.store = new R2dbcArticleImportTaskStore(db, tx, json, objects.objectPrefix());
         this.tx = tx;
         this.commitTx = new R2dbcPublicTransactionRunner(manager, (int) COMMIT_TIMEOUT.toSeconds());
         this.identities = identities;
         this.commands = commands;
         this.objects = objects;
-        this.files = new ArticleImportFiles(Path.of(directory), codec, json, folders);
+        this.files = new ArticleImportFiles(directory, codec, json, folders);
         this.json = json;
-        this.accepting = accepting;
     }
 
     @Autowired
@@ -146,18 +150,14 @@ class R2dbcArticleImportTasks {
                         .then(Mono.defer(() -> store.byKey(owner(actor), request.scope(), keyHash)))
                         .flatMap(row -> row.requestHash().equals(requestHash) ? Mono.just(new Created(row.view(), true))
                                 : Mono.error(new ArticleFailure(IDEMPOTENCY_CONFLICT)))
-                        .switchIfEmpty(Mono.defer(() -> {
-                            if (!accepting) {
-                                return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
-                            }
-                            return store.activeCount(owner(actor), request.scope()).flatMap(count -> count >= 2
-                                    ? Mono.error(ArticleFailure.withReason(VERSION_CONFLICT, "当前空间已有 2 个导入任务，请等待或取消其中一个。"))
-                                    : store.insert(owner(actor), request, keyHash, requestHash).map(row -> new Created(row.view(), false)));
-                        })))).doOnNext(created -> {
-            if (!created.replay()) {
-                LOG.info("已创建 Markdown 导入任务, taskId={}, sourceBytes={}", created.task().id(), created.task().size());
-            }
-        });
+                        .switchIfEmpty(Mono.defer(() -> store.activeCount(owner(actor), request.scope()).flatMap(count -> count >= 2
+                                ? Mono.error(ArticleFailure.withReason(VERSION_CONFLICT, "当前空间已有 2 个导入任务，请等待或取消其中一个。"))
+                                : store.insert(owner(actor), request, keyHash, requestHash).map(row -> new Created(row.view(), false)))))))
+                .doOnNext(created -> {
+                    if (!created.replay()) {
+                        LOG.info("已创建 Markdown 导入任务, taskId={}, sourceBytes={}", created.task().id(), created.task().size());
+                    }
+                });
     }
 
     Mono<Page> list(Authentication auth, Scope scope, String cursor, State state, int size) {
@@ -171,7 +171,7 @@ class R2dbcArticleImportTasks {
                                         .switchIfEmpty(notFound()).map(Optional::of)))
                         .flatMapMany(position -> store.list(owner(actor), scope, position.orElse(null), state, size + 1))
                         .collectList().map(rows -> new Page(rows.stream().limit(size).map(Row::view).toList(),
-                                rows.size() > size ? rows.get(size - 1).id() : null, accepting))));
+                                rows.size() > size ? rows.get(size - 1).id() : null))));
     }
 
     Mono<View> get(Authentication auth, String id) {
@@ -344,7 +344,7 @@ class R2dbcArticleImportTasks {
         return Mono.defer(() -> Mono.whenDelayError(io(() -> {
                     files.sweep();
                     return true;
-                }), reconcileObjects(), store.retireResults(), store.backlog().doOnNext(backlog -> {
+                }), store.retireResults(), store.backlog().doOnNext(backlog -> {
                     cleanupCount.set(backlog.cleanupCount());
                     oldestCleanup.set(backlog.oldestCleanupSeconds());
                     liveArtifacts.set(backlog.liveArtifacts());
@@ -352,20 +352,6 @@ class R2dbcArticleImportTasks {
                         LOG.warn("Article import cleanup pending={} oldestSeconds={}", backlog.cleanupCount(), backlog.oldestCleanupSeconds());
                     }
                 })));
-    }
-
-    private Mono<Void> reconcileObjects() {
-        return io(() -> objects.list(orphanCursor)).flatMap(page -> Flux.fromIterable(page.objects())
-                .filter(item -> item.key().matches("article-import/v1/[0-9a-f-]{36}/[0-9a-f-]{36}/(source[.]zip|plan[.]pack|review[.]json[.]gz)"))
-                .filter(item -> item.createdAt().isBefore(Instant.now().minus(Duration.ofDays(1))))
-                .concatMap(item -> store.knownObject(item.key()).filter(known -> !known).flatMap(ignored -> {
-                    count("article.import.orphan", "delete");
-                    return deleteVerified(item.key()).onErrorResume(failure -> {
-                        LOG.warn("Article import orphan cleanup failed type={}", failure.getClass().getSimpleName());
-                        return Mono.empty();
-                    });
-                }), 1)
-                .then(Mono.fromRunnable(() -> orphanCursor = page.next() == null || page.next().isBlank() ? null : page.next())));
     }
 
     private Mono<Void> execute(Row row) {
@@ -428,7 +414,10 @@ class R2dbcArticleImportTasks {
                                             .flatMap(packed -> io(area, () -> files.prepare(row, original, packed, area, source.sha256())));
                                 }))))
                 .flatMap(prepared -> measure("commit", store.renew(row).filter(Boolean::booleanValue).switchIfEmpty(conflict())
-                        .then(store.committing(row)).flatMap(committing ->
+                        .then(store.committing(row))
+                        // 把最终事务的订阅移出前序数据库回调线程。
+                        .publishOn(Schedulers.boundedElastic())
+                        .flatMap(committing ->
                                 commitTx.required(() -> store.lockLease(committing)
                                         .then(identities.requireCurrentExecutionActor(committing.owner()))
                                         .flatMap(actor -> identities.currentSecurityEpoch(actor)

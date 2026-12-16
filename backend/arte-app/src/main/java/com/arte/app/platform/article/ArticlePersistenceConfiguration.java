@@ -10,7 +10,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer;
+import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -25,16 +27,34 @@ import reactor.core.publisher.Mono;
 public class ArticlePersistenceConfiguration {
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.distributed-import.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "arte.article.writing.enabled", havingValue = "true")
     ConnectionFactoryInitializer articleImportSchemaCheck(ConnectionFactory connectionFactory) {
         ConnectionFactoryInitializer initializer = new ConnectionFactoryInitializer();
         initializer.setConnectionFactory(connectionFactory);
-        initializer.setDatabasePopulator(connection -> Flux.just(
+        initializer.setDatabasePopulator(ArticlePersistenceConfiguration::prepareImportSchema);
+        return initializer;
+    }
+
+    /** 仅缺少导入表时安装同一份建表脚本，已有表使用普通读权限校验。 */
+    static Mono<Void> prepareImportSchema(Connection connection) {
+        return checkImportTables(connection).onErrorResume(R2dbcException.class, error -> {
+            if (error.getErrorCode() != 1146) {
+                return Mono.error(error);
+            }
+            ClassPathResource script = new ClassPathResource("article-db/arte-article-import-task-ddl-mysql.sql");
+            return new ResourceDatabasePopulator(script).populate(connection)
+                    .onErrorMap(failure -> new IllegalStateException(
+                            "缺少文章导入表。请通过数据库升级账号执行 arte-article-import-task-ddl-mysql.sql。", failure))
+                    .then(checkImportTables(connection));
+        }).then(Mono.defer(() -> probe(connection, "SELECT security_epoch FROM arte_rbac_user WHERE 1 = 0")));
+    }
+
+    private static Mono<Void> checkImportTables(Connection connection) {
+        return Flux.just(
                         "SELECT request_hash, cleanup_epoch FROM arte_article_import_task WHERE 1 = 0",
                         "SELECT upload_id FROM arte_article_import_artifact WHERE 1 = 0",
-                        "SELECT security_epoch FROM arte_rbac_user WHERE 1 = 0")
-                .concatMap(sql -> probe(connection, sql), 1).then());
-        return initializer;
+                        "SELECT artifact_id, part_no FROM arte_article_import_blob_part WHERE 1 = 0")
+                .concatMap(sql -> probe(connection, sql), 1).then();
     }
 
     @Bean

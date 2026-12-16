@@ -1,6 +1,6 @@
 # ARTE 批量 Markdown 导入分布式设计
 
-> v1.0 · 已实施 · 2026-12-16
+> v1.1 · 随文章功能启用 · 2026-12-16
 
 ## 1. 范围和现状
 
@@ -16,14 +16,14 @@
 
 ## 2. 总体流程
 
-MySQL 保存任务、阶段租约、用户确认、正式导入结果和临时文件登记。七牛独立私有桶保存可供其他实例读取的 ZIP、导入计划和预览明细。实例本地磁盘用于流式接收和解压。完整 ZIP 进入共享存储后，丢失本地副本可以重建工作区。
+MySQL 保存任务、阶段租约、用户确认、正式导入结果和临时文件登记。临时字节沿用文章附件的存储方式。七牛模式使用附件桶中的加密临时对象，数据库模式使用导入分片表。实例本地磁盘用于流式接收和解压。完整 ZIP 进入共享存储后，丢失本地副本可以重建工作区。
 
 ~~~mermaid
 sequenceDiagram
     participant U as 浏览器
     participant A as 上传实例 A
     participant D as MySQL
-    participant S as 七牛临时私有桶
+    participant S as 文章附件存储
     participant B as 校验实例 B
     participant G as 确认和查询实例
     participant C as 导入实例 C
@@ -70,11 +70,11 @@ sequenceDiagram
 
 | 字段组 | 建议字段和约束 |
 | --- | --- |
-| 文件身份 | `id`，`task_id`，`kind`（`SOURCE`、`PLAN`、`REVIEW`），`attempt_epoch`，`bucket_alias`，`object_key`。唯一键 `(bucket_alias, object_key)`，为 `(task_id, id)` 建索引。 |
+| 文件身份 | `id`，`task_id`，`kind`（`SOURCE`、`PLAN`、`REVIEW`），`attempt_epoch`，`object_key`。唯一键 `object_key`，为 `(task_id, id)` 建索引。 |
 | 内容与上传 | `expected_bytes`，`sha256 BINARY(32)`，`multipart_upload_id`，`write_until`，`sealed_at`。原始文件摘要根据实际接收的字节计算。只有确认完整性后才封存。 |
 | 状态和清理 | `state`（`RESERVED`、`WRITING`、`SEALED`、`DELETED`），`deleted_at`，`last_error_code`。相同任务的历史尝试保留独立登记，直到清除且可随任务归档。 |
 
-对象键示例为 `article-import/v1/<taskId>/<artifactId>/source.zip`，同级可为 `plan.pack` 或 `review.json.gz`。每次尝试分配新键。先在数据库登记对象键和写入期限，再允许向七牛写入。上传令牌限定桶和单一对象键，设置仅新增并限定到期时间。令牌签发事务复核当前代次和状态，任何续签都受已登记的最晚写入期限约束。保存会话 ID 后，才允许上传分片。一个合法来源成功封存后，后续请求使用该来源继续处理。[七牛上传策略](https://developer.qiniu.com/products/kodo/development-guidelines/security/1-put-policy) · [七牛分片上传 V2](https://developer.qiniu.com/products/kodo/rs/multipartupload-interface)
+七牛对象键使用 `article-import/v2/<taskId>/<artifactId>/source.zip`。数据库暂存使用 `article-import/db/v2/` 键前缀。文件名可为 `source.zip`、`plan.pack` 或 `review.json.gz`。每次尝试分配新键。先在数据库登记对象键和写入期限，再允许向七牛写入。上传令牌限定桶和单一对象键，设置仅新增并限定到期时间。令牌签发事务复核当前代次和状态，任何续签都受已登记的最晚写入期限约束。保存会话 ID 后，才允许上传分片。一个合法来源成功封存后，后续请求使用该来源继续处理。[七牛上传策略](https://developer.qiniu.com/products/kodo/development-guidelines/security/1-put-policy) · [七牛分片上传 V2](https://developer.qiniu.com/products/kodo/rs/multipartupload-interface)
 
 | 对象 | 内容与恢复用途 |
 | --- | --- |
@@ -84,7 +84,7 @@ sequenceDiagram
 
 计划一经发布即固定。导入实例按已确认的计划执行，检查计划摘要、原 ZIP 摘要和资源摘要，资源安全检查及必要的转换在提交前完成。滚动升级期间，实例必须能读取仍有效的已发布计划格式。发现无法处理的版本时，交给支持该版本的实例接手或在期限内给出可操作的失败原因。
 
-单独提供流式 `ArticleImportTempStore` 接口，支持上传、读取、查询、终止分片和删除。独立配置临时桶、凭据与生命周期。当前 `ArticlePrivateObjectStore` 使用文章附件的接口及对象键规则，继续承担正式附件存储职责。[正式附件存储接口](../../../backend/arte-article/src/main/java/com/arte/article/spi/ArticlePrivateObjectStore.java) · [七牛适配器](../../../backend/arte-article/src/main/java/com/arte/article/configuration/ArticleQiniuConfiguration.java)
+流式 `ArticleImportTempStore` 支持上传、读取、查询、终止分片和删除。七牛模式复用文章附件的桶、凭据和下载域名，上传域名由七牛 SDK 按桶区域解析。临时文件按分片进行认证加密，密钥从附件凭据派生。数据库模式按既有文章附件分片大小，将临时内容写入 `arte_article_import_blob_part`。全部分片持久化后发布完整标记，其他实例据此接管。正式附件继续由原附件链路持久化。[正式附件存储接口](../../../backend/arte-article/src/main/java/com/arte/article/spi/ArticlePrivateObjectStore.java) · [七牛适配器](../../../backend/arte-article/src/main/java/com/arte/article/configuration/ArticleQiniuConfiguration.java)
 
 ## 4. 生命周期、恢复和提交
 
@@ -106,7 +106,7 @@ sequenceDiagram
 ### 4.2 上传封存与跨实例接管
 
 1. API 校验身份、目标和声明的文件长度，原子领取上传租约后将 ZIP 接收到本地工作区。以固定大小缓冲区计算实际长度和 SHA-256，超过上限时停止接收。完整读到请求结束且实际长度等于声明值后，写入对象登记和写入期限。
-2. 接入实例在私有桶创建分片会话，将 `uploadId` 写回后才传输数据。成功完成分片并核对对象后，事务内封存文件并设置 `SCAN_PENDING`。此时向浏览器返回 `202`。
+2. 接入实例在配置的附件桶创建临时对象分片会话，将 `uploadId` 写回后才传输数据。数据库模式写入相同语义的分片和完整标记。完成写入并核对对象后，事务内封存文件并设置 `SCAN_PENDING`。此时向浏览器返回 `202`。
 3. 如果实例在对象生成后、封存前退出，接管实例按已登记的键查询并流式核对长度与 SHA-256，然后通过条件更新封存。浏览器在收到 `202` 前断开时，重新查询任务即可区分已可接管的上传与需要重传的上传。
 4. 如果接收未完成，或共享存储中始终没有完整对象，接管实例在确认原写入已结束后开放重传。原生成键进入清理待办，新一轮上传分配新对象键。未超过上传期限时沿用原任务 ID。
 
@@ -131,12 +131,12 @@ sequenceDiagram
 | 已封存对象 | 封存前须确认分片会话结束，对象进入只读状态。任务终态后删除已登记的对象键，复核对象不存在。 |
 | 预留或未封存对象 | 禁止签发新的写入令牌，等待已签发令牌的有效窗口结束并处理在途写入。对已登记的 `uploadId` 执行终止，核对对象是否在最后阶段已生成，存在则删除并复查。若完成与删除撞车，延后复查直到满足关闭条件。 |
 | 删除请求失败或结果未知 | 保持 `RETRY_WAIT`，退避后按对象键重试。七牛确认对象不存在可记为成功。超时只记录待确认。建议超过 1 小时告警，失败持续重试，最高每小时一次。 |
-| 旧尝试和孤儿 | 包含同任务所有尝试的文件。对已被替换且代次已失效的尝试，可在终态之前回收，删除前确认它未被任何生效指针引用。定期扫描临时桶对应前缀，按对象年龄、所属任务状态和写入窗口与数据库对账。对于无法关联且超过安全窗口的对象，记录后清理。对账遇到数据库不可用时延后，保留待复查记录。 |
+| 旧尝试 | 包含同任务所有已登记尝试的文件。对已被替换且代次已失效的尝试，可在终态之前回收，删除前确认它未被任何生效指针引用。数据库暂存分片由外键关联文件记录。 |
 | 本地工作区 | 每次尝试使用独立目录。进程正常结束时清理，宕机由实例启动及定时扫描回收。扫描依据所有者和使用标记，活跃进程仍持有工作区时跳过。退役实例的持久卷纳入运行环境的回收流程。 |
 
 清理状态为 `PENDING`、`RUNNING`、`RETRY_WAIT`、`CLEANED`。具备写入关闭证据、分片清理完成且已登记对象键核验不存在后，才标记 `CLEANED`。清理租约也用独立的代次控制。清理待办长期未完成时，保留任务与对象登记，即使已超出历史结果保留期。
 
-七牛临时桶建议启用 **3 天生命周期**，覆盖应用未能登记或及时删除的已完成临时对象，并给任务硬截止留出余量。按天的删除时间以七牛规则计算，且规则只匹配设置后产生的对象。分片会话独立跟踪，应用在登记 `uploadId` 之后才写入分片，避免故障产生无法定位的已有分片。创建空会话后立即宕机，以及完成分片与令牌到期竞态，须用真实七牛联调确认供应商行为后放行。[七牛生命周期管理](https://developer.qiniu.com/products/kodo/development-guidelines/management-of-storage-space/7-dev-life-cycle-management) · [终止分片上传](https://developer.qiniu.com/products/kodo/rs/multipartupload-interface/2-abort-multipart-upload)
+七牛临时对象上传策略设置 **3 天对象过期时间**。应用按 MySQL 登记的临时对象键主动删除并复查，临时前缀与正式附件前缀独立。分片会话独立跟踪，应用在登记 `uploadId` 后才写入分片。真实七牛的分片终止和对象过期行为需在目标环境联验。[七牛上传策略](https://developer.qiniu.com/products/kodo/development-guidelines/security/1-put-policy) · [终止分片上传](https://developer.qiniu.com/products/kodo/rs/multipartupload-interface/2-abort-multipart-upload)
 
 对产品承诺为**任务结束后自动清理、异常可重试、积压可追踪**。对象存储或网络不可用期间，页面仍可展示已持久化的导入结果，清理状态保留在后台直到核验成功。任务终态元数据建议保留 30 天供用户查询，预览明细随临时产物回收。
 
@@ -195,10 +195,10 @@ sequenceDiagram
 
 - 上传、解析、导入准备和清理使用独立的有界并发。首版压测起点为每实例同时接收 2 个 ZIP，解析和准备合计 2 个工作位，每用户每空间同时最多 2 个活跃任务。创建任务时在事务内锁定对应的稳定配额记录，计数并写入任务，避免不同实例同时创建时突破上限。限制命中时提示等待或取消已有任务。
 - 在接收和解压前预留工作区预算。并行任务按 ZIP、解压资源和计划包的总量计入磁盘预算，达到阈值后暂停领取重任务，再根据剩余磁盘空间恢复。计量按实际读写字节执行。反向代理大小上限为 ZIP 本身加传输开销，验证慢上传、临时磁盘占满、应用并发与连接超时配置。
-- 先部署数据库结构、独立临时桶和兼容的服务端，再开启工作者与页面入口。滚动切换期间保留原入口直至旧预览会话自然消退。回退时可以暂停创建新任务，已有任务继续由兼容工作者完成或过期清理。
-- 记录队列等待时长、各阶段耗时、租约接管次数、整包提交耗时及回滚、临时空间与孤儿数、清理积压和最老未清理文件年龄。使用任务 ID 贯穿 API 和工作者日志，向运维呈现保留期限和错误类别。
+- 工作者和导入记录随文章功能启用。已启用旧版独立临时桶的环境，可等旧任务完成清理后再升级。各实例连接相同的数据库和文章附件存储。切换附件存储类型、桶或访问密钥前，先等待依赖原存储的导入任务完成清理。
+- 记录队列等待时长、各阶段耗时、租约接管次数、整包提交耗时及回滚、已登记临时文件数量、清理积压和最老未清理文件年龄。使用任务 ID 贯穿 API 和工作者日志，向运维呈现保留期限和错误类别。
 
-启用前执行 [导入任务 DDL](../../../backend/arte-article/scripts/arte-article-import-task-ddl-mysql.sql)。新建数据库的容器初始化已包含此脚本。按 [应用配置示例](../../../backend/profile/app.properties.example) 填写临时桶凭据、私有下载域名和区域上传域名，配置 3 天生命周期，再在各实例打开 `arte.article.distributed-import.enabled`。滚动切换时可先设 `arte.article.distributed-import.ui-enabled=false`，待各实例的任务 API 就绪后再开放页面入口。需要停止接收新任务时，将 `arte.article.distributed-import.accepting` 设为 `false`，工作者仍会处理已有任务。
+文章功能开启后，启动时检查导入任务、临时文件记录和数据库分片表，缺表时自动安装 [导入任务 DDL](../../../backend/arte-article/scripts/arte-article-import-task-ddl-mysql.sql)。容器初始化已包含同一份脚本。数据库账户只有读写权限时，由升级账号提前执行 DDL。存储方式和七牛配置沿用 [文章附件配置](../../../backend/profile/app.properties.example)。
 
 ### 7.2 放行用例
 
@@ -211,7 +211,7 @@ sequenceDiagram
 | 取消与过期 | 分别在上传、待确认、准备和提交开始时取消。验证取消边界、预览过期、硬期限以及所有尝试产物的清理。 |
 | 删除故障 | 模拟七牛超时、访问拒绝、对象已不存在及迟到的写入。状态和告警符合预期，恢复后确认对象及分片清理，文章附件可以正常读取。 |
 | 内容和性能边界 | 覆盖 256 MiB 上传、512 MiB 解压、1024/1025 条目、单篇 512/513 处附件引用、WebP、兼容降级和未引用图片。使用真实多文章样本以及多实例并行测试，测量堆内存、临时磁盘峰值、事务时长和锁等待。 |
-| 隔离与滚动升级 | 验证私有桶的对象访问和凭据范围，其他用户无法获知任务和文件。新旧实例在滚动升级期间遵守已发布计划版本并保持任务可恢复。 |
+| 隔离与滚动升级 | 验证七牛临时对象密文、数据库临时分片和清理前缀隔离，其他用户无法获知任务和文件。新旧实例在滚动升级期间遵守已发布计划版本并保持任务可恢复。 |
 
 ## 8. 评审决策
 
@@ -220,7 +220,7 @@ sequenceDiagram
 | 上传协议 | 先采用浏览器整包上传到应用、应用流式写私有存储。维护成本低，用户网络中断后需要整包重传。若移动网络和大包失败率成为主要问题，再评估客户端可续传协议。 |
 | 批量事务 | 延续整包成功或回滚。以 256 MiB / 512 MiB 边界压测验证提交事务与数据库并发能力，超出预算时再决定收紧整包容量或另行评审逐篇提交语义。 |
 | 用户窗口 | 预览有效期先沿用 30 分钟，结果保留 30 天。需要隔天审批或核对长篇预览的业务场景，可以单独评估延长确认期及存储成本。 |
-| 清理承诺 | 采用应用终态删除、重试对账和 3 天生命周期三层机制。生产放行前实测分片终止、迟到写入和独立权限隔离，确定可以落地的清理告警时限。 |
+| 清理承诺 | 应用按对象登记终态删除、复查并重试，七牛临时对象有 3 天过期兜底。生产放行前实测分片终止、迟到写入和对象键隔离。 |
 | 任务范围 | 首版由原操作者查询和确认。空间管理员通过运维授权处理异常任务，跨用户转交确认作为独立能力评审。 |
 
 本文获批并上线后，分布式任务流程替代文章设计中的本地预览和同步确认链路。原有导入内容规则见[《ARTE 文章》](ARTE%20文章.md)。

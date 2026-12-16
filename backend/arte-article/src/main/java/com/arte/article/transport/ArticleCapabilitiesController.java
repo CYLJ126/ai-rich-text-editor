@@ -28,10 +28,6 @@ public class ArticleCapabilitiesController {
 
     @Value("${arte.article.search.chat.enabled:false}")
     private boolean chatRetrievalEnabled;
-    @Value("${arte.article.distributed-import.enabled:false}")
-    private boolean distributedImportEnabled;
-    @Value("${arte.article.distributed-import.ui-enabled:true}")
-    private boolean distributedImportUiEnabled;
 
     /**
      * 前端可查询的文章协议版本和已装配能力。
@@ -109,7 +105,7 @@ public class ArticleCapabilitiesController {
                 Map.entry("chatPassageVersions", chatPassages),
                 Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
                 Map.entry("publication", collaborative), Map.entry("publicTags", organized),
-                Map.entry("collaboration", collaborative), Map.entry("distributedImport", collaborative && distributedImportEnabled && distributedImportUiEnabled), Map.entry("attachments", collaborative), Map.entry("governance", governed),
+                Map.entry("collaboration", collaborative), Map.entry("distributedImport", collaborative && writing), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null),
                 Map.entry("chatChapterReview", automated && chatRetrievalEnabled),
                 Map.entry("canvasWriting", canvas != null && canvas.enabled()), Map.entry("canvasHandwriting", canvas != null && canvas.handwritingEnabled()),
