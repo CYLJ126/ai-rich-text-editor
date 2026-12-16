@@ -42,7 +42,7 @@ const pageHelper=`(() => {
   const name=e => [e.getAttribute('aria-label'), e.getAttribute('title'), e.textContent?.trim(), e.placeholder].filter(Boolean).join('|');
   window.arteBrowser = {
     controls:()=>controls().map(name), options:()=>[...document.querySelectorAll('.ant-select-item-option,[role=option]')].filter(visible).map(e=>e.textContent.trim()), text:()=>document.body.innerText,
-    scope:()=>{const tab=[...document.querySelectorAll('[role=tab]')].find(e=>name(e).split('|').includes('知识库引用')); const panel=tab?.closest('.ant-tabs');return panel?{width:panel.clientWidth,scrollWidth:panel.scrollWidth}:null},
+    scope:()=>{const tab=[...document.querySelectorAll('[role=tab]')].find(e=>name(e).split('|').includes('资料引用')); const panel=tab?.closest('.ant-tabs');return panel?{width:panel.clientWidth,scrollWidth:panel.scrollWidth}:null},
     choose:(value)=>{const e=[...document.querySelectorAll('.ant-select-item-option,[role=option]')].filter(visible).find(x=>x.textContent.includes(value));if(!e)return false;e.click();return true},
     hit:()=>{const box=[...document.querySelectorAll('input[type=checkbox]')].find(e=>visible(e)&&!e.disabled&&e.closest('label')?.textContent.includes('片段'));if(!box)return false;box.click();return true},
     click:(value)=>{const x=controls().find(e=>name(e).split('|').includes(value));if(!x)return false; if(x.getAttribute('role')==='combobox'){x.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));} x.click();return true;},

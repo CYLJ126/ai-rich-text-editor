@@ -52,11 +52,12 @@ function articleEntries(submitted: Materials | undefined, evidence: ChatResultEv
   return [...entries.values()];
 }
 
-export function ChatArticleHistory({context, conversationId, turnId, evidence, evidenceUnavailable}: {
+export function ChatArticleHistory({context, conversationId, turnId, evidence, evidenceLoading, evidenceUnavailable}: {
   context: BrowserContext;
   conversationId: string;
   turnId: string;
   evidence: ChatResultEvidence | null;
+  evidenceLoading?: boolean;
   evidenceUnavailable: boolean;
 }) {
   const [submitted, setSubmitted] = useState<Materials>();
@@ -136,7 +137,8 @@ export function ChatArticleHistory({context, conversationId, turnId, evidence, e
   const unavailable = !!submitted?.unavailable || evidenceUnavailable || entries.some(({ref}) => titles[titleKey(ref)] === null);
 
   return <Flex vertical gap={4}>
-    {!submitted && !loadError && <Spin size="small" aria-label="正在读取提问资料"/>}
+    {(evidenceLoading || (!submitted && !loadError)) &&
+      <Spin size="small" aria-label={evidenceLoading ? '正在读取回答资料' : '正在读取提问资料'}/>}
     {loadError && <Alert type="warning" title="提问资料读取失败"
                          action={<Button size="small" onClick={() => setAttempt(value => value + 1)}>重试</Button>}/>}
     {submitted && !submitted.recorded &&

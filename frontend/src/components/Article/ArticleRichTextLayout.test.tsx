@@ -3179,6 +3179,8 @@ describe('原版文章内容页', () => {
     const properties = within(screen.getByRole('region', {name: '文章属性'}));
     const summary = properties.getByRole('textbox', {name: '文章摘要'});
     expect(properties.getByText(/字数：5\/200000/)).toBeVisible();
+    const countTrack = properties.getByRole('progressbar').querySelector<HTMLElement>('.ant-progress-track');
+    expect(parseFloat(countTrack?.style.width ?? '')).toBeGreaterThan(0);
     expect(discoverChatOptions).toHaveBeenCalledWith(
       {scope: detail.article.scope, includeUnpreparedModels: true}, expect.any(Object));
     expect(properties.getByRole('button', {name: 'AI 生成摘要'})).toBeDisabled();

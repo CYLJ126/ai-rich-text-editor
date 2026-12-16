@@ -64,7 +64,7 @@ import {
 } from '@/features/ai/conversationConfiguration';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
-import ChatSourcesPanel, {type ChatDraftSources, type ChatSourcesView} from '@/features/ai/ChatSourcesPanel';
+import ChatSourcesPanel, {CHAT_SOURCES_TAB_LABEL, type ChatDraftSources, type ChatSourcesView} from '@/features/ai/ChatSourcesPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
 import {CHAT_FILE_FORMAT_NOTICE} from '@/services/arte-ai/images';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
@@ -994,7 +994,7 @@ function WorkspaceChat({
       {
         key: 'knowledge',
         label: '',
-        icon: <Tooltip title='知识库引用'><FileWordOutlined aria-label="知识库引用"/></Tooltip>,
+        icon: <Tooltip title={CHAT_SOURCES_TAB_LABEL}><FileWordOutlined aria-label={CHAT_SOURCES_TAB_LABEL}/></Tooltip>,
         children: layout.visible.settings && tab === 'knowledge' &&
           <ChatSourcesPanel context={context} conversationId={conversations.selected?.conversationId}
                             draft={draftSources} result={resultSources} onReturnToDraft={() => setResultSources(undefined)}/>

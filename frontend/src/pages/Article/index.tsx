@@ -1,12 +1,13 @@
 import {useQueryClient} from '@tanstack/react-query';
 import {useLocation, useModel, useSearchParams} from '@umijs/max';
-import {Alert, Button, Modal, Spin} from 'antd';
+import {Alert, Button, Modal} from 'antd';
 import {lazy, Suspense, useLayoutEffect, useRef, useState} from 'react';
 import ArticleHome, {
   type ArticleHomeRef,
   type ArticleHomeSelection,
   useArticleHomeCapabilities
 } from '@/components/Article/ArticleHome';
+import ArticleLoading from '@/components/Article/ArticleLoading';
 import {type ArticleNavigationRef, ArticleSidebarLayout} from '@/components/Article/ArticleSidebarLayout';
 import {ArticleWorkspacePicker} from '@/components/Article/ArticleWorkspacePicker';
 import {errorText} from '@/components/Article/ArticleDiscussionPanel';
@@ -136,7 +137,7 @@ function ArticleWorkspace({userId}: { userId: string }) {
                        onPublicArticleSelect={openPublication} readingPublicArticle={!!publicationId}
                        tagSelection={tagSelection} onTagSelection={setTagSelection} readingArticle={viewingArticle}/>
         </div>
-        {viewingArticle && <Suspense fallback={<Spin/>}>
+        {viewingArticle && <Suspense fallback={<ArticleLoading/>}>
           <ArticleWritingEntry key={userId} identity={userId} chatUserId={userId}
                                onArticleLoaded={setLoadedArticle}
                                router={{params, setParams, hash: location.hash}}/>

@@ -4,6 +4,7 @@ import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {createStyles} from 'antd-style';
 import type {Editor, EditorEvents} from '@tiptap/core';
 import React, {useCallback, useEffect, useMemo, useRef, useState,} from 'react';
+import {ARTICLE_HEADING_INDENT, articleHeadingHierarchy} from '@/components/Article/articleHeadingHierarchy';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
 import type {ArticleHeading} from '@/types/rt.type';
 import EmptySidebar from './EmptySidebar';
@@ -59,34 +60,14 @@ export function extractHeadingsFromDoc(doc: any): Array<ArticleHeading> {
   return result;
 }
 
-/**
- * 将扁平 heading 列表构建为嵌套树
- * 策略：维护一个「当前路径」栈，level 越小层级越高
- */
-function buildTocTree(
-  flatList: Array<{ id: string; text: string; level: number }>,
-): TocItem[] {
+/** 将扁平 heading 列表构建为嵌套树 */
+function buildTocTree(flatList: ArticleHeading[]): TocItem[] {
+  const items: TocItem[] = flatList.map(item => ({...item, children: []}));
   const root: TocItem[] = [];
-  // stack 中存储每一层级的最后一个节点，方便追加子节点
-  const stack: TocItem[] = [];
-
-  for (const item of flatList) {
-    const node: TocItem = { ...item, children: [] };
-
-    // 弹出所有 level >= 当前 level 的节点
-    while (stack.length > 0 && stack[stack.length - 1].level >= node.level) {
-      stack.pop();
-    }
-
-    if (stack.length === 0) {
-      root.push(node);
-    } else {
-      stack[stack.length - 1].children.push(node);
-    }
-
-    stack.push(node);
-  }
-
+  articleHeadingHierarchy(flatList).forEach(({parentIndex}, index) => {
+    const siblings = parentIndex === undefined ? root : items[parentIndex].children;
+    siblings.push(items[index]);
+  });
   return root;
 }
 
@@ -222,7 +203,7 @@ const TocItemRow: React.FC<TocItemRowProps> = React.memo(
     const hasChildren = item.children.length > 0;
 
     // 缩进：每层 12px，第一层从 8px 开始
-    const paddingLeft = 8 + depth * 12;
+    const paddingLeft = 8 + depth * ARTICLE_HEADING_INDENT;
 
     return (
       <ArticleTooltip title={item.text} placement="right" mouseEnterDelay={0.8}>

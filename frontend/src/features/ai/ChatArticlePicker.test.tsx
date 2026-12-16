@@ -49,12 +49,10 @@ it.each(['chat', 'article'])('choosing a reference adds its fixed revision immed
     fireEvent.click(add);
     fireEvent.click(await screen.findByRole('button', {name: '引用资料'}));
     if (workArea === 'article') {
-      fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择资料类型'}));
       fireEvent.click(await screen.findByText('同空间参考文章'));
     }
     const picker = await screen.findByRole('combobox', {name: '选择参考文章'});
-    await waitFor(() => expect(picker).not.toBeDisabled());
-    fireEvent.mouseDown(picker);
+    await waitFor(() => expect(picker).toHaveAttribute('aria-expanded', 'true'));
     fireEvent.click(await screen.findByText('文章一 · 修订 7'));
   }
 

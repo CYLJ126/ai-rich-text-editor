@@ -1,5 +1,5 @@
 import {Alert, Button, Flex, Select, Typography} from 'antd';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState, type ComponentRef} from 'react';
 import type {ChatPanelOptions} from './ChatComposer';
 import {ARTICLE_MARKDOWN_WHOLE} from './chatComposerDraft';
 import type {ArticleScope} from '@/services/arte-article/contract';
@@ -22,10 +22,13 @@ export default function ChatArticlePicker({
   const [articles, setArticles] = useState<ArticleSummary[]>([]);
   const [cursor, setCursor] = useState<string>();
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [listFailed, setListFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [open, setOpen] = useState(true);
+  const picker = useRef<ComponentRef<typeof Select>>(null);
+  const pickerDisabled = disabled || loading || materials.length >= 16;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -53,6 +56,10 @@ export default function ChatArticlePicker({
     return () => controller.abort();
   }, [cursor, retry, scope.tenantId, scope.workspaceId, excludeArticleId]);
 
+  useEffect(() => {
+    if (open && !pickerDisabled) picker.current?.focus();
+  }, [open, pickerDisabled]);
+
   function add(articleId: string) {
     const article = articles.find(item => item.articleId === articleId);
     if (!article || loading || disabled || materials.length >= 16 || article.articleId === excludeArticleId ||
@@ -73,8 +80,8 @@ export default function ChatArticlePicker({
 
   return <Flex vertical gap={8} className="ai-material-picker">
     <Typography.Text strong>引用工作空间文章</Typography.Text>
-    <Select<string> aria-label="选择参考文章" placeholder="选择文章并添加" value={null} loading={loading}
-                    disabled={disabled || loading || materials.length >= 16} showSearch={{optionFilterProp: 'label'}}
+    <Select<string> ref={picker} aria-label="选择参考文章" placeholder="选择文章并添加" value={null} loading={loading}
+                    disabled={pickerDisabled} open={open} onOpenChange={setOpen} showSearch={{optionFilterProp: 'label'}}
             options={articles.map(article => ({
               value: article.articleId,
               label: `${article.title} · 修订 ${article.revisionNo}`

@@ -119,6 +119,29 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('AI 子标签支持键盘移动焦点，并关联当前面板', async () => {
+  render(<ArticleAiSidebar {...props} initialConversationId={undefined}/>);
+
+  const tasks = screen.getByRole('tab', {name: '写作任务'});
+  const directory = screen.getByRole('tab', {name: '会话列表'});
+  const sources = screen.getByRole('tab', {name: '资料引用'});
+  tasks.focus();
+  fireEvent.keyDown(tasks, {key: 'ArrowLeft'});
+  expect(sources).toHaveFocus();
+  expect(tasks).toHaveAttribute('aria-selected', 'true');
+  fireEvent.keyDown(sources, {key: 'Home'});
+  expect(tasks).toHaveFocus();
+  fireEvent.keyDown(tasks, {key: 'ArrowRight'});
+  expect(directory).toHaveFocus();
+
+  fireEvent.keyDown(directory, {key: 'Enter'});
+  expect(directory).toHaveAttribute('aria-selected', 'true');
+  expect(directory).toHaveAttribute('tabindex', '0');
+  const panel = screen.getByRole('tabpanel', {name: '会话列表'});
+  expect(panel.id).toBe(directory.getAttribute('aria-controls'));
+  expect(await within(panel).findByText('此文章还没有关联会话。')).toBeVisible();
+});
+
 it('未打开会话时，配置和消息页使用统一的入口按钮，附件入口仍打开文件选择', async () => {
   render(<ArticleAiSidebar {...props} initialConversationId={undefined}/>);
 
@@ -456,7 +479,6 @@ it('从添加菜单引用当前文章的固定选区', async () => {
   const add = screen.getByRole('button', {name: '添加附件或资料'});
   fireEvent.click(add);
   fireEvent.click(await screen.findByRole('button', {name: '引用资料'}));
-  fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择资料类型'}));
   fireEvent.click(await screen.findByText('当前选区'));
   fireEvent.click(screen.getByRole('button', {name: '添加资料'}));
   expect(capture).toHaveBeenCalledOnce();
@@ -466,6 +488,37 @@ it('从添加菜单引用当前文章的固定选区', async () => {
     selection: {resourceType: 'article', resourceId: target.articleId, version: '1', rangeRef: '@md1:range:paragraph:2:5'},
   }]);
   expect(add).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('固定章节按目录深度缩进，父章节覆盖一并选中的子章节', async () => {
+  const chapters = [
+    {id: 'payment', title: '支付分类', level: 2},
+    {id: 'bank', title: '银行卡收单', level: 4},
+    {id: 'online', title: '线上收单', level: 5},
+    {id: 'history', title: '支付发展历史', level: 2},
+  ];
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  render(<ArticleAiSidebar {...props} chapters={chapters}/>);
+  await screen.findByText('已打开文章聊天');
+  const picker = vi.mocked(BusinessChatPanel).mock.lastCall?.[0].presentation?.renderMaterialPicker;
+  const onChange = vi.fn();
+  render(picker?.({materials: [], onChange, disabled: false, onClose: vi.fn()}));
+
+  fireEvent.click(await screen.findByText('固定章节'));
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择固定章节'}));
+  const parent = await screen.findByText('支付分类', {selector: 'span'});
+  const child = screen.getByText('银行卡收单', {selector: 'span'});
+  expect(parseFloat(parent.style.paddingInlineStart)).toBe(0);
+  expect(child.style.paddingInlineStart).toBe('12px');
+  expect(screen.getByText('线上收单', {selector: 'span'}).style.paddingInlineStart).toBe('24px');
+  expect(parseFloat(screen.getByText('支付发展历史', {selector: 'span'}).style.paddingInlineStart)).toBe(0);
+  fireEvent.click(parent);
+  fireEvent.click(child);
+  fireEvent.click(screen.getByRole('button', {name: '添加资料'}));
+  expect(onChange).toHaveBeenCalledWith([{
+    label: '支付分类',
+    selection: {resourceType: 'article', resourceId: target.articleId, version: '1', rangeRef: '@md1:chapter:payment'},
+  }]);
 });
 
 it('改选光标附近会替换默认全文并保留其他文章', async () => {
@@ -481,7 +534,6 @@ it('改选光标附近会替换默认全文并保留其他文章', async () => {
   render(<ConfigProvider theme={{token: {motion: false}}}>
     {original && presentation?.renderMaterialPicker?.({materials: [original, reference], onChange, disabled: false, onClose: vi.fn()})}
   </ConfigProvider>);
-  fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择资料类型'}));
   fireEvent.click(await screen.findByText('光标附近'));
   fireEvent.click(screen.getByRole('button', {name: '添加资料'}));
   expect(captureChatCursor).toHaveBeenCalledOnce();
@@ -539,7 +591,6 @@ it('按最长标签判断显示方式，极窄时保留图标和可访问名称�
     };
     resize(410);
     expect(tab.querySelector('svg')).toBeNull();
-    expect(parseFloat(screen.getByRole('tab', {name: '会话列表'}).parentElement!.style.marginInlineStart)).toBe(0);
     resize(398);
     const iconTab = screen.getByRole('tab', {name: '写作任务'});
     expect(iconTab.querySelector('svg')).not.toBeNull();
@@ -547,7 +598,7 @@ it('按最长标签判断显示方式，极窄时保留图标和可访问名称�
     resize(180);
     expect(screen.getByRole('tab', {name: '会话列表'})).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', {name: '文章生图'}).querySelector('svg')).not.toBeNull();
-    expect(screen.getByRole('tab', {name: '知识库引用'}).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('tab', {name: '资料引用'}).querySelector('svg')).not.toBeNull();
     resize(404);
     expect(screen.getByRole('tab', {name: '写作任务'}).querySelector('svg')).not.toBeNull();
     resize(410);

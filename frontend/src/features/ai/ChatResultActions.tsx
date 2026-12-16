@@ -41,7 +41,6 @@ export default function ChatResultActions({
     const current = () => !controller.signal.aborted && credential === currentAiCredential();
     setLoading(true);
     setError('');
-    setError('');
     try {
       const evidence = await getChatResultEvidence(context.scope, candidate, {signal: controller.signal});
       if (!current()) return;
@@ -66,10 +65,10 @@ export default function ChatResultActions({
   }, [answerAvailable]);
 
   return <Flex vertical gap={4}>
-    {loading && <Spin size="small" aria-label="正在读取回答来源"/>}
+    {loading && !articleMaterials && <Spin size="small" aria-label="正在读取回答来源"/>}
     {articleMaterials &&
       <ChatArticleHistory context={context} conversationId={candidate.conversationId} turnId={candidate.turnId}
-                          evidence={data} evidenceUnavailable={!!error}/>}
+                          evidence={data} evidenceLoading={loading} evidenceUnavailable={!!error}/>}
     {data && <>
       <details open>
         <summary>回答来源 · {data.sources.length} 项</summary>

@@ -11,34 +11,29 @@ export interface CharacterCountProps {
 // tiptap 在几十万字符下性能依旧 OK，先限制在 200000 字以内（Markdown格式 13万字）
 export const MAX_CHARACTER_COUNT = 200000;
 
-const useStyles = createStyles(({token, css}) => ({
+const useStyles = createStyles(({token, css}, hasCharacters: boolean) => ({
   progressBar: css`
     .ant-progress-rail {
-      color: red;
       background-color: ${token.colorFillSecondary} !important;
+    }
+
+    .ant-progress-track {
+      min-width: ${hasCharacters ? 4 : 0}px;
     }
   `
 }));
 
 const CharacterCount: React.FC<CharacterCountProps> = ({characterCount}) => {
-  const { styles } = useStyles();
+  const {styles} = useStyles(characterCount > 0);
   const containerRef = useRef<HTMLDivElement>(null);
   const [progressBarWidth, setProgressBarWidth] = useState(300);
-  const [percent, setPercent] = useState<number>(0)
-  const [strokeColor, setStrokeColor] = useState<string>('#64bd89')
-
-  useEffect(() => {
-    // 取两位小数
-    const percent = Math.round(characterCount / MAX_CHARACTER_COUNT * 100) / 100;
-    setPercent(percent);
-    if (percent < 0.3) {
-      setStrokeColor('#64bd89');
-    } else if (percent < 0.7) {
-      setStrokeColor('#59aec6');
-    } else {
-      setStrokeColor('#f78922');
-    }
-  }, [characterCount])
+  const percent = characterCount / MAX_CHARACTER_COUNT * 100;
+  let strokeColor = '#64bd89';
+  if (percent >= 70) {
+    strokeColor = '#f78922';
+  } else if (percent >= 30) {
+    strokeColor = '#59aec6';
+  }
 
   useEffect(() => {
     // 监听容器宽度变化，更新进度条宽度
@@ -54,7 +49,7 @@ const CharacterCount: React.FC<CharacterCountProps> = ({characterCount}) => {
   return (
     <div ref={containerRef} className="w-full min-w-0 h-5">
       <ProgressBar
-        progress={percent * 100}
+        progress={percent}
         strokeColor={strokeColor}
         size={{height: 20, width: progressBarWidth}}
         showInfo={false}

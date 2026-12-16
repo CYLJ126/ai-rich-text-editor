@@ -1,6 +1,7 @@
-import {Alert, Button, Spin} from 'antd';
+import {Alert, Button} from 'antd';
 import {useEffect, useState} from 'react';
 import {useLocation, useSearchParams} from 'react-router-dom';
+import ArticleLoading from '@/components/Article/ArticleLoading';
 import {ArticleSidebarLayout} from '@/components/Article/ArticleSidebarLayout';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {type ArticleTarget, getWritingCapabilities, getWritingSession} from '@/services/arte-article/writing';
@@ -112,11 +113,7 @@ function ArticleWritingContent({
     return () => controller.abort();
   }, [credential, identity, attempt]);
   if (!entry || entry.credential !== credential || entry.identity !== identity)
-    return (
-      <div className="p-5">
-        <Spin/>
-      </div>
-    );
+    return <ArticleLoading/>;
   if (entry.failed)
     return (
       <div className="space-y-3 p-5">

@@ -27,27 +27,6 @@
   padding-inline: 4px;
 }
 
-.article-ai-tab-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-}
-
-.article-ai-tab-icon > svg {
-  max-width: 100%;
-}
-
-.article-ai-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .article-ai-model {
   padding: 8px;
   flex: none;
@@ -63,15 +42,14 @@
   padding-inline: 8px;
 }
 
-.article-ai-tabs > .ant-tabs-nav .ant-tabs-nav-list {
-  flex: 1;
-  width: 100%;
-}
-
 .article-ai-tabs > .ant-tabs-nav .ant-tabs-tab {
   flex: 1 1 0;
   min-width: 0;
-  padding-inline: 0;
+  padding: 0;
+}
+
+.article-ai-tabs > .ant-tabs-nav .ant-tabs-tab + .ant-tabs-tab {
+  margin-inline-start: 0;
 }
 
 .article-ai-tabs > .ant-tabs-nav .ant-tabs-tab-btn {
@@ -79,7 +57,26 @@
   align-items: center;
   justify-content: center;
   width: 100%;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: inherit;
   white-space: nowrap;
+}
+
+.article-ai-tabs > .ant-tabs-nav .ant-tabs-tab-btn > svg {
+  max-width: 100%;
+}
+
+.article-ai-tabs > .ant-tabs-nav .ant-tabs-tab-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.article-ai-tabs > .ant-tabs-nav .ant-tabs-ink-bar {
+  inset-inline: 0;
 }
 
 .article-ai-tabs > .ant-tabs-body-holder {
@@ -164,6 +161,10 @@
 
 .article-ai-fill .ai-directory {
   height: 100%;
+}
+
+.article-ai-fill .ai-directory-status.ant-flex {
+  font-size: 13px;
 }
 
 .article-ai-settings .ai-chat-defaults-actions > .ant-btn {

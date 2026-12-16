@@ -1,7 +1,8 @@
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {JSONContent} from '@tiptap/core';
-import {Alert, Button, Spin} from 'antd';
+import {Alert, Button} from 'antd';
 import {useEffect, useState} from 'react';
+import ArticleLoading from '@/components/Article/ArticleLoading';
 import {type ArticleFeedBookmark, ArticleWritingHome} from '@/components/Article/ArticleWritingHome';
 import RichTextEditor from '@/components/Article/RichTextEditor';
 import type {ArticleScope} from '@/services/arte-article/contract';
@@ -183,7 +184,7 @@ export default function ArticleWritingPage({
             }
           }}>申请访问</Button>}
           {accessStatus && <div role="status">{accessStatus}</div>}
-        </div> : <div className="p-5"><Spin/></div>}
+        </div> : <ArticleLoading/>}
   </div>;
 }
 

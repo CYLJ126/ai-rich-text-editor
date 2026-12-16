@@ -1,5 +1,6 @@
 import {Alert, Button, Checkbox, Flex, InputNumber, Select} from 'antd';
 import {useEffect, useId, useRef, useState} from 'react';
+import {ARTICLE_HEADING_INDENT, articleHeadingHierarchy} from '@/components/Article/articleHeadingHierarchy';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
 import {ARTICLE_MARKDOWN_RANGE, type ComposerMaterial} from '@/features/ai/chatComposerDraft';
 import {type ArticleAiBase, prepareArticleChatVersion} from '@/services/arte-article/ai';
@@ -187,7 +188,7 @@ export default function ArticleChatMaterials({
 
   return <Flex vertical gap={8} className="ai-material-picker">
     <Select size="small" aria-label="选择资料类型" placeholder="选择资料类型" allowClear value={kind}
-              disabled={disabled}
+              disabled={disabled} defaultOpen={active && !disabled} autoFocus={active && !disabled}
               options={[
                 {value: 'formal', label: '整篇正式正文'},
                 {value: 'draft', label: '整篇已同步草稿', disabled: !base.draftId || !clean},
@@ -211,9 +212,16 @@ export default function ArticleChatMaterials({
                 setError('');
               }}/>
     {kind === 'chapter' &&
-      <Select<string[]> size="small" mode="multiple" aria-label="选择固定章节" value={chosen} placeholder="选择章节" onChange={setChosen}
+      <Select<string[], {value: string; label: string; depth: number}>
+              size="small" mode="multiple" aria-label="选择固定章节" value={chosen} placeholder="选择章节" onChange={setChosen}
               showSearch={{optionFilterProp: 'label'}}
-              options={chapters.map(chapter => ({value: chapter.id, label: chapter.title}))}/>}
+              options={articleHeadingHierarchy(chapters).map(({depth}, index) => ({
+                value: chapters[index].id, label: chapters[index].title, depth,
+              }))}
+              optionRender={({data}) => <span className="block truncate"
+                                              style={{paddingInlineStart: data.depth * ARTICLE_HEADING_INDENT}}>
+                {data.label}
+              </span>}/>}
     {(kind === 'range' || kind === 'cursor') && <Flex gap={8} wrap>
       <label htmlFor={`${windowId}-before`}>前文段落数 <InputNumber id={`${windowId}-before`} min={0} max={20} precision={0}
           size="small" value={before} onChange={value => setBefore(value ?? 0)}/></label>

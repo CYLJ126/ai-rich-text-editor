@@ -1,10 +1,10 @@
-import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, theme, Tooltip, Typography} from 'antd';
+import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, type TabsProps, theme, Tooltip, Typography} from 'antd';
 import {FilePenLine, FileSearch, Image as ImageIcon, MessageSquareText, MessagesSquare, Settings2} from 'lucide-react';
 import {history} from '@umijs/max';
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {MyDynamicIcon as DynamicIcon} from '@/components/DynamicIcon';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
-import ChatSourcesPanel, {type ChatDraftSources, type ChatSourcesView} from '@/features/ai/ChatSourcesPanel';
+import ChatSourcesPanel, {CHAT_SOURCES_TAB_LABEL, type ChatDraftSources, type ChatSourcesView} from '@/features/ai/ChatSourcesPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
 import {CHAT_FILE_FORMAT_NOTICE} from '@/services/arte-ai/images';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
@@ -60,7 +60,7 @@ type PreparedArticleChat = { key: string; input: NewArticleConversation; questio
 const questionKey = (context: BrowserContext, articleId: string, conversationId: string) =>
   storageKey(context, 'article-chat-initial-question', JSON.stringify([articleId, conversationId]));
 const tabLabels: Record<Tab, string> = {
-  tasks: '写作任务', images: '文章生图', directory: '会话列表', settings: '会话配置', messages: '消息列表', sources: '知识库引用',
+  tasks: '写作任务', images: '文章生图', directory: '会话列表', settings: '会话配置', messages: '消息列表', sources: CHAT_SOURCES_TAB_LABEL,
 };
 const tabIcons = {tasks: FilePenLine, images: ImageIcon, directory: MessagesSquare, settings: Settings2,
   messages: MessageSquareText, sources: FileSearch};
@@ -103,6 +103,7 @@ export default function ArticleAiSidebar(props: Props) {
   const writingConfiguration = useRef<HTMLDivElement>(null);
   const lastQuickConfiguration = useRef(0);
   const tabMeasure = useRef<HTMLDivElement>(null);
+  const tabsId = useId();
   const hasImageTab = !!props.onInsertImage;
   const tabs: Tab[] = ['tasks', ...(hasImageTab ? ['images' as const] : []), 'directory', 'settings', 'messages', 'sources'];
   const iconsOnly = useSidebarTabIcons(sidebar, tabMeasure, tabs.length, 16, active);
@@ -521,13 +522,44 @@ export default function ArticleAiSidebar(props: Props) {
   const pane = (key: Tab, child: React.ReactNode) => <div
     className={key === 'messages' || key === 'directory' ? 'article-ai-fill' : 'article-ai-scroll'}>{child}</div>;
   const chooseConversationAction = <Button onClick={() => setTab('directory')}>选择或创建会话</Button>;
-  const tabLabel = (key: Tab) => {
-    if (!iconsOnly) return tabLabels[key];
-    const Icon = tabIcons[key];
-    return <Tooltip title={tabLabels[key]}><span className="article-ai-tab-icon">
-      <Icon size={16} aria-hidden="true"/><span className="article-ai-sr-only">{tabLabels[key]}</span>
-    </span></Tooltip>;
-  };
+  // Equal-width tabs use CSS layout without the default navigation's scroll measurements.
+  const renderTabBar: TabsProps['renderTabBar'] = ({onTabClick, rtl}) =>
+    <div className="ant-tabs-nav" role="tablist" aria-label="文章 AI 功能">
+      {tabs.map((key, index) => {
+        const selected = tab === key;
+        const disabled = creating && key !== 'settings';
+        const Icon = tabIcons[key];
+        return <div key={key}
+                    className={`ant-tabs-tab${selected ? ' ant-tabs-tab-active' : ''}${disabled ? ' ant-tabs-tab-disabled' : ''}`}>
+          <Tooltip title={iconsOnly ? tabLabels[key] : undefined} trigger={['hover', 'focus']}>
+            <button type="button" role="tab" className="ant-tabs-tab-btn" id={`${tabsId}-tab-${key}`}
+                    aria-label={tabLabels[key]} aria-selected={selected} aria-controls={`${tabsId}-panel-${key}`}
+                    disabled={disabled} tabIndex={selected ? 0 : -1} onClick={event => onTabClick(key, event)}
+                    onKeyDown={event => {
+                      let next = index;
+                      switch (event.key) {
+                        case 'Enter':
+                        case ' ':
+                          event.preventDefault();
+                          onTabClick(key, event);
+                          return;
+                        case 'ArrowLeft': next += rtl ? 1 : -1; break;
+                        case 'ArrowRight': next += rtl ? -1 : 1; break;
+                        case 'Home': next = 0; break;
+                        case 'End': next = tabs.length - 1; break;
+                        default: return;
+                      }
+                      event.preventDefault();
+                      const nextTab = tabs[(next + tabs.length) % tabs.length];
+                      document.getElementById(`${tabsId}-tab-${nextTab}`)?.focus();
+                    }}>
+              {iconsOnly ? <Icon size={16} aria-hidden="true"/> : tabLabels[key]}
+            </button>
+          </Tooltip>
+          {selected && <span className="ant-tabs-ink-bar" aria-hidden="true"/>}
+        </div>;
+      })}
+    </div>;
   const openingContent = (destination: ConversationTab) => {
     if (!conversationOpening || tab !== destination) return null;
     return <Flex vertical gap={8} className={destination === 'messages' ? 'article-ai-scroll' : undefined}>
@@ -598,16 +630,17 @@ export default function ArticleAiSidebar(props: Props) {
       {routeError && <Alert type="warning" title={routeError}/>}
       {notice && <Typography.Text role="status">{notice}</Typography.Text>}
     </Flex>
-    <Tabs className="article-ai-tabs"
+    <Tabs id={tabsId} className="article-ai-tabs"
           classNames={{body: 'article-ai-tabs-body', content: 'article-ai-tab-content'}}
-          size="small" tabBarGutter={0} activeKey={tab} onChange={value => {
+          size="small" activeKey={tab} onChange={value => {
       if (value !== 'settings' && value !== 'messages') cancelOpening();
       setTab(value as Tab);
     }}
+          renderTabBar={renderTabBar}
           destroyOnHidden={false} items={[
       {
         key: 'tasks',
-        label: tabLabel('tasks'),
+        label: tabLabels.tasks,
         disabled: creating,
         children: pane('tasks', visited && <ArticleAiPanel {...props} close={() => undefined}
                                                            inlineTasks open
@@ -615,7 +648,7 @@ export default function ArticleAiSidebar(props: Props) {
       },
       ...(props.onInsertImage ? [{
         key: 'images',
-        label: tabLabel('images'),
+        label: tabLabels.images,
         disabled: creating,
         children: pane('images', <ArticleImageGeneration key={JSON.stringify([context.userId, target.scope, target.articleId])}
           active={active && tab === 'images'} editable={props.editable && writable}
@@ -626,7 +659,7 @@ export default function ArticleAiSidebar(props: Props) {
       }] : []),
       {
         key: 'directory',
-        label: tabLabel('directory'),
+        label: tabLabels.directory,
         disabled: creating,
         children: pane('directory', <ConversationDirectorySidebar
           directory={{...directory, creating: creating || directory.creating, hasPendingCreate: pendingCreate}}
@@ -663,7 +696,7 @@ export default function ArticleAiSidebar(props: Props) {
         />)
       },
       {
-        key: 'settings', label: tabLabel('settings'), children: <ConfigProvider theme={articleAiCompactControlsTheme}>
+        key: 'settings', label: tabLabels.settings, children: <ConfigProvider theme={articleAiCompactControlsTheme}>
           {pane('settings', creation ?
           <CreateArticleChat target={target} context={context} title={props.title} writable={writable} busy={creating}
                              autoSubmit={startImageCreate || !!creationQuestion} question={creationQuestion}
@@ -723,7 +756,7 @@ export default function ArticleAiSidebar(props: Props) {
       },
       {
         key: 'messages',
-        label: tabLabel('messages'),
+        label: tabLabels.messages,
         disabled: creating,
         children: pane('messages', <>
           {openingContent('messages')}
@@ -831,7 +864,7 @@ export default function ArticleAiSidebar(props: Props) {
       },
       {
         key: 'sources',
-        label: tabLabel('sources'),
+        label: tabLabels.sources,
         disabled: creating,
         children: pane('sources', active && tab === 'sources' &&
           <Flex vertical gap={10}>

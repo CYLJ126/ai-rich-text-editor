@@ -105,7 +105,7 @@ export function ChatAttachmentMenu({unavailable, onFiles, renderMaterials, mater
     popup.current = node;
     if (node && focusOnOpen.current) {
       focusOnOpen.current = false;
-      node.focus();
+      if (!node.contains(node.ownerDocument.activeElement)) node.focus();
     }
   }, []);
 

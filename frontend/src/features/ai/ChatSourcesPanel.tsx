@@ -7,6 +7,8 @@ import ArticleTrialPanel from './ArticleTrialPanel';
 import ArticleAutoPanel from './ArticleAutoPanel';
 import type {ChatTestConfig} from './config';
 
+export const CHAT_SOURCES_TAB_LABEL = '资料引用';
+
 export interface ChatDraftSources {
   conversationId: string;
   items: ComposerMaterial[];

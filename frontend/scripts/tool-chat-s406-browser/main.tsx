@@ -147,8 +147,8 @@ function App() {
                                    {
                                      key: 'knowledge',
                                      label: '',
-                                     icon: <Tooltip title="知识库引用"><FileWordOutlined
-                                       aria-label="知识库引用"/></Tooltip>
+                                     icon: <Tooltip title="资料引用"><FileWordOutlined
+                                       aria-label="资料引用"/></Tooltip>
                                    },
                                  ]}/>
                                </Flex>}>
