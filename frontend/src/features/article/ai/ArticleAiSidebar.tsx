@@ -1,10 +1,27 @@
-import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, type TabsProps, theme, Tooltip, Typography} from 'antd';
+import {
+  Alert,
+  Button,
+  ConfigProvider,
+  Flex,
+  Input,
+  Select,
+  Tabs,
+  type TabsProps,
+  theme,
+  Tooltip,
+  Typography
+} from 'antd';
 import {FilePenLine, FileSearch, Image as ImageIcon, MessageSquareText, MessagesSquare, Settings2} from 'lucide-react';
 import {history} from '@umijs/max';
 import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {MyDynamicIcon as DynamicIcon} from '@/components/DynamicIcon';
+import {tinyScrollbarPopups} from '@/components/tinyScrollbarPopups';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
-import ChatSourcesPanel, {CHAT_SOURCES_TAB_LABEL, type ChatDraftSources, type ChatSourcesView} from '@/features/ai/ChatSourcesPanel';
+import ChatSourcesPanel, {
+  CHAT_SOURCES_TAB_LABEL,
+  type ChatDraftSources,
+  type ChatSourcesView
+} from '@/features/ai/ChatSourcesPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
 import {CHAT_FILE_FORMAT_NOTICE} from '@/services/arte-ai/images';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
@@ -64,7 +81,7 @@ const tabLabels: Record<Tab, string> = {
 };
 const tabIcons = {tasks: FilePenLine, images: ImageIcon, directory: MessagesSquare, settings: Settings2,
   messages: MessageSquareText, sources: FileSearch};
-type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'sharedConfig'> & {
+type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'sharedConfig' | 'sharedModel'> & {
   active: boolean;
   focusRequest: number;
   savedArticleRevision: number;
@@ -152,7 +169,6 @@ export default function ArticleAiSidebar(props: Props) {
   const [tab, setTab] = useState<Tab>('tasks');
   const [draftSources, setDraftSources] = useState<ChatDraftSources>();
   const [chapterReviewEnabled, setChapterReviewEnabled] = useState(false);
-  const [chapterReviewOpen, setChapterReviewOpen] = useState(false);
   const [resultSources, setResultSources] = useState<ChatSourcesView>();
   const [query, setQuery] = useState('');
   const [title, setTitle] = useState('');
@@ -573,7 +589,9 @@ export default function ArticleAiSidebar(props: Props) {
         : <Typography.Text type="secondary" role="status">正在打开会话…</Typography.Text>}
     </Flex>;
   };
-  return <section ref={sidebar} className="article-ai-sidebar" aria-label="文章 AI" tabIndex={-1} style={{height}}>
+  return <ConfigProvider {...tinyScrollbarPopups}>
+    <section ref={sidebar}
+             className="article-ai-sidebar tiny-scrollbar-scope" aria-label="文章 AI" tabIndex={-1} style={{height}}>
     <div ref={tabMeasure} className="article-ai-tab-measure" aria-hidden="true">
       {tabs.map(key => <span key={key}>{tabLabels[key]}</span>)}
     </div>
@@ -644,7 +662,8 @@ export default function ArticleAiSidebar(props: Props) {
         disabled: creating,
         children: pane('tasks', visited && <ArticleAiPanel {...props} close={() => undefined}
                                                            inlineTasks open
-                                                           sharedConfig={writing.requestedModel ? null : writing.config}/>)
+                                                           sharedConfig={writing.requestedModel ? null : writing.config}
+                                                           sharedModel={writing.appliedOption}/>)
       },
       ...(props.onInsertImage ? [{
         key: 'images',
@@ -866,21 +885,24 @@ export default function ArticleAiSidebar(props: Props) {
         key: 'sources',
         label: tabLabels.sources,
         disabled: creating,
-        children: pane('sources', active && tab === 'sources' &&
-          <Flex vertical gap={10}>
-            {props.automation && chapterReviewEnabled && writable && props.savedArticleRevision > 0 &&
-              <Button size="small" onClick={() => setChapterReviewOpen(true)}>逐章审阅</Button>}
-            <ChatSourcesPanel context={context} conversationId={conversation?.conversationId}
-                              draft={draftSources} result={resultSources} onReturnToDraft={() => setResultSources(undefined)}/>
-          </Flex>),
+        children: pane('sources', <ChatSourcesPanel key={articleKey} context={context}
+                                                    conversationId={conversation?.conversationId} draft={draftSources}
+                                                    result={resultSources}
+                                                    onReturnToDraft={() => setResultSources(undefined)}
+                                                    chapterReview={props.automation && chapterReviewEnabled && writable && props.savedArticleRevision > 0 &&
+                                                      <ArticleAutomationPanel target={target}
+                                                                              subjectId={props.subjectId}
+                                                                              revisionNo={props.savedArticleRevision}
+                                                                              articleVersion={props.base.articleVersion}
+                                                                              clean={props.clean}
+                                                                              editable={props.editable}
+                                                                              config={dirty ? null : chat.config ?? null}
+                                                                              model={chat.appliedOption}
+                                                                              sources={[]} reviewOnly
+                                                                              initialInstruction={draftSources?.question}
+                                                                              chapters={props.chapters}/>}/>),
       },
     ]}/>
-    {active && props.automation && chapterReviewEnabled && chapterReviewOpen &&
-      <ArticleAutomationPanel key={articleKey} target={target} subjectId={props.subjectId}
-                              revisionNo={props.savedArticleRevision} articleVersion={props.base.articleVersion}
-                              clean={props.clean} editable={props.editable} config={dirty ? null : chat.config ?? null}
-                              sources={[]} reviewOnly initialInstruction={draftSources?.question} chapters={props.chapters}
-                              close={() => setChapterReviewOpen(false)}/>}
     {visited && !result && !adoptionRecovery &&
       (adoption.value || adoption.warning) &&
       <Button size="small" onClick={() => setAdoptionRecovery(true)}>核对原采纳操作</Button>}
@@ -903,7 +925,8 @@ export default function ArticleAiSidebar(props: Props) {
         setNotice(value.copiedConversationId ? '历史已复制，提案已采纳。'
           : metadataOnly ? '文章摘要已采纳。' : '提案已采纳。', ACTION_SUCCESS_NOTICE_MS);
       }}/>}
-  </section>;
+    </section>
+  </ConfigProvider>;
 }
 
 function ArticleChatInfo({context, conversation, articleTitle, space, active, configurationEdited, onEnter, onOpen}: {

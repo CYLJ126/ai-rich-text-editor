@@ -50,7 +50,7 @@ export interface ChatPanelOptions {
   articleContextLabel?: string;
   historicalArticleMaterials?: boolean;
   onDraftSources?: (sources: ChatDraftSources) => void;
-  onOpenSources?: (view: ChatSourcesView) => void;
+  onOpenSources?: (view?: ChatSourcesView) => void;
   historyPrefix?: React.ReactNode;
   hasHistoryPrefix?: boolean;
   defaultArticle?: ComposerMaterial & { hasUnsavedChanges?: boolean };

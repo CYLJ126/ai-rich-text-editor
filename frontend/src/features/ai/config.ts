@@ -85,6 +85,12 @@ export type ChatTestConfig = z.output<typeof chatConfigSchema>;
 export type ChatConfigValues = z.input<typeof chatConfigSchema>;
 export type ChatLimits = Pick<ChatTestConfig, 'maxInputTokens' | 'maxOutputTokens' | 'timeoutSeconds'>;
 
+export function taskTokenLimits(option: ChatModelOption, input: number, output: number, minimumInput = 1) {
+  const maxOutputTokens = Math.min(output, option.limits.maxOutputTokens, option.contextWindowTokens - minimumInput);
+  const maxInputTokens = Math.min(input, option.limits.maxInputTokens, option.contextWindowTokens - maxOutputTokens);
+  return {maxInputTokens, maxOutputTokens};
+}
+
 export function recommendedChatLimits(option: ChatModelOption, current?: Partial<ChatLimits>): ChatLimits {
   const maxOutputTokens = current?.maxOutputTokens ?? Math.min(32_000, option.limits.maxOutputTokens,
     Math.max(1, option.contextWindowTokens - (current?.maxInputTokens ?? 1)));

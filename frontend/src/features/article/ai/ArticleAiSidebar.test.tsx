@@ -142,6 +142,21 @@ it('AI 子标签支持键盘移动焦点，并关联当前面板', async () => {
   expect(await within(panel).findByText('此文章还没有关联会话。')).toBeVisible();
 });
 
+it('从待发送资料打开资料引用草稿并保留消息输入', async () => {
+  vi.mocked(articleConversationOrigin).mockResolvedValue(reply({link}));
+  render(<ArticleAiSidebar {...props}/>);
+  const draft = await screen.findByRole('textbox', {name: '消息草稿'});
+  fireEvent.change(draft, {target: {value: '还未发送的问题'}});
+  const presentation = vi.mocked(BusinessChatPanel).mock.lastCall?.[0].presentation;
+  expect(presentation?.onOpenSources).toBeDefined();
+  act(() => presentation?.onOpenSources?.());
+  const sources = screen.getByRole('tabpanel', {name: '资料引用'});
+  expect(within(sources).getByText('本轮草稿资料')).toBeVisible();
+  fireEvent.click(screen.getByRole('tab', {name: '消息列表'}));
+  expect(screen.getByRole('textbox', {name: '消息草稿'})).toBe(draft);
+  expect(draft).toHaveValue('还未发送的问题');
+});
+
 it('未打开会话时，配置和消息页使用统一的入口按钮，附件入口仍打开文件选择', async () => {
   render(<ArticleAiSidebar {...props} initialConversationId={undefined}/>);
 

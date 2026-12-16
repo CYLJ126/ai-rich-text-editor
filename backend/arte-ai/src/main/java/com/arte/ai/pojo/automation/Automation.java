@@ -16,6 +16,11 @@ import java.util.Objects;
  * @since 2026/11/12 18:20 ✾
  */
 public final class Automation {
+    public static final int STANDARD_OUTPUT_TOKENS = 512;
+    public static final int WRITING_OUTPUT_TOKENS = 4096;
+    public static final int WRITING_OUTPUT_LEDGER_BYTES = 64 * 1024;
+    // 校验步骤会接收最多两段已完成的起草输出和本步要求。
+    public static final int WRITING_INSTRUCTION_CHARS = 2 * WRITING_OUTPUT_LEDGER_BYTES + 4096;
 
     private Automation() {
     }
@@ -45,7 +50,8 @@ public final class Automation {
             ContractChecks.id(budgetRef, "budgetRef");
             Objects.requireNonNull(maxCost);
             ContractChecks.range(inputTokens, "inputTokens", 1, 1_000_000);
-            ContractChecks.range(outputTokens, "outputTokens", 1, 512);
+            ContractChecks.range(outputTokens, "outputTokens", 1,
+                    kind == Kind.DRAFTING || kind == Kind.CHAPTER_REVIEW ? WRITING_OUTPUT_TOKENS : STANDARD_OUTPUT_TOKENS);
             int stepLimit = switch (kind) {
                 case DRAFTING -> 4;
                 case CHAPTER_REVIEW -> 25;

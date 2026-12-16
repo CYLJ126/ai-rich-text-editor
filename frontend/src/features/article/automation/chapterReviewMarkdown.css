@@ -1,0 +1,23 @@
+.chapter-review-markdown > * + * {
+  margin-block-start: 0.65em;
+}
+
+.chapter-review-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+}
+
+.chapter-review-markdown ul {
+  list-style: disc;
+}
+
+.chapter-review-markdown ol {
+  list-style: decimal;
+}
+
+.chapter-review-markdown :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+
+.chapter-review-markdown .contains-task-list {
+  list-style: none;
+}

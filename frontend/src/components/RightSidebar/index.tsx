@@ -59,15 +59,6 @@ const useStyles = createStyles(({ token, css }) => ({
     flex-shrink: 0;
     overflow-x: auto;
     overflow-y: hidden;
-
-    /* 滚动条细化 */
-    &::-webkit-scrollbar {
-      height: 5px;
-    }
-    &::-webkit-scrollbar-thumb {
-      background: ${token.colorFill};
-      border-radius: 3px;
-    }
   `,
 
   tabItem: css`

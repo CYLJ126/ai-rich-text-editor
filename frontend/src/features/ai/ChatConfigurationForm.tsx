@@ -1,18 +1,4 @@
-import {
-  Alert,
-  Button,
-  Col,
-  Collapse,
-  Descriptions,
-  Flex,
-  Form,
-  Input,
-  InputNumber,
-  Row,
-  Select,
-  Spin,
-  Typography
-} from 'antd';
+import {Alert, Button, Col, Descriptions, Flex, Form, Input, InputNumber, Row, Select, Spin, Typography} from 'antd';
 import React, {useEffect, useRef, useState} from 'react';
 import {AiApiError, type ChatModelOption} from '@/services/arte-ai';
 import {
@@ -31,6 +17,7 @@ import {
 import {useConfigurationDiscovery, useSelectedBudget,} from './useConfigurationSelection';
 import {hasAvailableBudget} from './useChatSession';
 import {aiReadAccessIssue} from './accessFeedback';
+import ChatSettingsCollapse from './ChatSettingsCollapse';
 import '../aiManagement.css';
 
 export type ConfigurationDraft = ChatConfigValues & { modelKey?: string };
@@ -516,8 +503,7 @@ export default function ChatConfigurationForm({
           )}
         </Flex>
       )}
-      <Collapse
-        className="mb-3"
+      <ChatSettingsCollapse
         activeKey={advancedOpen ? ['advanced'] : []}
         onChange={keys => setAdvancedOpen(keys.includes('advanced'))}
         items={[

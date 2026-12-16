@@ -48,7 +48,8 @@ import static com.arte.core.enums.ResultCodeEnum.*;
         havingValue = "true")
 public final class ArticleQuestionClassifier {
     public static final String RULE_VERSION = "article-question-v1";
-    private static final int OUTPUT = 64;
+    private static final int DEFAULT_OUTPUT_TOKENS = 512;
+    private static final int LEGACY_OUTPUT_TOKENS = 64;
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final String INSTRUCTIONS = """
             判断下方文章提问需要的资料范围。只输出下列一个单词。
@@ -96,7 +97,7 @@ public final class ArticleQuestionClassifier {
 
     public enum Intent {FACT, OVERVIEW, REVIEW, UNCERTAIN}
 
-    public record Quote(Money maximum, String fingerprint) {
+    public record Quote(Money maximum, String fingerprint, Integer outputTokens) {
     }
 
     public record Status(String invocationId, String state, Intent intent, String reason) {
@@ -106,12 +107,12 @@ public final class ArticleQuestionClassifier {
     }
 
     public Mono<Quote> quote(String question, DefinitionRef binding, DefinitionRef capability, ExecutionContext context) {
-        return prepare(question, binding, capability, context, value -> Mono.just(value.quote()));
+        return prepare(question, binding, capability, null, context, value -> Mono.just(value.quote()));
     }
 
     public Mono<AcceptedExecution> submit(String question, DefinitionRef binding, DefinitionRef capability, Quote quote,
                                           ExecutionContext context) {
-        return prepare(question, binding, capability, context, prepared ->
+        return prepare(question, binding, capability, quote, context, prepared ->
                 prepared.quote().equals(quote) ? coordinator.submit(prepared.submission()) : Mono.error(new AdmissionException(AI_VERSION_CONFLICT)));
     }
 
@@ -127,8 +128,8 @@ public final class ArticleQuestionClassifier {
         });
     }
 
-    private <T> Mono<T> prepare(String question, DefinitionRef binding, DefinitionRef capability, ExecutionContext context,
-                                Function<Prepared, Mono<T>> use) {
+    private <T> Mono<T> prepare(String question, DefinitionRef binding, DefinitionRef capability, Quote quote,
+                                ExecutionContext context, Function<Prepared, Mono<T>> use) {
         if (question.isBlank() || question.length() > 2_000) return Mono.error(new AdmissionException(AI_INPUT_LIMIT_EXCEEDED));
         return authorization.prepare(context, Set.of(AdmissionAuthorization.INVOKE), true, current ->
                 policies.current(current).map(policy -> policy.intersect(ExecutionPolicies.from(limits))).flatMap(policy ->
@@ -142,16 +143,30 @@ public final class ArticleQuestionClassifier {
                             var model = entitlement.binding();
                             long input = TextInputs.estimatedTokens(List.of(message));
                             long window = model.contextWindowTokens();
-                            if (input > window - OUTPUT) return Mono.error(new AdmissionException(AI_CONTEXT_CAPACITY_EXCEEDED));
+                            // 旧报价未保存输出额度，按原来的 64 Token 和摘要继续受理。
+                            boolean legacyQuote = quote != null && quote.outputTokens() == null;
+                            int outputLimit = policy.maxOutputTokens();
+                            var modelAccess = entitlement.modelAccess();
+                            if (modelAccess != null && modelAccess.maxOutputTokens() != null) {
+                                outputLimit = Math.min(outputLimit, modelAccess.maxOutputTokens());
+                            }
+                            if (legacyQuote && outputLimit < LEGACY_OUTPUT_TOKENS) {
+                                return Mono.error(new AdmissionException(AI_EXECUTION_LIMIT_EXCEEDED));
+                            }
+                            int outputTokens = legacyQuote ? LEGACY_OUTPUT_TOKENS
+                                    : (int) Math.min(Math.min(DEFAULT_OUTPUT_TOKENS, outputLimit), window - input);
+                            if (outputTokens < 1 || input > window - outputTokens) {
+                                return Mono.error(new AdmissionException(AI_CONTEXT_CAPACITY_EXCEEDED));
+                            }
                             var request = new ContextRequest(List.of(message), null, List.of(), List.of(), null,
-                                    new ContextBudget(window, input, OUTPUT, 0));
+                                    new ContextBudget(window, input, outputTokens, 0));
                             var allowed = egress.getIfAvailable();
                             var revision = allowed == null ? Mono.just(0L) : allowed.requireAllowedRevision(entitlement.connection().endpoint(),
                                     scheduler, () -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE), () -> new AdmissionException(AI_VERSION_CONFLICT));
                             return catalog.rate(model.rate(), current).zipWith(revision).flatMap(values -> {
                                 var rate = values.getT1();
                                 var spend = new ExecutionOptions.SpendLimit(ExecutionOptions.SpendLimit.destination(model, entitlement.connection()),
-                                        CanonicalJson.digest(policy), values.getT2(), rate.definition(), GenerationPricing.amount(rate, input, OUTPUT));
+                                        CanonicalJson.digest(policy), values.getT2(), rate.definition(), GenerationPricing.amount(rate, input, outputTokens));
                                 return budgets.account(ExecutionOwners.from(current), current.budgetRef())
                                         .switchIfEmpty(Mono.error(new AdmissionException(AI_BUDGET_NOT_AVAILABLE)))
                                         .flatMap(account -> {
@@ -162,13 +177,14 @@ public final class ArticleQuestionClassifier {
                                                 return Mono.error(new AdmissionException(AI_INSUFFICIENT_BUDGET));
                                             }
                                             return contexts.assemble(request, model, current).map(snapshot -> {
-                                                var generation = new GenerationRequest(snapshot.messages(), new GenerationOptions(OUTPUT, null, null, List.of()),
+                                                var generation = new GenerationRequest(snapshot.messages(), new GenerationOptions(outputTokens, null, null, List.of()),
                                                         List.of(), new GenerationRequest.TextOutput(), List.of(), null);
                                                 var options = new ExecutionOptions(current.deadline(), 1, Math.min(16_384, policy.maxOutputBytes()), 0, 0, TIMEOUT, spend);
                                                 var invocation = new InvocationRequest<>(capability, binding, generation.kind(), generation, options, current);
-                                                String fingerprint = CanonicalJson.digest(CanonicalJson.fields("rule", RULE_VERSION, "spend", spend,
-                                                        "question", question, "binding", binding, "capability", capability, "account", current.budgetRef()));
-                                                return new Prepared(new Quote(spend.maximum(), fingerprint),
+                                                var fields = CanonicalJson.fields("rule", RULE_VERSION, "spend", spend,
+                                                        "question", question, "binding", binding, "capability", capability, "account", current.budgetRef());
+                                                if (!legacyQuote) fields.put("outputTokens", outputTokens);
+                                                return new Prepared(new Quote(spend.maximum(), CanonicalJson.digest(fields), legacyQuote ? null : outputTokens),
                                                         new InvocationSubmission<>(invocation, snapshot, null, null, null));
                                             });
                                         });

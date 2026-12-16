@@ -249,7 +249,7 @@
   flex-shrink: 0;
 }
 
-/* 工作空间内容独立滚动，保留 Tab 导航，不显示滚动条。 */
+/* 工作空间内容独立滚动，保留 Tab 导航。 */
 .ai-settings-tabs.is-workspace.ant-tabs {
   flex: 1 1 0;
   min-height: 0;
@@ -267,11 +267,6 @@
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.ai-settings-tabs .ai-workspace-pane::-webkit-scrollbar {
-  display: none;
 }
 
 .ai-configuration {
@@ -503,11 +498,6 @@
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.ai-settings-tabs .ai-session-pane::-webkit-scrollbar {
-  display: none;
 }
 
 .ai-session-pane .ant-btn,
@@ -561,46 +551,9 @@
   margin-bottom: 8px;
 }
 
-.ai-session-pane .ant-collapse > .ant-collapse-item > .ant-collapse-header {
-  min-height: 26px;
-  padding: 4px 8px;
-  align-items: center;
-}
-
-.ai-session-pane .ant-collapse .ant-collapse-content > .ant-collapse-content-box {
-  padding: 8px;
-}
-
 .ai-settings-tabs .ai-models-pane {
   height: 100%;
   overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.ai-settings-tabs .ai-models-pane::-webkit-scrollbar {
-  display: none;
-}
-
-/* 模型面板的横向滚动条使用 tiny 样式，竖向滚动仍可用但不显示滚动条。 */
-.ai-models-pane :where(*)::-webkit-scrollbar:vertical,
-.ai-models-popup :where(*)::-webkit-scrollbar:vertical {
-  display: none;
-  width: 0;
-}
-
-.ai-models-popup .ant-select-dropdown-list-holder {
-  scrollbar-width: none;
-}
-
-.ai-models-popup .ant-select-dropdown-list-scrollbar-vertical {
-  display: none !important;
-}
-
-.ai-models-popup .ant-select-dropdown-list-scrollbar-horizontal .ant-select-dropdown-list-scrollbar-thumb {
-  background: var(--tiny-scrollbar-color) !important;
-  border: 1px solid transparent;
-  border-radius: 8px !important;
-  background-clip: padding-box !important;
 }
 
 .ai-models-pane > .ant-segmented {

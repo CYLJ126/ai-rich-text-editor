@@ -310,6 +310,11 @@ it('预览不受理试跑，确认后按原键恢复丢失的回执', async () =
     binding: {type: 'binding', id: 'model', version: '1'},
     capability: {type: 'capability', id: 'generation', version: '1'},
     displayName: '已授权模型', budgetRefs: ['budget'],
+      contextWindowTokens: 8192,
+      limits: {
+        maxInputTokens: 4096, maxOutputTokens: 4096,
+        maxInputBytes: 65536, maxOutputBytes: 65536, maxTimeoutSeconds: 60,
+      },
     defaults: {maxInputTokens: 2048, maxOutputTokens: 128, timeoutSeconds: 30},
   }]}));
   vi.mocked(previewTemplateTrial).mockResolvedValue(response({
@@ -325,6 +330,9 @@ it('预览不受理试跑，确认后按原键恢复丢失的回执', async () =
   await waitFor(() => expect(preview).toBeEnabled());
   fireEvent.click(preview);
   const submit = await screen.findByRole('button', {name: '执行试跑'});
+  expect(vi.mocked(previewTemplateTrial).mock.lastCall?.[3]).toMatchObject({
+    maxInputTokens: 2048, maxOutputTokens: 4096,
+  });
   expect(submit).toBeDisabled();
   expect(submitTemplateTrial).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('checkbox', {name: '确认费用上限 0.01 CNY'}));

@@ -30,6 +30,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Stream;
+
+import static com.arte.ai.pojo.automation.Automation.WRITING_INSTRUCTION_CHARS;
+import static com.arte.ai.pojo.automation.Automation.WRITING_OUTPUT_TOKENS;
 
 /**
  * 第一批不可变文本动作发布与可靠受理。
@@ -39,7 +43,7 @@ import java.util.function.Function;
  */
 public final class DefaultAiActionService implements AiActionService {
 
-    private static final List<AiActionDefinition> DEFINITIONS = List.of(
+    private static final List<AiActionDefinition> STANDARD_DEFINITIONS = List.of(
             definition("polish", "润色 TARGET，保留事实与原意，返回可用于替换目标的文本。", Target.RANGE_REQUIRED, false),
             definition("rewrite", "按用户要求改写 TARGET，返回可用于替换目标的文本。", Target.RANGE_REQUIRED, true),
             definition("proofread", "纠正 TARGET 的错字、语法和标点，仅返回校对后的目标文本。", Target.RANGE_REQUIRED, false),
@@ -61,6 +65,15 @@ public final class DefaultAiActionService implements AiActionService {
             definition("diagram-suggestion", "根据 TARGET 建议图表的标题、数据、节点或关系。以文本说明结构和缺失数据。", Target.DOCUMENT_OR_RANGE, false),
             definition("section-summary", "概括 TARGET 章节的要点，只返回该章节的摘要。", Target.RANGE_REQUIRED, false),
             definition("summarize", "概括 TARGET 中的主要事实与结论，返回摘要文本。", Target.DOCUMENT_OR_RANGE, false));
+    private static final Set<String> EXTENDED_WRITING_ACTIONS = Set.of("outline", "draft-article", "review");
+    private static final List<AiActionDefinition> DEFINITIONS = Stream.concat(STANDARD_DEFINITIONS.stream(),
+            STANDARD_DEFINITIONS.stream().filter(action -> EXTENDED_WRITING_ACTIONS.contains(action.reference().id()))
+                    .map(action -> {
+                        var instruction = new InputField(action.input().get("instruction").required(), WRITING_INSTRUCTION_CHARS);
+                        return new AiActionDefinition(new DefinitionRef("action", action.reference().id(), "2"),
+                                action.purpose(), Map.of("instruction", instruction), action.target(), action.output(),
+                                action.maxReferences(), WRITING_OUTPUT_TOKENS);
+                    })).toList();
 
     private final AdmissionAuthorization authorization;
     private final BindingManager bindings;

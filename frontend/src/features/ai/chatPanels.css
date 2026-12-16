@@ -224,17 +224,6 @@
   padding: 16px 24px;
   scroll-behavior: auto;
   background: var(--ant-color-bg-layout, #f5f5f5);
-
-  /* 消息记录滚动条样式单独设置 */
-
-  &::-webkit-scrollbar {
-    width: 6px;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: var(--ant-color-fill-secondary);
-    border-radius: 2px;
-  }
 }
 
 /* 消息保持自然高度，避免 Flex 压缩消息、影响历史锚点和自动跟随。 */
@@ -516,15 +505,10 @@
 .ai-thinking-body {
   max-block-size: min(260px, 38vh);
   overflow: auto;
-  scrollbar-width: none;
   padding: 8px 10px;
   border-top: 1px solid var(--ant-color-border-secondary);
   font-size: 13px;
   line-height: 1.65;
-}
-
-.ai-thinking-body::-webkit-scrollbar {
-  display: none;
 }
 
 .ai-thinking-text {
@@ -1376,7 +1360,7 @@
   text-overflow: ellipsis;
 }
 
-.ai-attachment-remove.ant-btn, .ai-attachment-state, .ai-attachment-thumbnail {
+.ai-attachment-open-sources.ant-btn, .ai-attachment-remove.ant-btn, .ai-attachment-state, .ai-attachment-thumbnail {
   flex: none;
 }
 
@@ -1463,7 +1447,6 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: none;
   overflow-anchor: none;
   padding-bottom: 44px;
 }
@@ -1471,10 +1454,6 @@
 .ai-directory-scroll.is-empty.ant-flex {
   justify-content: safe center;
   padding-bottom: 0;
-}
-
-.ai-directory-scroll::-webkit-scrollbar {
-  display: none;
 }
 
 /* 列表和状态提示保持自然高度，避免纵向 Flex 压缩内容、改变滚动范围。 */

@@ -1,0 +1,13 @@
+.ant-collapse.chat-settings-collapse-compact {
+  margin-bottom: 8px;
+}
+
+:is(.ai-session-pane .ant-collapse, .chat-settings-collapse-compact) > .ant-collapse-item > .ant-collapse-header {
+  min-height: 26px;
+  padding: 4px 8px;
+  align-items: center;
+}
+
+:is(.ai-session-pane .ant-collapse, .chat-settings-collapse-compact) .ant-collapse-content > .ant-collapse-content-box {
+  padding: 8px;
+}

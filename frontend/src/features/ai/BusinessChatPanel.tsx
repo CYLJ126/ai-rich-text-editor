@@ -20,8 +20,8 @@ import {
   ArrowDownOutlined,
   CopyOutlined,
   DownOutlined,
-  FileSearchOutlined,
   FileAddOutlined,
+  FileSearchOutlined,
   FormOutlined,
   InfoCircleOutlined,
   MenuFoldOutlined,
@@ -212,7 +212,15 @@ export default function BusinessChatPanel({
     return !!saved.warning || saved.value === true;
   });
   const draft = publicSend ? draftState.draft.text : chat.draft;
+  const appliedClassification = useRef<{ original: ComposerMaterial; credential: string; question: string }>(undefined);
   const changeDraft = publicSend ? (text: string) => {
+    const applied = appliedClassification.current;
+    if (applied && text.trim() !== applied.question &&
+      materials.some(({selection}) => selection.credential === applied.credential)) {
+      if (updateMaterials(materials.map(item => item.selection.credential === applied.credential ? applied.original : item))) {
+        appliedClassification.current = undefined;
+      }
+    }
     draftState.patch({text});
     if (presentation?.initialQuestion) presentation.onInitialQuestionUsed?.();
   } : chat.setDraft;
@@ -305,7 +313,7 @@ export default function BusinessChatPanel({
   function updateMaterials(items: ComposerMaterial[]) {
     if (!defaultArticle) {
       draftState.patch({materials: items, rewriteSource: undefined});
-      return;
+      return true;
     }
     const isFormalArticle = ({selection}: ComposerMaterial) => selection.resourceType === 'article' &&
       selection.resourceId === defaultArticle.selection.resourceId && selection.version === defaultArticle.selection.version &&
@@ -316,7 +324,7 @@ export default function BusinessChatPanel({
       const omit = !includesArticle;
       if (!writeValue(articlePreferenceKey, omit, true)) {
         setSettingsNotice('未能保存文章引用偏好。请检查浏览器存储后再试。');
-        return;
+        return false;
       }
       setSettingsNotice('');
       setOmitDefaultArticle(omit);
@@ -325,6 +333,7 @@ export default function BusinessChatPanel({
       materials: items.filter(item => !isFormalArticle(item)), rewriteSource: undefined,
       articleToolResolution: changed ? undefined : currentChoices.articleToolResolution
     });
+    return true;
   }
   const thinkingProblem = !publicSend || !config ? ''
     : !option && thinkingChoice ? '正在核对已应用模型的思考能力，请刷新模型配置后重试。'
@@ -722,11 +731,23 @@ export default function BusinessChatPanel({
   const autoSelected = materials.some(item => item.selection.rangeRef === '@auto-classified-v1');
   const onDraftSources = presentation?.onDraftSources;
   const canApplyTrial = publicSend && !materialsUnavailable && !originalPublicSend && !command.busy && !executionBusy;
+  const syncQuestion = useRef<(text: string, expected: string) => boolean>(() => false);
+  syncQuestion.current = (text, expected) => {
+    if (!canApplyTrial || draft !== expected || !draftState.isCurrent(currentChoices.revision)) return false;
+    changeDraft(text);
+    return true;
+  };
   const applyTrial = useRef<(original: ComposerMaterial, selection: ComposerMaterial['selection']) => boolean>(() => false);
   applyTrial.current = (original, selection) => {
     const key = JSON.stringify(original.selection);
     if (!canApplyTrial || !materials.some(item => JSON.stringify(item.selection) === key)) return false;
-    updateMaterials(materials.map(item => JSON.stringify(item.selection) === key ? {...item, selection} : item));
+    if (!updateMaterials(materials.map(item => JSON.stringify(item.selection) === key ? {
+      ...item,
+      selection
+    } : item))) return false;
+    if (selection.rangeRef === '@auto-classified-v1' && selection.credential) {
+      appliedClassification.current = {original, credential: selection.credential, question: draft.trim()};
+    }
     return true;
   };
 
@@ -735,6 +756,7 @@ export default function BusinessChatPanel({
       conversationId, items: JSON.parse(materialsSnapshot), preparing: command.sending && !command.draftPreview,
       awaitingReceipt: originalPublicSend && !command.sending, preview: command.draftPreview,
       question: draft, canApplyTrial, onApplyTrial: (original, selection) => applyTrial.current(original, selection),
+      onSyncQuestion: canApplyTrial ? (text, expected) => syncQuestion.current(text, expected) : undefined,
       draftRevision: currentChoices.revision, model: JSON.parse(modelSnapshot) ?? undefined, autoSelected,
     });
   }, [onDraftSources, conversationId, materialsSnapshot, command.sending, command.draftPreview, originalPublicSend, draft, canApplyTrial,
@@ -1011,7 +1033,7 @@ export default function BusinessChatPanel({
   const showEmptyHistory = !presentation?.hasHistoryPrefix && !located.active && chat.historyLoaded && !chat.historyLoading && !chat.historyError &&
     !allTurns.length && !showUnlistedReply && !acceptedRun && !toolCommand.saved?.acceptedId;
 
-  return <Flex component="section" vertical className="ai-chat" aria-label="聊天内容">
+  return <Flex component="section" vertical className="ai-chat tiny-scrollbar-scope" aria-label="聊天内容">
     {confirmationContext}
     {imagePreview && <ChatImagePreview target={{scope: context.scope, conversationId}} versions={previewVersions}
       versionId={imagePreview.versionId} imageIndex={previewImageIndex} onClose={() => setImagePreview(undefined)}
@@ -1528,6 +1550,7 @@ export default function BusinessChatPanel({
                     </Flex>}
                     {presentation?.composerNotice}
                     <ChatComposerAttachments state={publicSend ? draftState : undefined} images={images}
+                                             onOpenDraftSources={presentation?.onOpenSources}
                                              materials={publicSend && defaultArticle ? {
                                                items: materials,
                                                onChange: updateMaterials

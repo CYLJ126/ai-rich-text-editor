@@ -71,6 +71,8 @@ describe('文章正文 AI 快捷执行', () => {
         binding: {id: config.bindingId, version: config.bindingVersion},
         capability: {id: config.capabilityId, version: config.capabilityVersion}, budgetRefs: [config.budgetRef],
         displayName: 'DeepSeek Flash',
+        contextWindowTokens: 8192,
+        limits: {maxInputTokens: 4096, maxOutputTokens: 4096},
       }]
     }));
     mocks.tasks.mockResolvedValue(value(['TRANSLATE', 'WRITE_AT_CURSOR', 'INLINE_COMPLETE'].map(task => ({
@@ -371,7 +373,7 @@ describe('文章正文 AI 快捷执行', () => {
         }
       });
     }
-    expect(mocks.submit.mock.lastCall?.[0].generation.maxOutputTokens).toBe(192);
+    expect(mocks.submit.mock.lastCall?.[0].generation.maxOutputTokens).toBe(512);
     savedBase.mockReturnValue({...base, revisionNo: 8});
     await act(async () => result.current.apply());
     expect(result.current.error).toMatch(/基准已变化/);

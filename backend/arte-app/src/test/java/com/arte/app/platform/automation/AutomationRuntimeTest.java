@@ -9,6 +9,7 @@ import com.arte.ai.api.execution.ExecutionEventService;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.automation.DefaultAutomationRuntime;
 import com.arte.ai.application.automation.DefaultSkillRegistry;
+import com.arte.ai.application.entry.DefaultAiActionService;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionAuthorization;
@@ -73,6 +74,7 @@ class AutomationRuntimeTest {
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-12T10:00:00Z"), ZoneOffset.UTC);
     private static final Duration WAIT = Duration.ofSeconds(5);
     private final Map<String, AcceptedExecution> accepted = new HashMap<>();
+    private final Map<String, DefinitionRef> acceptedActions = new HashMap<>();
     private final Map<String, ExecutionEventService.InvocationSnapshot> snapshots = new HashMap<>();
     private final List<EntryRequests.Action> dispatched = new ArrayList<>();
     private final AtomicBoolean loseReceipt = new AtomicBoolean();
@@ -122,10 +124,15 @@ class AutomationRuntimeTest {
         catalog = mock(PublishedAiCatalog.class, withSettings().mockMaker(PROXY));
         when(catalog.rate(eq(RATE), any())).thenReturn(Mono.just(new RateDefinition(RATE, money("10"), money("20"), null)));
         actions = mock(AiActionService.class, withSettings().mockMaker(PROXY));
-        AiActionDefinition published = mock(AiActionDefinition.class);
-        when(published.reference()).thenReturn(ACTION);
-        when(actions.published()).thenReturn(List.of(published));
-        when(actions.requestDigest(any(), any())).thenAnswer(call -> Mono.just(CanonicalJson.digest(call.getArgument(0))));
+        List<AiActionDefinition> definitions = new DefaultAiActionService(authorization, bindings, null, null).published();
+        when(actions.published()).thenReturn(definitions);
+        when(actions.requestDigest(any(), any())).thenAnswer(call -> {
+            EntryRequests.Action request = call.getArgument(0);
+            var definition = definitions.stream().filter(item -> item.reference().equals(request.action())).findFirst().orElseThrow();
+            assertTrue(request.maxOutputTokens() <= definition.maxOutputTokens());
+            assertTrue(request.input().fields().get("instruction").characterCount() <= definition.input().get("instruction").maxCharacters());
+            return Mono.just(CanonicalJson.digest(request));
+        });
         when(actions.execute(any(), any())).thenAnswer(call -> {
             EntryRequests.Action request = call.getArgument(0);
             ExecutionContext context = call.getArgument(1);
@@ -136,11 +143,13 @@ class AutomationRuntimeTest {
             dispatched.add(request);
             AcceptedExecution receipt = new AcceptedExecution(context.executionId(), AcceptedExecution.Kind.INVOCATION, CLOCK.instant());
             accepted.put(context.idempotencyKey(), receipt);
+            acceptedActions.put(context.idempotencyKey(), request.action());
             return loseReceipt.getAndSet(false) ? Mono.error(new IllegalStateException("lost response")) : Mono.just(receipt);
         });
         receipts = mock(ExecutionReceiptService.class, withSettings().mockMaker(PROXY));
         when(receipts.find(any(), any())).thenAnswer(call -> {
             ExecutionReceiptService.Query query = call.getArgument(0);
+            if (!query.action().equals(acceptedActions.get(query.operationKey()))) return Mono.empty();
             return Mono.justOrEmpty(accepted.get(query.operationKey()));
         });
         events = mock(ExecutionEventService.class, withSettings().mockMaker(PROXY));
@@ -171,9 +180,10 @@ class AutomationRuntimeTest {
         var first = new ResourceVersionRef("article", "target", "1", null, "@md1:review-blocks:0:1", DIGEST);
         var second = new ResourceVersionRef("article", "target", "1", null, "@md1:review-blocks:1:2", DIGEST);
         var intent = new Start(Kind.CHAPTER_REVIEW, null, target, List.of(first, second), CAPABILITY, BINDING, "budget",
-                money("1"), 16_000, 100, 3, 2, 180, "逐章核对", "");
+                money("1"), 16_000, 4096, 3, 2, 180, "逐章核对", "");
         var run = workflow.start(intent, context).block(WAIT);
         assertNotNull(run);
+        assertEquals(money("0.24192"), run.perStep());
         assertTrue(dispatched.isEmpty());
         assertTrue(workflow.recent("article", "target", context).block(WAIT).isEmpty());
         assertEquals(List.of(run), workflow.recentChapterReviews("article", "target", context).block(WAIT));
@@ -192,6 +202,8 @@ class AutomationRuntimeTest {
         assertEquals(StepKind.REVIEW_SUMMARY, run.next());
         run = advance(run, null, context);
         assertEquals(3, dispatched.size());
+        assertTrue(dispatched.stream().allMatch(step -> step.maxOutputTokens() == 4096
+                && step.action().equals(new DefinitionRef("action", "review", "2"))));
         complete(run, "汇总结果", InvocationBudgetState.SETTLED);
         assertEquals(State.COMPLETED, workflow.refresh(run.id(), context).block(WAIT).state());
     }
@@ -236,6 +248,7 @@ class AutomationRuntimeTest {
         Run acceptedOutline = workflow.refresh(original.id(), context).block(WAIT);
         assertEquals(State.RUNNING, acceptedOutline.state());
         assertEquals(1, dispatched.size());
+        assertEquals(new DefinitionRef("action", "outline", "1"), dispatched.getFirst().action());
         complete(acceptedOutline, "固定提纲", InvocationBudgetState.SETTLED);
         var awaiting = workflow.refresh(original.id(), context).block(WAIT);
         assertEquals(State.WAITING_CONFIRMATION, awaiting.state());
@@ -262,18 +275,20 @@ class AutomationRuntimeTest {
     @Test
     void twoDraftSectionsHaveSeparateCheckpointsAndAreBothUsedForValidation() {
         var context = context("writer", "space", "segmented-draft");
-        var run = advance(workflow.start(intent(Kind.DRAFTING, null, 4, "1"), context).block(WAIT), null, context);
+        var intent = new Start(Kind.DRAFTING, null, new ResourceVersionRef("article", "target", "1", null, null, DIGEST), List.of(),
+                CAPABILITY, BINDING, "budget", money("1"), 16_000, 4096, 4, 4, 180, "固定需求", "");
+        var run = advance(workflow.start(intent, context).block(WAIT), null, context);
         complete(run, "固定提纲", InvocationBudgetState.SETTLED);
         run = workflow.refresh(run.id(), context).block(WAIT);
         run = advance(run, run.steps().getFirst().outputDigest(), context);
         assertTrue(dispatched.getLast().input().fields().toString().contains("起草第 1 段"));
-        complete(run, "正文第一段", InvocationBudgetState.SETTLED);
+        complete(run, "正文第一段".repeat(450), InvocationBudgetState.SETTLED);
         run = workflow.refresh(run.id(), context).block(WAIT);
         assertEquals(StepKind.DRAFT, run.next());
         run = advance(run, null, context);
         assertTrue(dispatched.getLast().input().fields().toString().contains("起草第 2 段"));
         assertNotEquals(run.steps().get(1).invocationId(), run.steps().get(2).invocationId());
-        complete(run, "正文第二段", InvocationBudgetState.SETTLED);
+        complete(run, "正文第二段".repeat(450), InvocationBudgetState.SETTLED);
         run = workflow.refresh(run.id(), context).block(WAIT);
         assertEquals(StepKind.VALIDATE, run.next());
         run = advance(run, null, context);
@@ -282,6 +297,10 @@ class AutomationRuntimeTest {
         complete(run, "校验说明", InvocationBudgetState.SETTLED);
         assertEquals(State.COMPLETED, workflow.refresh(run.id(), context).block(WAIT).state());
         assertEquals(4, dispatched.size());
+        assertEquals(List.of("outline", "draft-article", "draft-article", "review"),
+                dispatched.stream().map(step -> step.action().id()).toList());
+        assertTrue(dispatched.stream().allMatch(step -> step.maxOutputTokens() == 4096
+                && step.action().version().equals("2") && step.options().maxOutputBytes() == 64 * 1024));
     }
 
     @Test

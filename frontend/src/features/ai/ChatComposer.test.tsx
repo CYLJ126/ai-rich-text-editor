@@ -203,12 +203,13 @@ it('keeps non-default history visible in the lower toolbar when the composer nar
 });
 
 it('shows selected materials on demand and uses a separate remove action', async () => {
+  const onOpenDraftSources = vi.fn();
   const state = {
     draft: {materials: [], rewriteSource: undefined},
     patch: vi.fn()
   } as unknown as NonNullable<React.ComponentProps<typeof ChatComposerAttachments>['state']>;
   const materials = (value: typeof state) => <ConfigProvider theme={{token: {motion: false}}}>
-    <ChatComposerAttachments state={value}/>
+    <ChatComposerAttachments state={value} onOpenDraftSources={onOpenDraftSources}/>
   </ConfigProvider>;
   const view = render(materials(state));
   expect(screen.queryByRole('list', {name: '本轮添加内容'})).not.toBeInTheDocument();
@@ -224,7 +225,13 @@ it('shows selected materials on demand and uses a separate remove action', async
   await waitFor(() => expect(screen.getByText('选区摘录')).toBeVisible());
   expect(state.patch).not.toHaveBeenCalled();
   expect(screen.getByRole('button', {name: '查看文章 · 参考文章'})).toBeVisible();
-  fireEvent.click(screen.getByRole('button', {name: '移除文章 · 参考文章'}));
+  const openSources = screen.getByRole('button', {name: '在资料引用查看文章 · 参考文章'});
+  const remove = screen.getByRole('button', {name: '移除文章 · 参考文章'});
+  expect(openSources.nextElementSibling).toBe(remove);
+  fireEvent.click(openSources);
+  expect(onOpenDraftSources).toHaveBeenCalledOnce();
+  expect(state.patch).not.toHaveBeenCalled();
+  fireEvent.click(remove);
   expect(state.patch).toHaveBeenCalledWith({materials: [material]});
 });
 

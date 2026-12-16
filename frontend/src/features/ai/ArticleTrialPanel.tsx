@@ -1,4 +1,4 @@
-import {Alert, Button, Checkbox, Flex, Input, Select, Typography} from 'antd';
+import {Alert, Button, Checkbox, Flex, Select, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 import type {ResourceSelection} from '@/services/arte-ai/chatCommands';
 import type {AiScope} from '@/services/arte-ai/types';
@@ -6,6 +6,12 @@ import {applyArticleChatTrial, type ArticleTrialPreview, prepareArticleChatTrial
 import {getWritingCapabilities} from '@/services/arte-article/writing';
 import type {ComposerMaterial} from './chatComposerDraft';
 import type {ChatDraftSources} from './ChatSourcesPanel';
+import ArticleChatQuestionField, {
+  ArticleChatQuestionActions,
+  ArticleChatQuestionFeedback,
+  useArticleChatQuestion
+} from './ArticleChatQuestionField';
+import ChatSettingsCollapse from './ChatSettingsCollapse';
 
 const materialKey = ({selection}: ComposerMaterial) =>
   JSON.stringify([selection.resourceId, selection.version, selection.draftId, selection.draftRevision, selection.rangeRef]);
@@ -22,8 +28,8 @@ export default function ArticleTrialPanel({scope, draft, onApply}: {
     Number.isSafeInteger(Number(selection.version)) && Number(selection.version) > 0);
   const article = eligible.find(item => materialKey(item) === choice) ?? eligible[0];
   const articleKey = article ? JSON.stringify(article.selection) : '';
-  const [query, setQuery] = useState<string>();
-  const question = (query ?? draft.question ?? '').trim();
+  const questionField = useArticleChatQuestion(draft);
+  const question = questionField.text.trim();
   const [result, setResult] = useState<ArticleTrialPreview>();
   const [checked, setChecked] = useState<number[]>([]);
   const [busy, setBusy] = useState<'search' | 'apply'>();
@@ -93,18 +99,19 @@ export default function ArticleTrialPanel({scope, draft, onApply}: {
     }
   }
 
-  return <details onToggle={() => setNotice(undefined)}>
-    <summary>试检索</summary>
-    <Flex vertical gap={8} style={{marginTop: 8}}>
+  return <ChatSettingsCollapse compact items={[{
+    key: 'trial', label: '试检索', children:
+      <Flex vertical gap={8}>
       {eligible.length > 1 ? <Select aria-label="试检索文章" value={materialKey(article)}
                                     options={eligible.map(item => ({value: materialKey(item), label: item.label}))}
                                     onChange={setChoice}/>
         : <Typography.Text>{article.label} · 修订 {target.revision}</Typography.Text>}
-      <Input.TextArea aria-label="试检索查询词" value={query ?? draft.question ?? ''} maxLength={16000}
-                      autoSize={{minRows: 2, maxRows: 4}} onChange={event => setQuery(event.target.value)}/>
-      <Button size="small" loading={busy === 'search'} disabled={!question || busy === 'apply'} onClick={() => void operate('search')}>
-        开始试检索
-      </Button>
+        <ArticleChatQuestionField label="试检索查询词" maxLength={16000} question={questionField}/>
+        <ArticleChatQuestionActions question={questionField}>
+          <Button size="small" style={{flex: 1}} loading={busy === 'search'} disabled={!question || busy === 'apply'}
+                  onClick={() => void operate('search')}>开始试检索</Button>
+        </ArticleChatQuestionActions>
+        <ArticleChatQuestionFeedback question={questionField}/>
       {problem && <Alert type="warning" title={problem}/>}
       {notice && <Typography.Text role="status">{notice}</Typography.Text>}
       {result && <>
@@ -132,6 +139,6 @@ export default function ArticleTrialPanel({scope, draft, onApply}: {
                                             disabled={!draft.canApplyTrial || expired || !checked.length}
                                             onClick={() => void operate('apply')}>加入待发送资料</Button>}
       </>}
-    </Flex>
-  </details>;
+      </Flex>,
+  }]}/>;
 }

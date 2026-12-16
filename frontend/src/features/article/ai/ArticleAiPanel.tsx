@@ -157,6 +157,7 @@ export interface ArticleAiPanelProps {
   open: boolean;
   inlineTasks?: boolean;
   sharedConfig?: ChatTestConfig | null;
+  sharedModel?: ChatModelOption;
   taskPreset?: { task: ArticleAiTask; range?: CapturedRange; revision: number };
   quickOperation?: ArticleAiOperation;
   quickConfigurationRequest?: number;
@@ -1865,7 +1866,8 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
         <ArticleAutomationPanel target={target} subjectId={subjectId} revisionNo={base.revisionNo}
                                 articleVersion={base.articleVersion} editable={props.editable}
                                 clean={props.clean && !base.draftId}
-                                config={config} sources={references} agent={props.automationAgent}
+                                config={config} model={props.inlineTasks ? props.sharedModel : appliedModel}
+                                sources={references} agent={props.automationAgent}
                                 close={() => setAutomationOpen(false)}/>}
   </>;
   return props.inlineTasks ? <ConfigProvider theme={articleAiCompactControlsTheme}>{content}</ConfigProvider> : <Drawer

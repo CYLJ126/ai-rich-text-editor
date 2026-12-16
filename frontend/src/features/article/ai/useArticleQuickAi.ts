@@ -261,7 +261,7 @@ export function useArticleQuickAi(options: Options) {
         target: options.target, task, text: instruction, selection: {
           ...selection, before: selection.before ?? availability?.includeBefore,
           after: selection.after ?? availability?.includeAfter,
-        }, ...quickModelInput(selected, next.task === 'INLINE_COMPLETE'),
+        }, ...quickModelInput(selected, next.task === 'INLINE_COMPLETE' ? model : undefined),
       };
       value.structured = !!availability?.available && next.task !== 'QUESTION' && next.task !== 'EXPLAIN';
       if (next.task === 'QUESTION') {

@@ -114,6 +114,15 @@ body,
   background-clip: padding-box;
 }
 
+/* Virtualized lists render their thumbs as elements instead of native scrollbars. */
+.tiny-scrollbar-scope :is(.ant-select-dropdown-list-scrollbar-thumb, .rc-virtual-list-scrollbar-thumb) {
+  background: var(--tiny-scrollbar-color) !important;
+  border: 1px solid transparent;
+  border-radius: 8px !important;
+  background-clip: padding-box !important;
+  box-sizing: border-box;
+}
+
 .colorWeak {
   filter: invert(80%);
 }

@@ -21,6 +21,7 @@ import {
   useState
 } from 'react';
 import RightSidebar, {type SidePanel} from '@/components/RightSidebar';
+import {tinyScrollbarPopups} from '@/components/tinyScrollbarPopups';
 import {i18nText} from '@/utils/i18n';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
 import type {TagSelection} from '@/services/platform/resourceTags';
@@ -254,8 +255,8 @@ export function ArticleSidebarLayout({viewingArticle, children, catalog, navigat
     </Splitter.Panel>
     <Splitter.Panel size={`${sidebarWidth}%`} min="10%" max="70%" style={{overflow: 'hidden', minWidth: 0}}
                     collapsible={{start: true, showCollapsibleIcon: true}}>
-      <aside className="article-sidebar h-full" inert={sidebarHidden} aria-hidden={sidebarHidden}>
-        <ConfigProvider modal={sidebarModalConfig}
+      <aside className="article-sidebar h-full tiny-scrollbar-scope" inert={sidebarHidden} aria-hidden={sidebarHidden}>
+        <ConfigProvider {...tinyScrollbarPopups} modal={{...tinyScrollbarPopups.modal, ...sidebarModalConfig}}
                         theme={{token: {colorBorderSecondary: colorBorder, colorSplit: colorBorder}}}>
           <RightSidebar panels={sidebarPanels} activeId={activeTab} onActiveIdChange={id => {
             if (id === 'aiChat') openAi();

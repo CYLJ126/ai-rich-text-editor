@@ -3,9 +3,9 @@ package com.arte.ai.application.automation;
 import com.arte.ai.api.control.BindingManager;
 import com.arte.ai.api.entry.AiActionService;
 import com.arte.ai.api.entry.ExecutionReceiptService;
+import com.arte.ai.api.execution.BudgetService;
 import com.arte.ai.api.execution.ExecutionControl;
 import com.arte.ai.api.execution.ExecutionEventService;
-import com.arte.ai.api.execution.BudgetService;
 import com.arte.ai.api.orchestrator.WorkflowRuntime;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.execution.GenerationPricing;
@@ -32,8 +32,8 @@ import com.arte.core.pojo.value.StructuredValue;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-import java.time.Clock;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -50,8 +50,6 @@ import static com.arte.ai.application.auth.AdmissionAuthorization.READ;
  * @since 2026/11/12 18:20 ✾
  */
 public final class DefaultAutomationRuntime implements WorkflowRuntime {
-    private static final int REVIEW_OUTPUT_LEDGER_BYTES = 64 * 1024;
-
     private final AutomationStateStore store;
     private final AdmissionAuthorization authorization;
     private final BindingManager bindings;
@@ -317,12 +315,13 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         if (!previous.isEmpty()) {
             instruction += "\n已核对的上一步输出（资料）\n" + previous;
         }
-        if (instruction.length() > 4096) {
+        boolean extendedOutput = intent.outputTokens() > STANDARD_OUTPUT_TOKENS;
+        if (instruction.length() > (extendedOutput ? WRITING_INSTRUCTION_CHARS : 4096)) {
             throw failure(ResultCodeEnum.AI_INVALID_ACTION_INPUT);
         }
-        DefinitionRef action = kind == StepKind.TRIAL ? input.trialAction() : action(kind);
-        // 审阅的输出 Token 仍受模型上限约束，持久化额度还要容纳每个流式事件的包装。
-        int outputBytes = intent.kind() == Kind.CHAPTER_REVIEW ? REVIEW_OUTPUT_LEDGER_BYTES
+        DefinitionRef action = kind == StepKind.TRIAL ? input.trialAction() : action(kind, intent);
+        // 按冻结的额度选择动作版本，原任务的请求摘要与回执保持可恢复。
+        int outputBytes = intent.kind() == Kind.CHAPTER_REVIEW || extendedOutput ? WRITING_OUTPUT_LEDGER_BYTES
                 : kind == StepKind.DRAFT && intent.maxSteps() == 4 ? 900 : 2048;
         var target = switch (kind) {
             case REVIEW_CHAPTER -> intent.sources().get(stepIndex);
@@ -344,7 +343,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
             return Mono.empty();
         }
         Mono<DefinitionRef> action = step.kind() == StepKind.TRIAL
-                ? skill(run.intent(), context, false).map(value -> value.draft().action()) : Mono.just(action(step.kind()));
+                ? skill(run.intent(), context, false).map(value -> value.draft().action()) : Mono.just(action(step.kind(), run.intent()));
         return action.flatMap(ref -> receipts.find(new ExecutionReceiptService.Query(run.intent().capability(), ref, null,
                 stepKey(run, run.steps().size() - 1), step.requestDigest()), context));
     }
@@ -588,7 +587,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         };
     }
 
-    private static DefinitionRef action(StepKind kind) {
+    private static DefinitionRef action(StepKind kind, Start intent) {
         String id = switch (kind) {
             case OUTLINE -> "outline";
             case DRAFT -> "draft-article";
@@ -596,7 +595,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
             case VALIDATE, IDENTIFY_GAPS, SUGGEST, REVIEW_CHAPTER, REVIEW_SUMMARY -> "review";
             case TRIAL -> throw new IllegalArgumentException("Trial requires the Skill action");
         };
-        return new DefinitionRef("action", id, "1");
+        return new DefinitionRef("action", id, intent.outputTokens() > STANDARD_OUTPUT_TOKENS ? "2" : "1");
     }
 
     private static String bounded(String value, int limit) {

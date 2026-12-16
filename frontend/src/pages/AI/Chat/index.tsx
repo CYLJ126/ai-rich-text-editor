@@ -42,6 +42,7 @@ import WorkspaceDetailForm from '@/features/workspace/WorkspaceDetailForm';
 import WorkspaceQuickSelect from '@/features/workspace/WorkspaceQuickSelect';
 import WorkspaceAiPreparation from '@/features/workspace/WorkspaceAiPreparation';
 import WorkspaceAiUsagePanel from '@/features/ai/WorkspaceAiUsagePanel';
+import {tinyScrollbarPopups} from '@/components/tinyScrollbarPopups';
 import {aiLocation, useAiLeaveGuard, useAiRoute} from '@/features/ai/aiNavigation';
 import {subscribeAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
@@ -64,7 +65,11 @@ import {
 } from '@/features/ai/conversationConfiguration';
 import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
-import ChatSourcesPanel, {CHAT_SOURCES_TAB_LABEL, type ChatDraftSources, type ChatSourcesView} from '@/features/ai/ChatSourcesPanel';
+import ChatSourcesPanel, {
+  CHAT_SOURCES_TAB_LABEL,
+  type ChatDraftSources,
+  type ChatSourcesView
+} from '@/features/ai/ChatSourcesPanel';
 import {ChatImageFileTarget, ChatImagePicker, filterChatImageFiles} from '@/features/ai/ChatImageUploads';
 import {CHAT_FILE_FORMAT_NOTICE} from '@/services/arte-ai/images';
 import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
@@ -876,10 +881,10 @@ function WorkspaceChat({
       {
         key: 'models',
         label: '',
-        className: 'ai-models-pane tiny-scrollbar-scope',
+        className: 'ai-models-pane',
         icon: <Tooltip title='模型管理'><AppstoreOutlined aria-label="模型管理"/></Tooltip>,
         forceRender: true,
-        children: <ConfigProvider select={{classNames: {popup: {root: 'ai-models-popup tiny-scrollbar-scope'}}}}>
+        children: <>
           <Segmented block aria-label="模型视图" value={modelMode} disabled={aiSettingsUnsafe || modelManagementUnsafe}
                      options={[{label: '可用模型', value: 'catalog'}, {label: '我可管理', value: 'manage'}]}
                      onChange={value => {
@@ -969,7 +974,7 @@ function WorkspaceChat({
                 recheckAccess();
               }}/>
           </div>}
-        </ConfigProvider>
+        </>
       },
       {
         key: 'assistants',
@@ -1337,8 +1342,9 @@ export default function ChatPage() {
   const workspaceUnavailable = !workspace && !articlePending && directory.loaded && !directory.loading && !directory.saving;
   const loginExpired = directory.error instanceof AiApiError && directory.error.httpStatus === 401;
   const recoverPending = !!directory.pending && !directory.recoveryBlocked;
-  return <Flex component="main" vertical gap={12} ref={pageRef} className="ai-page" style={{height: pageHeight}}
-               aria-label="AI 聊天">
+  return <ConfigProvider {...tinyScrollbarPopups}><Flex component="main" vertical gap={12} ref={pageRef}
+                                                        className="ai-page tiny-scrollbar-scope"
+                                                        style={{height: pageHeight}} aria-label="AI 聊天">
     {articleLinkError && <Alert type="warning" title={articleLinkError}/>}
     {articleView && !sameScope(current?.scope, articleView.workspace.scope) &&
       <Alert type="info" title={`正在查看关联会话所在空间 · ${articleView.workspace.name}`}
@@ -1381,5 +1387,5 @@ export default function ChatPage() {
                                                          <Button
                                                            onClick={() => layout.open('list')}>查看空间列表</Button>
                                                        </Flex>}/>)}
-  </Flex>;
+  </Flex></ConfigProvider>;
 }

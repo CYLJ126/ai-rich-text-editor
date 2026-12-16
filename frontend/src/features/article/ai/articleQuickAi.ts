@@ -1,7 +1,7 @@
-import type {ChatTestConfig} from '@/features/ai/config';
+import {type ChatTestConfig, taskTokenLimits} from '@/features/ai/config';
 import {recoveryRead} from '@/features/ai/recoveryRead';
 import {isActive} from '@/features/ai/useChatSession';
-import {getConversation, getInvocationSnapshot, watchInvocation} from '@/services/arte-ai';
+import {type ChatModelOption, getConversation, getInvocationSnapshot, watchInvocation} from '@/services/arte-ai';
 import {getChatCommandStatus, getChatDefaults, preflightChat, sendChatCommand} from '@/services/arte-ai/chatCommands';
 import {AiApiError} from '@/services/arte-ai/request';
 import {
@@ -24,13 +24,15 @@ export const quickTaskLabels = {
 export type QuickSelectionTask = keyof typeof quickTaskLabels;
 export type QuickTask = QuickSelectionTask | 'WRITE_AT_CURSOR' | 'INLINE_COMPLETE' | 'QUESTION';
 
-export function quickModelInput(config: ChatTestConfig, inline: boolean) {
+export function quickModelInput(config: ChatTestConfig, inlineModel?: ChatModelOption) {
+  const limits = inlineModel ? taskTokenLimits(inlineModel, config.maxInputTokens, 512)
+    : {maxInputTokens: config.maxInputTokens, maxOutputTokens: Math.min(config.maxOutputTokens, 2048)};
   return {
     capability: {type: 'capability' as const, id: config.capabilityId, version: config.capabilityVersion},
     binding: {type: 'binding' as const, id: config.bindingId, version: config.bindingVersion},
     budgetRef: config.budgetRef,
-    maxInputTokens: config.maxInputTokens,
-    generation: {maxOutputTokens: Math.min(config.maxOutputTokens, inline ? 192 : 2048), stopSequences: []},
+    maxInputTokens: limits.maxInputTokens,
+    generation: {maxOutputTokens: limits.maxOutputTokens, stopSequences: []},
     timeoutSeconds: config.timeoutSeconds,
   };
 }

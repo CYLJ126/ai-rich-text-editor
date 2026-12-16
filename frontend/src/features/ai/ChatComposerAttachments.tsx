@@ -1,9 +1,14 @@
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
-import {CloseOutlined, LoadingOutlined} from '@ant-design/icons';
+import {ArrowRightOutlined, CloseOutlined, LoadingOutlined} from '@ant-design/icons';
 import {Button, Popover, Typography} from 'antd';
 import {isChatDocument} from '@/services/arte-ai/images';
 import {ChatFileDraftDetail, chatFileState, type useChatImages} from './ChatImageUploads';
-import {ARTICLE_MARKDOWN_RANGE, ARTICLE_MARKDOWN_WHOLE, type ComposerMaterial, type useChatComposerDraft} from './chatComposerDraft';
+import {
+  ARTICLE_MARKDOWN_RANGE,
+  ARTICLE_MARKDOWN_WHOLE,
+  type ComposerMaterial,
+  type useChatComposerDraft
+} from './chatComposerDraft';
 
 type Attachment = {
   key: string;
@@ -11,6 +16,7 @@ type Attachment = {
   details: ReactNode;
   thumbnail?: string;
   state?: ReturnType<typeof chatFileState>;
+  openSources?: () => void;
   remove?: () => void;
   removing?: boolean;
 };
@@ -53,7 +59,8 @@ export function ChatComposerAttachments({
                                           materialsDisabled,
                                           filesDisabled,
                                           generated,
-                                          reviewFile
+                                          reviewFile,
+                                          onOpenDraftSources,
                                         }: {
   state?: ReturnType<typeof useChatComposerDraft>;
   materials?: { items: ComposerMaterial[]; onChange: (items: ComposerMaterial[]) => void };
@@ -62,6 +69,7 @@ export function ChatComposerAttachments({
   filesDisabled?: boolean;
   generated?: { id: string; version: number; remove: () => void };
   reviewFile?: { clientId: string };
+  onOpenDraftSources?: () => void;
 }) {
   const row = useRef<HTMLUListElement>(null);
   const [order, setOrder] = useState<string[]>([]);
@@ -77,6 +85,7 @@ export function ChatComposerAttachments({
         details: <>
           <div>版本 {material.selection.version}</div>
           {material.preview && <div>{material.preview}</div>}</>,
+        openSources: onOpenDraftSources,
         remove: materialsDisabled ? undefined : () => {
           const remaining = items.filter(item => item !== material);
           if (materials) materials.onChange(remaining);
@@ -150,6 +159,12 @@ export function ChatComposerAttachments({
           {attachment.state && <span className="ai-attachment-state" data-tone={attachment.state.tone} role="status">
             {attachment.state.tone === 'busy' && <LoadingOutlined aria-hidden/>}{attachment.state.label}
           </span>}
+          {attachment.openSources &&
+            <Button type="text" size="small" className="ai-attachment-open-sources" icon={<ArrowRightOutlined/>}
+                    title="在资料引用查看" aria-label={`在资料引用查看${attachment.label}`} onClick={() => {
+              setOpenKey(undefined);
+              attachment.openSources?.();
+            }}/>}
           {attachment.remove &&
             <Button type="text" size="small" className="ai-attachment-remove" icon={<CloseOutlined/>}
                     aria-label={`移除${attachment.label}`} onClick={attachment.remove} disabled={attachment.removing}/>}

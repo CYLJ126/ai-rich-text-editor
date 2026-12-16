@@ -1,6 +1,7 @@
 package com.arte.ai.api.entry;
 
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.value.StructuredValue;
 
 import java.util.Map;
 import java.util.Objects;
@@ -21,7 +22,7 @@ public record AiActionDefinition(DefinitionRef reference, String purpose, Map<St
 
     public record InputField(boolean required, int maxCharacters) {
         public InputField {
-            if (maxCharacters < 1 || maxCharacters > 4096) {
+            if (maxCharacters < 1 || maxCharacters > StructuredValue.MAX_TEXT_CHARS) {
                 throw new IllegalArgumentException("Invalid action input limit");
             }
         }

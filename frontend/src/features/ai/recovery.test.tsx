@@ -9,6 +9,7 @@ import {useConversations} from './useConversations';
 import {clearAccountSession, readOperation, readValue, saveOperation, storageKey, writeValue} from './storage';
 import MarkdownText from './MarkdownText';
 import BusinessChatPanel from './BusinessChatPanel';
+import type {ChatDraftSources} from './ChatSourcesPanel';
 import ReconciliationPanel from './ReconciliationPanel';
 import {discoverToolChat, submitToolChat} from '@/services/arte-ai/toolChat';
 import {listToolBindings} from '@/services/arte-ai/tool';
@@ -164,11 +165,15 @@ describe('文章侧栏默认资料', () => {
     defaults: {maxInputTokens: 32768, maxOutputTokens: 512, timeoutSeconds: 60},
   };
 
-  function panel(version?: string, unsaved = false, articleContextLabel?: string) {
+  function panel(version?: string, unsaved = false, articleContextLabel?: string, onDraftSources?: (draft: ChatDraftSources) => void) {
     return <ConfigProvider theme={{token: {motion: false}}}><BusinessChatPanel
       config={config} context={context} conversation={conversation} options={[model]} dirty={false}
       presentation={{
-        publicSend: true, workArea: version ? 'article:a1' : 'chat', articleContextLabel, defaultArticle: version ? {
+        publicSend: true,
+        workArea: version ? 'article:a1' : 'chat',
+        articleContextLabel,
+        onDraftSources,
+        defaultArticle: version ? {
           label: '示例正文', selection: reference(version), hasUnsavedChanges: unsaved,
         } : undefined
       }}
@@ -210,6 +215,32 @@ describe('文章侧栏默认资料', () => {
   const send = () => screen.getByRole('button', {name: '发送'});
   const article = () => screen.queryByRole('button', {name: '查看文章 · 示例正文'});
   const openAdd = () => fireEvent.click(screen.getByRole('button', {name: '添加附件或资料'}));
+
+  it('同步到真实聊天草稿，并在改题后恢复判别前的资料', async () => {
+    setupSend();
+    const onDraftSources = vi.fn<(draft: ChatDraftSources) => void>();
+    const sources = () => onDraftSources.mock.lastCall?.[0];
+    render(panel('3', false, undefined, onDraftSources));
+    compose('原问题');
+    await waitFor(() => expect(sources()?.onSyncQuestion).toBeDefined());
+    const original = sources()?.items[0];
+    expect(original).toBeDefined();
+    act(() => {
+      expect(sources()?.onApplyTrial?.(original!, {
+        ...original!.selection,
+        rangeRef: '@auto-classified-v1', credential: 'prepared'
+      })).toBe(true);
+    });
+    expect(sources()?.autoSelected).toBe(true);
+    act(() => {
+      expect(sources()?.onSyncQuestion?.('不同的问题', '错误的旧问题')).toBe(false);
+      expect(sources()?.onSyncQuestion?.('同步后的问题', '原问题')).toBe(true);
+    });
+    expect(screen.getByRole('textbox', {name: '输入问题'})).toHaveValue('同步后的问题');
+    expect(sources()?.items).toEqual([original]);
+    expect(sources()?.autoSelected).toBe(false);
+    expect(publicChat.preflightChat).not.toHaveBeenCalled();
+  });
 
   it('关闭跨文章提示后仍向原会话发送默认引用', async () => {
     setupSend();

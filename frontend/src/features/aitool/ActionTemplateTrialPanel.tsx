@@ -1,12 +1,25 @@
 import {Alert, Button, Card, Checkbox, Flex, Input, Select, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 import {z} from 'zod';
-import {modelOptionKey} from '@/features/ai/config';
+import {modelOptionKey, taskTokenLimits} from '@/features/ai/config';
 import {readValue, storageKey, writeValue} from '@/features/ai/storage';
-import type {ActionConfiguration, ActionOverride, PersonalMessageTemplate, TemplateIssue} from '@/services/arte-ai/actionConfiguration';
+import type {
+  ActionConfiguration,
+  ActionOverride,
+  PersonalMessageTemplate,
+  TemplateIssue
+} from '@/services/arte-ai/actionConfiguration';
 import {
-  listTrialSamples, previewTemplateTrial, submitTemplateTrial, templateTrialReceipt, templateTrialResult,
-  type TrialCandidate, type TrialComparison, type TrialOptions, type TrialResult, type TrialVariant
+  listTrialSamples,
+  previewTemplateTrial,
+  submitTemplateTrial,
+  templateTrialReceipt,
+  templateTrialResult,
+  type TrialCandidate,
+  type TrialComparison,
+  type TrialOptions,
+  type TrialResult,
+  type TrialVariant
 } from '@/services/arte-ai/actionTemplateTrial';
 import {discoverChatOptions} from '@/services/arte-ai/configuration';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
@@ -79,8 +92,8 @@ export default function ActionTemplateTrialPanel({userId, scope, configuration, 
   const activeSource = tab === 'ARTICLE' ? sourceId : undefined;
   const options: TrialOptions | undefined = selected && variant && selected.budgetRefs.includes(budget) ? {
     variant, compareWithDefault: compare, instruction, capability: selected.capability, binding: selected.binding,
-    budgetRef: budget, maxInputTokens: selected.defaults.maxInputTokens,
-    maxOutputTokens: Math.min(2048, selected.defaults.maxOutputTokens), timeoutSeconds: selected.defaults.timeoutSeconds,
+    budgetRef: budget, ...taskTokenLimits(selected, selected.defaults.maxInputTokens, 4096),
+    timeoutSeconds: selected.defaults.timeoutSeconds,
   } : undefined;
   const fingerprint = JSON.stringify([options, tab, sample, activeSource, invalid && variantKey === 'DRAFT']);
   const preview = prepared?.fingerprint === fingerprint ? prepared.value : undefined;

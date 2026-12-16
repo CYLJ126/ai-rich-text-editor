@@ -1,9 +1,12 @@
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
-import {Alert, Button, Drawer, Input, Select, Space, Tag} from 'antd';
-import {useEffect, useRef, useState} from 'react';
-import type {ChatTestConfig} from '@/features/ai/config';
+import {ARTICLE_HEADING_INDENT, articleHeadingHierarchy} from '@/components/Article/articleHeadingHierarchy';
+import {Alert, Button, ConfigProvider, Drawer, Flex, Input, Select, Space, Tag} from 'antd';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import MarkdownText from '@/features/ai/MarkdownText';
+import {type ChatTestConfig, taskTokenLimits} from '@/features/ai/config';
 import {readValue, removeValue, storageKey, writeValue,} from '@/features/ai/storage';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
+import type {ChatModelOption} from '@/services/arte-ai/types';
 import {
   type ArticleReference,
   type AutomationKind,
@@ -19,6 +22,15 @@ import {
 import type {ArticleTarget, DraftReceipt,} from '@/services/arte-article/writing';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import ArticleChapterReviewCoverage from './ArticleChapterReviewCoverage';
+import './chapterReviewMarkdown.css';
+
+// BIS April 2025 FX turnover, Table 25.2, with CNY and USD first.
+const reviewCurrencyNames = new Intl.DisplayNames('zh-CN', {type: 'currency'});
+const reviewCurrencies = [
+  'CNY', 'USD', 'EUR', 'JPY', 'GBP', 'CHF', 'AUD', 'CAD', 'HKD', 'SGD',
+  'INR', 'KRW', 'SEK', 'NZD', 'MXN', 'NOK', 'TWD', 'BRL', 'ZAR', 'PLN',
+].map(value => ({value, label: `${value} ${reviewCurrencyNames.of(value)}`}));
+const reviewFeeFieldStyle = {flex: 1, minWidth: 0};
 
 const kinds = {
   SKILL_TRIAL: 'Skill 试用',
@@ -90,6 +102,7 @@ export default function ArticleAutomationPanel({
                                                  clean,
                                                  editable,
                                                  config,
+                                                 model,
                                                  sources,
                                                  agent,
                                                  reviewOnly,
@@ -104,12 +117,13 @@ export default function ArticleAutomationPanel({
   clean: boolean;
   editable: boolean;
   config: ChatTestConfig | null;
+  model?: ChatModelOption;
   sources: ArticleReference[];
   agent?: boolean;
   reviewOnly?: boolean;
   initialInstruction?: string;
-  chapters?: Array<{id: string; title: string}>;
-  close(): void;
+  chapters?: Array<{ id: string; title: string; level?: number }>;
+  close?(): void;
 }) {
   const storage = storageKey(
     {userId: subjectId, scope: target.scope},
@@ -128,6 +142,8 @@ export default function ArticleAutomationPanel({
     step: number;
     value: AutomationOutput;
   }>();
+  const credential = currentAiCredential();
+  const reviewOutputs = useMemo(() => new Map<number, AutomationOutput>(), [run?.id, storage, credential]);
   const [kind, setKind] = useState<AutomationKind>(reviewOnly ? 'CHAPTER_REVIEW' : 'DRAFTING');
   const [chapterIds, setChapterIds] = useState<string[]>([]);
   const [instruction, setInstruction] = useState(() => initialInstruction?.slice(0, 400).replace(/[\uD800-\uDBFF]$/, '') ?? '');
@@ -156,6 +172,13 @@ export default function ArticleAutomationPanel({
       : undefined;
   const validTimeout =
     Number.isInteger(timeout) && timeout >= 15 && timeout <= 3600;
+  const reviewInputMinimum = 12_000;
+  const tokenLimits = config && (kind === 'CHAPTER_REVIEW' || kind === 'DRAFTING'
+    ? model && taskTokenLimits(model, reviewOnly ? Math.min(config.maxInputTokens, 32_000) : config.maxInputTokens,
+    4096, reviewOnly ? reviewInputMinimum : 1)
+    : {maxInputTokens: config.maxInputTokens, maxOutputTokens: Math.min(config.maxOutputTokens, 512)});
+  const canPrepare = tokenLimits && tokenLimits.maxOutputTokens > 0
+    && (reviewOnly ? tokenLimits.maxInputTokens >= reviewInputMinimum : sources.length <= 8);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -260,11 +283,12 @@ export default function ArticleAutomationPanel({
   function start() {
     if (
       !config ||
+      !tokenLimits ||
+      !canPrepare ||
       !money ||
       !clean ||
       !validTimeout ||
-      !choice ||
-      (!reviewOnly && sources.length > 8)
+      !choice
     )
       return;
     const body: AutomationStart = {
@@ -285,8 +309,8 @@ export default function ArticleAutomationPanel({
       },
       budgetRef: config.budgetRef,
       maxCost: money,
-      inputTokens: config.maxInputTokens,
-      outputTokens: Math.min(config.maxOutputTokens, 512),
+      inputTokens: tokenLimits.maxInputTokens,
+      outputTokens: tokenLimits.maxOutputTokens,
       maxSteps:
         kind === 'SKILL_TRIAL'
           ? 1
@@ -298,10 +322,30 @@ export default function ArticleAutomationPanel({
       instruction,
     };
     if (reviewOnly) {
-      const {target, revisionNo, capability, binding, budgetRef, maxCost, outputTokens, timeoutSeconds, instruction} = body;
+      const {
+        target,
+        revisionNo,
+        capability,
+        binding,
+        budgetRef,
+        maxCost,
+        inputTokens,
+        outputTokens,
+        timeoutSeconds,
+        instruction
+      } = body;
       create({path: 'runs/start-chapter-review', key: crypto.randomUUID(), body: {
-        target, revisionNo, capability, binding, budgetRef, maxCost, outputTokens, timeoutSeconds, instruction,
-        inputTokens: Math.min(config.maxInputTokens, 32_000), chapterIds,
+          target,
+          revisionNo,
+          capability,
+          binding,
+          budgetRef,
+          maxCost,
+          inputTokens,
+          outputTokens,
+          timeoutSeconds,
+          instruction,
+          chapterIds,
       }});
     } else {
       create({path: 'runs/start', body, key: crypto.randomUUID()});
@@ -403,16 +447,21 @@ export default function ArticleAutomationPanel({
 
   function readOutput(step: number) {
     if (!run) return;
-    operate(async (signal) =>
-      setOutput({
-        step,
-        value: await automationPost<AutomationOutput>(
-          'runs/output',
-          {target, id: run.id, step},
-          signal,
-        ),
-      }),
-    );
+    const token = currentAiCredential();
+    const cache = run.intent.kind === 'CHAPTER_REVIEW' && token === credential ? reviewOutputs : undefined;
+    const digest = run.steps[step]?.outputDigest;
+    const cached = cache?.get(step);
+    if (cached && cached.digest === digest) {
+      setError('');
+      setOutput({step, value: cached});
+      return;
+    }
+    operate(async (signal) => {
+      const value = await automationPost<AutomationOutput>('runs/output', {target, id: run.id, step}, signal);
+      if (signal?.aborted || currentAiCredential() !== token) return;
+      if (value.digest === digest) cache?.set(step, value);
+      setOutput({step, value});
+    });
   }
 
   function savePrivateDraft() {
@@ -446,9 +495,38 @@ export default function ArticleAutomationPanel({
     output?.step === 0 &&
     run.steps[0]?.outputDigest === output.value.digest;
 
-  return (
-    <Drawer title={reviewOnly ? '逐章审阅' : '写作自动化'} size="large" open onClose={close}>
-      <div className="space-y-4">
+  const feeAmount = <Input aria-label="任务费用上限" placeholder="费用上限" value={amount} inputMode="decimal"
+                           style={reviewOnly ? reviewFeeFieldStyle : undefined}
+                           onChange={event => setAmount(event.target.value)}/>;
+  const timeoutField = <Input aria-label="任务时限" type="number" min={15} max={3600} value={timeout}
+                              suffix={reviewOnly ? '秒' : undefined}
+                              onChange={event => setTimeoutSeconds(Number(event.target.value))}/>;
+  const startAction = pending ? (
+    <Button block={reviewOnly} disabled={busy} onClick={() => create(pending)}>核对原任务</Button>
+  ) : (
+    <Button block={reviewOnly}
+            disabled={busy || !config || !clean || !money || !validTimeout || !choice || !canPrepare}
+            onClick={start}>
+      {reviewOnly ? '准备审阅计划' : '登记任务'}
+    </Button>
+  );
+  const recentTasks = runs.length > 0 && <Select
+    aria-label="最近自动化任务"
+    placeholder="打开最近任务"
+    value={run?.id}
+    options={runs.map(value => ({
+      value: value.id,
+      label: `${kinds[value.intent.kind]} · 修订 ${value.intent.target.version} · ${states[value.state]}`,
+    }))}
+    onChange={id => {
+      setOutput(undefined);
+      refresh(id);
+    }}
+  />;
+
+  const body = (
+    <div style={reviewOnly ? {display: 'flex', flexDirection: 'column', gap: 8} : undefined}
+         className={reviewOnly ? undefined : 'space-y-4'}>
         {error && <Alert type="error" title={error}/>}
         {!reviewOnly && <details>
           <summary>Skill 版本</summary>
@@ -536,11 +614,26 @@ export default function ArticleAutomationPanel({
             : `目标为整篇文章的已保存修订 ${revisionNo}，附带 ${sources.length} 篇已选参考资料。`}
         </div>
         {reviewOnly && !!chapters?.length &&
-          <Select mode="multiple" aria-label="审阅章节" placeholder="选择章节，留空审阅全文"
-                  options={chapters.map(chapter => ({label: chapter.title, value: chapter.id}))}
+          <Select<string[], { label: string; value: string; depth: number }>
+            mode="multiple" aria-label="审阅章节" placeholder="选择章节，留空审阅全文"
+            options={articleHeadingHierarchy(chapters).map(({depth}, index) => ({
+              label: chapters[index].title, value: chapters[index].id, depth,
+            }))}
+            optionRender={({data}) => <span className="block truncate"
+                                            style={{paddingInlineStart: data.depth * ARTICLE_HEADING_INDENT}}>
+                    {data.label}
+                  </span>}
                   maxCount={24} className="w-full" value={chapterIds} onChange={setChapterIds}/>}
-        <Space wrap>
-          {!reviewOnly && <Select
+      {reviewOnly ? <>
+        <Flex gap={8}>
+          {feeAmount}
+          <Select aria-label="预算币种" placeholder="预算币种" value={currency || undefined}
+                  style={reviewFeeFieldStyle} options={reviewCurrencies}
+                  showSearch={{optionFilterProp: 'label'}} onChange={setCurrency}/>
+        </Flex>
+        {timeoutField}
+      </> : <Space wrap>
+        <Select
             aria-label="自动化类型"
             value={kind}
             onChange={setKind}
@@ -551,14 +644,8 @@ export default function ArticleAutomationPanel({
               value: value as AutomationKind,
               label: kinds[value as AutomationKind],
             }))}
-          />}
-          <Input
-            aria-label="任务费用上限"
-            placeholder="费用上限"
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-            inputMode="decimal"
-          />
+        />
+        {feeAmount}
           <Input
             aria-label="预算币种"
             placeholder="预算币种"
@@ -567,13 +654,7 @@ export default function ArticleAutomationPanel({
             onChange={(event) => setCurrency(event.target.value.toUpperCase())}
           />
           <ArticleTooltip label="任务时限（秒）">
-            <Input
-              type="number"
-              min={15}
-              max={3600}
-              value={timeout}
-              onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
-            />
+            {timeoutField}
           </ArticleTooltip>
           {kind === 'REVIEW_AGENT' && (
             <Select
@@ -597,7 +678,7 @@ export default function ArticleAutomationPanel({
               ]}
             />
           )}
-        </Space>
+      </Space>}
         {selected && (
           <div>
             选用 Skill {selected.draft.name} · v{selected.reference.version}
@@ -611,43 +692,7 @@ export default function ArticleAutomationPanel({
           onChange={(event) => setInstruction(event.target.value)}
           autoSize={{minRows: 2, maxRows: 5}}
         />
-        <Space wrap>
-          {pending ? (
-            <Button disabled={busy} onClick={() => create(pending)}>
-              核对原任务
-            </Button>
-          ) : (
-            <Button
-              disabled={
-                busy ||
-                !config ||
-                !clean ||
-                !money ||
-                !validTimeout ||
-                !choice ||
-                (reviewOnly ? config.maxInputTokens < 12_000 : sources.length > 8)
-              }
-              onClick={start}
-            >
-              {reviewOnly ? '准备审阅计划' : '登记任务'}
-            </Button>
-          )}
-          {runs.length > 0 && (
-            <Select
-              aria-label="最近自动化任务"
-              placeholder="打开最近任务"
-              value={run?.id}
-              options={runs.map((value) => ({
-                value: value.id,
-                label: `${kinds[value.intent.kind]} · 修订 ${value.intent.target.version} · ${states[value.state]}`,
-              }))}
-              onChange={(id) => {
-                setOutput(undefined);
-                refresh(id);
-              }}
-            />
-          )}
-        </Space>
+      {reviewOnly ? <>{startAction}{recentTasks}</> : <Space wrap>{startAction}{recentTasks}</Space>}
 
         {run && (
           <section aria-label="任务检查点" className="space-y-2 border-t pt-3">
@@ -682,6 +727,7 @@ export default function ArticleAutomationPanel({
                   step.kind === 'DRAFT'
                     ? `起草第 ${index} 段`
                     : step.kind === 'REVIEW_CHAPTER' ? `审阅区间 ${index + 1}` : steps[step.kind];
+                const expanded = run.intent.kind === 'CHAPTER_REVIEW' ? output?.step === index : undefined;
                 return (
                   <li key={step.requestDigest}>
                     <Space wrap>
@@ -697,9 +743,10 @@ export default function ArticleAutomationPanel({
                         <Button
                           size="small"
                           disabled={busy}
-                          onClick={() => readOutput(index)}
+                          aria-expanded={expanded}
+                          onClick={() => expanded ? setOutput(undefined) : readOutput(index)}
                         >
-                          查看{label}
+                          {expanded ? '收起' : '查看'}{label}
                         </Button>
                       )}
                     </Space>
@@ -709,9 +756,9 @@ export default function ArticleAutomationPanel({
             </ol>
             {output && (
               <section className="rounded border p-3" aria-label="固定步骤结果">
-                <div className="whitespace-pre-wrap break-words">
-                  {output.value.text}
-                </div>
+                {run.intent.kind === 'CHAPTER_REVIEW'
+                  ? <MarkdownText text={output.value.text} className="ai-markdown chapter-review-markdown"/>
+                  : <div className="whitespace-pre-wrap break-words">{output.value.text}</div>}
                 {run.state === 'COMPLETED' &&
                   ['DRAFT', 'SUGGEST'].includes(
                     run.steps[output.step]?.kind ?? '',
@@ -824,8 +871,9 @@ export default function ArticleAutomationPanel({
           </section>
         )}
       </div>
-    </Drawer>
   );
+  return reviewOnly ? <ConfigProvider componentSize="small">{body}</ConfigProvider>
+    : <Drawer title="写作自动化" size="large" open onClose={close}>{body}</Drawer>;
 }
 
 function refKey(ref: { id: string; version: string }) {
