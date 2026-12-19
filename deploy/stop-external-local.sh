@@ -41,7 +41,7 @@ EOF
   shift
 done
 
-set -- down "$@"
+set -- -f docker-compose.logging.yml down "$@"
 if [ "$https" = true ]; then set -- -f docker-compose.https.yml "$@"; fi
 if [ "$embedding_models" = true ]; then set -- -f docker-compose.embedding.yml "$@"; fi
 exec docker compose -f docker-compose.external.yml -f docker-compose.external.build.yml "$@"

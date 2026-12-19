@@ -62,6 +62,7 @@ fi
 
 compose() {
   if [ "$observability" = true ]; then set -- --profile observability "$@"; fi
+  set -- -f docker-compose.logging.yml "$@"
   if [ "$https" = true ]; then set -- -f docker-compose.https.yml "$@"; fi
   if [ "$embedding_models" = true ]; then set -- -f docker-compose.embedding.yml "$@"; fi
   if [ "$build_local" = true ]; then set -- -f "$build_compose_file" "$@"; fi

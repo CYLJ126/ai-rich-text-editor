@@ -91,7 +91,7 @@ ARTE_TLS_KEY_FILE=./certs/privkey.pem
 
 HTTPS 使用 TLS 1.2/1.3，网页、接口和 WebSocket 共用同一个 Nginx 入口。证书续期由使用者负责；替换证书后重建前端容器，让只读挂载重新读取文件：
 
-    docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --no-deps --force-recreate frontend
+    docker compose -f docker-compose.yml -f docker-compose.https.yml -f docker-compose.logging.yml up -d --no-deps --force-recreate frontend
 
 源码构建部署需在 HTTPS 文件前再加 `-f docker-compose.build.yml`。之后更新或重建前端也必须携带 HTTPS 覆盖文件，否则会移除 HTTPS 配置。参考 [Nginx 官方 HTTPS 配置](https://nginx.org/en/docs/http/configuring_https_servers.html)。
 
@@ -291,7 +291,7 @@ Linux 或 macOS 用 `./compose-up.sh --embedding-models`，Windows 用 `.\compos
 更新已发布镜像：
 
     docker compose pull
-    docker compose up -d --wait
+    docker compose -f docker-compose.yml -f docker-compose.logging.yml up -d --wait
 
 查看状态和日志：
 
@@ -307,6 +307,18 @@ Linux 或 macOS 用 `./compose-up.sh --embedding-models`，Windows 用 `.\compos
     docker compose down -v
 
 MySQL 初始化 SQL 只会在全新 mysql-data volume 上运行。部署采用当前模块初始化清单，历史系统的数据处置由使用者独立安排。
+
+## 容器日志轮转
+
+启动脚本会加载 [`docker-compose.logging.yml`](docker-compose.logging.yml)。标准版和外部依赖版都为 `backend`、`frontend`、`redis` 和 `drawio` 的标准输出与标准错误使用 `json-file`。每个日志文件达到 `20m` 时轮转，每个容器最多保留 `5` 个文件。应用写入 `backend-logs` 卷的文件由应用日志配置管理。
+
+直接调用 Compose 时，在原有 `-f` 参数后追加 `-f docker-compose.logging.yml`。源码构建部署在 `up --build` 完成镜像构建后，将日志配置应用到创建或重建的容器。升级已有部署时，沿用原 Compose 项目名和其他覆盖文件，重新执行原启动命令。Compose 会重建日志配置发生变化的容器，服务可能短暂中断。
+
+在容器创建后，将 `CONTAINER_NAME` 替换为实际容器名来查看轮转配置。
+
+```sh
+docker inspect --format '{{.Name}} {{json .HostConfig.LogConfig}}' CONTAINER_NAME
+```
 
 ## 镜像发布
 

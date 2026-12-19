@@ -1,0 +1,15 @@
+x-docker-logging: &docker-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  backend:
+    logging: *docker-logging
+  frontend:
+    logging: *docker-logging
+  redis:
+    logging: *docker-logging
+  drawio:
+    logging: *docker-logging

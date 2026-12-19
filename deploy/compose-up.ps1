@@ -29,6 +29,7 @@ if ($EmbeddingModels) {
 if ($Https) {
   $composeFiles += @('-f', 'docker-compose.https.yml')
 }
+$composeFiles += @('-f', 'docker-compose.logging.yml')
 
 $profileArgs = @()
 if ($Observability) {

@@ -87,7 +87,7 @@ For local source builds, add `-BuildLocal` / `--build-local`. Open `http://local
 
 Certificate renewal is managed by the user, not by this stack. After replacing certificate files, recreate the frontend to refresh read-only bind mounts:
 
-    docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --no-deps --force-recreate frontend
+    docker compose -f docker-compose.yml -f docker-compose.https.yml -f docker-compose.logging.yml up -d --no-deps --force-recreate frontend
 
 For local builds also include `-f docker-compose.build.yml` before the HTTPS file. Always include the HTTPS overlay when upgrading/recreating the frontend or HTTPS will be removed. See [Nginx HTTPS configuration](https://nginx.org/en/docs/http/configuring_https_servers.html).
 
@@ -282,7 +282,7 @@ For an in-place upgrade of an existing database, use a maintenance window and pl
    before resuming traffic. Leave the affected ingress closed if the authoritative facts cannot be verified.
 
     docker compose pull
-    docker compose up -d --wait
+    docker compose -f docker-compose.yml -f docker-compose.logging.yml up -d --wait
     docker compose ps
     docker compose logs -f backend
     docker compose down
@@ -295,6 +295,18 @@ For article attachments, the bundled Nginx template accepts up to 512 MiB on `/a
 and streams `/arte/article/attachments/read` with response buffering disabled. Apply the same route settings on any
 additional reverse proxy. The [AC3 attachment guide](../backend/arte-article/AC3.md#私有附件上传和下载) covers MySQL
 upgrades, private Qiniu storage, and download behavior.
+
+## Container log rotation
+
+The startup scripts load [`docker-compose.logging.yml`](docker-compose.logging.yml) for both bundled and external dependency deployments. Docker uses `json-file` for standard output and standard error from `backend`, `frontend`, `redis`, and `drawio`. Each log file rotates at `20m`, with up to `5` files per container. Application logging settings control the files written to the `backend-logs` volume.
+
+When invoking Compose directly, append `-f docker-compose.logging.yml` after your existing Compose files. With source builds, `up --build` applies the logging settings when it creates or recreates the containers after building the images. When upgrading an existing deployment, rerun the original startup command with the same project name and other overlays. Compose recreates containers whose logging settings have changed, which may briefly interrupt those services.
+
+Check the running container's logging configuration after deployment:
+
+```sh
+docker inspect --format '{{.Name}} {{json .HostConfig.LogConfig}}' CONTAINER_NAME
+```
 
 ## Image publishing
 
