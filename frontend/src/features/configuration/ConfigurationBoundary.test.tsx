@@ -19,13 +19,13 @@ vi.mock('@/features/workspace/useWorkspace', () => ({
 afterEach(cleanup);
 beforeEach(() => history.replace('/config'));
 
-function Draft({label, group = 'metadata', status = 'dirty', save, order = 0, discard = true}: {
+function Draft({label, group = 'metadata', status = 'dirty', save, order = 0, discard = true, readRetainedKey}: {
   label: string; group?: string; status?: ConfigurationStatus; order?: number;
-  save?: () => Promise<boolean>; discard?: boolean
+  save?: () => Promise<boolean>; discard?: boolean; readRetainedKey?: () => string | undefined
 }) {
   const [state, setState] = useState(status);
   useConfigurationDraft({
-    group, label, status: state, order,
+    group, label, status: state, order, readRetainedKey,
     save: save ? async () => {
       const ok = await save();
       if (ok) setState('clean');
@@ -113,6 +113,7 @@ it.each(['pending', 'submitting', 'blocked'] as const)('never discards or resubm
   fireEvent.click(screen.getByText('更换配置目标'));
   expect(screen.getByText('保存并继续').closest('button')).toBeDisabled();
   expect(screen.getByText('放弃修改并继续').closest('button')).toBeDisabled();
+  expect(screen.queryByRole('button', {name: '保留待确认记录并继续'})).not.toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();
   expect(done).not.toHaveBeenCalled();
 });
@@ -161,6 +162,46 @@ it('allows a confirmed continuation to navigate through the same router guard', 
   fireEvent.click(screen.getByText('更换配置目标'));
   fireEvent.click(screen.getByText('放弃修改并继续'));
   await waitFor(() => expect(history.location.pathname).toBe('/next'));
+});
+
+it('retains a verified operation across cached routes and still protects a later operation', async () => {
+  let key = 'first-operation';
+  const save = vi.fn(async () => true);
+  render(<ConfigurationBoundary userId="alice">
+    <Draft label="模型授权" status="pending" readRetainedKey={() => key} save={save}/>
+    <Leave done={() => history.push('/next')}/>
+  </ConfigurationBoundary>);
+  fireEvent.click(screen.getByText('更换配置目标'));
+  expect(screen.getByRole('button', {name: '保存并继续'})).toBeDisabled();
+  expect(screen.getByRole('button', {name: '放弃修改并继续'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', {name: '保留待确认记录并继续'}));
+  expect(history.location.pathname).toBe('/next');
+  expect(screen.getByText('模型授权状态：pending')).toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
+  expect(window.dispatchEvent(new Event('beforeunload', {cancelable: true}))).toBe(false);
+  act(() => history.push('/config'));
+  expect(history.location.pathname).toBe('/config');
+  key = 'second-operation';
+  act(() => history.push('/other'));
+  expect(history.location.pathname).toBe('/config');
+  expect(await screen.findByRole('button', {name: '保留待确认记录并继续'})).toBeEnabled();
+});
+
+it('rechecks the recovery record before processing a draft or continuing', async () => {
+  let key: string | undefined = 'operation';
+  const done = vi.fn();
+  render(<ConfigurationBoundary userId="alice">
+    <Draft label="模型授权" status="pending" readRetainedKey={() => key}/>
+    <Draft label="未提交修改"/>
+    <Leave done={done}/>
+  </ConfigurationBoundary>);
+  fireEvent.click(screen.getByText('更换配置目标'));
+  expect(screen.getByRole('button', {name: '放弃修改并继续'})).toBeEnabled();
+  key = undefined;
+  fireEvent.click(screen.getByRole('button', {name: '放弃修改并继续'}));
+  await screen.findByText('配置状态已变化，请核对剩余修改或待确认操作后继续。');
+  expect(screen.getByText('未提交修改状态：dirty')).toBeInTheDocument();
+  expect(done).not.toHaveBeenCalled();
 });
 
 it('abandons a deferred continuation on logout and lets login navigation proceed', async () => {

@@ -9,6 +9,7 @@ import type {BrowserContext} from './storage';
 import ModelActionAuthorization from './ModelActionAuthorization';
 import {
   newSharingOperation,
+  readRetainedSharingKey,
   readSharingOperation,
   saveSharingOperation,
   type SharingOperation,
@@ -99,10 +100,21 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
     dirtyAcl ||
     !!name;
   const locked = disabled || loading || saving || !!pending || blocked;
+  const pendingKind = pending?.command.kind;
+  const unsentScopes = dirtyScopes && pendingKind !== 'scopes';
+  const unsentConsumers = dirtyConsumers && pendingKind !== 'consumers';
+  const unsentAcl = dirtyAcl && pendingKind !== 'grant' && pendingKind !== 'visibility';
+  const unsentName = !!name && pendingKind !== 'create';
   useConfigurationDraft({
     group: 'models', label: '模型授权修改',
     status: blocked ? 'blocked' : saving ? 'submitting' : pending ? 'pending' : dirtyScopes || dirtyConsumers || dirtyAcl || !!name ? 'dirty' : 'clean',
-    discard
+    discard: pending ? undefined : discard,
+    readRetainedKey: pending ? () => readRetainedSharingKey(context, pending) : undefined,
+  });
+  useConfigurationDraft({
+    group: 'models', label: '未提交的模型授权草稿',
+    status: pending && (unsentScopes || unsentConsumers || unsentAcl || unsentName) ? 'dirty' : 'clean',
+    discard: discardUnsent,
   });
 
   const model = suppliedModel?.resourceId === selected ? suppliedModel : records.find((record) => record.resourceId === selected);
@@ -231,6 +243,25 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
     setAclRevision(value => value + 1);
     dirty.current = {scopes: false, consumers: false};
     return selected ? load() : true;
+  }
+
+  function discardUnsent() {
+    if (unsentName) setName('');
+    if (unsentScopes) {
+      dirty.current.scopes = false;
+      setWorkspaceIds(sharing?.policy.workspaceIds ?? []);
+      setDirtyScopes(false);
+    }
+    if (unsentConsumers) {
+      dirty.current.consumers = false;
+      setSubjectIds(sharing?.policy.subjectIds ?? []);
+      setDirtyConsumers(false);
+    }
+    if (unsentAcl) {
+      setDirtyAcl(false);
+      setAclRevision(value => value + 1);
+    }
+    return true;
   }
 
   async function load(id = selected, scope = aclScope, page = 1) {

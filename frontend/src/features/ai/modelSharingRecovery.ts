@@ -32,6 +32,14 @@ export function readSharingOperation(context: BrowserContext) {
     : {operation: null, blocked: true};
 }
 
+export function readRetainedSharingKey(context: BrowserContext, original: SharingOperation) {
+  const {operation} = readSharingOperation(context);
+  const parsed = schema.safeParse(original);
+  return operation && parsed.success && JSON.stringify(operation) === JSON.stringify(parsed.data)
+    ? operation.key
+    : undefined;
+}
+
 export function saveSharingOperation(
   context: BrowserContext,
   operation: SharingOperation | null,

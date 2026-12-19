@@ -80,6 +80,8 @@ let directory: ReturnType<typeof import('@/features/workspace/useWorkspace').use
 const select = vi.fn();
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
   window.history.replaceState(null, '', '/Environment/Workspaces');
   chat = chatSpace;
   vi.mocked(getWorkspace).mockImplementation(async scope => ({body: {data: {...space, scope}}}) as never);
@@ -102,21 +104,20 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const choose = () => fireEvent.click(screen.getByRole('button', {name: '配置 空间 B'}));
+const waitForConfiguredSpace = () => screen.findByText('编辑目标 B · overview');
 const withoutMotion = ({children}: { children: React.ReactNode }) =>
   <ConfigProvider theme={{token: {motion: false}}}>{children}</ConfigProvider>;
 
-it('opens an overview only after selecting a card when the menu has no target', () => {
+it('opens the preferred overview on menu entry and restores the locally remembered space', async () => {
   const page = render(<Page/>);
-  expect(screen.getByText('从左侧选择工作空间，或点击列表上方的新建按钮。')).toBeInTheDocument();
-  expect(screen.queryByRole('region', {name: '配置详情测试'})).not.toBeInTheDocument();
-  choose();
-  expect(screen.getByText('编辑目标 B · overview')).toBeInTheDocument();
+  await waitForConfiguredSpace();
   expect(screen.queryByLabelText('当前配置目标')).not.toBeInTheDocument();
   expect(retainWorkspaceSelection).not.toHaveBeenCalled();
   page.unmount();
+  directory = {...directory, preference: {...pref, startupScope: executeSpace.scope}};
   render(<Page/>);
-  expect(screen.queryByRole('region', {name: '配置详情测试'})).not.toBeInTheDocument();
+  await waitForConfiguredSpace();
+  expect(retainWorkspaceSelection).not.toHaveBeenCalled();
 });
 
 it('protects dirty details before entering the selected workspace and reports only committed selection', async () => {
@@ -125,7 +126,7 @@ it('protects dirty details before entering the selected workspace and reports on
     return true;
   });
   render(<Page/>);
-  choose();
+  await waitForConfiguredSpace();
   fireEvent.click(screen.getByRole('button', {name: '模拟修改'}));
   fireEvent.click(screen.getByRole('button', {name: '进入此空间'}));
   expect(screen.getByText('处理当前配置后继续')).toBeInTheDocument();
@@ -140,6 +141,7 @@ it('protects dirty details before entering the selected workspace and reports on
 it('uses the independent tenant directory for creation and opens the created space locally', async () => {
   render(<Page/>);
   expect(browseAccessibleTenants).not.toHaveBeenCalled();
+  await waitForConfiguredSpace();
   fireEvent.click(screen.getByRole('button', {name: '新建工作空间'}));
   expect(screen.getByText('新增空间表单')).toBeInTheDocument();
   expect(await screen.findByText('尚无空间的组织')).toBeInTheDocument();
@@ -150,26 +152,27 @@ it('uses the independent tenant directory for creation and opens the created spa
   expect(directory.updatePreference).not.toHaveBeenCalled();
 });
 
-it('clears the account startup preference from the directory without selecting a workspace', () => {
+it('clears the account startup preference without changing the selected workspace', async () => {
   const page = render(<Page/>);
+  await waitForConfiguredSpace();
   fireEvent.change(screen.getByLabelText('搜索工作空间'), {target: {value: '空间'}});
   fireEvent.click(screen.getByRole('button', {name: /^搜\s*索$/}));
   expect(directory.load).toHaveBeenCalledWith('空间');
   fireEvent.click(screen.getByRole('button', {name: '清除启动空间偏好'}));
   expect(directory.updatePreference).toHaveBeenCalledWith({startupScope: null});
-  expect(screen.queryByRole('region', {name: '配置详情测试'})).not.toBeInTheDocument();
+  expect(screen.getByText('编辑目标 B · overview')).toBeInTheDocument();
   directory = {...directory, preference: {...pref, startupScope: null}};
   page.rerender(<Page/>);
   expect(screen.getByRole('button', {name: '清除启动空间偏好'})).toBeDisabled();
 });
 
-it('toggles preferences for a card without changing the selected configuration or usage space', () => {
+it('toggles preferences for a card without changing the selected configuration or usage space', async () => {
   directory = {
     ...directory,
     records: [...directory.records, {...executeSpace, name: '空间 C', defaultWorkspace: false}]
   };
   const page = render(<Page/>);
-  choose();
+  await waitForConfiguredSpace();
   const favorite = screen.getByRole('button', {name: '收藏 空间 C'});
   const startup = screen.getByRole('button', {name: '启动空间 空间 C'});
   expect(favorite).toHaveAttribute('aria-pressed', 'false');
@@ -194,7 +197,7 @@ it('toggles preferences for a card without changing the selected configuration o
 
 it('keeps preference saving silent and offers original-operation recovery in a dialog only after failure', async () => {
   const page = render(<Page/>, {wrapper: withoutMotion});
-  choose();
+  await waitForConfiguredSpace();
   fireEvent.click(screen.getByRole('button', {name: '收藏 空间 B'}));
   const preferencePending = {
     kind: 'preference' as const, key: 'original',
@@ -248,7 +251,7 @@ it.each(['ai', 'policy', 'tags'])('validates an explicit %s link and opens the c
 it('keeps the current usage space when revalidation fails', async () => {
   select.mockResolvedValue(false);
   render(<Page/>);
-  choose();
+  await waitForConfiguredSpace();
   fireEvent.click(screen.getByRole('button', {name: '进入此空间'}));
   await waitFor(() => expect(screen.getByText(/未切换使用空间/)).toBeInTheDocument());
   expect(screen.queryByText('已进入此空间，聊天使用空间已切换。')).not.toBeInTheDocument();

@@ -304,15 +304,15 @@ it('shares directory, preference and in-flight startup reads between header and 
   expect(api.getWorkspacePreference).toHaveBeenCalledTimes(1);
   expect(api.browseAccessibleWorkspaces).toHaveBeenCalledTimes(1);
 });
-it('gives the configured startup space priority over both browser caches and the server recent space', async () => {
+it('restores the last opened space before the startup preference', async () => {
   const userId = `account-${++counter}`;
   writeValue(workspaceStorageKey(userId, 'currentWorkspace'), b);
   const localKey = workspaceStorageKey(userId, 'recentWorkspace');
   writeValue(localKey, b, true);
   vi.mocked(api.getWorkspacePreference).mockResolvedValue(reply({...preference, startupScope: a, lastScope: b}));
   const hook = renderHook(() => useWorkspaceDirectory(userId));
-  await waitFor(() => expect(hook.result.current.current?.scope).toEqual(a));
-  expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith(a, expect.anything());
+  await waitFor(() => expect(hook.result.current.current?.scope).toEqual(b));
+  expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith(b, expect.anything());
   expect(readValue(localKey, true).value).toEqual(b);
 });
 
@@ -334,11 +334,11 @@ it('persists a confirmed selection across sessions for its account only', async 
   await waitFor(() => expect(other.result.current.current?.scope).toEqual(a));
 });
 
-it('restores the browser recent space when the startup space is no longer accessible', async () => {
+it('tries the startup space after the browser recent space is no longer accessible', async () => {
   const userId = `account-${++counter}`;
   const unavailable = {...a, workspaceId: 'deleted'};
-  writeValue(workspaceStorageKey(userId, 'recentWorkspace'), b, true);
-  vi.mocked(api.getWorkspacePreference).mockResolvedValue(reply({...preference, startupScope: unavailable}));
+  writeValue(workspaceStorageKey(userId, 'recentWorkspace'), unavailable, true);
+  vi.mocked(api.getWorkspacePreference).mockResolvedValue(reply({...preference, startupScope: b}));
   vi.mocked(api.getWorkspace).mockRejectedValueOnce(new AiApiError(403, {desc: 'hidden'}));
   const hook = renderHook(() => useWorkspaceDirectory(userId));
   await waitFor(() => expect(hook.result.current.current?.scope).toEqual(b));

@@ -3,6 +3,8 @@ import {Button, Modal, Select} from 'antd';
 import {useState} from 'react';
 import type {WorkspaceSelection} from '@/components/Workspace';
 import {useWorkspaceDirectory} from '@/features/workspace/useWorkspace';
+import {readWorkspaceSelection, rememberWorkspaceSelection} from '@/features/workspace/workspaceSelection';
+import {useDefaultWorkspace} from '@/features/workspace/useDefaultWorkspace';
 import {type Folder, listFolders} from '@/services/arte-article/organization';
 import {i18nText} from '@/utils/i18n';
 
@@ -21,10 +23,17 @@ export default function ArticleSearchFolderPicker({userId, workspaces, onSelect,
   onClose: () => void;
 }) {
   const directory = useWorkspaceDirectory(userId);
-  const available = workspaces.length ? workspaces : directory.records;
+  const purpose = 'article-search-folder-scope';
+  const currentWorkspace = directory.current;
+  const available = workspaces.length ? workspaces : currentWorkspace && !directory.records.some(item => scopeKey(item) === scopeKey(currentWorkspace))
+    ? [...directory.records, currentWorkspace] : directory.records;
   const [workspaceKey, setWorkspaceKey] = useState<string>();
-  const workspace = available.find(item => scopeKey(item) === workspaceKey)
-    ?? (available.length === 1 ? available[0] : undefined);
+  const preferred = useDefaultWorkspace({userId, available, preference: directory.preference,
+    recent: [readWorkspaceSelection(userId, purpose), currentWorkspace?.scope, directory.preference?.lastScope],
+    readOutsideDirectory: !workspaces.length && directory.loaded});
+  const options = preferred && !available.some(item => scopeKey(item) === scopeKey(preferred)) ? [...available, preferred] : available;
+  const workspace = workspaceKey ? options.find(item => scopeKey(item) === workspaceKey)
+    : workspaces.length === 1 ? workspaces[0] : preferred;
   const scope = workspace?.scope;
   const [parents, setParents] = useState<Folder[]>([]);
   const [page, setPage] = useState(1);
@@ -41,9 +50,11 @@ export default function ArticleSearchFolderPicker({userId, workspaces, onSelect,
     <div className="flex flex-col gap-3">
       <Select aria-label={label('folderWorkspace')} placeholder={label('folderWorkspace')}
               value={scope ? JSON.stringify([scope.tenantId, scope.workspaceId]) : undefined}
-              options={available.map(item => ({value: scopeKey(item), label: item.name}))}
+              options={options.map(item => ({value: scopeKey(item), label: item.name}))}
               showSearch={{optionFilterProp: 'label'}} loading={directory.loading}
               onChange={value => {
+                const selected = options.find(item => scopeKey(item) === value);
+                if (selected) rememberWorkspaceSelection(userId, purpose, selected.scope);
                 setWorkspaceKey(value);
                 setParents([]);
                 setPage(1);

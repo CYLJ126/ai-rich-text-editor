@@ -9,6 +9,8 @@ import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
 import DynamicIcon from '@/components/DynamicIcon/MyDynamicIcon';
 import WorkspaceDetailForm from '@/features/workspace/WorkspaceDetailForm';
 import {retainWorkspaceSelection, useCurrentWorkspace, useWorkspaceManagement} from '@/features/workspace/useWorkspace';
+import {readWorkspaceSelection, rememberWorkspaceSelection, workspaceSelectionOrder} from '@/features/workspace/workspaceSelection';
+import {AiApiError} from '@/services/arte-ai/request';
 import {browseAccessibleTenants, type TenantSummary} from '@/services/platform/tenant';
 import {getWorkspace, type WorkspaceScope, type WorkspaceView} from '@/services/platform/workspace';
 import ConfigurationBoundary, {
@@ -36,6 +38,7 @@ import './index.css';
 const keyOf = (scope: WorkspaceScope) => JSON.stringify([scope.tenantId, scope.workspaceId]);
 const tabs = new Set(['overview', 'ai', 'policy', 'members', 'tags']);
 const tenantKey = (tenant: TenantSummary) => tenant.id;
+const configurationPurpose = 'workspace-configuration-scope';
 type Location = { scope: WorkspaceScope; tab: WorkspaceTab; intent: AiIntent };
 type PreferenceChange = Parameters<ReturnType<typeof useWorkspaceManagement>['updatePreference']>[0];
 
@@ -96,6 +99,8 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
   const [closed, setClosed] = useState(false);
   const [preferenceDialogOpen, setPreferenceDialogOpen] = useState(false);
   const alive = useRef(true);
+  const autoStarted = useRef(false);
+  const autoRead = useRef<AbortController | null>(null);
   const unsafe = formUnsafe || directory.saving || !!directory.pending || directory.recoveryBlocked || directory.unsafeToLeave;
   const {preferenceSaving, preferenceFailure, preferencePending} = directory;
   const canRetryPreference = !!preferencePending && !directory.recoveryBlocked;
@@ -122,6 +127,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
     const logout = (event: Event) => {
       if ((event as CustomEvent<string>).detail !== userId) return;
       alive.current = false;
+      autoRead.current?.abort();
       setTarget(null);
       setCreating(false);
       setClosed(true);
@@ -129,6 +135,8 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
     window.addEventListener('arte-account-session-cleared', logout);
     return () => {
       alive.current = false;
+      autoRead.current?.abort();
+      autoStarted.current = false;
       window.removeEventListener('arte-account-session-cleared', logout);
     };
   }, [userId]);
@@ -151,6 +159,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
       if (!request.signal.aborted && alive.current) {
         setTarget(body.data);
         setTargetTab(tab);
+        rememberWorkspaceSelection(userId, configurationPurpose, body.data.scope);
       }
     };
     void load().catch(failure => {
@@ -162,7 +171,41 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
       if (!request.signal.aborted && alive.current) setLocating(false);
     });
     return () => request.abort();
-  }, [initialLocation]);
+  }, [initialLocation, userId]);
+
+  useEffect(() => {
+    if (initialLocation || closed || target || creating || directory.pending || autoStarted.current
+      || !directory.loaded || directory.loading) return;
+    const candidates = workspaceSelectionOrder([readWorkspaceSelection(userId, configurationPurpose)], directory.preference);
+    if (!candidates.length) return;
+    autoStarted.current = true;
+    const read = new AbortController();
+    autoRead.current = read;
+    setLocating(true);
+    void (async () => {
+      for (const scope of candidates) {
+        if (read.signal.aborted || !alive.current) return;
+        try {
+          const {body} = await getWorkspace(scope, {signal: read.signal});
+          if (read.signal.aborted || !alive.current) return;
+          if (!sameScope(body.data.scope, scope)) throw new Error('空间范围不一致。');
+          setTarget(body.data);
+          rememberWorkspaceSelection(userId, configurationPurpose, body.data.scope);
+          return;
+        } catch (failure) {
+          if (!(failure instanceof AiApiError) || ![403, 404].includes(failure.httpStatus)) throw failure;
+        }
+      }
+    })().catch(failure => {
+      if (!read.signal.aborted && alive.current)
+        setLocationError(configurationReadError(failure, '暂时无法核验默认工作空间，请从目录选择。'));
+    }).finally(() => {
+      if (!read.signal.aborted && alive.current) setLocating(false);
+    });
+  }, [initialLocation, closed, target, creating, directory.pending, directory.loaded, directory.loading, directory.preference, userId]);
+
+  const listed = !directory.search && target && !directory.records.some(item => sameScope(item.scope, target.scope))
+    ? [...directory.records, target] : directory.records;
 
   function recover() {
     const operation = directory.pending;
@@ -170,6 +213,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
       const scope = operation.request.scope;
       if (sameScope(target?.scope, scope)) setTargetTab('overview');
       else navigation.request(() => {
+        autoStarted.current = true;
         setCreating(false);
         setTargetTab('overview');
         setTask(undefined);
@@ -182,6 +226,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
     } else if (operation?.kind === 'create') {
       if (creating) return;
       navigation.request(() => {
+        autoStarted.current = true;
         setTarget(null);
         setInitialTenantId(operation.request.tenantId);
         setCreating(true);
@@ -200,12 +245,14 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
           navigation.request(() => {
             const item = directory.records.find(value => keyOf(value.scope) === key);
             if (!item) return;
+            autoStarted.current = true;
             setCreating(false);
             setLocationError('');
             setTask(undefined);
             setFocusedModel(undefined);
             setTargetTab(defaultTab);
             setTarget(item);
+            rememberWorkspaceSelection(userId, configurationPurpose, item.scope);
           });
         }}
         listHeader={<Flex gap={8} align="center" className="workspace-directory-actions">
@@ -221,6 +268,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
                     icon={<DynamicIcon iconName="PlusOutlined"/>}
                     disabled={creating || directory.saving || locating}
                     onClick={() => navigation.request(() => {
+                      autoStarted.current = true;
                       setInitialTenantId(target?.scope.tenantId ?? '');
                       setTarget(null);
                       setTask(undefined);
@@ -255,7 +303,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
                                                                                     onClick={() => void directory.initialize()}>初始化个人默认空间</Button>}
         </Flex>}
         emptyText={directory.loading ? '正在读取空间目录…' : '没有匹配的工作空间。'}
-        items={directory.records.map(item => ({
+        items={listed.map(item => ({
           key: keyOf(item.scope), label: `配置 ${item.name}`, disabled: directory.saving || locating,
           actions: <WorkspacePreferenceActions workspace={item} directory={directory} onChange={changePreference}
                                                disabled={unsafe}/>,
@@ -289,6 +337,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
                                         setCreating(false);
                                         setTargetTab('overview');
                                         setTarget(view);
+                                        rememberWorkspaceSelection(userId, configurationPurpose, view.scope);
                                       }}/>
           : target ? <>
             <WorkspaceEntry key={keyOf(target.scope)} userId={userId} target={target}/>

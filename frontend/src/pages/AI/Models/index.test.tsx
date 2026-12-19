@@ -8,9 +8,11 @@ import ModelPlansPage from '@/pages/AI/ModelPlans';
 import ModelSharingPage from '@/pages/AI/ModelSharing';
 import * as coordination from '@/features/workspace/useWorkspace';
 import * as api from '@/services/platform/workspace';
+import {AiApiError} from '@/services/arte-ai/request';
 import {getConfigurationCapabilities, listWorkspaceModelOptions, type ModelSelection} from '@/services/platform/ai';
 import {getEgressPolicy, updateEgressPolicy} from '@/services/platform/modelEgress';
 import {aiLocation, parseAiIntent} from '@/features/ai/aiNavigation';
+import {workspaceStorageKey, writeValue} from '@/features/ai/storage';
 
 vi.mock('@umijs/max', () => ({
   history: {
@@ -78,6 +80,7 @@ const spaces: api.WorkspaceView[] = ['A', 'B', 'C'].map(id => ({
   scope: {tenantId: 'tenant', workspaceId: id}, name: `空间 ${id}`, state: 0, currentRole: 0, version: 0,
 }));
 const [a, b, c] = spaces;
+const preference = {defaultScope: a.scope, startupScope: c.scope, lastScope: b.scope, favorites: [], version: 0};
 const full = {
   available: true,
   manageConnections: true,
@@ -87,15 +90,17 @@ const full = {
 };
 let user: { id: string; menus?: string[] } | null;
 let directory: Pick<ReturnType<typeof coordination.useWorkspaceDirectory>, 'current' | 'records' | 'loading' | 'exhausted'
-  | 'cursorExpired' | 'nextCursor' | 'error' | 'select' | 'load' | 'loadMore'>;
+  | 'cursorExpired' | 'nextCursor' | 'error' | 'select' | 'load' | 'loadMore' | 'loaded' | 'preference'>;
 beforeEach(() => {
   vi.resetAllMocks();
   sessionStorage.clear();
+  localStorage.clear();
   window.history.replaceState(null, '', '/Environment/Models');
   user = {id: 'operator', menus: ['EnvironmentWorkspaces']};
   directory = {
     current: a, records: spaces.map(space => ({...space, defaultWorkspace: false})),
     loading: false, exhausted: true, cursorExpired: false, nextCursor: null, error: null,
+    loaded: true, preference: null,
     select: vi.fn(), load: vi.fn(), loadMore: vi.fn()
   };
   vi.mocked(getConfigurationCapabilities).mockResolvedValue(full);
@@ -121,7 +126,7 @@ async function choose(label: string, option: string) {
   fireEvent.click(await screen.findByText(option, {selector: '.ant-select-item-option-content'}));
 }
 
-it('orders tabs, starts with a local empty selection and keeps the platform independent of space', async () => {
+it('allows manual selection when all defaults are missing and keeps platform tabs independent of space', async () => {
   render(<ModelsPage/>);
   await screen.findByRole('tab', {name: '供应商连接'});
   expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual(['模型管理', '供应商连接', '模型方案与费率']);
@@ -166,17 +171,56 @@ it('does not mount platform editors when the capability is denied or unavailable
   expect(screen.queryByLabelText('费率草稿')).not.toBeInTheDocument();
 });
 
-it('revalidates the selected management space when returning to the application tab', async () => {
+it('revalidates and prefers the last management space over the startup preference after reopening', async () => {
   const page = render(<ModelsPage/>);
   await choose('选择管理空间', '空间 B（tenant / B）');
   await screen.findByText('管理：B');
   page.unmount();
+  sessionStorage.clear();
+  directory.preference = preference;
   vi.mocked(api.getWorkspace).mockClear();
 
   render(<ModelsPage/>);
   await screen.findByText('管理：B');
   expect(api.getWorkspace).toHaveBeenCalledWith(b.scope, {signal: expect.any(AbortSignal)});
+  expect(api.getWorkspace).toHaveBeenCalledTimes(1);
   expect(directory.select).not.toHaveBeenCalled();
+});
+
+it.each([[c.scope, c], [null, a]] as const)('uses startup space or personal default %j only after preferences load', async (startupScope, expected) => {
+  directory.loaded = false;
+  directory.loading = true;
+  const page = render(<ModelsPage/>);
+  expect(screen.getByText('正在读取管理空间偏好…')).toBeInTheDocument();
+  expect(api.getWorkspace).not.toHaveBeenCalled();
+  directory = {...directory, loaded: true, loading: false, preference: {...preference, startupScope}};
+  page.rerender(<ModelsPage/>);
+  await screen.findByText(`管理：${expected.scope.workspaceId}`);
+  expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith(expected.scope, {signal: expect.any(AbortSignal)});
+  expect(directory.select).not.toHaveBeenCalled();
+});
+
+it('skips inaccessible remembered and startup spaces and verifies the personal default', async () => {
+  const key = workspaceStorageKey('operator', 'model-management-scope');
+  writeValue(key, b.scope);
+  directory.preference = preference;
+  vi.mocked(api.getWorkspace).mockRejectedValueOnce(new AiApiError(403, {}))
+    .mockRejectedValueOnce(new AiApiError(404, {}));
+  render(<ModelsPage/>);
+  await screen.findByText('管理：A');
+  expect(vi.mocked(api.getWorkspace).mock.calls.map(([scope]) => scope)).toEqual([b.scope, c.scope, a.scope]);
+  expect(directory.select).not.toHaveBeenCalled();
+});
+
+it('keeps a manual space selection made while the preferences are loading', async () => {
+  directory = {...directory, loaded: false, loading: true};
+  const page = render(<ModelsPage/>);
+  await choose('选择管理空间', '空间 B（tenant / B）');
+  await screen.findByText('管理：B');
+  directory = {...directory, loaded: true, loading: false, preference};
+  page.rerender(<ModelsPage/>);
+  expect(screen.getByText('管理：B')).toBeVisible();
+  expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith(b.scope, {signal: expect.any(AbortSignal)});
 });
 
 it('allows a security operator to save the platform egress policy independently of model configuration', async () => {
@@ -213,7 +257,7 @@ it('guards leaving a dirty model when returning to the original chat', async () 
   expect(api.getWorkspace).not.toHaveBeenCalledWith(a.scope, expect.anything());
 });
 
-it('opens the selected execution space AI tab immediately with the exact model version', async () => {
+it('opens the confirmed execution space AI tab with the exact model version', async () => {
   window.history.replaceState(null, '', aiLocation('models', 'operator', {
     scope: b.scope,
     chat: a.scope,
@@ -223,6 +267,8 @@ it('opens the selected execution space AI tab immediately with the exact model v
   fireEvent.click(await screen.findByRole('button', {name: '选择执行空间'}));
   expect(history.push).not.toHaveBeenCalled();
   await choose('配置目标空间', '空间 C · C');
+  expect(history.push).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: '打开空间配置'}));
   expect(history.push).toHaveBeenCalledOnce();
   const path = vi.mocked(history.push).mock.calls[0][0] as string;
   expect(path).toContain('/Environment/Workspaces?');
@@ -235,6 +281,23 @@ it('opens the selected execution space AI tab immediately with the exact model v
   expect(directory.current).toBe(a);
   expect(directory.select).not.toHaveBeenCalled();
   expect(screen.queryByRole('dialog', {name: '选择执行空间'})).not.toBeInTheDocument();
+});
+
+it('prefills an accessible execution space outside the first page without opening it until confirmed', async () => {
+  directory.preference = preference;
+  window.history.replaceState(null, '', aiLocation('models', 'operator', {scope: b.scope}));
+  vi.mocked(api.browseTenantWorkspaces).mockResolvedValue({body: {data: {
+    records: [{...b, defaultWorkspace: false}], nextCursor: 'page-2', exhausted: false,
+  }}} as never);
+  render(<ModelsPage/>);
+  fireEvent.click(await screen.findByRole('button', {name: '选择执行空间'}));
+  expect(await screen.findByTitle('空间 C · C')).toBeInTheDocument();
+  expect(history.push).not.toHaveBeenCalled();
+  expect(api.getWorkspace).toHaveBeenCalledWith(c.scope, {signal: expect.any(AbortSignal)});
+  const confirm = await screen.findByRole('button', {name: '打开空间配置'});
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  expect(history.push).toHaveBeenCalledWith(expect.stringContaining('execution-workspaceId=C'));
 });
 
 it('rechecks execution and restores the exact model on return, leaving the original chat separate', async () => {
@@ -254,6 +317,8 @@ it('rechecks execution and restores the exact model on return, leaving the origi
 
 it('fails an obsolete execution version and does not restore a changed original chat', async () => {
   directory.current = c;
+  directory.preference = preference;
+  writeValue(workspaceStorageKey('operator', 'model-management-scope'), a.scope, true);
   vi.mocked(listWorkspaceModelOptions).mockResolvedValue({body: {data: {items: [], nextCursor: null}}} as never);
   window.history.replaceState(null, '', aiLocation('models', 'operator', {
     scope: b.scope,
@@ -265,6 +330,7 @@ it('fails an obsolete execution version and does not restore a changed original 
   await screen.findByText(/指定模型版本不可读或已失效/);
   expect(screen.queryByLabelText('模型草稿')).not.toBeInTheDocument();
   expect(screen.getByRole('button', {name: '返回聊天'})).toBeDisabled();
+  expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith(b.scope, {signal: expect.any(AbortSignal)});
   expect(directory.select).not.toHaveBeenCalled();
 });
 

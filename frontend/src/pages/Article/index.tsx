@@ -216,6 +216,7 @@ function PublicArticleReader({id, item, userId, onBack, onCopy}: {
     <iframe ref={frame} className="w-full min-h-0 flex-1 border-0" src={address.href}
             title={i18nText('app.article.sidebar.catalog.public.reader')}/>
     {chooseWorkspace && snapshot && <ArticleWorkspacePicker userId={userId} workspaces={[]} title="选择副本的工作空间"
+                                                            purpose="article-copy-scope"
                                                             onClose={() => setChooseWorkspace(false)}
                                                             onSelect={workspace => {
                                                               setCopy({snapshot, workspace, key: crypto.randomUUID()});

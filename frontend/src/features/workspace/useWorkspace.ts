@@ -11,6 +11,7 @@ import {
   workspaceStorageKey,
   writeValue
 } from '@/features/ai/storage';
+import {workspaceSelectionOrder} from './workspaceSelection';
 
 export {workspaceStorageKey} from '@/features/ai/storage';
 const key = z.string().min(1).max(256).refine(value => value.trim() === value && Array.from(value).every(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127));
@@ -340,12 +341,10 @@ class WorkspaceDirectory {
       });
       if (this.management) return;
       if (stored?.warning || (stored?.value && !parsed.success)) this.update({warning: '保存的空间选择无法读取，已重新校验启动或默认空间。'});
-      // A live selection belongs to this tab. On startup, the account's explicit preference takes precedence over caches.
-      const candidates = [this.state.current?.scope, preference?.startupScope, cached,
-        preference?.lastScope, parsed.data, preference?.defaultScope];
+      // Preserve an active tab first, then restore the last space before trying the account defaults.
+      const candidates = workspaceSelectionOrder([this.state.current?.scope, parsed.data, cached, preference?.lastScope], preference);
       const checked: api.WorkspaceScope[] = [];
       for (const candidate of candidates) {
-        if (!candidate || checked.some(scope => sameScope(scope, candidate))) continue;
         if (this.stopped || controller.signal.aborted || selectionRevision !== this.revision) return;
         try {
           const response = await api.getWorkspace(candidate, {signal: controller.signal});

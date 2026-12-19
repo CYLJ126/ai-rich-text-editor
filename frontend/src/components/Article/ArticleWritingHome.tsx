@@ -4,6 +4,9 @@ import {Alert, Button, Card, Drawer, Empty, Input, Modal, Segmented, Select, Spa
 import {useEffect, useRef, useState} from 'react';
 import {ArticleInbox} from '@/features/article/governance/ArticleInbox';
 import ArticleTemplatePicker from '@/features/article/governance/ArticleTemplatePicker';
+import {useWorkspaceManagement} from '@/features/workspace/useWorkspace';
+import {readWorkspaceSelection, rememberWorkspaceSelection} from '@/features/workspace/workspaceSelection';
+import {useDefaultWorkspace} from '@/features/workspace/useDefaultWorkspace';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {allAccessibleArticles, ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
 import {
@@ -14,7 +17,6 @@ import {
   listWritingArticles,
   type SaveReceipt,
 } from '@/services/arte-article/writing';
-import {browseAccessibleWorkspaces, type WorkspaceSummary} from '@/services/platform/workspace';
 import {type FeedView, getJoinPreview, listOrganizedArticles, resource} from '@/services/arte-article/organization';
 import {ArticleWorkspaceCollaboration, type WorkspaceArticlePanel} from './ArticleWorkspaceCollaboration';
 import {type ArticleMatch, searchArticles, type SearchMode} from '@/services/arte-article/search';
@@ -22,6 +24,7 @@ import {ArticleProjectionPanel} from './ArticleProjectionPanel';
 import {ArticleOrganizationPanel} from './ArticleOrganizationPanel';
 import {describeRecipient} from './ArticleSharingPanel';
 import {ArticleAttachmentCover} from './ArticleAttachmentCover';
+import {ArticleWorkspacePicker} from './ArticleWorkspacePicker';
 
 interface Creation {
   key: string;
@@ -54,7 +57,8 @@ function recoverCreation(key: string): Creation | undefined {
 export function ArticleWritingHome({
                                      onOpen,
                                      subjectId,
-                                     filter,
+                                     userId,
+                                     filter: selectedFilter,
                                      onFilter,
                                      organization,
                                      governance,
@@ -75,8 +79,9 @@ export function ArticleWritingHome({
                                    }: {
   onOpen: (articleId: string, nodeId?: string) => void;
   subjectId: string;
-  filter?: ArticleScope;
-  onFilter: (scope?: ArticleScope) => void;
+  userId: string;
+  filter?: ArticleScope | null;
+  onFilter: (scope: ArticleScope | null) => void;
   organization: boolean;
   governance?: boolean;
   collaboration?: boolean;
@@ -101,9 +106,19 @@ export function ArticleWritingHome({
   const [recovered] = useState(() => recoverCreation(createKey));
   const pendingCreate = useRef(recovered);
   const credential = useRef(currentAiCredential());
-  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
-  const [workspaceCursor, setWorkspaceCursor] = useState<string | null>(null);
+  const directory = useWorkspaceManagement(userId);
+  const filterPurpose = 'article-writing-filter-scope';
+  const creationPurpose = 'article-writing-create-scope';
+  const notificationPurpose = 'article-writing-notification-scope';
+  const recentScope = readWorkspaceSelection(userId, 'recentWorkspace') ?? directory.preference?.lastScope;
+  const filterDefault = useDefaultWorkspace({userId, available: directory.records, preference: directory.preference,
+    recent: [readWorkspaceSelection(userId, filterPurpose), recentScope],
+    readOutsideDirectory: selectedFilter === undefined && directory.loaded});
+  const filter = selectedFilter === null ? undefined : selectedFilter ?? filterDefault?.scope;
   const [createScope, setCreateScope] = useState(recovered ? scopeKey(recovered.scope) : undefined);
+  const createDefault = useDefaultWorkspace({userId, available: directory.records, preference: directory.preference,
+    recent: [readWorkspaceSelection(userId, creationPurpose), recentScope], writableOnly: true, readOutsideDirectory: directory.loaded});
+  const defaultCreateScope = createDefault?.scope;
   const [title, setTitle] = useState(recovered?.title ?? '');
   const [folderId, setFolderId] = useState(recovered?.folderId);
   const [folders, setFolders] = useState<{ id: string; name: string }[]>([]);
@@ -123,6 +138,11 @@ export function ArticleWritingHome({
   const [templateScope, setTemplateScope] = useState<ArticleScope>();
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxScope, setInboxScope] = useState<ArticleScope>();
+  const noticeDefault = useDefaultWorkspace({userId, available: directory.records, preference: directory.preference,
+    recent: [readWorkspaceSelection(userId, notificationPurpose), recentScope], readOutsideDirectory: inboxOpen && directory.loaded});
+  const noticeScope = inboxScope ?? noticeDefault?.scope;
+  const workspaces = [...new Map([...directory.records, ...[filterDefault, createDefault, noticeDefault].filter(item => item !== undefined)]
+    .map(item => [scopeKey(item.scope), item])).values()];
   const [organizeScope, setOrganizeScope] = useState<ArticleScope>();
   const [selectOrganization, setSelectOrganization] = useState(false);
   const createInFlight = useRef(false);
@@ -137,19 +157,8 @@ export function ArticleWritingHome({
 
   useEffect(() => {
     alive.current = true;
-    const controller = new AbortController();
-    browseAccessibleWorkspaces(null, '', {signal: controller.signal}).then(({body}) => {
-      if (controller.signal.aborted) return;
-      const page = body.data;
-      if (!page) throw new Error('缺少工作空间列表');
-      setWorkspaces(page.records);
-      setWorkspaceCursor(page.nextCursor);
-    }).catch(() => {
-      if (!controller.signal.aborted) setError('无法读取可用工作空间');
-    });
     return () => {
       alive.current = false;
-      controller.abort();
       work.current?.abort();
       folderWork.current?.abort();
     };
@@ -249,12 +258,19 @@ export function ArticleWritingHome({
 
   const selectDestination = (key: string) => {
     const workspace = workspaces.find(item => scopeKey(item.scope) === key);
+    if (!workspace || workspace.state !== 0) return;
     setCreateScope(key);
     setFolderId(undefined);
     setFolders([]);
     setFolderCursor(null);
-    if (workspace) loadFolders(workspace.scope);
+    rememberWorkspaceSelection(userId, creationPurpose, workspace.scope);
+    loadFolders(workspace.scope);
   };
+
+  const defaultCreateKey = defaultCreateScope && scopeKey(defaultCreateScope);
+  useEffect(() => {
+    if (directory.loaded && !createScope && !pendingCreate.current && defaultCreateKey) selectDestination(defaultCreateKey);
+  }, [createScope, defaultCreateKey, directory.loaded]);
 
   const create = async () => {
     if (createInFlight.current || credential.current !== currentAiCredential()) return;
@@ -343,7 +359,11 @@ export function ArticleWritingHome({
     {error && <Alert type="error" title={error} showIcon/>}
     <Space wrap>
       <Select placeholder="全部空间" allowClear value={filter && scopeKey(filter)}
-              onChange={key => onFilter(workspaces.find(w => scopeKey(w.scope) === key)?.scope)}
+              onChange={key => {
+                const selected = workspaces.find(workspace => scopeKey(workspace.scope) === key);
+                if (selected) rememberWorkspaceSelection(userId, filterPurpose, selected.scope);
+                onFilter(selected?.scope ?? null);
+              }}
               options={filter && !options.some(option => option.value === scopeKey(filter))
                 ? [...options, {label: filter.workspaceId, value: scopeKey(filter), disabled: false}] : options}
               style={{minWidth: 200}}/>
@@ -384,22 +404,9 @@ export function ArticleWritingHome({
           setWorkspacePanel('policy');
         }}>交付政策</Button>
       </>}
-      {workspaceCursor && <Button onClick={async () => {
-        const current = workspaceCursor;
-        setWorkspaceCursor(null);
-        try {
-          const {body} = await browseAccessibleWorkspaces(current);
-          const page = body.data;
-          if (!page) throw new Error();
-          if (!alive.current) return;
-          setWorkspaces(prior => [...prior, ...page.records.filter(item => !prior.some(w => scopeKey(w.scope) === scopeKey(item.scope)))]);
-          setWorkspaceCursor(page.nextCursor);
-        } catch {
-          if (!alive.current) return;
-          setWorkspaceCursor(current);
-          setError('加载更多工作空间失败');
-        }
-      }}>更多工作空间</Button>}
+      {directory.nextCursor && !directory.cursorExpired && <Button loading={directory.loading}
+        onClick={() => void directory.loadMore()}>更多工作空间</Button>}
+      {(directory.error != null || directory.cursorExpired) && <Button onClick={() => void directory.load()}>重新读取工作空间</Button>}
     </Space>
     {organization && <Space wrap>
       <Segmented value={view} onChange={onView}
@@ -460,36 +467,34 @@ export function ArticleWritingHome({
         <Typography.Text type="secondary">索引暂不可用，已使用数据库检索。</Typography.Text>}
       {cursor && <Button disabled={loading} onClick={() => load(cursor)}>加载更多</Button>}
     </div>
-    <Modal open={selectOrganization} title="选择要管理的工作空间" footer={null}
-           onCancel={() => setSelectOrganization(false)}>
-      <Select aria-label="选择工作空间" options={options} className="w-full" onChange={key => {
-        const workspace = workspaces.find(item => scopeKey(item.scope) === key);
-        if (workspace) {
-          setOrganizeScope(workspace.scope);
-          setSelectOrganization(false);
-        }
-      }}/>
-    </Modal>
+    {selectOrganization && <ArticleWorkspacePicker userId={userId} workspaces={[]} title="选择要管理的工作空间"
+      purpose="article-writing-organization-scope" onClose={() => setSelectOrganization(false)} onSelect={workspace => {
+        setOrganizeScope(workspace.scope);
+        setSelectOrganization(false);
+      }}/>}
     {organizeScope && <ArticleOrganizationPanel scope={organizeScope} onOpen={openArticle}
                                                 collaboration={collaboration}
                                                 onClose={() => setOrganizeScope(undefined)}/>}
     {inboxOpen && <Drawer open title="文章通知" onClose={() => setInboxOpen(false)}>
       <Space vertical className="w-full">
         <Select className="w-full" aria-label="通知工作空间" placeholder="选择通知工作空间" options={options}
-                value={inboxScope && scopeKey(inboxScope)}
-                onChange={key => setInboxScope(workspaces.find(item => scopeKey(item.scope) === key)?.scope)}/>
-        {inboxScope &&
-          <ArticleInbox key={scopeKey(inboxScope)} scope={inboxScope} subjectId={subjectId} onOpenArticle={id => {
+                value={noticeScope && scopeKey(noticeScope)} onChange={key => {
+                  const workspace = workspaces.find(item => scopeKey(item.scope) === key);
+                  if (workspace) {
+                    rememberWorkspaceSelection(userId, notificationPurpose, workspace.scope);
+                    setInboxScope(workspace.scope);
+                  }
+                }}/>
+        {noticeScope &&
+          <ArticleInbox key={scopeKey(noticeScope)} scope={noticeScope} subjectId={subjectId} onOpenArticle={id => {
             setInboxOpen(false);
             openArticle(id);
           }}/>}
       </Space>
     </Drawer>}
     {workspacePanel && !panelScope &&
-      <Modal open title="选择工作空间" footer={null} onCancel={() => setWorkspacePanel(undefined)}>
-        <Select aria-label="选择工作空间" options={options} className="w-full"
-                onChange={key => setPanelScope(workspaces.find(item => scopeKey(item.scope) === key)?.scope)}/>
-      </Modal>}
+      <ArticleWorkspacePicker userId={userId} workspaces={[]} title="选择工作空间" purpose={`article-writing-${workspacePanel}-scope`}
+                              onClose={() => setWorkspacePanel(undefined)} onSelect={workspace => setPanelScope(workspace.scope)}/>}
     {workspacePanel === 'projection' && panelScope &&
       <ArticleProjectionPanel scope={panelScope} onClose={() => setWorkspacePanel(undefined)}/>}
     {workspacePanel && workspacePanel !== 'projection' && panelScope &&

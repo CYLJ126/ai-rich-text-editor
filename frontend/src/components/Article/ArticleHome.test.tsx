@@ -133,6 +133,7 @@ vi.mock('sonner', () => ({toast: {success: vi.fn(), error: vi.fn()}}));
 vi.mock('@/features/workspace/useWorkspace', () => ({
   useCurrentWorkspace: useSelectedWorkspace,
   useWorkspaceDirectory: () => ({current: useSelectedWorkspace(), records: directoryRecords, exhausted: true, select: selectWorkspace}),
+  useWorkspaceManagement: () => ({records: directoryRecords, loaded: true, exhausted: true}),
   protectWorkspaceChange: (_userId: string, _scope: WorkspaceScope, proceed: () => void) => proceed(),
 }));
 
@@ -204,6 +205,7 @@ it('passes legacy bookmark parameters to the new route and replaces the old loca
 describe('Article home', () => {
   let visible: (() => void) | undefined;
   beforeEach(() => {
+    localStorage.clear();
     vi.resetAllMocks();
     catalogEditor.version = undefined;
     sessionStorage.clear();
@@ -333,6 +335,7 @@ describe('Article home', () => {
     const picker = await screen.findByRole('dialog');
     fireEvent.mouseDown(within(picker).getByRole('combobox', {name: '选择要管理的工作空间'}));
     fireEvent.click(await screen.findByText('空间 B'));
+    fireEvent.click(within(picker).getByRole('button', {name: '确认选择'}));
     expect(await screen.findByText('文章回收站 · 空间 B')).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('全部空间');
     expect(selectWorkspace).not.toHaveBeenCalled();
@@ -1505,6 +1508,7 @@ describe('Article home', () => {
     const chooser = await screen.findByRole('combobox', {name: '选择导入目标工作空间'});
     fireEvent.mouseDown(chooser);
     fireEvent.click(await screen.findByText('空间 B'));
+    fireEvent.click(screen.getByRole('button', {name: '确认选择'}));
     expect(await screen.findByText('导入文章 · 空间 B')).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '选择工作空间'})).toHaveTextContent('全部空间');
   });

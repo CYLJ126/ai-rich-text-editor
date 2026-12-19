@@ -129,6 +129,7 @@ export default function ArticleHomeManagement({userId, workspaces, enabled, onOp
               onKeyDown={navigatePopup}>{label('button')}</Button>
     </Popover>
     {chooseWorkspace && <ArticleWorkspacePicker userId={userId} workspaces={workspaces} title={label('selectWorkspace')}
+                                                   purpose="article-management-scope"
                                                    onSelect={setTarget} onClose={close}/>}
     {panel && target && activeAccess && !canOpen && <Modal open title={title} footer={null} onCancel={close}>
       {activeAccess.isPending ? <Spin aria-label={label('checking')}/> : <Alert type="warning"

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useState} from 'react';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
@@ -6,10 +6,14 @@ import * as api from '@/services/platform/modelSharing';
 import * as modelApi from '@/services/platform/model';
 import * as spaces from '@/services/platform/workspace';
 import {sharingAccess, sharingContext, sharingModel, sharingView} from '@root/tests/fixtures/modelSharing';
-import {saveSharingOperation} from './modelSharingRecovery';
+import ConfigurationBoundary, {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
+import {readSharingOperation, saveSharingOperation} from './modelSharingRecovery';
 import ModelSharingManager from './ModelSharingManager';
 
-vi.mock('@umijs/max', () => ({request: vi.fn()}));
+vi.mock('@umijs/max', async () => {
+  const {createMemoryHistory} = await import('@umijs/history');
+  return {history: createMemoryHistory(), request: vi.fn()};
+});
 vi.mock('@/services/platform/modelSharing', async original => ({
   ...await original<typeof import('@/services/platform/modelSharing')>(),
   getModelSharing: vi.fn(),
@@ -175,6 +179,60 @@ it('restores exact original requests and keys without submitting on mount', asyn
   fireEvent.click(screen.getByRole('button', {name: '重试确认原授权操作'}));
   await waitFor(() => expect(api.executeSharingCommand).toHaveBeenCalledWith(command, 'original'));
 });
+
+it.each([false, true])('can leave and restore an uncertain role grant with unsent draft = %s', async withDraft => {
+  vi.mocked(api.executeSharingCommand).mockRejectedValueOnce(new TypeError('network'));
+
+  function Pages() {
+    const [onModel, setOnModel] = useState(true);
+    const navigation = useConfigurationNavigation();
+    return <>
+      {(onModel || withDraft) && <section hidden={!onModel}>
+        <button type="button" onClick={() => navigation.request(() => setOnModel(false))}>去其他页面</button>
+        <ModelSharingManager context={sharingContext} model={sharingModel} embedded/>
+      </section>}
+      {!onModel && <button type="button" onClick={() => setOnModel(true)}>返回模型配置</button>}
+    </>;
+  }
+
+  render(<ConfigurationBoundary userId={sharingContext.userId}><Pages/></ConfigurationBoundary>);
+  const open = await screen.findByRole('button', {name: '配置空间共享'});
+  await waitFor(() => expect(open).toBeEnabled());
+  const selectedTarget = () => screen.queryByText('Target', {selector: '.ant-select-selection-item-content'});
+  if (withDraft) {
+    await selectTarget();
+    expect(selectedTarget()).toBeInTheDocument();
+  }
+  fireEvent.click(open);
+  fireEvent.click(screen.getByRole('button', {name: '添加规则'}));
+  fireEvent.click(within(screen.getByLabelText('共享规则 1 的动作')).getByRole('checkbox', {name: '使用'}));
+  fireEvent.click(screen.getByRole('button', {name: '核对变更'}));
+  fireEvent.click(screen.getByRole('button', {name: '确认保存'}));
+  await screen.findByText('请求结果暂时无法确认，请保留原操作并使用原键重试确认。');
+  const original = readSharingOperation(sharingContext).operation;
+  expect(original?.command).toMatchObject({
+    kind: 'visibility', request: {
+      sharedGrants: [{recipient: {kind: 'SPACE_ROLE', role: 'MEMBER'}, actions: ['model:use']}]
+    }
+  });
+
+  fireEvent.click(screen.getByRole('button', {name: '去其他页面'}));
+  fireEvent.click(screen.getByRole('button', {
+    name: withDraft ? '放弃修改并继续' : '保留待确认记录并继续'
+  }));
+  fireEvent.click(await screen.findByRole('button', {name: '返回模型配置'}));
+  expect(readSharingOperation(sharingContext).operation).toEqual(original);
+  expect(api.executeSharingCommand).toHaveBeenCalledTimes(1);
+  await screen.findByText(/策略版本 0/);
+  expect(screen.getByRole('button', {name: '保存允许使用的空间'})).toBeDisabled();
+  expect(selectedTarget()).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '重试确认原授权操作'}));
+  await screen.findByText('操作已确认保存，已读取当前权限和版本。');
+  expect(api.executeSharingCommand).toHaveBeenCalledTimes(2);
+  expect(api.executeSharingCommand).toHaveBeenLastCalledWith(original?.command, original?.key);
+  expect(readSharingOperation(sharingContext).operation).toBeNull();
+});
+
 it('blocks writes before transport when recovery storage fails', async () => {
   render(<ModelSharingManager context={sharingContext}/>);
   await selectModel();

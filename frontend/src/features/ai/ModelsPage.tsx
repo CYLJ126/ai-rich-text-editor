@@ -9,12 +9,14 @@ import ModelPlanManager from '@/features/ai/ModelPlanManager';
 import ModelEgressPolicyEditor from '@/features/ai/ModelEgressPolicyEditor';
 import DefaultAiTemplateEditor from '@/features/ai/DefaultAiTemplateEditor';
 import {useCurrentWorkspace, useWorkspaceManagement} from '@/features/workspace/useWorkspace';
+import {readWorkspaceSelection, rememberWorkspaceSelection, workspaceSelectionOrder} from '@/features/workspace/workspaceSelection';
+import {useDefaultWorkspace} from '@/features/workspace/useDefaultWorkspace';
 import {
   browseTenantWorkspaces,
   getWorkspace,
   type WorkspaceScope,
-  workspaceScopeSchema,
   type WorkspaceSummary,
+  type WorkspacePreference,
   type WorkspaceView
 } from '@/services/platform/workspace';
 import {
@@ -22,7 +24,7 @@ import {
   getConfigurationCapabilities,
   type ModelSelection
 } from '@/services/platform/ai';
-import {readValue, sameScope, workspaceStorageKey, writeValue} from '@/features/ai/storage';
+import {sameScope} from '@/features/ai/storage';
 import {aiLocation, parseAiIntent, useAiRoute, useChatReturn, verifyAiModel} from '@/features/ai/aiNavigation';
 import {AiApiError} from '@/services/arte-ai/request';
 import '@/features/ai/personalModels.css';
@@ -35,6 +37,7 @@ import {useConfigurationDirectory} from '@/features/configuration/useConfigurati
 export type ModelConfigurationTab = 'models' | 'sharing' | 'connections' | 'plans' | 'egress';
 const scopeKey = (scope: WorkspaceScope) => JSON.stringify([scope.tenantId, scope.workspaceId]);
 const spaceKey = (space: WorkspaceSummary) => scopeKey(space.scope);
+const managementPurpose = 'model-management-scope';
 const modelUpdated = () => {
 };
 
@@ -75,7 +78,6 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     }
   }, [search, userId, oldSpaceLink, requestedTab]);
   const intent = route.intent;
-  const managementScopeKey = workspaceStorageKey(userId, 'model-management-scope');
   const chatReturn = useChatReturn(userId, chat?.scope, intent?.chat);
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);
   const [localIntent, setLocalIntent] = useState(true);
@@ -83,6 +85,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   const [scopeError, setScopeError] = useState('');
   const [loadingScope, setLoadingScope] = useState<WorkspaceScope>();
   const scopeRead = useRef<AbortController | null>(null);
+  const initializedIntent = useRef<typeof intent>(null);
   const [tab, setTab] = useState<ModelConfigurationTab>(initialTab === 'sharing' ? 'models' : initialTab);
   const [capabilities, setCapabilities] = useState<ConfigurationCapabilities | null>(null);
   const [capabilityError, setCapabilityError] = useState('');
@@ -142,21 +145,31 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
       history.replace(aiLocation('workspaces', userId, intent));
   }, [oldSpaceLink, intent, unsafe, hasWorkspaceMenu, userId]);
 
-  function readScope(scope: WorkspaceScope, model?: ModelSelection, execution?: WorkspaceScope) {
+  const readScopes = useCallback((candidates: WorkspaceScope[], model?: ModelSelection, execution?: WorkspaceScope) => {
     scopeRead.current?.abort();
     const read = new AbortController();
     scopeRead.current = read;
     setWorkspace(null);
-    setLoadingScope(scope);
     setScopeError('');
     void (async () => {
-      const {body} = await getWorkspace(scope, {signal: read.signal});
-      if (!sameScope(body.data.scope, scope)) throw new Error('管理空间响应不一致。');
-      if (model && execution) await verifyAiModel(execution, model, read.signal);
-      if (!read.signal.aborted) {
-        setWorkspace(body.data);
-        writeValue(managementScopeKey, body.data.scope);
+      for (const scope of candidates) {
+        if (read.signal.aborted) return;
+        setLoadingScope(scope);
+        try {
+          const {body} = await getWorkspace(scope, {signal: read.signal});
+          if (read.signal.aborted) return;
+          if (!sameScope(body.data.scope, scope)) throw new Error('管理空间响应不一致。');
+          if (model && execution) await verifyAiModel(execution, model, read.signal);
+          if (read.signal.aborted) return;
+          setWorkspace(body.data);
+          rememberWorkspaceSelection(userId, managementPurpose, body.data.scope);
+          return;
+        } catch (failure) {
+          if (read.signal.aborted) return;
+          if (!(failure instanceof AiApiError) || ![403, 404].includes(failure.httpStatus)) throw failure;
+        }
       }
+      throw new Error('管理空间不可访问。');
     })().catch(() => {
       if (!read.signal.aborted) setScopeError(model
         ? '管理空间、执行空间或指定模型版本不可读或已失效，请重新选择。'
@@ -164,23 +177,30 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     }).finally(() => {
       if (!read.signal.aborted) setLoadingScope(undefined);
     });
-  }
+  }, [userId]);
+
+  useEffect(() => () => {
+    scopeRead.current?.abort();
+    initializedIntent.current = null;
+  }, [intent, oldSpaceLink, closed]);
 
   useEffect(() => {
-    if (closed || oldSpaceLink || !intent) return;
+    if (closed || oldSpaceLink || !intent || initializedIntent.current === intent) return;
+    if (!intent.scope && (!directory.loaded || (directory.loading && !directory.preference))) return;
+    const scopes = intent.scope ? [intent.scope]
+      : workspaceSelectionOrder([readWorkspaceSelection(userId, managementPurpose)], directory.preference);
+    if (!scopes.length && directory.error) return;
+    initializedIntent.current = intent;
     setLocalIntent(true);
     setTargetModel(null);
-    const remembered = workspaceScopeSchema.safeParse(readValue(managementScopeKey).value);
-    const scope = intent.scope ?? remembered.data;
-    if (scope) readScope(scope, intent.model, intent.execution);
+    if (scopes.length) readScopes(scopes, intent.model, intent.execution);
     else {
       scopeRead.current?.abort();
       setWorkspace(null);
       setScopeError('');
       setLoadingScope(undefined);
     }
-    return () => scopeRead.current?.abort();
-  }, [intent, oldSpaceLink, closed, managementScopeKey]);
+  }, [intent, oldSpaceLink, closed, userId, directory.loaded, directory.loading, directory.preference, directory.error, readScopes]);
 
   const context = useMemo(() => workspace ? {userId, scope: workspace.scope} : null,
     [userId, workspace?.scope.tenantId, workspace?.scope.workspaceId]);
@@ -190,9 +210,11 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   const exact = matchesIntent ? intent?.model : undefined;
   const execution = matchesIntent ? intent?.execution : undefined;
   const selectedScope = workspace?.scope ?? loadingScope;
+  const loadingText = loadingScope ? '正在核验管理空间，请稍候。'
+    : !intent?.scope && (!directory.loaded || directory.loading) ? '正在读取管理空间偏好…' : '';
   const managementFilter = <Select aria-label="选择管理空间" placeholder="选择管理空间"
-                                   value={selectedScope ? scopeKey(selectedScope) : undefined}
-                                   loading={directory.loading || !!loadingScope}
+                                   value={selectedScope && choices.has(scopeKey(selectedScope)) ? scopeKey(selectedScope) : undefined}
+                                   loading={!!loadingText}
                                    showSearch optionFilterProp="label" style={{width: '100%'}}
                                    options={[...choices].map(([value, item]) => ({
                                      value,
@@ -202,9 +224,10 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
                                      const next = choices.get(key);
                                      if (!next || sameScope(selectedScope, next.scope)) return;
                                      navigation.request(() => {
+                                       initializedIntent.current = intent;
                                        setLocalIntent(false);
                                        setTargetModel(null);
-                                       readScope(next.scope);
+                                       readScopes([next.scope]);
                                      }, ['models']);
                                    }}
                                    popupRender={menu => <>{menu}{directory.nextCursor && !directory.cursorExpired &&
@@ -270,11 +293,11 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
                                                                             } : undefined}/>
           : <MasterDetailLayout label="模型管理" actions={[{
             ...modelAddAction, onClick: () => void messageApi.warning({
-              key: 'model-management-scope', content: loadingScope ? '正在核验管理空间，请稍候。' : '请先选择管理空间。'
+              key: 'model-management-scope', content: loadingText || '请先选择管理空间。'
             })
           }]} items={[]} onSelect={() => {
           }} listHeader={<ModelListControls scopeFilter={managementFilter}/>}
-                                emptyText="请选择管理空间">
+                                emptyText={loadingText || '请选择管理空间'}>
             <Alert type={scopeError ? 'warning' : 'info'}
                    title={scopeError || '选择可访问的管理空间后，可以创建或维护个人与租户模型。'}/>
           </MasterDetailLayout>,
@@ -305,27 +328,38 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
                                onUpdated={modelUpdated} onUnsafeChange={setTemplateUnsafe}/>
     </Modal>}
     {targetModel &&
-      <ExecutionSpaceDialog tenantId={targetModel.management.tenantId} onClose={() => setTargetModel(null)}
+      <ExecutionSpaceDialog userId={userId} preference={directory.preference} tenantId={targetModel.management.tenantId} onClose={() => setTargetModel(null)}
                             onSelect={scope => openExecutionSpace(scope, targetModel.model, targetModel.management)}/>}
   </ViewportPage>;
 }
 
-function ExecutionSpaceDialog({tenantId, onSelect, onClose}: {
-  tenantId: string; onSelect: (scope: WorkspaceScope) => void; onClose: () => void;
+function ExecutionSpaceDialog({userId, preference, tenantId, onSelect, onClose}: {
+  userId: string; preference: WorkspacePreference | null; tenantId: string;
+  onSelect: (scope: WorkspaceScope) => void; onClose: () => void;
 }) {
   const readPage = useCallback(async (cursor: string | null, signal: AbortSignal) =>
     (await browseTenantWorkspaces(tenantId, cursor, '', {signal})).body.data, [tenantId]);
   const directory = useConfigurationDirectory(readPage, spaceKey);
-  return <Modal title="选择执行空间" open footer={null} onCancel={onClose}>
+  const purpose = `model-execution-scope:${tenantId}`;
+  const [selected, setSelected] = useState<string>();
+  const preferred = useDefaultWorkspace({userId, available: directory.records, recent: [readWorkspaceSelection(userId, purpose)],
+    preference, tenantId, readOutsideDirectory: !directory.loading || directory.records.length > 0});
+  const options = preferred && !directory.records.some(item => sameScope(item.scope, preferred.scope))
+    ? [...directory.records, preferred] : directory.records;
+  const target = selected ? options.find(item => scopeKey(item.scope) === selected) : preferred;
+  return <Modal title="选择执行空间" open okText="打开空间配置" cancelText="取消" onCancel={onClose}
+                okButtonProps={{disabled: !target}} onOk={() => {
+                  if (!target) return;
+                  rememberWorkspaceSelection(userId, purpose, target.scope);
+                  onSelect(target.scope);
+                }}>
     <Flex vertical gap={8}>
       <Typography.Paragraph>选择同租户的执行空间，在工作空间页核验此版本，并按需启用模型和维护预算规则。</Typography.Paragraph>
       <Select aria-label="配置目标空间" placeholder="请选择执行空间"
-              loading={directory.loading} options={directory.records.map(item => ({
-        value: spaceKey(item), label: `${item.name} · ${item.scope.workspaceId}`,
-      }))} onSelect={key => {
-        const target = directory.records.find(item => spaceKey(item) === key);
-        if (target) onSelect(target.scope);
-      }}/>
+              value={target && scopeKey(target.scope)} onChange={setSelected}
+              loading={directory.loading} options={options.map(item => ({
+                value: scopeKey(item.scope), label: `${item.name} · ${item.scope.workspaceId}`,
+              }))}/>
       {directory.error && <Alert type="warning" title={directory.error}
                                  action={<Button onClick={directory.reload}>重新读取</Button>}/>}
       {directory.nextCursor && !directory.expired && <Button onClick={directory.more}>继续查找目标空间</Button>}

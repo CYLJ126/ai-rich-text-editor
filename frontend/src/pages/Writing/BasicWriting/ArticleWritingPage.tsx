@@ -66,7 +66,7 @@ export default function ArticleWritingPage({
   const [retry, setRetry] = useState(0);
   const [accessStatus, setAccessStatus] = useState('');
   const [accessBusy, setAccessBusy] = useState(false);
-  const [filter, setFilter] = useState<ArticleScope>();
+  const [filter, setFilter] = useState<ArticleScope | null>();
   const [view, setView] = useState<FeedView>('ALL');
   const [keyword, setKeyword] = useState('');
   const [searchMode, setSearchMode] = useState<SearchMode>('SQL');
@@ -125,7 +125,7 @@ export default function ArticleWritingPage({
 
   return <div className="h-full">
     {!articleId ? <ArticleWritingHome {...{
-        onOpen: open, subjectId, filter, onFilter: setFilter,
+        onOpen: open, subjectId, userId: chatUserId, filter, onFilter: setFilter,
         organization,
         governance,
         collaboration,

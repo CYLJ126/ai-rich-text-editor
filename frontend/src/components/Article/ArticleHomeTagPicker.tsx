@@ -1,22 +1,33 @@
 import {Button, Checkbox, Input, Modal, Select} from 'antd';
 import {useState} from 'react';
 import type {WorkspaceSelection} from '@/components/Workspace';
+import {readWorkspaceSelection, rememberWorkspaceSelection} from '@/features/workspace/workspaceSelection';
+import {useDefaultWorkspace} from '@/features/workspace/useDefaultWorkspace';
+import type {WorkspacePreference} from '@/services/platform/workspace';
 import type {TagSelection} from '@/services/platform/resourceTags';
 import {ArticleTagResults, ArticleTagTree} from './components/article/ArticleTagTree';
 
-export function ArticleHomeTagPicker({workspaces, onClose, onSelect}: {
+export function ArticleHomeTagPicker({userId, preference, workspaces, onClose, onSelect}: {
+  userId: string;
+  preference?: WorkspacePreference | null;
   workspaces: WorkspaceSelection[];
   onClose: () => void;
   onSelect: (tag: TagSelection) => void;
 }) {
-  const [index, setIndex] = useState(0);
+  const purpose = 'article-tag-filter-scope';
+  const preferred = useDefaultWorkspace({userId, available: workspaces, recent: [readWorkspaceSelection(userId, purpose)], preference});
+  const [chosenIndex, setIndex] = useState<number>();
+  const index = chosenIndex ?? Math.max(0, workspaces.findIndex(item => item === preferred));
   const [term, setTerm] = useState('');
   const [includeArchived, setIncludeArchived] = useState(false);
   const [selected, setSelected] = useState<string>();
   const scope = workspaces[index]?.scope;
   return <Modal open title="选择筛选标签" cancelText="取消" okText="应用标签筛选" onCancel={onClose}
                 okButtonProps={{disabled: !selected || !scope}} onOk={() => {
-    if (scope && selected) onSelect({scope, tagId: selected});
+    if (scope && selected) {
+      rememberWorkspaceSelection(userId, purpose, scope);
+      onSelect({scope, tagId: selected});
+    }
   }}>
     <div className="flex flex-col gap-2">
       {workspaces.length > 1 && <Select aria-label="标签所属工作空间" value={index}

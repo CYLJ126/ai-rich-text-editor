@@ -7,7 +7,9 @@ import {toast} from 'sonner';
 import {WorkspaceDropdown, type WorkspaceSelection} from '@/components/Workspace';
 import {readValue, removeValue, sameScope, storageKey, writeValue} from '@/features/ai/storage';
 import ArticleTemplatePicker from '@/features/article/governance/ArticleTemplatePicker';
-import {useCurrentWorkspace} from '@/features/workspace/useWorkspace';
+import {useWorkspaceDirectory} from '@/features/workspace/useWorkspace';
+import {readWorkspaceSelection, rememberWorkspaceSelection} from '@/features/workspace/workspaceSelection';
+import {useDefaultWorkspace} from '@/features/workspace/useDefaultWorkspace';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {allAccessibleArticles, ARTICLE_SCHEMA, type ArticleScope} from '@/services/arte-article/contract';
 import {type FeedView, listOrganizedArticles} from '@/services/arte-article/organization';
@@ -86,8 +88,15 @@ export default function ArticleHome({
                                       userId, ref, onArticleSelect, onArticleCreated, onPublicArticleSelect,
                                       readingPublicArticle = false, tagSelection, onTagSelection, readingArticle = false
                                     }: ArticleHomeProps) {
-  const workspace = useCurrentWorkspace(userId);
+  const directory = useWorkspaceDirectory(userId);
+  const current = directory.current;
+  const filterPurpose = 'article-home-filter-scope';
+  const candidates = current && !directory.records.some(item => sameScope(item.scope, current.scope))
+    ? [...directory.records, current] : directory.records;
   const [selectedWorkspaces, setSelectedWorkspaces] = useState<WorkspaceSelection[]>();
+  const workspace = useDefaultWorkspace({userId, available: candidates, preference: directory.preference,
+    recent: [readWorkspaceSelection(userId, filterPurpose), current?.scope, directory.preference?.lastScope],
+    readOutsideDirectory: selectedWorkspaces === undefined && directory.loaded});
   const workspaces = selectedWorkspaces ?? (workspace ? [workspace] : []);
   const workspaceFilters = workspaces.map(item => item.scope);
   const workspaceFilterKey = JSON.stringify(workspaceFilters.map(({tenantId, workspaceId}) => [tenantId, workspaceId]));
@@ -409,6 +418,7 @@ export default function ArticleHome({
           <WorkspaceDropdown userId={userId} disabled={publicView} allowClear multiple
                              maxSelected={MAX_WORKSPACE_FILTERS}
                              value={workspaces} onChange={next => {
+            if (next.length === 1) rememberWorkspaceSelection(userId, filterPurpose, next[0].scope);
             setSelectedWorkspaces(next);
             setScopeNotices([]);
           }}/>
@@ -530,7 +540,8 @@ export default function ArticleHome({
             type="secondary">{i18nText('app.article.article.articlehome.filtersActive')}</Typography.Text>}
       </div>
 
-      {tagPicker && <ArticleHomeTagPicker workspaces={workspaces} onClose={() => setTagPicker(false)}
+      {tagPicker && <ArticleHomeTagPicker key={workspaceFilterKey} userId={userId} preference={directory.preference}
+                                          workspaces={workspaces} onClose={() => setTagPicker(false)}
                                           onSelect={selection => {
                                             setTagInput('');
                                             setTag('');
@@ -542,6 +553,7 @@ export default function ArticleHome({
                                                       onSelect={applyFolder}/>}
 
       {activeImport && !activeImport.workspace && <ArticleWorkspacePicker userId={userId} workspaces={workspaces}
+                                                                          purpose="article-import-scope"
                                                                           title={i18nText('app.article.article.articlehome.importWorkspace')}
                                                                           onClose={() => setImport()}
                                                                           onSelect={workspace => setImport({
