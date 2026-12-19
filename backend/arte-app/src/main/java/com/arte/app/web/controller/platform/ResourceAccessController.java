@@ -116,11 +116,14 @@ public class ResourceAccessController {
         var article = articleQueries(ref);
         var model = modelAcl(ref);
         var budget = budgetAcl(ref);
+        if (model != null) {
+            return model.getWithSharedGrants(auth, scope, ref)
+                    .map(value -> Access.from(value.access(), value.sharedGrants().stream().map(Grant::from).toList()))
+                    .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        }
         Mono<AccessView> result;
         if (article != null) {
             result = article.managedResourceAccess(auth, new Container(scope, ref));
-        } else if (model != null) {
-            result = model.get(auth, scope, ref);
         } else if (budget != null) {
             result = budget.managedAccess(auth, scope, ref);
         } else if (display != null) {

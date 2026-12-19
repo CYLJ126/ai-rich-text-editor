@@ -346,7 +346,8 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
     {error && <Alert type="warning" title={error}/>}
     <Flex align="start" justify="space-between" wrap gap={8}>
       <ConfigurationTarget name={detail.name} scope={{tenantId}} purpose="租户配置"/>
-      <Button onClick={() => navigation.request(() => setRevision(value => value + 1))}>刷新租户详情</Button>
+      {(tab !== 'policy' || !policyAllowed) &&
+        <Button onClick={() => navigation.request(() => setRevision(value => value + 1))}>刷新租户详情</Button>}
     </Flex>
     <Tabs activeKey={tab === 'members' && !caps?.manage ? 'overview' : tab}
           onChange={value => setTab(value as TenantTab)} destroyOnHidden={false} items={[

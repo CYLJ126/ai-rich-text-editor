@@ -78,7 +78,15 @@ const grantSchema = z.object({
     scope: workspaceScopeSchema.nullable(), role: role.nullable()
   }), action: id, state: z.enum(['ACTIVE', 'REVOKED']), expiresAt: z.string().nullable(), source: id, version
 });
-export type ModelAccess = z.infer<typeof accessSchema>;
+const sharedGrantSchema = grantSchema.extend({
+  recipient: z.discriminatedUnion('kind', [
+    z.object({kind: z.literal('SPACE_ROLE'), scope: workspaceScopeSchema, role}),
+    z.object({kind: z.literal('SPACE'), scope: workspaceScopeSchema, role: z.null()})
+  ]),
+  action: z.enum(modelGrantActions), state: z.literal('ACTIVE'), source: z.literal('SHARE')
+});
+const modelAccessSchema = accessSchema.extend({sharedGrants: z.array(sharedGrantSchema).optional()});
+export type ModelAccess = z.infer<typeof modelAccessSchema>;
 export type ModelGrant = z.infer<typeof grantSchema>;
 const page = <T extends z.ZodType>(value: T) => z.object({
   current: version.min(1),
@@ -113,9 +121,12 @@ export async function getModelAccess(scope: WorkspaceScope, resourceId: string, 
       resourceType: 'model',
       resourceId
     }
-  }, accessSchema, options);
+  }, modelAccessSchema, options);
   if (!refMatches(value.resource, scope, resourceId) || value.ownership.tenantId !== scope.tenantId
-    || value.ownership.workspaceId !== null && value.ownership.workspaceId !== scope.workspaceId) throw invalid();
+    || value.ownership.workspaceId !== null && value.ownership.workspaceId !== scope.workspaceId
+    || value.sharedGrants?.some(grant => !refMatches(grant.resource, scope, resourceId)
+      || grant.recipient.scope.tenantId !== scope.tenantId
+      || value.ownership.workspaceId !== null && grant.recipient.scope.workspaceId !== value.ownership.workspaceId)) throw invalid();
   return value;
 }
 

@@ -129,6 +129,48 @@ class ModelDraftAssemblyIntegrationTest {
         assertEquals(2L, models.get(owner, scope, resource).block(wait).aclVersion());
         assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                 () -> models.managedDraft(bob, scope, resource, true).block(wait)).getCode());
+
+    }
+
+    @Test
+    void modelAccessReadReturnsOnlyCurrentModeSharingGrants() throws Exception {
+        try (var fixture = new R2dbcPlatformTestFixture()) {
+            R2dbcModelTestFixture.install(fixture);
+            var owner = fixture.alice();
+            var scope = fixture.initialize(owner).value().workspace().scope();
+            R2dbcModelTestFixture.enabled(fixture).run(c -> {
+                assertNull(c.getStartupFailure());
+                var models = c.getBean(R2dbcModelAclOperations.class);
+                var command = new ModelResourceCommands.Create(new CommandMeta("create-sharing", "model-test"), scope, "Sharing");
+                var resource = models.createModel(owner, command).block(R2dbcPlatformTestFixture.WAIT).value().resource();
+                String prefix = "/resource/access/";
+                var target = Map.of("scope", scope, "resourceType", resource.type().value(), "resourceId", resource.resourceId());
+                String accessRequest = fixture.json.write(Map.of("target", target));
+                try (var http = new ManagementHttpHarness(c.getBean(ResourceAccessController.class))) {
+                    String spaceShare = fixture.json.write(Map.of("target", target, "expectedAclVersion", 0, "visibility", "SPACE_SHARED",
+                            "sharedGrants", List.of(Map.of("recipient", Map.of("kind", "SPACE"), "actions", List.of("model:read")))));
+                    http.ok(prefix + "changeResourceVisibility", spaceShare, "share-space", owner);
+                    String roleShare = fixture.json.write(Map.of("target", target, "expectedAclVersion", 1, "visibility", "SPACE_SHARED",
+                            "sharedGrants", List.of(Map.of("recipient", Map.of("kind", "SPACE_ROLE", "role", "MEMBER"),
+                                    "actions", List.of("model:read")))));
+                    http.ok(prefix + "changeResourceVisibility", roleShare, "share-role", owner);
+
+                    var access = http.ok(prefix + "getResourceAccess", accessRequest, null, owner).getJSONObject("data");
+                    assertEquals(2L, access.getLong("aclVersion"));
+                    assertEquals("SPACE_SHARED", access.getStr("visibility"));
+                    assertEquals(1, access.getJSONArray("sharedGrants").size());
+                    var rule = access.getJSONArray("sharedGrants").getJSONObject(0);
+                    assertEquals("MEMBER", rule.getJSONObject("recipient").getStr("role"));
+                    assertEquals("model:read", rule.getStr("action"));
+
+                    String close = fixture.json.write(Map.of("target", target, "expectedAclVersion", 2,
+                            "visibility", "EXPLICIT", "sharedGrants", List.of()));
+                    http.ok(prefix + "changeResourceVisibility", close, "close-sharing", owner);
+                    assertTrue(http.ok(prefix + "getResourceAccess", accessRequest, null, owner)
+                            .getJSONObject("data").getJSONArray("sharedGrants").isEmpty());
+                }
+            });
+        }
     }
 
     @Test

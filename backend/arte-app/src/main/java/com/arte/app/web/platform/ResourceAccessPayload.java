@@ -7,6 +7,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.utils.platform.PlatformChecks;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
@@ -112,9 +113,14 @@ public final class ResourceAccessPayload {
             @NotEmpty @Size(max = 100) List<@NotNull @Valid CheckRequest> requests) implements StrictPlatformRequest {
     }
 
-    public record Access(ResourceRef resource, ResourceOwnership ownership, String visibility, long aclVersion) {
+    public record Access(ResourceRef resource, ResourceOwnership ownership, String visibility, long aclVersion,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) List<Grant> sharedGrants) {
         public static Access from(ResourceAccessViews.AccessView value) {
-            return new Access(value.resource(), value.ownership(), value.visibility().name(), value.aclVersion());
+            return from(value, null);
+        }
+
+        public static Access from(ResourceAccessViews.AccessView value, List<Grant> sharedGrants) {
+            return new Access(value.resource(), value.ownership(), value.visibility().name(), value.aclVersion(), sharedGrants);
         }
     }
 

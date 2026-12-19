@@ -125,8 +125,8 @@ it('keeps a conflicted draft and explicitly rebases its versions only after a fr
   await screen.findByText('政策或父记录版本已变化，草稿已保留。请读取最新版本并核对差异后再保存。');
   expect(screen.getByRole('button', {name: '保存租户政策'})).toBeDisabled();
   tenant = {...tenant, tenantVersion: 15, policy: {...tenant.policy, version: 10, membersMayCreateWorkspace: false}};
-  fireEvent.click(screen.getByRole('button', {name: '读取最新版本并保留草稿'}));
-  await screen.findByText('已读取最新版本并保留完整草稿。保存将以草稿替换当前政策，请核对下方变更预览。');
+  fireEvent.click(screen.getByRole('button', {name: '刷新政策'}));
+  await screen.findByText('服务器政策版本已更新，完整草稿已保留。请核对下方变更预览后再保存。');
   expect(screen.getByRole('switch', {name: '允许成员创建工作空间'})).toBeChecked();
   expect(api.executePolicyCommand).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', {name: '保存租户政策'}));
@@ -187,9 +187,25 @@ it('retains a dirty workspace draft when a tenant save requests a refresh', asyn
   await draft('workspace');
   rerender(<PolicyEditor userId="alice" scope={policyScope} kind="workspace" refreshRevision={1}/>);
   await screen.findByText('空间政策或租户上限已更新，当前草稿或原操作已保留，请重新核对后继续。');
-  expect(api.getPolicy).toHaveBeenCalledTimes(1);
+  expect(api.getPolicy).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('switch', {name: '允许个人凭据'})).toBeChecked();
   expect(screen.getByRole('button', {name: '保存空间政策'})).toBeDisabled();
+});
+
+it('rereads both policies for one effects refresh and keeps the local workspace draft', async () => {
+  render(<PolicyEditor userId="alice" scope={policyScope} kind="workspace"/>);
+  await draft('workspace');
+  tenant = {...tenant, policy: {...tenant.policy, version: 5,
+    rules: {...tenant.policy.rules, allowedProviders: ['updated-ceiling']}}};
+  workspace = {...workspace, tenantPolicyVersion: 5, policy: {...workspace.policy, version: 6}};
+  vi.mocked(api.getPolicy).mockClear();
+  fireEvent.click(screen.getByRole('button', {name: '刷新政策效果'}));
+  await screen.findByText('服务器政策版本已更新，完整草稿已保留。请核对下方变更预览后再保存。');
+  expect(api.getPolicy).toHaveBeenCalledWith('tenant', {tenantId: policyScope.tenantId}, expect.anything());
+  expect(api.getPolicy).toHaveBeenCalledWith('workspace', policyScope, expect.anything());
+  expect(screen.getByRole('row', {name: /供应商.*updated-ceiling/})).toBeVisible();
+  expect(screen.getByRole('switch', {name: '允许个人凭据'})).toBeChecked();
+  expect(api.executePolicyCommand).not.toHaveBeenCalled();
 });
 
 it('ignores late reads from an account that has been unmounted', async () => {
@@ -233,6 +249,23 @@ it('shows saved conflicts and checks a draft without writing when the tenant cei
   expect(api.executePolicyCommand).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('switch', {name: '允许个人凭据'}));
   expect(screen.queryByText('草稿超出当前租户上限')).not.toBeInTheDocument();
+});
+
+it('shows complete policy values in at most two lines, including a limit notice', async () => {
+  const hosts = ['api.deepseek.com', 'api.openai.com', 'dashscope.aliyuncs.com', 'maas.qianwenaiapi.com'];
+  const rules = {...policyRules, allowedDestinations: hosts};
+  tenant.policy.rules = rules;
+  workspace.policy.rules = rules;
+  workspace.effect = {effective: rules, limitedFields: ['allowedDestinations']};
+  render(<PolicyEditor userId="alice" scope={policyScope} kind="workspace"/>);
+  const row = await screen.findByRole('row', {name: /^目的地主机/});
+  const [, ...values] = within(row).getAllByRole('cell');
+  expect(values).toHaveLength(3);
+  for (const cell of values) {
+    expect(cell).toHaveTextContent(hosts.join('、'));
+    expect(cell.querySelectorAll('br')).toHaveLength(1);
+  }
+  expect(values[2]).toHaveTextContent('受租户上限限制');
 });
 
 it('keeps the draft and blocks writes when the preview basis changes or the authority cannot be read', async () => {

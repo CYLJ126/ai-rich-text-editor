@@ -1,5 +1,5 @@
 import React from 'react';
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
 import * as api from '@/services/platform/modelSharing';
@@ -202,7 +202,7 @@ it('keeps responsible-subject credential controls separate from denied ACL manag
   await selectModel();
   expect(screen.getByRole('combobox', {name: '允许使用租户凭据的成员'})).not.toBeDisabled();
   expect(screen.getByRole('button', {name: '保存允许使用的空间'})).toBeDisabled();
-  expect(screen.queryByRole('button', {name: '保存模型动作授权'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: '配置空间共享'})).not.toBeInTheDocument();
 });
 it('does not reapply an acknowledged operation when only the post-save read failed', async () => {
   vi.mocked(api.getModelSharing).mockResolvedValueOnce(view).mockRejectedValueOnce(new TypeError('network'));
@@ -218,6 +218,7 @@ it('does not reapply an acknowledged operation when only the post-save read fail
 it('shows usernames in the action grant picker and submits the stable subject ID', async () => {
   render(<ModelSharingManager context={sharingContext}/>);
   await selectModel();
+  fireEvent.click(screen.getByRole('button', {name: '授权指定成员'}));
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '从租户成员选择接收方'}));
   const member = await screen.findByText('Bob Chen');
   expect(screen.getByRole('option', {name: 'legacy-subject'})).toBeInTheDocument();
@@ -225,8 +226,9 @@ it('shows usernames in the action grant picker and submits the stable subject ID
   expect(screen.getByTitle('Bob Chen')).toBeInTheDocument();
   expect(screen.getByRole('textbox', {name: '接收成员稳定主体 ID'})).toHaveValue('bob');
 
-  fireEvent.click(screen.getByRole('button', {name: '保存模型动作授权'}));
-  fireEvent.click(await screen.findByRole('button', {name: 'OK'}));
+  fireEvent.click(screen.getByRole('button', {name: '核对授权'}));
+  expect(api.executeSharingCommand).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', {name: '确认授权'}));
   await waitFor(() => expect(api.executeSharingCommand).toHaveBeenCalledWith({
     kind: 'grant',
     request: {
@@ -244,4 +246,86 @@ it('loads tenant scope and consumer settings immediately from the embedded selec
   expect(api.getModelSharing).toHaveBeenCalledWith(sharingContext.scope, sharingModel.resourceId, expect.anything());
   expect(modelApi.listManagedModels).not.toHaveBeenCalled();
   expect(screen.queryByRole('combobox', {name: '选择授权模型'})).not.toBeInTheDocument();
+});
+
+it('shows saved rules and submits the complete sharing draft when changing only one role', async () => {
+  const scope = {...sharingContext.scope, workspaceId: 'target'};
+  const expiry = '2040-01-01T00:00:00Z';
+  const rule = (id: string, role: 'MEMBER' | 'GUEST', action: 'model:read' | 'model:use', expiresAt: string | null) => ({
+    id, resource: sharingAccess.resource, recipient: {kind: 'SPACE_ROLE' as const, role, scope},
+    action, expiresAt, state: 'ACTIVE' as const, source: 'SHARE' as const, version: 0
+  });
+  const read = rule('member-read', 'MEMBER', 'model:read', null);
+  const use = rule('member-use', 'MEMBER', 'model:use', null);
+  const guest = rule('guest-read', 'GUEST', 'model:read', expiry);
+  const current = {...sharingAccess, visibility: 'SPACE_SHARED' as const, aclVersion: 4};
+  vi.mocked(api.getModelAccess).mockResolvedValue({...current, sharedGrants: [read, use, guest]});
+  vi.mocked(api.executeSharingCommand).mockImplementation(async () => {
+    vi.mocked(api.getModelAccess).mockResolvedValue({...current, aclVersion: 5, sharedGrants: [read, guest]});
+    return null;
+  });
+  const panel = () => <ModelSharingManager context={sharingContext} model={sharingModel} embedded/>;
+  const {unmount} = render(panel());
+  const summary = await screen.findByRole('region', {name: '空间共享'});
+  expect(within(summary).getByText('读取、使用')).toBeVisible();
+  expect(within(summary).getByText('空间角色 · 访客')).toBeVisible();
+  const open = within(summary).getByRole('button', {name: '配置空间共享'});
+  await waitFor(() => expect(open).not.toBeDisabled());
+  fireEvent.click(open);
+  expect(screen.getByTitle('Target')).toBeVisible();
+  expect(screen.getByRole('button', {name: '核对变更'})).toBeDisabled();
+  const memberActions = within(screen.getByLabelText('共享规则 1 的动作'));
+  expect(memberActions.getByRole('checkbox', {name: '使用'})).toBeChecked();
+  fireEvent.click(memberActions.getByRole('checkbox', {name: '使用'}));
+  fireEvent.click(screen.getByRole('button', {name: '核对变更'}));
+  const diff = screen.getByRole('list', {name: '共享规则变更'});
+  expect(diff).toHaveTextContent(/撤销.*成员.*使用/);
+  expect(diff).not.toHaveTextContent('访客');
+  expect(api.executeSharingCommand).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: '确认保存'}));
+  await screen.findByText('操作已确认保存，已读取当前权限和版本。');
+  expect(api.executeSharingCommand).toHaveBeenCalledWith({kind: 'visibility', request: {
+    target: {scope, resourceType: 'model', resourceId: sharingModel.resourceId}, expectedAclVersion: 4, visibility: 'SPACE_SHARED',
+    sharedGrants: [
+      {recipient: {kind: 'SPACE_ROLE', role: 'MEMBER'}, actions: ['model:read']},
+      {recipient: {kind: 'SPACE_ROLE', role: 'GUEST'}, actions: ['model:read'], expiresAt: expiry}
+    ]
+  }}, expect.any(String));
+  unmount();
+  render(panel());
+  const reopen = await screen.findByRole('button', {name: '配置空间共享'});
+  await waitFor(() => expect(reopen).not.toBeDisabled());
+  fireEvent.click(reopen);
+  expect(within(screen.getByLabelText('共享规则 1 的动作')).getByRole('checkbox', {name: '使用'})).not.toBeChecked();
+  expect(screen.getByRole('button', {name: '核对变更'})).toBeDisabled();
+});
+
+it('previews all revoked rules when replacing sharing with a new target workspace', async () => {
+  vi.mocked(api.getModelAccess).mockResolvedValue({...sharingAccess, visibility: 'SPACE_SHARED', aclVersion: 2,
+    sharedGrants: [{id: 'home-read', resource: sharingAccess.resource,
+      recipient: {kind: 'SPACE_ROLE', role: 'MEMBER', scope: sharingContext.scope}, action: 'model:read',
+      expiresAt: null, state: 'ACTIVE', source: 'SHARE', version: 0}]});
+  render(<ModelSharingManager context={sharingContext} model={sharingModel} embedded/>);
+  const open = await screen.findByRole('button', {name: '配置空间共享'});
+  await waitFor(() => expect(open).not.toBeDisabled());
+  fireEvent.click(open);
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '授权空间'}));
+  fireEvent.click(await screen.findByText('Target', {selector: '.ant-select-item-option-content'}));
+  expect(screen.getByText('保存会撤下其他空间的共享规则。')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '添加规则'}));
+  fireEvent.click(within(screen.getByLabelText('共享规则 1 的动作')).getByRole('checkbox', {name: '使用'}));
+  fireEvent.click(screen.getByRole('button', {name: '核对变更'}));
+  const diff = screen.getByRole('list', {name: '共享规则变更'});
+  expect(diff).toHaveTextContent(/撤销.*Home.*读取/);
+  expect(diff).toHaveTextContent(/新增.*Target.*使用/);
+  expect(api.executeSharingCommand).not.toHaveBeenCalled();
+});
+
+it('keeps member grants available but disables replacing shared rules if the complete snapshot is missing', async () => {
+  vi.mocked(api.getModelAccess).mockResolvedValue({...sharingAccess, visibility: 'SPACE_SHARED'});
+  render(<ModelSharingManager context={sharingContext} model={sharingModel} embedded/>);
+  await screen.findByText('未读取到完整共享规则，请更新服务端后重读。');
+  expect(screen.getByRole('button', {name: '配置空间共享'})).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole('button', {name: '授权指定成员'})).toBeEnabled());
+  expect(api.executeSharingCommand).not.toHaveBeenCalled();
 });

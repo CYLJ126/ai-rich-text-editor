@@ -78,6 +78,15 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('shows a saved unreadable binding version and lets the operator remove it from the draft', async () => {
+  vi.mocked(api.getWorkspaceAi).mockResolvedValue(response({...view, models: []}));
+  render(<WorkspaceAiGovernanceEditor scope={scope} context={context} onUpdated={vi.fn()}/>);
+  const row = await screen.findByRole('row', {name: /当前不可读的已配置模型.*v1 · 当前不可读/});
+  fireEvent.click(within(row).getByRole('button', {name: '从草稿移除'}));
+  expect(screen.queryByText('v1 · 当前不可读')).not.toBeInTheDocument();
+  expect(api.updateWorkspaceAi).not.toHaveBeenCalled();
+});
+
 function ChangeTarget({done}: { done: () => void }) {
   const navigation = useConfigurationNavigation();
   return <button type="button" onClick={() => navigation.request(done)}>更换 AI 目标</button>;

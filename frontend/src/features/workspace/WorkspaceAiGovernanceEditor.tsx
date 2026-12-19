@@ -301,7 +301,7 @@ export default function WorkspaceAiGovernanceEditor({
   });
   const savedRules = ruleView?.configuration?.rules;
   const rateByKey = new Map(rates.map(rate => [refKey(rate.rate), rate]));
-  const modelRows = models.map((selection, index) => ({selection, model: readModel(selection), index}));
+  const modelRows = models.map(selection => ({selection, model: readModel(selection)}));
   const modelLabel = (model: AiModel) => `${model.name} · ${model.kind === 'PERSONAL' ? '个人' : '租户'} · ${model.binding.version}`;
   const modelChanges = [...savedSelections.filter(item => !models.some(next => next.resourceId === item.resourceId
     && refKey(next.binding) === refKey(item.binding))).map(item => ({item, action: '移除'})),
@@ -411,12 +411,12 @@ export default function WorkspaceAiGovernanceEditor({
             </Form.Item>
           </Form>
           <Table size="small" pagination={false} scroll={{x: 590}}
-                 rowKey={row => row.model ? refKey(row.model.binding) : `unreadable-${row.index}`}
+                 rowKey={row => JSON.stringify([row.selection.resourceId, refKey(row.selection.binding)])}
                  dataSource={modelRows} locale={{emptyText: '尚未选择模型版本。'}} columns={[
             {title: '模型', key: 'name', render: (_, row) => row.model?.name ?? '当前不可读的已配置模型'},
             {
-              title: '固定版本', key: 'version', render: (_, row) => row.model
-                ? `${row.model.binding.version}${row.model.versionDisabled ? ' · 已停用' : ''}` : '未核验'
+              title: '固定版本', key: 'version', render: (_, row) =>
+                `${row.selection.binding.version}${!row.model ? ' · 当前不可读' : row.model.versionDisabled ? ' · 已停用' : ''}`
             },
             {
               title: '精确费率', key: 'rate', render: (_, row) => row.model

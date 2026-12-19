@@ -126,6 +126,19 @@ public final class R2dbcModelAclOperations {
         return withManagedAcl(authentication, scope, ref, (root, grants) -> DefaultResourceAccessService.view(root));
     }
 
+    public record ManagedAccess(AccessView access, List<GrantView> sharedGrants) {
+    }
+
+    public Mono<ManagedAccess> getWithSharedGrants(Authentication authentication, Scope scope, ResourceRef ref) {
+        return withManagedAcl(authentication, scope, ref, (root, grants) -> {
+            List<GrantView> sharedGrants = root.visibility() == ResourceVisibilityEnum.SPACE_SHARED ? grants.stream()
+                    .filter(grant -> grant.state() == GrantStateEnum.ACTIVE && grant.source() == GrantSourceEnum.SHARE
+                            && grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE))
+                    .map(DefaultResourceAccessService::view).toList() : List.of();
+            return new ManagedAccess(DefaultResourceAccessService.view(root), sharedGrants);
+        });
+    }
+
     public Mono<PageResult<GrantView>> list(Authentication authentication, Scope scope, ResourceRef ref, PageQuery query) {
         return withManagedAcl(authentication, scope, ref, (root, grants) -> {
             long offset = Math.multiplyExact(query.current() - 1, query.size());

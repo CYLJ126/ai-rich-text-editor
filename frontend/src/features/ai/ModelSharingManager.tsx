@@ -1,11 +1,12 @@
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, Card, Checkbox, Flex, Input, Popconfirm, Select, Table, Typography,} from 'antd';
+import {Alert, Button, Card, Flex, Popconfirm, Select, Typography,} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
 import {listManagedModels, type ManagedModel,} from '@/services/platform/model';
 import {browseAccessibleWorkspaces, type WorkspaceScope,} from '@/services/platform/workspace';
 import * as api from '@/services/platform/modelSharing';
 import type {BrowserContext} from './storage';
+import ModelActionAuthorization from './ModelActionAuthorization';
 import {
   newSharingOperation,
   readSharingOperation,
@@ -22,16 +23,7 @@ type Props = {
   onCreated?: (resourceId: string) => void;
   onUnsafeChange?: (value: boolean) => void;
 };
-const actionNames: Record<string, string> = {
-  'model:read': '读取',
-  'model:edit': '编辑',
-  'model:validate': '验证',
-  'model:publish': '发布',
-  'model:use': '使用',
-  'model:disable': '停用',
-  'model:share': '分享',
-  'resource:access:manage': '管理授权',
-};
+
 export default function ModelSharingManager(props: Props) {
   return (
     <Manager
@@ -45,12 +37,6 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
   const [restored] = useState(() => readSharingOperation(context));
   const operation = useRef<SharingOperation | null>(restored.operation);
   const initial = restored.operation?.command;
-  const originalRule =
-    initial?.kind === 'grant'
-      ? initial.request
-      : initial?.kind === 'visibility'
-        ? initial.request.sharedGrants[0]
-        : undefined;
   const initialId =
     initial && initial.kind !== 'create'
       ? 'target' in initial.request
@@ -72,6 +58,9 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
   const [grants, setGrants] = useState<api.ModelGrant[]>([]);
   const [grantPage, setGrantPage] = useState(1);
   const [grantTotal, setGrantTotal] = useState(0);
+  const [grantPageSize, setGrantPageSize] = useState(20);
+  const [grantsUnavailable, setGrantsUnavailable] = useState(false);
+  const [aclRevision, setAclRevision] = useState(0);
   const [aclWorkspace, setAclWorkspace] = useState(
     initial && 'target' in initial.request
       ? initial.request.target.scope.workspaceId
@@ -86,30 +75,11 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
   const [name, setName] = useState(
     initial?.kind === 'create' ? initial.request.name : '',
   );
-  const [recipient, setRecipient] = useState(
-    originalRule?.recipient.kind === 'SUBJECT'
-      ? originalRule.recipient.subjectId
-      : '',
-  );
-  const [recipientKind, setRecipientKind] = useState<
-    'SUBJECT' | 'SPACE_ROLE' | 'SPACE'
-  >(originalRule?.recipient.kind ?? 'SUBJECT');
-  const [role, setRole] = useState<'OWNER' | 'ADMIN' | 'MEMBER' | 'GUEST'>(
-    originalRule?.recipient.kind === 'SPACE_ROLE'
-      ? originalRule.recipient.role
-      : 'MEMBER',
-  );
-  const [actions, setActions] = useState<
-    (typeof api.modelGrantActions)[number][]
-  >(originalRule?.actions ?? ['model:read', 'model:use']);
-  const [expiry, setExpiry] = useState(originalRule?.expiresAt ?? '');
   const [dirtyScopes, setDirtyScopes] = useState(initial?.kind === 'scopes');
   const [dirtyConsumers, setDirtyConsumers] = useState(
     initial?.kind === 'consumers',
   );
-  const [dirtyAcl, setDirtyAcl] = useState(
-    !!initial && ['grant', 'revoke', 'visibility'].includes(initial.kind),
-  );
+  const [dirtyAcl, setDirtyAcl] = useState(initial?.kind === 'grant' || initial?.kind === 'visibility');
   const dirty = useRef({scopes: false, consumers: false});
   dirty.current = {scopes: dirtyScopes, consumers: dirtyConsumers};
   const [loading, setLoading] = useState(false);
@@ -132,17 +102,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
   useConfigurationDraft({
     group: 'models', label: '模型授权修改',
     status: blocked ? 'blocked' : saving ? 'submitting' : pending ? 'pending' : dirtyScopes || dirtyConsumers || dirtyAcl || !!name ? 'dirty' : 'clean',
-    discard: async () => {
-      setName('');
-      setDirtyScopes(false);
-      setDirtyConsumers(false);
-      setDirtyAcl(false);
-      dirty.current = {scopes: false, consumers: false};
-      setRecipient('');
-      setExpiry('');
-      if (selected) return load();
-      return true;
-    }
+    discard
   });
 
   const model = suppliedModel?.resourceId === selected ? suppliedModel : records.find((record) => record.resourceId === selected);
@@ -263,6 +223,16 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
     }
   }
 
+  async function discard() {
+    setName('');
+    setDirtyScopes(false);
+    setDirtyConsumers(false);
+    setDirtyAcl(false);
+    setAclRevision(value => value + 1);
+    dirty.current = {scopes: false, consumers: false};
+    return selected ? load() : true;
+  }
+
   async function load(id = selected, scope = aclScope, page = 1) {
     reader.current?.abort();
     const controller = new AbortController();
@@ -274,8 +244,9 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       api.listModelGrants(scope, id, page, {signal: controller.signal}),
     ]);
     if (!live.current || controller.signal.aborted) return false;
-    if (values[0].status === 'fulfilled') setAccess(values[0].value);
-    else {
+    if (values[0].status === 'fulfilled') {
+      setAccess(values[0].value);
+    } else {
       setAccess(undefined);
       setError(failure(values[0].reason));
     }
@@ -283,9 +254,12 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       setGrants(values[1].value.records);
       setGrantTotal(values[1].value.total);
       setGrantPage(page);
+      setGrantPageSize(values[1].value.size);
+      setGrantsUnavailable(false);
     } else {
       setGrants([]);
       setGrantTotal(0);
+      setGrantsUnavailable(true);
     }
     let policyOk = true;
     const current = suppliedModel?.resourceId === id ? suppliedModel : records.find((r) => r.resourceId === id);
@@ -310,7 +284,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       setLoading(false);
       setStale(false);
     }
-    return values[0].status === 'fulfilled' && policyOk;
+    return values.every(value => value.status === 'fulfilled') && policyOk;
   }
 
   useEffect(() => {
@@ -334,12 +308,17 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
     };
   }, []);
   useEffect(() => {
-    if (selected) void load();
-    else {
+    if (selected) {
+      const request = operation.current?.command.request;
+      const scope = request && 'target' in request && request.target.resourceId === selected
+        ? request.target.scope : context.scope;
+      setAclWorkspace(scope.workspaceId);
+      void load(selected, scope);
+    } else {
       setAccess(undefined);
       setSharing(undefined);
     }
-  }, [selected, aclWorkspace, model?.ownershipType]);
+  }, [selected, model?.ownershipType]);
 
   async function run(command?: api.SharingCommand) {
     if (
@@ -381,7 +360,10 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
         dirty.current.consumers = false;
         setDirtyConsumers(false);
       }
-      if (['grant', 'revoke', 'visibility'].includes(kind)) setDirtyAcl(false);
+      if (kind === 'grant' || kind === 'visibility') {
+        setDirtyAcl(false);
+        setAclRevision(value => value + 1);
+      }
       if (created) {
         setName('');
         setSelected(created.resourceId);
@@ -450,6 +432,11 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       spaces.find((s) => s.scope.workspaceId === value)?.name ??
       `已配置空间 · ${value}`,
   }));
+  const actionSpaces = [...spaceOptions];
+  for (const grant of access?.sharedGrants ?? []) {
+    const workspaceId = grant.recipient.scope.workspaceId;
+    if (!actionSpaces.some(space => space.value === workspaceId)) actionSpaces.push({value: workspaceId, label: workspaceId});
+  }
   const memberOptions = [
     ...new Set([
       ...members.filter((m) => m.state === 'ACTIVE').map((m) => m.subjectId),
@@ -653,252 +640,21 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
           </Flex>
         </Card>
       )}
-      {selected && (
-        <Card size="small" title="模型动作授权">
-          <Flex vertical gap={10}>
-            <Typography.Text>
-              角色和空间共享针对所选授权空间；租户模型还须在上方允许该空间。
-            </Typography.Text>
-            <Select
-              aria-label="授权所在空间"
-              value={aclWorkspace}
-              options={
-                model?.ownershipType === 'TENANT'
-                  ? spaceOptions
-                  : spaceOptions.filter(
-                    (s) => s.value === context.scope.workspaceId,
-                  )
-              }
-              disabled={locked || dirtyAcl || dirtyScopes || dirtyConsumers}
-              onChange={setAclWorkspace}
-            />
-            {access && (
-              <>
-                <Typography.Text>
-                  访问模式 {access.visibility} · ACL 版本 {access.aclVersion}
-                </Typography.Text>
-                <Select
-                  aria-label="授权目标类型"
-                  value={recipientKind}
-                  disabled={locked}
-                  options={[
-                    {value: 'SUBJECT', label: '指定成员'},
-                    {value: 'SPACE_ROLE', label: '空间角色'},
-                    {value: 'SPACE', label: '整个空间'},
-                  ]}
-                  onChange={(value) => {
-                    setRecipientKind(value);
-                    setDirtyAcl(true);
-                  }}
-                />
-                {recipientKind === 'SUBJECT' && (
-                  <Input
-                    aria-label="接收成员稳定主体 ID"
-                    value={recipient}
-                    disabled={locked}
-                    onChange={(e) => {
-                      setRecipient(e.target.value);
-                      setDirtyAcl(true);
-                    }}
-                  />
-                )}
-                {recipientKind === 'SUBJECT' && !!members.length && (
-                  <Select
-                    aria-label="从租户成员选择接收方"
-                    value={recipient || undefined}
-                    options={memberOptions}
-                    fieldNames={{label: 'displayName'}}
-                    disabled={locked}
-                    onChange={(value) => {
-                      setRecipient(value);
-                      setDirtyAcl(true);
-                    }}
-                  />
-                )}
-                {recipientKind === 'SPACE_ROLE' && (
-                  <Select
-                    aria-label="共享角色"
-                    value={role}
-                    options={['OWNER', 'ADMIN', 'MEMBER', 'GUEST'].map(
-                      (value) => ({value}),
-                    )}
-                    disabled={locked}
-                    onChange={(value) => {
-                      setRole(value);
-                      setDirtyAcl(true);
-                    }}
-                  />
-                )}
-                <Checkbox.Group
-                  aria-label="授予的模型动作"
-                  value={actions}
-                  disabled={locked}
-                  options={api.modelGrantActions.map((value) => ({
-                    value,
-                    label: actionNames[value],
-                  }))}
-                  onChange={(values) => {
-                    setActions(values);
-                    setDirtyAcl(true);
-                  }}
-                />
-                <Input
-                  aria-label="授权到期时间"
-                  value={expiry}
-                  placeholder="可选 ISO 时间，例如 2027-01-01T00:00:00Z"
-                  disabled={locked}
-                  onChange={(e) => {
-                    setExpiry(e.target.value);
-                    setDirtyAcl(true);
-                  }}
-                />
-                <Popconfirm
-                  title={
-                    recipientKind === 'SUBJECT'
-                      ? '确认授予这些动作？不会转交凭据用途。'
-                      : '替换现有模式共享规则？独立主体授权保留。'
-                  }
-                  onConfirm={() => {
-                    const rule = {
-                      recipient:
-                        recipientKind === 'SUBJECT'
-                          ? {kind: 'SUBJECT' as const, subjectId: recipient}
-                          : recipientKind === 'SPACE_ROLE'
-                            ? {kind: 'SPACE_ROLE' as const, role}
-                            : {kind: 'SPACE' as const},
-                      actions,
-                      ...(expiry ? {expiresAt: expiry} : {}),
-                    };
-                    submit(
-                      recipientKind === 'SUBJECT'
-                        ? {
-                          kind: 'grant',
-                          request: {
-                            target,
-                            expectedAclVersion: access.aclVersion,
-                            ...rule,
-                          },
-                        }
-                        : {
-                          kind: 'visibility',
-                          request: {
-                            target,
-                            expectedAclVersion: access.aclVersion,
-                            visibility: 'SPACE_SHARED',
-                            sharedGrants: [rule],
-                          },
-                        },
-                    );
-                  }}
-                >
-                  <Button
-                    disabled={
-                      locked ||
-                      stale ||
-                      !actions.length ||
-                      (recipientKind === 'SUBJECT' && !recipient)
-                    }
-                  >
-                    保存模型动作授权
-                  </Button>
-                </Popconfirm>
-                <Popconfirm
-                  title="关闭模式共享？所有独立主体授权保留。"
-                  onConfirm={() =>
-                    submit({
-                      kind: 'visibility',
-                      request: {
-                        target,
-                        expectedAclVersion: access.aclVersion,
-                        visibility: 'EXPLICIT',
-                        sharedGrants: [],
-                      },
-                    })
-                  }
-                >
-                  <Button
-                    disabled={
-                      locked || stale || access.visibility !== 'SPACE_SHARED'
-                    }
-                  >
-                    关闭模式共享
-                  </Button>
-                </Popconfirm>
-                <Table
-                  rowKey="id"
-                  size="small"
-                  pagination={false}
-                  scroll={{x: true}}
-                  dataSource={grants}
-                  columns={[
-                    {
-                      title: '接收方',
-                      render: (_, g) =>
-                        g.recipient.subjectId ??
-                        `${g.recipient.scope?.workspaceId ?? ''} · ${g.recipient.role ?? '整个空间'}`,
-                    },
-                    {title: '动作', dataIndex: 'action'},
-                    {title: '状态', dataIndex: 'state'},
-                    {title: '到期', dataIndex: 'expiresAt'},
-                    {
-                      title: '操作',
-                      render: (_, g) => (
-                        <Popconfirm
-                          title="撤销此条独立授权？其他允许来源保留。"
-                          onConfirm={() =>
-                            submit({
-                              kind: 'revoke',
-                              request: {
-                                target,
-                                grantId: g.id,
-                                expectedAclVersion: access.aclVersion,
-                                expectedGrantVersion: g.version,
-                              },
-                            })
-                          }
-                        >
-                          <Button
-                            danger
-                            disabled={locked || stale || g.state !== 'ACTIVE'}
-                          >
-                            撤销
-                          </Button>
-                        </Popconfirm>
-                      ),
-                    },
-                  ]}
-                />
-                <Flex gap={8}>
-                  <Button
-                    disabled={locked || grantPage <= 1}
-                    onClick={() => void load(selected, aclScope, grantPage - 1)}
-                  >
-                    上一页授权
-                  </Button>
-                  <Button
-                    disabled={locked || grantPage * 20 >= grantTotal}
-                    onClick={() => void load(selected, aclScope, grantPage + 1)}
-                  >
-                    下一页授权
-                  </Button>
-                </Flex>
-              </>
-            )}
-          </Flex>
-        </Card>
-      )}
+      {selected && <ModelActionAuthorization key={`${selected}:${aclRevision}`}
+        access={access?.resource.resourceId === selected ? access : undefined} target={target}
+        tenantModel={model?.ownershipType === 'TENANT'}
+        spaces={actionSpaces} members={memberOptions} grants={grants}
+        page={grantPage} total={grantTotal} pageSize={grantPageSize} grantsUnavailable={grantsUnavailable}
+        locked={locked} stale={stale} originalCommand={aclRevision === 0 && selected === initialId ? initial : undefined} onDirty={setDirtyAcl}
+        onReadSpace={workspaceId => {
+          setAclWorkspace(workspaceId);
+          void load(selected, {...aclScope, workspaceId});
+        }}
+        onPage={page => void load(selected, aclScope, page)} onSubmit={submit}/>}
       {(dirtyScopes || dirtyConsumers || dirtyAcl) && (
         <Button
           disabled={locked}
-          onClick={() => {
-            setDirtyScopes(false);
-            setDirtyConsumers(false);
-            setDirtyAcl(false);
-            dirty.current = {scopes: false, consumers: false};
-            setRecipient('');
-            setExpiry('');
-            if (selected) void load();
-          }}
+          onClick={() => void discard()}
         >
           放弃未保存授权草稿并重读
         </Button>

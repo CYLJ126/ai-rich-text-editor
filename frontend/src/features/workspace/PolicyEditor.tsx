@@ -36,7 +36,7 @@ import {confirmedWorkspaceVersion, type WorkspaceVersionChange} from './workspac
 type Props = {
   userId: string; scope: PolicyScope; kind: PolicyKind; workspaceName?: string; refreshRevision?: number;
   versionChange?: WorkspaceVersionChange;
-  ceiling?: TenantPolicyView | null;
+  workspacePolicyLink?: React.ReactNode;
   focus?: { field: PolicyField };
   afterSave?: React.ReactNode;
   onUnsafeChange?: (unsafe: boolean) => void; onSaved?: (change?: WorkspaceVersionChange) => void;
@@ -55,7 +55,7 @@ function Editor({
                   kind,
                   workspaceName,
                   refreshRevision = 0,
-                  versionChange, ceiling, focus,
+                  versionChange, workspacePolicyLink, focus,
                   afterSave,
                   onUnsafeChange,
                   onSaved,
@@ -68,6 +68,8 @@ function Editor({
   const [pending, setPending] = useState(pendingRef.current);
   const [blocked, setBlocked] = useState(restored.blocked);
   const [snapshot, setSnapshot] = useState<PolicySnapshot | null>(null);
+  const [ceiling, setCeiling] = useState<TenantPolicyView>();
+  const [ceilingStatus, setCeilingStatus] = useState<'denied' | 'error' | 'mismatch'>();
   const [directory, setDirectory] = useState<PolicyConnectionOptions>();
   const [directoryFailed, setDirectoryFailed] = useState(false);
   const [preview, setPreview] = useState<PolicyPreview | null>(null);
@@ -89,8 +91,7 @@ function Editor({
   const unsafe = dirty || !!pending || blocked || saving || previewing;
   const locked = loading || saving || !!pending || blocked || previewing;
   const changes = snapshot ? policyChanges(snapshot, draft) : [];
-  const ceilingChanged = snapshot?.kind === 'workspace' && !!ceiling
-    && ceiling.policy.version > snapshot.value.tenantPolicyVersion;
+  const ceilingChanged = ceilingStatus === 'mismatch';
   const requiresRefresh = stale || ceilingChanged;
   useConfigurationDraft({
     group: kind === 'tenant' ? 'tenant-policy' : 'space-policy', label: kind === 'tenant' ? '租户政策' : '空间政策',
@@ -157,16 +158,47 @@ function Editor({
     setLoading(true);
     setError('');
     setNotice('');
+    if (kind === 'workspace') {
+      setCeiling(undefined);
+      setCeilingStatus(undefined);
+    }
     try {
-      const value = await getPolicy(kind, scope, {signal: controller.signal});
+      const options = {signal: controller.signal};
+      const readCeiling = () => getPolicy('tenant', {tenantId: scope.tenantId}, options)
+        .then(result => ({value: result.kind === 'tenant' ? result.value : undefined} as const), (error: unknown) => ({error} as const));
+      const [policy, upper] = await Promise.allSettled([
+        getPolicy(kind, scope, options), kind === 'workspace' ? readCeiling() : undefined,
+      ]);
       if (!live.current || controller.signal.aborted) return false;
+      let limit = upper.status === 'fulfilled' ? upper.value : undefined;
+      if (limit && 'value' in limit) setCeiling(limit.value);
+      if (limit && 'error' in limit) setCeilingStatus(limit.error instanceof AiApiError && [403, 404].includes(limit.error.httpStatus) ? 'denied' : 'error');
+      if (policy.status === 'rejected') throw policy.reason;
+      let value = policy.value;
+      if (value.kind === 'workspace' && limit && 'value' in limit && limit.value) {
+        if (limit.value.policy.version > value.value.tenantPolicyVersion) value = await getPolicy(kind, scope, options);
+        else if (limit.value.policy.version < value.value.tenantPolicyVersion) limit = await readCeiling();
+      }
+      if (!live.current || controller.signal.aborted) return false;
+      const currentCeiling = limit && 'value' in limit ? limit.value : undefined;
       setSnapshot(value);
+      setCeiling(currentCeiling);
+      setCeilingStatus(currentCeiling && value.kind === 'workspace'
+        && currentCeiling.policy.version !== value.value.tenantPolicyVersion ? 'mismatch'
+        : limit && 'error' in limit ? limit.error instanceof AiApiError && [403, 404].includes(limit.error.httpStatus)
+          ? 'denied' : 'error' : undefined);
       const original = pendingRef.current?.command;
       form.setFieldsValue(preserved ?? (original ? policyRulesForm(original.request.rules,
         original.kind === 'tenant' ? original.request.membersMayCreateWorkspace : undefined) : toPolicyForm(value)));
       setDirty(keepDraft);
       setStale(false);
-      if (preserved) setNotice('已读取最新版本并保留完整草稿。保存将以草稿替换当前政策，请核对下方变更预览。');
+      if (preserved) {
+        const previous = snapshot?.value.policy.version;
+        const changed = previous !== value.value.policy.version || snapshot?.kind === 'workspace' && value.kind === 'workspace'
+          && snapshot.value.tenantPolicyVersion !== value.value.tenantPolicyVersion;
+        setNotice(changed ? '服务器政策版本已更新，完整草稿已保留。请核对下方变更预览后再保存。'
+          : '已重新读取政策并保留完整草稿。');
+      }
       callbacks.current.onSnapshot?.(value);
       void getPolicyConnectionOptions(kind, scope, {signal: controller.signal}).then(options => {
         if (live.current && !controller.signal.aborted) setDirectory(options);
@@ -176,7 +208,8 @@ function Editor({
       return true;
     } catch (error) {
       if (live.current && !controller.signal.aborted) {
-        setSnapshot(null);
+        if (error instanceof AiApiError && [401, 403, 404].includes(error.httpStatus)) setSnapshot(null);
+        setStale(true);
         setError(failure(error));
         callbacks.current.onSnapshot?.(null);
       }
@@ -376,21 +409,23 @@ function Editor({
       {error && <Alert type="warning" showIcon title={error}/>}
       {kind === 'workspace' && error && !snapshot && <Alert type="info" title="当前政策效果未知。"/>}
       {notice && <Alert type={stale ? 'warning' : 'info'} showIcon title={notice}/>}
-      {ceilingChanged && <Alert type="warning" title="已读到更新的租户上限。请重新读取空间政策后继续。"/>}
+      {ceilingChanged && <Alert type="warning" title="租户上限与空间政策的版本暂未对齐，请刷新政策效果后继续。"/>}
+      {ceilingStatus === 'error' && <Alert type="warning" title="租户上限暂时无法读取。可查看服务端已返回的空间政策效果。"/>}
+      {ceilingStatus === 'denied' && <Typography.Text type="secondary">你当前无权查看完整租户政策。可查看本空间的政策效果。</Typography.Text>}
       {pending && <Card title="待确认政策操作" size="small">
         <Typography.Paragraph>保留原目标、完整规则和操作键；刷新后不自动提交，重试不会重复更新政策。</Typography.Paragraph>
         <Button aria-label="重试确认原政策操作" loading={saving} disabled={blocked}
                 onClick={() => void run()}>重试确认原政策操作</Button>
       </Card>}
       <Flex gap={8} wrap>
-        {dirty ? <>
-          <Button aria-label="读取最新版本并保留草稿" disabled={locked}
-                  onClick={() => void load(true)}>读取最新版本并保留草稿</Button>
+        <Button aria-busy={loading} disabled={locked}
+                onClick={() => void load(dirty)}>{kind === 'tenant' ? '刷新政策' : '刷新政策效果'}</Button>
+        {kind === 'workspace' && ceiling && workspacePolicyLink}
+        {dirty &&
           <Popconfirm title="放弃未保存修改并读取当前政策？" onConfirm={() => load()}>
-            <Button disabled={locked}>放弃修改并重新读取</Button>
+            <Button type="text" disabled={locked}>放弃草稿</Button>
           </Popconfirm>
-        </> : <Button aria-label="重新读取政策" loading={loading} disabled={saving || !!pending || blocked}
-                      onClick={() => void load()}>重新读取政策</Button>}
+        }
       </Flex>
       {snapshot ? <>
         <Descriptions size="small" column={2} items={[
@@ -406,6 +441,7 @@ function Editor({
           }] : []),
         ]}/>
         {snapshot.kind === 'workspace' && <PolicyEffectTable snapshot={snapshot.value} ceiling={ceiling}
+                                                             ceilingStatus={ceilingStatus}
                                                              preview={preview} focus={focus} stale={requiresRefresh}/>}
         <Card size="small" title={kind === 'workspace' ? '本空间设置' : undefined}>
           <Form form={form} name={`workspace-policy-${kind}`} layout="vertical" disabled={locked}
