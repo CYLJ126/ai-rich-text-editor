@@ -410,6 +410,7 @@ const UserForm: React.FC = () => {
           onSubmit={handleSubmit}
           onCancel={handleCancel}
           mode={mode}
+          showSuccessMessage={mode !== 'create'}
           size="medium"
           columns={3}
           submitText={

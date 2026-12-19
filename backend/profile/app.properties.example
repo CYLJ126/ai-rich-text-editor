@@ -30,7 +30,8 @@ security.sm2.publicKey=your-sm2-public-key-here
 jwt.base64-secret-key=
 # 也可在运行目录的 config/application.properties、环境变量 JWT_BASE64_SECRET_KEY
 # 或启动参数 --jwt.base64-secret-key=... 中提供，启动时配置优先于构建默认值。
-# jwt.default-password 仅在创建新用户时需要，也可由 JWT_DEFAULT_PASSWORD 注入。
+# 取消注释可覆盖 common.properties 中的新建用户初始密码。运行时 JWT_DEFAULT_PASSWORD 优先。
+# jwt.default-password=
 # jwt.session-ttl 默认 2h，可在同一外置配置文件中覆盖。
 # ============= 安全与 JWT 配置 end =============
 

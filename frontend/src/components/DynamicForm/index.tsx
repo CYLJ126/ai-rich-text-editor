@@ -48,6 +48,7 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
   size = 'medium',
   columns = 2,
   submitText = i18nText('app.common.dynamicform.6614bb9f'),
+  showSuccessMessage = true,
   cancelText = i18nText('app.common.dynamicform.665a89dd'),
   submitShortcut = 'Ctrl+S',
   cancelShortcut = 'Escape',
@@ -516,17 +517,19 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
 
       if (onSubmit) {
         await onSubmit(transformedValues);
-        message
-          .success(
-            i18nText('app.common.dynamicform.3f1de104', {
-              value0: i18nText(
-                mode === 'create'
-                  ? 'app.common.dynamicform.3d950905'
-                  : 'app.common.dynamicform.881e9e21',
-              ),
-            }),
-          )
-          .then();
+        if (showSuccessMessage) {
+          message
+            .success(
+              i18nText('app.common.dynamicform.3f1de104', {
+                value0: i18nText(
+                  mode === 'create'
+                    ? 'app.common.dynamicform.3d950905'
+                    : 'app.common.dynamicform.881e9e21',
+                ),
+              }),
+            )
+            .then();
+        }
       }
     } catch (error) {
       console.error('Submit error:', error);

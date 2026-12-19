@@ -71,6 +71,7 @@ export interface DynamicFormProps {
   size?: 'small' | 'medium' | 'large';
   columns?: 2 | 3 | 4;
   submitText?: string;
+  showSuccessMessage?: boolean;
   cancelText?: string;
   submitShortcut?: string; // 如 'Ctrl+S'
   cancelShortcut?: string; // 如 'Escape'

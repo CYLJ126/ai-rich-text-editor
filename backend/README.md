@@ -24,6 +24,9 @@ ARTE 后端使用 Java 21、Spring Boot WebFlux 和 R2DBC。`arte-app` 负责启
 - JWT 密钥可配置在 `profile/app.properties` 的 `jwt.base64-secret-key` 中，修改后需重新执行 Maven
   资源过滤并重启。该值会写入构建产物；也可在启动时通过环境变量 `JWT_BASE64_SECRET_KEY`、外置 Spring
   配置或参数 `--jwt.base64-secret-key=...` 提供并覆盖构建值。
+- 本地创建用户的初始密码取自 `profile/common.properties`，可在 `profile/app.properties` 设置 `jwt.default-password` 覆盖。
+  修改后重新执行 Maven `process-resources` 并重启 IDEA 中的后端。该值会写入本地构建资源，运行时环境变量 `JWT_DEFAULT_PASSWORD` 优先。
+  Docker Compose 部署可在 `deploy/.env` 设置 `JWT_DEFAULT_PASSWORD`。
 - 从仓库根目录运行以下打包命令，制品位于 `backend/arte-app/target/arte-app-boot.jar`。调试配置经 Maven
   过滤写入构建资源，本地制品按本机配置管理。发布镜像构建见 [Docker 源码构建](../deploy/readme.md#从当前源码构建)。
 
