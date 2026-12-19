@@ -74,7 +74,7 @@ public class ModelSharingController {
         }
     }
 
-    public record Member(String subjectId, String role, String state) {
+    public record Member(String subjectId, String displayName, String role, String state) {
     }
 
     private <T> ResultContext<T> ok(T value, Locale locale) {
@@ -96,7 +96,7 @@ public class ModelSharingController {
     public Mono<ResultContext<PageResult<Member>>> members(Authentication auth, @Valid @RequestBody Members request, Locale locale) {
         var page = new PageQuery(request.current(), 100);
         return queries.sharingMembers(auth, request.scope(), page).map(values -> ok(PlatformHttpViews.page(values,
-                value -> new Member(value.subjectId(), value.role().name(), value.state().name())), locale));
+                value -> new Member(value.subjectId(), value.displayName(), value.role().name(), value.state().name())), locale));
     }
 
     @PostMapping("/getModelSharing")

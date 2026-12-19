@@ -129,12 +129,16 @@ export async function listModelGrants(scope: WorkspaceScope, resourceId: string,
   return value;
 }
 
+const memberSchema = z.object({
+  subjectId: id,
+  displayName: z.string().nullish(),
+  role: z.string(),
+  state: z.string()
+});
+export type ModelSharingMember = z.infer<typeof memberSchema>;
+
 export const listTenantModelMembers = (scope: WorkspaceScope, current = 1, options?: AiRequestOptions) =>
-  call('ai/model-sharing', 'listTenantModelMembers', {scope, current}, page(z.object({
-    subjectId: id,
-    role: z.string(),
-    state: z.string()
-  })), options);
+  call('ai/model-sharing', 'listTenantModelMembers', {scope, current}, page(memberSchema), options);
 
 export async function executeSharingCommand(command: SharingCommand, key: string) {
   requireIdempotencyKey(key);

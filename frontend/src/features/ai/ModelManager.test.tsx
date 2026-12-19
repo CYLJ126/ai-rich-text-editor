@@ -476,17 +476,38 @@ it('stops publication if the original validation has become stale since the deta
   expect(vi.mocked(api.executeModelCommand).mock.calls.map(([command]) => command.kind)).toEqual(['validate']);
 });
 
-it('guides a saved draft without a credential to the key section', async () => {
+it.each(['MISSING', 'REVOKED'] as const)('keeps the input hint for a credential in state %s', async state => {
   vi.mocked(api.getModelDraft).mockResolvedValue(response({
     ...draft,
-    credential: {...draft.credential, state: 'MISSING', version: 0}
+    credential: {...draft.credential, state, version: state === 'MISSING' ? 0 : draft.credential.version}
   }));
   manager();
   await open();
+  expect(screen.getByLabelText('个人 API 密钥')).toHaveAttribute('placeholder', '仅输入本人提供的密钥');
   const next = screen.getByRole('button', {name: '前往维护密钥'});
   fireEvent.click(next);
   expect(screen.getByRole('region', {name: '密钥'})).toHaveFocus();
   expect(screen.getByRole('button', {name: '验证当前连接'})).toBeDisabled();
+});
+
+it.each([
+  {ownershipType: 'WORKSPACE', inputName: '个人 API 密钥', saveName: '保存或替换本人密钥'},
+  {ownershipType: 'TENANT', inputName: '租户 API 密钥', saveName: '保存或替换租户密钥'}
+] as const)('shows a placeholder for a configured $ownershipType credential', async ({ownershipType, inputName, saveName}) => {
+  vi.mocked(api.getManagedModel).mockResolvedValue(response({...model, ownershipType}));
+  manager();
+  await open();
+  const input = screen.getByLabelText(inputName);
+  const save = screen.getByRole('button', {name: saveName});
+  expect(input).toHaveAttribute('placeholder', '••••••••');
+  expect(input).toHaveValue('');
+  expect(save).toBeDisabled();
+  fireEvent.change(input, {target: {value: 'replacement-key'}});
+  expect(input).toHaveValue('replacement-key');
+  expect(save).toBeEnabled();
+  fireEvent.change(input, {target: {value: ''}});
+  expect(save).toBeDisabled();
+  expect(api.executeModelCommand).not.toHaveBeenCalled();
 });
 
 it('recovers an uncertain save with its original request and key after remount without auto-submit', async () => {

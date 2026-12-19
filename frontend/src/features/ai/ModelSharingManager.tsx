@@ -64,9 +64,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
   const [selected, setSelected] = useState(initialId || suppliedModel?.resourceId || '');
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [spaceCursor, setSpaceCursor] = useState<string | null>(null);
-  const [members, setMembers] = useState<
-    { subjectId: string; role: string; state: string }[]
-  >([]);
+  const [members, setMembers] = useState<api.ModelSharingMember[]>([]);
   const [memberPage, setMemberPage] = useState(0);
   const [moreMembers, setMoreMembers] = useState(true);
   const [sharing, setSharing] = useState<api.SharingView>();
@@ -457,10 +455,14 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       ...members.filter((m) => m.state === 'ACTIVE').map((m) => m.subjectId),
       ...subjectIds,
     ]),
-  ].map((value) => ({
-    value,
-    label: `${members.find((m) => m.subjectId === value)?.role ?? '成员'} · ${value}`,
-  }));
+  ].map((value) => {
+    const member = members.find((m) => m.subjectId === value);
+    return {
+      value,
+      label: `${member?.role ?? '成员'} · ${value}`,
+      displayName: member?.displayName?.trim() || value,
+    };
+  });
   return (
     <Flex vertical gap={16} aria-label="模型授权与使用范围">
       <Typography.Paragraph>
@@ -705,6 +707,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
                     aria-label="从租户成员选择接收方"
                     value={recipient || undefined}
                     options={memberOptions}
+                    fieldNames={{label: 'displayName'}}
                     disabled={locked}
                     onChange={(value) => {
                       setRecipient(value);

@@ -46,7 +46,8 @@ class ModelSharingTestConfiguration {
     static ModelSharingController controller(PlatformAuthenticatedExecutor executor, DefaultModelSharingService service) {
         var modelAcl = mock(R2dbcModelAclOperations.class);
         when(modelAcl.sharingMembers(nullable(Authentication.class), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0),
-                actor -> service.members(actor, call.getArgument(1), call.getArgument(2))));
+                actor -> service.members(actor, call.getArgument(1), call.getArgument(2)).map(member ->
+                        new R2dbcModelAclOperations.SharingMember(member.subjectId(), null, member.role(), member.state()))));
         when(modelAcl.managedSharing(nullable(Authentication.class), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0),
                 actor -> new R2dbcModelAclOperations.ManagedSharing(service.get(actor, call.getArgument(1), call.getArgument(2)),
                         service.credential(actor, call.getArgument(1), call.getArgument(2)),

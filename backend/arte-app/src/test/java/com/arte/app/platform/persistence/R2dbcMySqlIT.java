@@ -9151,6 +9151,7 @@ class R2dbcMySqlIT {
             var candidates = sharingHttp.members(auth, list, locale).block(DEADLINE).getData();
             assertEquals(1L, candidates.total());
             assertEquals(subject, candidates.records().getFirst().subjectId());
+            assertEquals(ACTOR, candidates.records().getFirst().displayName());
             assertEquals("OWNER", candidates.records().getFirst().role());
             var credential = new ModelDrafts.Credential(tenantRef, scope, new DefinitionRef("secret", RUN + "-opaque-reference", "v1"),
                     subject, "fixture-cipher-key", "fixture-ciphertext", false, 1, clock.instant(), ModelDrafts.CredentialKind.TENANT);

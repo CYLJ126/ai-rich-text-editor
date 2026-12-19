@@ -822,16 +822,26 @@ public final class R2dbcModelAclOperations {
         return draftState.updateCredential(credential, expected);
     }
 
-    public Mono<PageResult<TenantMembership>> sharingMembers(Authentication authentication, Scope scope, PageQuery page) {
+    public Mono<PageResult<SharingMember>> sharingMembers(Authentication authentication, Scope scope, PageQuery page) {
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
             var principal = current.actor().principal();
             return workspaces.lockGovernanceScopes(principal, List.of(scope))
                     .then(workspaces.currentTenantSnapshot(principal, scope.tenantId())).flatMap(snapshot -> {
                         var decision = DefaultRolePermissions.tenant(TENANT_MEMBER_MANAGE, snapshot);
                         if (decision != AccessReasonEnum.ALLOWED) return Mono.error(actionDenied(decision));
-                        return sharingMemberPage(scope.tenantId(), page);
+                        return sharingMemberPage(scope.tenantId(), page).flatMap(result -> Flux.fromIterable(result.records())
+                                .concatMap(member -> {
+                                    var name = member.state() == MembershipStateEnum.ACTIVE
+                                            ? identities.displayName(member.subjectId()) : Mono.<String>empty();
+                                    return name.singleOptional().map(displayName -> new SharingMember(member.subjectId(),
+                                            displayName.orElse(null), member.role(), member.state()));
+                                }, 1)
+                                .collectList().map(records -> new PageResult<>(result.current(), result.size(), result.total(), records)));
                     });
         }));
+    }
+
+    public record SharingMember(String subjectId, String displayName, TenantRoleEnum role, MembershipStateEnum state) {
     }
 
     private Mono<PageResult<TenantMembership>> sharingMemberPage(String tenant, PageQuery page) {

@@ -94,7 +94,7 @@ function buildModelItems(models: ManagedModel[], disabled: boolean): MasterDetai
     content: <Flex vertical gap={8}>
       <Typography.Text strong>{model.name}</Typography.Text>
       <Flex justify="end" wrap gap={6}>
-        <Tag color={model.ownershipType === 'TENANT' ? 'default' : 'blue'}
+        <Tag color={model.ownershipType === 'TENANT' ? '#15c2c2' : 'blue'}
              style={{marginInlineEnd: 0, ...(model.ownershipType !== 'TENANT' ? {color: '#2db7f5'} : {})}}>
           {model.ownershipType === 'TENANT' ? '租户模型' : '个人模型'}
         </Tag>
@@ -698,7 +698,8 @@ function ModelManager({
                                 disabled={disabled || !canCredential || !draft}
                                 visibilityToggle={false} autoComplete="new-password"
                                 maxLength={8192}
-                                placeholder={detail.model.ownershipType === 'TENANT' ? '仅输入有权提供给该租户使用的密钥' : '仅输入本人提供的密钥'}/>
+                                placeholder={credential?.state === 'CONFIGURED' ? '••••••••'
+                                  : detail.model.ownershipType === 'TENANT' ? '仅输入有权提供给该租户使用的密钥' : '仅输入本人提供的密钥'}/>
 
                 <Button disabled={disabled || dirty || !draft || !canCredential || !token}
                         loading={vm.saving && vm.pending?.kind === 'credential'}

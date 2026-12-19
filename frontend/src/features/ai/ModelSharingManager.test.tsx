@@ -51,8 +51,11 @@ beforeEach(() => {
   vi.mocked(api.listTenantModelMembers).mockResolvedValue({
     current: 1,
     size: 100,
-    total: 1,
-    records: [{subjectId: 'bob', role: 'MEMBER', state: 'ACTIVE'}]
+    total: 2,
+    records: [
+      {subjectId: 'bob', displayName: 'Bob Chen', role: 'MEMBER', state: 'ACTIVE'},
+      {subjectId: 'legacy-subject', role: 'MEMBER', state: 'ACTIVE'}
+    ]
   });
   vi.mocked(api.executeSharingCommand).mockImplementation(async command => {
     if (command.kind === 'create') return {...sharingModel, version: 0, name: command.request.name};
@@ -210,6 +213,29 @@ it('does not reapply an acknowledged operation when only the post-save read fail
   await screen.findByText('操作已确认保存，但最新内容读取失败；只需重新读取，不要重复提交。');
   expect(api.executeSharingCommand).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', {name: '重试确认原授权操作'})).not.toBeInTheDocument();
+});
+
+it('shows usernames in the action grant picker and submits the stable subject ID', async () => {
+  render(<ModelSharingManager context={sharingContext}/>);
+  await selectModel();
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '从租户成员选择接收方'}));
+  const member = await screen.findByText('Bob Chen');
+  expect(screen.getByRole('option', {name: 'legacy-subject'})).toBeInTheDocument();
+  fireEvent.click(member);
+  expect(screen.getByTitle('Bob Chen')).toBeInTheDocument();
+  expect(screen.getByRole('textbox', {name: '接收成员稳定主体 ID'})).toHaveValue('bob');
+
+  fireEvent.click(screen.getByRole('button', {name: '保存模型动作授权'}));
+  fireEvent.click(await screen.findByRole('button', {name: 'OK'}));
+  await waitFor(() => expect(api.executeSharingCommand).toHaveBeenCalledWith({
+    kind: 'grant',
+    request: {
+      target: {scope: sharingContext.scope, resourceType: 'model', resourceId: sharingModel.resourceId},
+      expectedAclVersion: sharingAccess.aclVersion,
+      recipient: {kind: 'SUBJECT', subjectId: 'bob'},
+      actions: ['model:read', 'model:use']
+    }
+  }, expect.any(String)));
 });
 
 it('loads tenant scope and consumer settings immediately from the embedded selected resource', async () => {
