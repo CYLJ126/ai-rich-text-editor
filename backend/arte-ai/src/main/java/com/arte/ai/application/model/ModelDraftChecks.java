@@ -102,6 +102,10 @@ public final class ModelDraftChecks {
 
     public static String associatedData(ResourceRef ref, Scope scope, String responsible, long version, CredentialKind kind) {
         String base = associatedData(ref, scope, responsible, version);
-        return kind == CredentialKind.PERSONAL ? base : DefaultCommandExecutor.digest(List.of("tenant-credential-v1", base));
+        return switch (kind) {
+            case PERSONAL -> base;
+            case TENANT -> DefaultCommandExecutor.digest(List.of("tenant-credential-v1", base));
+            case WORKSPACE -> DefaultCommandExecutor.digest(List.of("workspace-credential-v1", base));
+        };
     }
 }

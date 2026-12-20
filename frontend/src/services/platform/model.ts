@@ -56,7 +56,8 @@ const credentialSchema = z.object({
   resourceId: id,
   state: z.enum(['MISSING', 'CONFIGURED', 'REVOKED']),
   version,
-  mayMaintain: z.boolean(), kind: z.enum(['PERSONAL', 'TENANT']).optional(),
+  mayMaintain: z.boolean(), kind: z.enum(['PERSONAL', 'TENANT', 'WORKSPACE']).optional(),
+  workspaceUse: z.object({approved: z.boolean(), version: positive}).optional(),
 });
 export const modelDraftSchema = z.object({
   draft: draftSchema.nullable(), credential: credentialSchema, currentPublicationMatchesDraft: z.boolean().nullish(),
@@ -76,7 +77,7 @@ export const modelVersionSchema = z.object({
   linkedBy: id,
   linkedAt: z.string(),
   planRef: ref('model-plan').nullable(),
-  credentialKind: z.enum(['PERSONAL', 'TENANT']).nullable(),
+  credentialKind: z.enum(['PERSONAL', 'TENANT', 'WORKSPACE']).nullable(),
   enabled: z.boolean().optional(),
 });
 const templateSchema = z.object({reference: connectionRefSchema, providerId: id, protocol: ref('protocol')});
@@ -310,13 +311,17 @@ export const modelCommandSchema = z.discriminatedUnion('kind', [
     request: z.object({
       ...located,
       expectedVersion: version,
-      credentialKind: z.enum(['PERSONAL', 'TENANT']).optional()
+      credentialKind: z.enum(['PERSONAL', 'TENANT', 'WORKSPACE']).optional()
     }).strict()
   }).strict(),
   z.object({
     kind: z.literal('revoke'),
     key: id,
     request: z.object({...located, expectedVersion: positive}).strict()
+  }).strict(),
+  z.object({
+    kind: z.literal('credentialUse'), key: id,
+    request: z.object({...located, credentialVersion: positive, approvalVersion: version, approved: z.boolean()}).strict()
   }).strict(),
   z.object({
     kind: z.literal('validate'),
@@ -368,6 +373,13 @@ export async function executeModelCommand(command: ModelCommand, token?: string)
     }
     case 'revoke':
       return (await call('ai/model-draft', 'revokeModelCredential', request, receipt(credentialSchema), undefined, key)).body.data;
+    case 'credentialUse': {
+      const result = (await call('ai/model-draft', 'setWorkspaceModelCredentialUse', request, receipt(credentialSchema), undefined, key)).body.data;
+      assertResponse(result.value.resourceId === request.resourceId && result.value.version === request.credentialVersion
+        && result.resultVersion === request.credentialVersion && result.value.kind === 'WORKSPACE'
+        && result.value.workspaceUse?.version === request.approvalVersion + 1 && result.value.workspaceUse.approved === request.approved);
+      return result;
+    }
     case 'validate':
       return (await call('ai/model-draft', 'validateModelDraft', request,
         z.object({receipt: receipt(modelValidationSchema), current: modelValidationSchema}), undefined, key)).body.data;

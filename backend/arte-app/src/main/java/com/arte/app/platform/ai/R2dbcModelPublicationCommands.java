@@ -6,7 +6,6 @@ import com.arte.ai.application.model.ReviewedModelPlanChecks;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.pojo.control.*;
 import com.arte.ai.pojo.model.ModelDrafts.Credential;
-import com.arte.ai.pojo.model.ModelDrafts.CredentialKind;
 import com.arte.ai.pojo.model.ModelDrafts.Draft;
 import com.arte.ai.pojo.model.ModelDrafts.Validation;
 import com.arte.ai.pojo.model.ModelPublication;
@@ -160,8 +159,7 @@ public final class R2dbcModelPublicationCommands {
         if (credential.revoked() || !identity.actorSubjectId().equals(credential.responsibleSubjectId())) {
             throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
         }
-        var kind = model.ownership().workspaceId() == null ? CredentialKind.TENANT : CredentialKind.PERSONAL;
-        if (credential.kind() != kind) throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+        if (!WorkspaceModelCredentials.matches(model, credential.kind())) throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
     }
 
     private Mono<CommandReceipt<ModelResourceVersion>> preparePublication(Publish command, CommandIdentity identity, String digest,
@@ -174,6 +172,10 @@ public final class R2dbcModelPublicationCommands {
             return models.availableTemplates(locked.snapshot(), catalog).flatMap(templates -> {
                 var template = templates.stream().filter(item -> item.definition().equals(draft.plan().connection()))
                         .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                if (!WorkspaceModelCredentials.custodianApproval(locked.snapshot(), credential)
+                        || !WorkspaceModelCredentials.allowsConnection(locked.snapshot(), template, credential.kind())) {
+                    return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+                }
                 Instant now = PlatformTimes.businessNow(clock);
                 String templateDigest = ReviewedModelConnectionTemplates.templateDigest(template);
                 verifyValidation(command, identity, draft, validation, templateDigest, now);

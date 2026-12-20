@@ -43,8 +43,8 @@ public final class ReviewedModelConnectionTemplates implements ModelConnectionTe
         this.egress = egress;
     }
 
-    private static boolean allowed(PolicyRules r, ConnectionDefinition c) {
-        return r.connectionRestrictions(c.protocol().id(), c.providerId(), c.endpoint().getHost()).isEmpty();
+    static boolean allowed(PolicyRules r, ConnectionDefinition c, boolean workspaceCredential) {
+        return r.connectionRestrictions(c.protocol().id(), c.providerId(), c.endpoint().getHost(), workspaceCredential).isEmpty();
     }
 
     @Override
@@ -56,9 +56,15 @@ public final class ReviewedModelConnectionTemplates implements ModelConnectionTe
     }
 
     static List<ConnectionDefinition> available(List<ConnectionDefinition> connections, PolicyRules tenant, PolicyRules workspace, List<URI> origins) {
+        return available(connections, tenant, workspace, origins, false);
+    }
+
+    static List<ConnectionDefinition> available(List<ConnectionDefinition> connections, PolicyRules tenant, PolicyRules workspace,
+                                                List<URI> origins, boolean allowWorkspaceCredential) {
         return connections.stream()
                 .filter(c -> c.state() == ConnectionDefinition.State.ENABLED
-                        && allowed(tenant, c) && allowed(workspace, c))
+                        && (allowed(tenant, c, false) && allowed(workspace, c, false)
+                        || allowWorkspaceCredential && allowed(tenant, c, true) && allowed(workspace, c, true)))
                 .filter(connection -> HttpEgressPolicy.allows(origins, connection.endpoint()))
                 .map(connectionDefinition -> new ConnectionDefinition(connectionDefinition.definition(),
                         connectionDefinition.providerId(), connectionDefinition.protocol(), connectionDefinition.endpoint(),

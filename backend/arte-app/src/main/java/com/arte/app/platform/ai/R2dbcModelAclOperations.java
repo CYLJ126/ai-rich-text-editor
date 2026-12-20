@@ -201,7 +201,7 @@ public final class R2dbcModelAclOperations {
     public Mono<List<ModelDrafts.TemplateView>> connectionTemplates(Authentication auth, Scope scope) {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current ->
                         workspaces.currentSnapshot(current.actor().principal(), scope))
-                .flatMap(snapshot -> reviewedCatalog(scope)
+                .flatMap(snapshot -> R2dbcTenantAiCatalog.forAdoption(database, json, scope)
                         .flatMap(current -> availableTemplates(snapshot, current.catalog()))
                         .map(connections -> connections.stream().map(connection -> new ModelDrafts.TemplateView(
                                 connection.definition(), connection.providerId(), connection.protocol())).toList())));
@@ -241,7 +241,7 @@ public final class R2dbcModelAclOperations {
                 .filter(connection -> !catalog.connectionDisabled(connection)).map(catalog::effectiveConnection).toList();
         return R2dbcModelDispatchEligibility.currentEgress(database, json).map(egress ->
                 ReviewedModelConnectionTemplates.available(candidates, workspace.tenant().policy().rules(), workspace.policy().rules(),
-                        egress.origins().stream().map(URI::create).toList()));
+                        egress.origins().stream().map(URI::create).toList(), true));
     }
 
     Mono<R2dbcTenantAiCatalog.Adoption> reviewedCatalog(Scope scope) {
@@ -410,12 +410,13 @@ public final class R2dbcModelAclOperations {
         if (!locked.model().versionEnabled(release.binding())) {
             return Mono.just(publicationStatus(release, "MODEL_VERSION_DISABLED"));
         }
-        var kind = tenantModel(locked) ? ModelDrafts.CredentialKind.TENANT : ModelDrafts.CredentialKind.PERSONAL;
         return currentCredential(release.scope(), release.resource())
                 .filter(credential -> !credential.revoked() && credential.version() == release.credentialVersion()
-                        && credential.kind() == release.credentialKind() && credential.kind() == kind
+                        && credential.kind() == release.credentialKind() && WorkspaceModelCredentials.matches(locked.model(), credential.kind())
                         && new DefinitionRef("secret", credential.secret().id(), "v" + credential.version()).equals(release.secret()))
-                .flatMap(credential -> R2dbcTenantAiCatalog.forRelease(database, json, release.scope(), release.planRef()).map(catalog -> {
+                .flatMap(credential -> currentWorkspaceApproval(locked.snapshot(), credential).flatMap(approved -> {
+                    if (!approved) return Mono.just(publicationStatus(release, "WORKSPACE_CREDENTIAL_USE_REQUIRED"));
+                    return R2dbcTenantAiCatalog.forRelease(database, json, release.scope(), release.planRef()).map(catalog -> {
                     var plan = catalog.reviewedPlans().stream().filter(candidate -> candidate.planRef().equals(release.planRef()))
                             .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
                     if (!ReviewedModelPlanChecks.digest(plan).equals(release.planDigest())) {
@@ -429,7 +430,8 @@ public final class R2dbcModelAclOperations {
                     }
                     return publicationStatus(release, ReviewedModelConnectionTemplates.templateDigest(catalog.effectiveConnection(template)).equals(release.templateDigest())
                             ? "VALID" : "TEMPLATE_STALE");
-                }).defaultIfEmpty(publicationStatus(release, "PLAN_WORKSPACE_REVOKED")))
+                    }).defaultIfEmpty(publicationStatus(release, "PLAN_WORKSPACE_REVOKED"));
+                }))
                 .defaultIfEmpty(publicationStatus(release, "CREDENTIAL_STALE"));
     }
 
@@ -710,8 +712,15 @@ public final class R2dbcModelAclOperations {
     }
 
     private static ModelDrafts.CredentialView credentialView(ModelDrafts.Credential credential, String subject) {
+        var use = credential.workspaceUse();
         return new ModelDrafts.CredentialView(credential.resource().resourceId(), credential.revoked() ? "REVOKED" : "CONFIGURED",
-                credential.version(), credential.responsibleSubjectId().equals(subject), credential.kind().name());
+                credential.version(), credential.responsibleSubjectId().equals(subject), credential.kind().name(),
+                use == null ? null : new ModelDrafts.WorkspaceUseView(use.approved(), use.version()));
+    }
+
+    private Mono<Boolean> currentWorkspaceApproval(WorkspaceSnapshot snapshot, ModelDrafts.Credential credential) {
+        return credential.kind() == ModelDrafts.CredentialKind.WORKSPACE
+                ? WorkspaceModelCredentials.mayUse(database, snapshot, credential) : Mono.just(true);
     }
 
     Mono<ModelDrafts.Credential> currentCredential(Scope scope, ResourceRef ref) {
@@ -742,15 +751,68 @@ public final class R2dbcModelAclOperations {
                                 .flatMap(stored -> replayCredential(stored, digest, meta, ref).flatMap(receipt ->
                                         editable.then(responsibleCredential(scope, ref, subject)).thenReturn(receipt)))
                                 .switchIfEmpty(Mono.defer(() -> editable.flatMap(locked -> {
-                                    if (kind != requiredKind) return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+                                    if (!WorkspaceModelCredentials.matches(model, kind)) return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
                                     return currentDraft(scope, ref).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
                                             .flatMap(draft -> requireReviewedPlan(locked.snapshot(), draft.settings(), gateway))
+                                            .filter(plan -> WorkspaceModelCredentials.allowsConnection(locked.snapshot(), plan.getT2(), kind))
+                                            .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.POLICY_DENIED)))
                                             .then(currentCredential(scope, ref).singleOptional())
                                             .flatMap(old -> writeCredentialReplacement(identity, digest, ref, scope, expected, token, kind,
                                                     cipher, old.orElse(null)));
                                 })));
                     });
         }));
+    }
+
+    public Mono<CommandReceipt<ModelDrafts.CredentialView>> setWorkspaceCredentialUse(Authentication auth, CommandMeta meta,
+            Scope scope, ResourceRef ref, long credentialVersion, long approvalVersion, boolean approved) {
+        String digest = DefaultCommandExecutor.digest(List.of(ref.resourceId(), Long.toString(credentialVersion),
+                Long.toString(approvalVersion), Boolean.toString(approved)));
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "model:credential:workspace-use", meta.operationKey());
+            return workspaces.currentSnapshot(principal, scope).flatMap(snapshot ->
+                    responsibleCredential(scope, ref, principal.subjectId()).flatMap(credential -> {
+                        if (credential.kind() != ModelDrafts.CredentialKind.WORKSPACE || credential.revoked()
+                                || !WorkspaceModelCredentials.formalMember(snapshot)) {
+                            return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                        }
+                        return receipts.findCurrent(identity).flatMap(stored -> replayCredential(stored, digest, meta, ref).flatMap(saved -> {
+                            if (credential.version() != credentialVersion || credential.workspaceUse() == null
+                                    || credential.workspaceUse().version() != saved.value().workspaceUse().version()) {
+                                return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                            }
+                            return Mono.just(saved);
+                        }))
+                                .switchIfEmpty(Mono.defer(() -> {
+                                    long currentVersion = credential.workspaceUse() == null ? 0 : credential.workspaceUse().version();
+                                    if (credential.version() != credentialVersion || currentVersion != approvalVersion) {
+                                        return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                                    }
+                                    if (approved && (!Boolean.TRUE.equals(snapshot.tenant().policy().rules().workspaceCredentialsAllowed())
+                                            || !Boolean.TRUE.equals(snapshot.policy().rules().workspaceCredentialsAllowed()))) {
+                                        return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+                                    }
+                                    return saveWorkspaceCredentialUse(identity, digest, snapshot, credential, currentVersion, approved);
+                                }));
+                    }));
+        }));
+    }
+
+    private Mono<CommandReceipt<ModelDrafts.CredentialView>> saveWorkspaceCredentialUse(CommandIdentity identity, String digest,
+            WorkspaceSnapshot snapshot, ModelDrafts.Credential old, long approvalVersion, boolean approved) {
+        var accepted = PlatformTimes.businessNow(clock);
+        var operation = ids.nextId();
+        var use = new ModelDrafts.WorkspaceUse(approved, Math.incrementExact(approvalVersion),
+                snapshot.tenant().member().generation(), snapshot.member().generation());
+        var next = new ModelDrafts.Credential(old.resource(), old.scope(), old.secret(), old.responsibleSubjectId(),
+                old.keyId(), old.ciphertext(), false, old.version(), old.updatedAt(), old.kind(), use);
+        return updateCredential(next, old.version())
+                .then(Mono.defer(() -> acl.appendChange(identity, identity.commandType(), operation, accepted, use.version(), ids, outbox,
+                        Map.of("resourceId", old.resource().resourceId(), "approved", Boolean.toString(approved)))))
+                .then(Mono.defer(() -> saveReceipt(identity, CREDENTIAL_RESULT, digest, operation, accepted,
+                        credentialView(next, identity.actorSubjectId()), next.version())));
     }
 
     private Mono<CommandReceipt<ModelDrafts.CredentialView>> writeCredentialReplacement(CommandIdentity identity, String digest, ResourceRef ref,

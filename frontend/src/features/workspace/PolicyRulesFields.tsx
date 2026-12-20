@@ -33,6 +33,10 @@ export default function PolicyRulesFields({form, directory, tenant, example}: {
         <Switch aria-label="允许个人凭据"/>
       </Form.Item>
 
+      <Form.Item name="workspaceCredentialsAllowed" label="允许空间共用凭据" valuePropName="checked"
+                 extra="租户和空间均须允许，凭据责任人还须批准指定模型当前的密钥代次。">
+        <Switch aria-label="允许空间共用凭据"/>
+      </Form.Item>
       <Form.Item name="allowedProtocols" label="允许的协议"
                  extra="填写协议标识，例如 chat-completions-sse。空列表表示全部禁止。">
         <Select aria-label="允许的协议" mode="tags" tokenSeparators={[',', '，']}

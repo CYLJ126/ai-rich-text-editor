@@ -287,6 +287,9 @@ public final class AiControlData {
                                     long workspaceVersion, Long ruleVersion, long catalogVersion) {
     }
 
+    public record TenantBudgetCapsView(BudgetRules approval, List<BudgetRateOption> rates) {
+    }
+
     public record CatalogView(long version, Catalog catalog) {
     }
 }

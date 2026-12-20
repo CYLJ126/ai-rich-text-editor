@@ -189,6 +189,33 @@ const modelKeys = (models: ModelSelection[]) => JSON.stringify(models.map(model 
 const capKeys = (items: BudgetPreset[]) => JSON.stringify(items.map(item => [refKey(item.rate),
   String(item.limit.amount).replace(/^(0+)(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), item.limit.currency]).sort());
 
+export interface TenantBudgetCaps {
+  approval: {scope: WorkspaceScope; version: number; rules: BudgetPreset[]};
+  rates: BudgetRatePage['items'];
+}
+
+export type TenantBudgetCapsCommand = {scope: WorkspaceScope; expectedVersion: number; rules: BudgetPreset[]};
+
+export async function getTenantBudgetCaps(scope: WorkspaceScope, options?: AiRequestOptions) {
+  const response = await postResult<TenantBudgetCaps>('getTenantBudgetCaps', {scope}, options, undefined, base);
+  const view = response.body.data;
+  if (!sameTarget(view?.approval?.scope, scope) || !Array.isArray(view.rates) || !Array.isArray(view.approval.rules)
+    || !Number.isSafeInteger(view.approval.version) || view.approval.version < 0) {
+    throw new AiApiError(response.httpStatus, {code: 'INVALID_TENANT_BUDGET_RESPONSE'});
+  }
+  return view;
+}
+
+export async function updateTenantBudgetCaps(request: TenantBudgetCapsCommand, key: string) {
+  requireIdempotencyKey(key);
+  const response = await postResult<CommandReceipt<TenantBudgetCaps>>('updateTenantBudgetCaps', request, undefined, key, base);
+  const receipt = response.body.data;
+  if (!validReceipt(receipt, request.expectedVersion + 1) || !sameTarget(receipt.value?.approval?.scope, request.scope)
+    || receipt.value.approval.version !== receipt.resultVersion || capKeys(receipt.value.approval.rules) !== capKeys(request.rules)) {
+    throw new AiApiError(response.httpStatus, {code: 'INVALID_TENANT_BUDGET_RESPONSE'});
+  }
+}
+
 export const getAiCatalog = (options?: AiRequestOptions) => postResult<CatalogView>('getCatalog', {}, options, undefined, base);
 export const initializeAiCatalog = (key: string) => {
   requireIdempotencyKey(key);

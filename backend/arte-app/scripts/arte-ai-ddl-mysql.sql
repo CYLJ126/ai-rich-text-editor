@@ -90,7 +90,7 @@ CREATE TABLE arte_ai_model_draft
 
 CREATE TABLE arte_ai_model_credential
 (
-    resource_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '关联的稳定模型资源身份摘要；每个实际模型保存一份当前凭据记录，种类由归属固定，凭据责任与资源归属分别核验',
+    resource_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '关联的稳定模型资源身份摘要；每个实际模型保存一份当前凭据记录，凭据种类、归属与责任分别核验',
     version      BIGINT                                         NOT NULL COMMENT '凭据乐观锁版本，首次提供为 1，替换或首次撤销通过 CAS 递增；用于绑定加密附加认证数据及使旧验证结果失效',
     payload      LONGTEXT                                       NOT NULL COMMENT '凭据固定结构 JSON：资源及空间范围、SecretRef、责任主体、加密密钥 ID、带算法版本前缀的 SM4-GCM 密文、固定凭据种类、撤销标记、版本及更新时间；不保存明文，撤销后密文为空',
     PRIMARY KEY (resource_key),

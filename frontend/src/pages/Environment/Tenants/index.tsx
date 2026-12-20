@@ -29,6 +29,7 @@ import {
   type TenantType
 } from '@/services/platform/tenant';
 import TenantWorkspaces from './TenantWorkspaces';
+import TenantBudgetCaps from './TenantBudgetCaps';
 import TenantNameEditor from './TenantNameEditor';
 import {type TenantGovernance, useTenantGovernance} from './useTenantGovernance';
 import {configurationReadError, useConfigurationDirectory} from '@/features/configuration/useConfigurationDirectory';
@@ -345,6 +346,7 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
   </>;
   const policyAllowed = detail.actions.includes('tenant:policy:write');
   const catalogAllowed = detail.actions.includes('tenant:ai-catalog:manage');
+  const budgetApprovalAllowed = detail.actions.includes('tenant:ai-budget:approve');
   return <>
     {error && <Alert type="warning" title={error}/>}
     <Flex align="start" justify="space-between" wrap gap={8}>
@@ -395,7 +397,7 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
         children: <MembershipPanel target={membershipTarget} targetName={detail.name} version={detail.version}
                                    caps={caps} disabled={blocked}/>
       }] : []),
-      ...(catalogAllowed ? [{key: 'ai', label: 'AI 目录', children: <TenantCatalog userId={userId} tenantId={tenantId}/>}]
+      ...(catalogAllowed ? [{key: 'ai', label: 'AI 目录', children: <TenantCatalog userId={userId} tenantId={tenantId} budgetApprovalAllowed={budgetApprovalAllowed}/>}]
         : []),
       {key: 'workspaces', label: '工作空间', children: <TenantWorkspaces userId={userId} tenantId={tenantId}/>},
       {
@@ -410,7 +412,7 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
   </>;
 }
 
-function TenantCatalog({userId, tenantId}: {userId: string; tenantId: string}) {
+function TenantCatalog({userId, tenantId, budgetApprovalAllowed}: {userId: string; tenantId: string; budgetApprovalAllowed: boolean}) {
   const [connectionRevision, setConnectionRevision] = useState(0);
   const catalogChanged = () => notifyAiConfiguration(userId, {tenantId}, true);
   return <Tabs destroyOnHidden={false} items={[
@@ -421,5 +423,6 @@ function TenantCatalog({userId, tenantId}: {userId: string; tenantId: string}) {
       }}/>},
     {key: 'plans', label: '模型方案与费率', children: <ModelPlanManager userId={userId} tenantId={tenantId}
       connectionRevision={connectionRevision} onCatalogChanged={catalogChanged}/>},
+    ...(budgetApprovalAllowed ? [{key: 'budget', label: '空间预算审批', children: <TenantBudgetCaps userId={userId} tenantId={tenantId}/>}]: []),
   ]}/>;
 }

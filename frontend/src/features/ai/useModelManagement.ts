@@ -455,16 +455,21 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
           }
         } : current);
       message = '草稿已保存。';
-    } else if ((operation.kind === 'credential' || operation.kind === 'revoke') && value && 'mayMaintain' in value) {
-      setDetail(current => current?.model.resourceId === resourceId && current.draft.credential.version <= value.version
+    } else if ((operation.kind === 'credential' || operation.kind === 'revoke' || operation.kind === 'credentialUse') && value && 'mayMaintain' in value) {
+      setDetail(current => current?.model.resourceId === resourceId && (current.draft.credential.version < value.version
+        || (current.draft.credential.version === value.version
+          && (current.draft.credential.workspaceUse?.version ?? 0) <= (value.workspaceUse?.version ?? 0)))
         ? {
           ...current, draft: {
             ...current.draft, credential: value,
-            currentPublicationMatchesDraft: current.model.state === 'PUBLISHED' ? false : null
+            currentPublicationMatchesDraft: operation.kind === 'credentialUse' ? current.draft.currentPublicationMatchesDraft
+              : current.model.state === 'PUBLISHED' ? false : null
           }
         } : current);
       if (selectedVersion) void selectVersion(selectedVersion);
-      message = operation.kind === 'credential' ? '密钥已保存。' : '密钥已撤销。';
+      message = operation.kind === 'credential' ? '密钥已保存。'
+        : operation.kind === 'credentialUse' ? (value.workspaceUse?.approved ? '已批准此代密钥供本空间模型使用。' : '已撤回本空间共用授权。')
+          : '密钥已撤销。';
     } else if (operation.kind === 'validate' && 'current' in result) {
       setDetail(current => current?.model.resourceId === resourceId ? {
         ...current,
@@ -509,7 +514,7 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
         : `${operation.request.binding.version} ${operation.request.enabled ? '已启用' : '已停用'}。`;
     }
     setFeedback({kind: operation.kind, message, version: published, binding});
-    if (operation.kind === 'versionState' || operation.kind === 'disable') notifyAiConfiguration(context.userId, context.scope, true);
+    if (operation.kind === 'versionState' || operation.kind === 'disable' || operation.kind === 'credentialUse') notifyAiConfiguration(context.userId, context.scope, true);
     update.current({kind: operation.kind, resourceId});
     if (resourceId && 'delivery' in result && result.delivery === 1 && operation.kind !== 'create') void reconcileReplay(resourceId, operation.kind === 'createDraft' ? 1 : page);
   }

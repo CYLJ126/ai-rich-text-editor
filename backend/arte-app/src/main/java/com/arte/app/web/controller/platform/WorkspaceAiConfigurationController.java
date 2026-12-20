@@ -90,6 +90,10 @@ public class WorkspaceAiConfigurationController {
                                @NotNull @Size(max = 100) List<@NotNull @Valid DefaultRateCap> rules) implements StrictPlatformRequest {
     }
 
+    public record TenantBudgetCapsRequest(@NotNull Scope scope, @NotNull @Min(0) Long expectedVersion,
+                                          @NotNull @Size(max = 100) List<@NotNull @Valid DefaultRateCap> rules) implements StrictPlatformRequest {
+    }
+
     public record UpdateEgressPolicyRequest(@NotNull @Min(0) Long expectedVersion,
                                             @NotNull @Size(max = 64) List<@NotBlank @Size(max = 2048) String> origins)
             implements StrictPlatformRequest {
@@ -162,6 +166,19 @@ public class WorkspaceAiConfigurationController {
     @PostMapping("/getBudgetRules")
     public Mono<ResultContext<BudgetRulesView>> budgetRules(Authentication auth, @Valid @RequestBody ScopeRequest request, Locale locale) {
         return reactiveGovernance.budgetRules(auth, request.scope()).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
+
+    @PostMapping("/getTenantBudgetCaps")
+    public Mono<ResultContext<TenantBudgetCapsView>> tenantBudgetCaps(Authentication auth, @Valid @RequestBody ScopeRequest request, Locale locale) {
+        return reactiveGovernance.tenantBudgetCaps(auth, request.scope()).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
+
+    @PostMapping("/updateTenantBudgetCaps")
+    public Mono<ResultContext<CommandReceipt<TenantBudgetCapsView>>> updateTenantBudgetCaps(Authentication auth,
+            @Valid @RequestBody TenantBudgetCapsRequest request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        return reactiveGovernance.updateTenantBudgetCaps(auth, meta, request.scope(), request.expectedVersion(),
+                request.rules().stream().map(DefaultRateCap::preset).toList()).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listBudgetRateOptions")

@@ -97,7 +97,13 @@ public final class R2dbcModelValidationService {
                                         if (draft.version() != draftVersion || credential.version() != credentialVersion) {
                                             return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
                                         }
-                                        return models.requireReviewedPlan(workspace, draft.settings(), gateway).flatMap(approved ->
+                                        if (!WorkspaceModelCredentials.custodianApproval(workspace, credential)) {
+                                            return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                                        }
+                                        return models.requireReviewedPlan(workspace, draft.settings(), gateway)
+                                                .filter(approved -> WorkspaceModelCredentials.allowsConnection(workspace, approved.getT2(), credential.kind()))
+                                                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.POLICY_DENIED)))
+                                                .flatMap(approved ->
                                                 accept(identity, digest, scope, ref, draftVersion, credentialVersion,
                                                         draft.settings().planRef(), ReviewedModelPlanChecks.digest(approved.getT1()),
                                                         ReviewedModelConnectionTemplates.templateDigest(approved.getT2())));
@@ -231,9 +237,11 @@ public final class R2dbcModelValidationService {
         var ref = state.resource();
         return models.currentDraft(scope, ref).filter(draft -> draft.version() == state.draftVersion())
                 .flatMap(draft -> models.currentCredential(scope, ref)
-                        .filter(credential -> !credential.revoked() && credential.version() == state.credentialVersion())
+                        .filter(credential -> !credential.revoked() && credential.version() == state.credentialVersion()
+                                && WorkspaceModelCredentials.custodianApproval(workspace, credential))
                         .flatMap(credential -> models.requireReviewedPlan(workspace, draft.settings(), gateway, requireAdoptable)
                                 .filter(approved -> state.planRef().equals(approved.getT1().planRef())
+                                        && WorkspaceModelCredentials.allowsConnection(workspace, approved.getT2(), credential.kind())
                                         && state.planDigest().equals(ReviewedModelPlanChecks.digest(approved.getT1()))
                                         && state.templateDigest().equals(ReviewedModelConnectionTemplates.templateDigest(approved.getT2())))
                                 .map(approved -> Tuples.of(draft, credential, approved.getT2()))

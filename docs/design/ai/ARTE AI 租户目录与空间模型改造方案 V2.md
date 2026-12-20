@@ -136,3 +136,7 @@ M01 只读盘点使用 [MySQL 核查脚本](../../../backend/arte-app/scripts/ar
 M02 部署前对存量库执行 [租户目录增量 DDL](../../../backend/arte-app/scripts/arte-ai-tenant-catalog-ddl-mysql.sql)。租户负责人和管理员从「租户配置 → AI 目录」准备连接、方案、费率和空间授权。目录准备与新采用切换分开，迁移工具在租户确认后启用新采用。切换后，新草稿只采用本租户对当前空间授权的方案。旧发布继续按精确旧引用核验，等待对应空间的迁移切换。
 
 平台入口位于「环境配置 → AI 出口与策略」。存量库执行 [RBAC 种子](../../../backend/arte-app/scripts/arte-rbac-dml-mysql.sql)中 `platform-ai-egress-menu` 区段注册菜单及读权限。平台出口写权限使用 `aiSecurity:manageEgress`。需要查看完整策略的运维人员可单独授予 `aiSecurity:viewEgress` 和菜单访问权限。租户连接页面展示本租户的连接，发布时使用当前平台出口进行校验。
+
+M03 部署前对存量库执行 [空间费率审批增量 DDL](../../../backend/arte-app/scripts/arte-ai-workspace-rate-cap-ddl-mysql.sql)。租户负责人和管理员在「AI 目录 → 空间预算审批」维护每个空间的精确费率上限。空间规则与租户审批分别保存。降低或撤回审批时，同一事务更新已有账户的有效上限，原账户标识、已计费用和在途预留继续沿用。
+
+租户与空间政策须分别打开「允许空间共用凭据」。空间模型维护者录入共用密钥后，凭据责任人在模型详情批准当前代次。批准绑定凭据责任人的租户及空间成员代次，成员加入后仍需取得模型使用权。凭据轮换后须重新批准、验证和发布。

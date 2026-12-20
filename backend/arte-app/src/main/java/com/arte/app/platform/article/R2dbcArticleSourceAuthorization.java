@@ -309,6 +309,8 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
 
     private static boolean permitsRoutes(PolicyRules source, PolicyRules tenant, PolicyRules workspace) {
         return (source.personalCredentialsAllowed() || !tenant.personalCredentialsAllowed() || !workspace.personalCredentialsAllowed())
+                && (Boolean.TRUE.equals(source.workspaceCredentialsAllowed()) || !Boolean.TRUE.equals(tenant.workspaceCredentialsAllowed())
+                || !Boolean.TRUE.equals(workspace.workspaceCredentialsAllowed()))
                 && coversRoutes(source.allowedProtocols(), tenant.allowedProtocols(), workspace.allowedProtocols())
                 && coversRoutes(source.allowedProviders(), tenant.allowedProviders(), workspace.allowedProviders())
                 && coversRoutes(source.allowedDestinations(), tenant.allowedDestinations(), workspace.allowedDestinations());

@@ -16,6 +16,7 @@ export const policyRulesSchema = z.object({
   extraCreationRoles: z.record(id, roles),
   guestAiAllowed: z.boolean(),
   personalCredentialsAllowed: z.boolean(),
+  workspaceCredentialsAllowed: z.boolean().optional(),
   allowedProtocols: strings,
   allowedProviders: strings,
   allowedDestinations: strings,
@@ -38,10 +39,10 @@ const tenantPolicySchema = z.object({
 const workspacePolicySchema = z.object({scope: workspaceScopeSchema, rules: policyRulesSchema, ...policyMeta});
 const tenantInfo = {tenantName: z.string().min(1).max(100), tenantType: z.union([z.literal(0), z.literal(1)])};
 const policyFieldSchema = z.enum([
-  'personalCredentialsAllowed', 'guestAiAllowed', 'allowedProtocols', 'allowedProviders', 'allowedDestinations',
+  'personalCredentialsAllowed', 'workspaceCredentialsAllowed', 'guestAiAllowed', 'allowedProtocols', 'allowedProviders', 'allowedDestinations',
   'allowedCreationTypes', 'extraCreationRoles', 'exportTypes', 'egressTypes', 'shareTargetKinds',
 ]);
-const policyEffectSchema = z.object({effective: policyRulesSchema, limitedFields: z.array(policyFieldSchema).max(10)});
+const policyEffectSchema = z.object({effective: policyRulesSchema, limitedFields: z.array(policyFieldSchema).max(11)});
 export type PolicyField = z.infer<typeof policyFieldSchema>;
 export type PolicyEffect = z.infer<typeof policyEffectSchema>;
 const previewSchema = z.object({

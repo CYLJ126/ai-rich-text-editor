@@ -5,8 +5,11 @@ import com.arte.app.platform.ai.AiControlData.WorkspaceConfiguration;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.ai.pojo.budget.Money;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
+import java.math.BigDecimal;
+import java.util.List;
 
 import static com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance.error;
 import static com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance.writeOne;
@@ -61,6 +64,57 @@ final class R2dbcWorkspaceAiConfigurationStore {
             }
             return value;
         }).one();
+    }
+
+    Mono<BudgetRules> tenantCaps(Scope scope) {
+        return tenantCaps(scope, true);
+    }
+
+    private Mono<BudgetRules> tenantCaps(Scope scope, boolean lock) {
+        return scopeSql(scope, """
+                        SELECT payload, version FROM arte_ai_workspace_rate_cap
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace
+                        """ + (lock ? " FOR SHARE" : "")).map((row, metadata) -> {
+                    var value = json.read(row.get("payload", String.class), BudgetRules.class);
+                    if (!scope.equals(value.scope()) || value.version() != row.get("version", Long.class)) {
+                        throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    }
+                    return value;
+                }).one().defaultIfEmpty(new BudgetRules(scope, List.of(), 0));
+    }
+
+    Mono<Void> writeTenantCaps(BudgetRules caps, long expected) {
+        var scope = caps.scope();
+        var statement = expected == 0 ? scopeSql(scope, """
+                        INSERT INTO arte_ai_workspace_rate_cap (tenant_id, workspace_id, payload, version)
+                        VALUES (:tenant, :workspace, :payload, :version)
+                        """) : scopeSql(scope, """
+                        UPDATE arte_ai_workspace_rate_cap SET payload = :payload, version = :version
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND version = :expected
+                        """).bind("expected", expected);
+        return writeOne(statement.bind("payload", json.write(caps)).bind("version", caps.version()));
+    }
+
+    Mono<BudgetRules> effectiveRules(BudgetRules rules) {
+        return effectiveRules(rules, true);
+    }
+
+    Mono<BudgetRules> effectiveRules(BudgetRules rules, boolean lock) {
+        if (rules.rules().stream().noneMatch(rule -> TenantAiCatalog.tenantReference(rule.rate()))) return Mono.just(rules);
+        return tenantCaps(rules.scope(), lock).map(caps -> boundedRules(rules, caps));
+    }
+
+    static BudgetRules boundedRules(BudgetRules rules, BudgetRules caps) {
+        return new BudgetRules(rules.scope(), rules.rules().stream().map(rule -> {
+            if (!TenantAiCatalog.tenantReference(rule.rate())) return rule;
+            var approved = caps.rules().stream().filter(cap -> cap.rate().equals(rule.rate())).findFirst().orElse(null);
+            BigDecimal limit = BigDecimal.ZERO;
+            if (approved != null) {
+                if (!approved.limit().currency().equals(rule.limit().currency())) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                limit = approved.limit().amount().min(rule.limit().amount());
+            }
+            return new AiControlData.BudgetPreset(rule.rate(), new Money(limit, rule.limit().currency()));
+        }).toList(), rules.version());
     }
 
     Mono<Void> insert(Scope scope, WorkspaceConfiguration configuration, BudgetRules rules) {

@@ -110,8 +110,9 @@ final class WorkspaceAiGovernanceRules {
         if (tenantPolicy != null && spacePolicy != null) {
             String protocol = connection.protocol().id();
             String host = connection.endpoint().getHost();
-            Set<String> fields = new LinkedHashSet<>(tenantPolicy.connectionRestrictions(protocol, connection.providerId(), host));
-            fields.addAll(spacePolicy.connectionRestrictions(protocol, connection.providerId(), host));
+            boolean workspaceCredential = release.credentialKind() == com.arte.ai.pojo.model.ModelDrafts.CredentialKind.WORKSPACE;
+            Set<String> fields = new LinkedHashSet<>(tenantPolicy.connectionRestrictions(protocol, connection.providerId(), host, workspaceCredential));
+            fields.addAll(spacePolicy.connectionRestrictions(protocol, connection.providerId(), host, workspaceCredential));
             restrictions = List.copyOf(fields);
         }
         // 门控只检查读取与目标范围；配置者无需拥有 MODEL_USE 或消费租户凭据。

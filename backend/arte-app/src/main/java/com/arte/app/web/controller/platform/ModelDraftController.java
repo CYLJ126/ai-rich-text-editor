@@ -198,6 +198,15 @@ public class ModelDraftController {
         return revoked.map(value -> ok(value, locale));
     }
 
+    @PostMapping("/setWorkspaceModelCredentialUse")
+    public Mono<ResultContext<CommandReceipt<CredentialView>>> setWorkspaceCredentialUse(Authentication auth,
+            @Valid @RequestBody WorkspaceCredentialUseRequest request, @RequestHeader("Idempotency-Key") String key,
+            ServerWebExchange http, Locale locale) {
+        var scope = request.scope();
+        return reactiveModels.setWorkspaceCredentialUse(auth, meta(key, http), scope, ModelResourcePayload.ref(scope, request.resourceId()),
+                request.credentialVersion(), request.approvalVersion(), request.approved()).map(value -> ok(value, locale));
+    }
+
     /**
      * 受理并尝试唯一领取指定版本的验证，在事务外探测后返回原始受理回执及独立的当前状态。
      * 未领取到探测输入时只查询已有记录，不自动重新发起网络请求。

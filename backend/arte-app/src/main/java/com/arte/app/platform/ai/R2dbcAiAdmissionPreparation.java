@@ -201,7 +201,7 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
             var budgetAdmin = actions.contains(BUDGET_ADMIN)
                     ? control.budgetAdminInSnapshot(actor.accountName()).flatMap(allowed -> allowed ? Mono.empty() : Mono.error(denied()))
                     : Mono.empty();
-            return budgetAdmin.then(governance.configurationState(scope, false)).flatMap(state -> {
+            return budgetAdmin.then(governance.configurationState(scope, false)).flatMap(state -> governance.withEffectiveRules(state, false)).flatMap(state -> {
                 var settings = state.configuration();
                 if (settings == null || invoke && !settings.enabled()) return Mono.error(denied());
                 var authorization = new ExecutionAuthorization(executionPrincipal, scope.tenantId(), scope.workspaceId(),
@@ -267,6 +267,7 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
                         }
                         if (canAdmin) grantScopes.add(BUDGET_ADMIN);
                         return governance.configurationState(scope, false)
+                                .flatMap(state -> governance.withEffectiveRules(state, false))
                                 .flatMap(state -> configuration(authorization, scope, grantScopes, state, false))
                                 .map(prepared -> new Snapshot(authorization, prepared.configuration()));
                     });

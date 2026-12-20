@@ -79,7 +79,7 @@ public final class ModelDrafts {
     /**
      * 个人与租户凭据的固定使用预设。
      */
-    public enum CredentialKind {PERSONAL, TENANT}
+    public enum CredentialKind {PERSONAL, TENANT, WORKSPACE}
 
     /**
      * 仅供内部存储和受控解密的实际模型凭据记录，不得作为命令回执或公开视图返回。
@@ -94,11 +94,18 @@ public final class ModelDrafts {
      * @param revoked              是否已撤销，撤销记录不能继续提供解密及验证用途
      * @param version              凭据乐观锁及业务代次；首次持久化为 1，替换或首次撤销时递增
      * @param updatedAt            当前凭据版本的业务更新时间
-     * @param kind                 PERSONAL 仅本人使用；TENANT 额外要求精确代次的独立用途授权
+     * @param kind                 PERSONAL、旧 TENANT 或 WORKSPACE
+     * @param workspaceUse         当前代次的空间共用批准及 CAS 版本
      */
     public record Credential(ResourceRef resource, Scope scope, DefinitionRef secret, String responsibleSubjectId,
                              String keyId, String ciphertext, boolean revoked, long version, Instant updatedAt,
-                             CredentialKind kind) {
+                             CredentialKind kind,
+                             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                             WorkspaceUse workspaceUse) {
+        public Credential(ResourceRef resource, Scope scope, DefinitionRef secret, String responsibleSubjectId,
+                          String keyId, String ciphertext, boolean revoked, long version, Instant updatedAt, CredentialKind kind) {
+            this(resource, scope, secret, responsibleSubjectId, keyId, ciphertext, revoked, version, updatedAt, kind, null);
+        }
         public Credential(ResourceRef resource, Scope scope, DefinitionRef secret, String responsibleSubjectId,
                           String keyId, String ciphertext, boolean revoked, long version, Instant updatedAt) {
             this(resource, scope, secret, responsibleSubjectId, keyId, ciphertext, revoked, version, updatedAt, CredentialKind.PERSONAL);
@@ -113,12 +120,24 @@ public final class ModelDrafts {
             PlatformChecks.require(revoked ? ciphertext == null : keyId != null && ciphertext != null, "Invalid credential state");
             PlatformChecks.version(version, "version");
             Objects.requireNonNull(updatedAt);
+            PlatformChecks.require(workspaceUse == null || kind == CredentialKind.WORKSPACE && !revoked, "Invalid workspace credential approval");
         }
 
         @Override
         public @NonNull String toString() {
             return "Credential[REDACTED]";
         }
+    }
+
+    public record WorkspaceUse(boolean approved, long version, long tenantGeneration, long workspaceGeneration) {
+        public WorkspaceUse {
+            PlatformChecks.require(version > 0, "Invalid credential approval version");
+            PlatformChecks.version(tenantGeneration, "tenantGeneration");
+            PlatformChecks.version(workspaceGeneration, "workspaceGeneration");
+        }
+    }
+
+    public record WorkspaceUseView(boolean approved, long version) {
     }
 
     /**
@@ -130,13 +149,19 @@ public final class ModelDrafts {
      * @param mayMaintain 当前操作者是否匹配已登记责任主体；只是维护提示，不替代实际操作的身份及权限复核
      * @param kind        安全凭据类型，不包含密钥、密文或内部成员代次
      */
-    public record CredentialView(String resourceId, String state, long version, boolean mayMaintain, String kind) {
+    public record CredentialView(String resourceId, String state, long version, boolean mayMaintain, String kind,
+                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                 WorkspaceUseView workspaceUse) {
         public CredentialView {
             kind = kind == null ? CredentialKind.PERSONAL.name() : kind;
         }
 
         public CredentialView(String resourceId, String state, long version, boolean mayMaintain) {
             this(resourceId, state, version, mayMaintain, CredentialKind.PERSONAL.name());
+        }
+
+        public CredentialView(String resourceId, String state, long version, boolean mayMaintain, String kind) {
+            this(resourceId, state, version, mayMaintain, kind, null);
         }
     }
 

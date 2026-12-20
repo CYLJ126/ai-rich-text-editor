@@ -129,7 +129,7 @@ public final class R2dbcModelUsagePreparation {
                         "RESOURCE_PUBLICATION_REQUIRED", null, null, selection, null, null, null);
             });
         }
-        return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(state ->
+        return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(governance::withEffectiveRules).flatMap(state ->
                 R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).singleOptional().flatMap(catalog -> {
                     var rate = publication.rate().definition();
                     String selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
@@ -152,7 +152,7 @@ public final class R2dbcModelUsagePreparation {
         var ref = facts.credential().resource();
         var binding = publication.binding().definition();
         String adapter = adapterBlocker(publication);
-        return executionPolicyBlocker(snapshot, facts.template()).singleOptional().flatMap(policy -> {
+        return executionPolicyBlocker(snapshot, facts.template(), facts.credential().kind()).singleOptional().flatMap(policy -> {
             boolean checkCredential = spaceUse && modelUse;
             Mono<Optional<String>> credential = checkCredential
                     ? canUseCredential(snapshot, facts.credential()).filter(allowed -> !allowed).map(ignored -> "CREDENTIAL_USE_DENIED").singleOptional()
@@ -263,7 +263,7 @@ public final class R2dbcModelUsagePreparation {
             if (publication.source() != ModelPublication.Source.RESOURCE) {
                 return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED, "RESOURCE_PUBLICATION_REQUIRED", List.of(), null));
             }
-            return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(state -> {
+            return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(governance::withEffectiveRules).flatMap(state -> {
                 var selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
                 if (selection != null) return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED, selection, List.of(), null));
                 return R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).flatMap(catalog ->
@@ -308,7 +308,7 @@ public final class R2dbcModelUsagePreparation {
             String adapter = adapterBlocker(publication);
             if (adapter != null) return Mono.just(adapter);
             return canUseCredential(snapshot, facts.credential()).flatMap(allowed -> allowed
-                    ? executionPolicyBlocker(snapshot, facts.template()) : Mono.just("CREDENTIAL_USE_DENIED"));
+                    ? executionPolicyBlocker(snapshot, facts.template(), facts.credential().kind()) : Mono.just("CREDENTIAL_USE_DENIED"));
         });
     }
 
@@ -316,10 +316,9 @@ public final class R2dbcModelUsagePreparation {
         if (model.state() != ModelResource.State.PUBLISHED) return Mono.just(new PublicationFacts(null, null, "MODEL_DISABLED"));
         if (!model.versionEnabled(release.binding()))
             return Mono.just(new PublicationFacts(null, null, "MODEL_VERSION_DISABLED"));
-        var kind = model.ownership().workspaceId() == null ? ModelDrafts.CredentialKind.TENANT : ModelDrafts.CredentialKind.PERSONAL;
         return models.currentCredential(release.scope(), release.resource()).filter(credential ->
                         !credential.revoked() && credential.version() == release.credentialVersion()
-                                && credential.kind() == kind && credential.kind() == release.credentialKind()
+                                && WorkspaceModelCredentials.matches(model, credential.kind()) && credential.kind() == release.credentialKind()
                                 && new DefinitionRef("secret", credential.secret().id(), "v" + credential.version()).equals(release.secret()))
                 .map(credential -> {
                     var plan = catalog.reviewedPlans().stream().filter(candidate -> candidate.planRef().equals(release.planRef())).findFirst()
@@ -340,15 +339,16 @@ public final class R2dbcModelUsagePreparation {
         return R2dbcModelDispatchEligibility.supportsPublishedModel(publication, gateways, media) ? null : "ADAPTER_UNAVAILABLE";
     }
 
-    private Mono<String> executionPolicyBlocker(WorkspaceSnapshot snapshot, ConnectionDefinition template) {
+    private Mono<String> executionPolicyBlocker(WorkspaceSnapshot snapshot, ConnectionDefinition template, ModelDrafts.CredentialKind kind) {
         return R2dbcModelDispatchEligibility.currentEgress(database, json)
-                .filter(egress -> ReviewedModelConnectionTemplates.available(List.of(template), snapshot.tenant().policy().rules(),
-                        snapshot.policy().rules(), egress.origins().stream().map(URI::create).toList()).isEmpty())
+                .filter(egress -> !WorkspaceModelCredentials.allowsConnection(snapshot, template, kind)
+                        || !com.arte.ai.infrastructure.http.HttpEgressPolicy.allows(egress.origins().stream().map(URI::create).toList(), template.endpoint()))
                 .map(denied -> "TEMPLATE_UNAVAILABLE");
     }
 
     private Mono<Boolean> canUseCredential(WorkspaceSnapshot snapshot, ModelDrafts.Credential credential) {
         String subject = snapshot.tenant().principal().subjectId();
+        if (credential.kind() == ModelDrafts.CredentialKind.WORKSPACE) return WorkspaceModelCredentials.mayUse(database, snapshot, credential);
         if (subject.equals(credential.responsibleSubjectId())) return Mono.just(true);
         if (credential.kind() != ModelDrafts.CredentialKind.TENANT) return Mono.just(false);
         return models.sharingPolicy(credential.resource(), true).map(policy -> policy.credentialVersion() == credential.version()

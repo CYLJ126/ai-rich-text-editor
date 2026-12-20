@@ -54,6 +54,7 @@ export function deepSeekDraft(values: PolicyFormValues): PolicyFormValues {
 
 export const policyFieldNames: Record<PolicyField | 'membersMayCreateWorkspace', string> = {
   personalCredentialsAllowed: '个人凭据',
+  workspaceCredentialsAllowed: '空间共用凭据',
   guestAiAllowed: '访客 AI',
   allowedProtocols: '协议',
   allowedProviders: '供应商',

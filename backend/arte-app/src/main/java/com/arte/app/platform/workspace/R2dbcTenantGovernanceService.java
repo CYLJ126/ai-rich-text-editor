@@ -209,6 +209,9 @@ public final class R2dbcTenantGovernanceService {
         if (DefaultRolePermissions.tenant(TENANT_AI_CATALOG_MANAGE, snapshot) == AccessReasonEnum.ALLOWED) {
             actions.add(TENANT_AI_CATALOG_MANAGE.value());
         }
+        if (DefaultRolePermissions.tenant(TENANT_AI_BUDGET_APPROVE, snapshot) == AccessReasonEnum.ALLOWED) {
+            actions.add(TENANT_AI_BUDGET_APPROVE.value());
+        }
         if (governance) actions.add(TENANT_POLICY_WRITE.value());
         if (mayRename) actions.add(TENANT_UPDATE.value());
         if (DefaultRolePermissions.mayCreateWorkspace(snapshot)) actions.add(TENANT_WORKSPACE_CREATE.value());

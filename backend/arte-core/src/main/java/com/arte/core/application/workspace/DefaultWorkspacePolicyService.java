@@ -213,7 +213,9 @@ public final class DefaultWorkspacePolicyService implements WorkspacePolicyServi
                 bounded("allowedDestinations", value.allowedDestinations(), ceiling.allowedDestinations(), limited),
                 bounded("exportTypes", value.exportTypes(), ceiling.exportTypes(), limited),
                 bounded("egressTypes", value.egressTypes(), ceiling.egressTypes(), limited),
-                bounded("shareTargetKinds", value.shareTargetKinds(), ceiling.shareTargetKinds(), limited));
+                bounded("shareTargetKinds", value.shareTargetKinds(), ceiling.shareTargetKinds(), limited),
+                value.workspaceCredentialsAllowed() == null ? null : bounded("workspaceCredentialsAllowed",
+                        value.workspaceCredentialsAllowed(), Boolean.TRUE.equals(ceiling.workspaceCredentialsAllowed()), limited));
         return new WorkspacePolicyViews.PolicyEffect(effective, List.copyOf(limited));
     }
 
@@ -291,6 +293,10 @@ public final class DefaultWorkspacePolicyService implements WorkspacePolicyServi
         add(fields, rules.exportTypes());
         add(fields, rules.egressTypes());
         add(fields, rules.shareTargetKinds());
+        if (rules.workspaceCredentialsAllowed() != null) {
+            fields.add("workspaceCredentialsAllowed");
+            fields.add(rules.workspaceCredentialsAllowed().toString());
+        }
         return fields;
     }
 

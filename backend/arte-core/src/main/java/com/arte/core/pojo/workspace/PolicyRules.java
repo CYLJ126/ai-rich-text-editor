@@ -23,6 +23,7 @@ import java.util.Set;
  * @param exportTypes                允许导出的资源类型集合
  * @param egressTypes                允许外发的资源类型集合
  * @param shareTargetKinds           允许的共享授权目标类别集合
+ * @param workspaceCredentialsAllowed 是否允许经批准的空间共用凭据，旧策略缺省时关闭
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/09 14:25 ✾
  */
@@ -36,7 +37,17 @@ public record PolicyRules(
         Set<String> allowedDestinations,
         Set<ResourceType> exportTypes,
         Set<ResourceType> egressTypes,
-        Set<GrantTargetKindEnum> shareTargetKinds) {
+        Set<GrantTargetKindEnum> shareTargetKinds,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Boolean workspaceCredentialsAllowed) {
+
+    public PolicyRules(Set<ResourceType> allowedCreationTypes, Map<ResourceType, Set<WorkspaceRoleEnum>> extraCreationRoles,
+                       boolean guestAiAllowed, boolean personalCredentialsAllowed, Set<String> allowedProtocols,
+                       Set<String> allowedProviders, Set<String> allowedDestinations, Set<ResourceType> exportTypes,
+                       Set<ResourceType> egressTypes, Set<GrantTargetKindEnum> shareTargetKinds) {
+        this(allowedCreationTypes, extraCreationRoles, guestAiAllowed, personalCredentialsAllowed, allowedProtocols,
+                allowedProviders, allowedDestinations, exportTypes, egressTypes, shareTargetKinds, null);
+    }
 
     public PolicyRules {
         allowedCreationTypes = Set.copyOf(allowedCreationTypes);
@@ -57,10 +68,21 @@ public record PolicyRules(
      * 返回 AI 连接受策略约束的字段，不检查连接、部署出口或调用资格。
      */
     public List<String> connectionRestrictions(String protocol, String provider, String host) {
-        List<String> fields = new ArrayList<>(4);
-        if (!personalCredentialsAllowed) {
-            fields.add("personalCredentialsAllowed");
+        return connectionRestrictions(protocol, provider, host, false);
+    }
+
+    public List<String> connectionRestrictions(String protocol, String provider, String host, boolean workspaceCredential) {
+        List<String> fields = new ArrayList<>(connectionRouteRestrictions(protocol, provider, host));
+        if (workspaceCredential && !Boolean.TRUE.equals(workspaceCredentialsAllowed)) {
+            fields.addFirst("workspaceCredentialsAllowed");
+        } else if (!workspaceCredential && !personalCredentialsAllowed) {
+            fields.addFirst("personalCredentialsAllowed");
         }
+        return List.copyOf(fields);
+    }
+
+    public List<String> connectionRouteRestrictions(String protocol, String provider, String host) {
+        List<String> fields = new ArrayList<>(4);
         if (!allowedProtocols.contains(protocol)) {
             fields.add("allowedProtocols");
         }

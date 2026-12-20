@@ -161,6 +161,8 @@ public final class R2dbcModelDispatchControl {
         if (DefaultRolePermissions.workspace(WORKSPACE_AI_USE, snapshot) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
         return requireBudgetAdmin(context.authorization().principal().subjectName(), context.authorization().scopes())
                 .then(lockedWorkspaceConfiguration(scope))
+                .flatMap(state -> new R2dbcWorkspaceAiConfigurationStore(database, json).effectiveRules(state.getT2())
+                        .map(rules -> Tuples.of(state.getT1(), rules)))
                 .flatMap(settings -> budgetDefinitions(scope, ExecutionOwners.from(context), true)
                         .flatMap(definitions -> catalog().map(catalog ->
                                 new LockedControl(principal, snapshot, settings.getT1(), settings.getT2(), catalog, definitions))))

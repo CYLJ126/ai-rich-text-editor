@@ -32,6 +32,7 @@ export const usageReasonText: Record<string, string> = {
   MODEL_NOT_MIGRATED: '此旧目录模型尚未显式切入公共授权，请联系配置管理员核对迁移。',
   MODEL_NOT_ENABLED: '此模型尚未在当前空间启用，请联系空间负责人配置。',
   MODEL_VERSION_NOT_ENABLED: '当前空间启用的是此模型的其他固定版本，请检查所选版本。',
+  WORKSPACE_CREDENTIAL_USE_REQUIRED: '当前密钥代次需要凭据责任人批准共用。',
   PLAN_WORKSPACE_REVOKED: '该方案已撤回本空间的使用资格，请联系租户目录管理员。',
   CONNECTION_DISABLED: '审核连接已停用，请联系平台配置管理员。',
   CONNECTION_VERSION_DISABLED: '此模型引用的连接版本已停用，请联系平台配置管理员。',

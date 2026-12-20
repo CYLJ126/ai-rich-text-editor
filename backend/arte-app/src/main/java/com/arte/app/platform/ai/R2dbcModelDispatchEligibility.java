@@ -287,8 +287,7 @@ public final class R2dbcModelDispatchEligibility {
                 || !ReviewedModelConnectionTemplates.templateDigest(catalog.effectiveConnection(template)).equals(release.templateDigest())
                 || !template.protocol().equals(publication.connection().protocol())
                 || !template.providerId().equals(publication.connection().providerId())
-                || !snapshot.tenant().policy().rules().connectionRestrictions(template.protocol().id(), template.providerId(), template.endpoint().getHost()).isEmpty()
-                || !snapshot.policy().rules().connectionRestrictions(template.protocol().id(), template.providerId(), template.endpoint().getHost()).isEmpty()
+                || !WorkspaceModelCredentials.allowsConnection(snapshot, template, release.credentialKind())
                 || !supportsPublishedModel(publication, gateways, media)) {
             return Mono.error(rejected());
         }
@@ -311,13 +310,15 @@ public final class R2dbcModelDispatchEligibility {
                 }).one().filter(credential -> {
                     if (credential.revoked() || credential.version() != release.credentialVersion() || !credential.scope().equals(release.scope())
                             || credential.kind() != release.credentialKind()
-                            || credential.kind() != (model.ownership().workspaceId() == null ? ModelDrafts.CredentialKind.TENANT : ModelDrafts.CredentialKind.PERSONAL)
+                            || !WorkspaceModelCredentials.matches(model, credential.kind())
                             || !new DefinitionRef("secret", credential.secret().id(), "v" + credential.version()).equals(release.secret())) return false;
                     String subject = control.principal().subjectId();
-                    return credential.responsibleSubjectId().equals(subject)
+                    return credential.kind() == ModelDrafts.CredentialKind.WORKSPACE || credential.responsibleSubjectId().equals(subject)
                             || sharing != null && model.ownership().workspaceId() == null && sharing.credentialVersion() == credential.version()
                             && Objects.equals(sharing.consumers().get(subject), control.workspace().tenant().member().generation());
-                }).switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected));
+                }).filterWhen(credential -> credential.kind() == ModelDrafts.CredentialKind.WORKSPACE
+                        ? WorkspaceModelCredentials.mayUse(database, control.workspace(), credential) : Mono.just(true))
+                .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected));
     }
 
     static Mono<AiControlData.EgressPolicyView> currentEgress(DatabaseClient database, PlatformJson json) {

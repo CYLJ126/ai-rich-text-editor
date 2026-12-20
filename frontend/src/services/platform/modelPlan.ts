@@ -40,7 +40,7 @@ export const modelPlanCommandSchema = z.object({
 export const modelPlanStateCommandSchema = z.object({
   expectedVersion: version, planRef: reference('model-plan'), enabled: z.boolean()
 }).strict();
-const audienceCommandSchema = z.object({
+export const audienceCommandSchema = z.object({
   expectedVersion: version, planRef: reference('model-plan'), audience: audienceSchema,
 }).strict();
 const planSchema = z.object({

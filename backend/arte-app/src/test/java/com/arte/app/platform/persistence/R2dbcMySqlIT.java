@@ -10401,6 +10401,229 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void workspaceCredentialApprovalAndTenantBudgetCapControlRealMemberExecution() {
+        var json = new PlatformJson();
+        var codec = new JacksonExecutionRecordCodec();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions);
+        var ownerAuth = authentication(actorCreatedAt, "user:list");
+        var memberAuth = authenticationFor(TARGET);
+        var owner = transactions.required(() -> identities.requireCurrentActor(ownerAuth)).block(DEADLINE).actor().principal();
+        var member = transactions.required(() -> identities.requireCurrentActor(memberAuth)).block(DEADLINE).actor().principal();
+        String subject = owner.subjectId();
+        var scope = new Scope(RUN + "-m03-t", RUN + "-m03-w");
+        var outside = new Scope(scope.tenantId(), RUN + "-m03-outside");
+        var normal = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), member.subjectId());
+        var ref = new ResourceRef(scope.tenantId(), PlatformResourceTypes.MODEL, RUN + "-m03-model");
+        String resourceKey = PlatformJson.resourceKey(ref);
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        String suffix = "-t-" + DefaultCommandExecutor.digest(List.of("tenant-ai-catalog", scope.tenantId()));
+        var rateRef = new DefinitionRef("rate", RUN + "-m03-rate", "v1" + suffix);
+        var currency = Currency.getInstance("CNY");
+        var rate = new RateDefinition(rateRef, new Money(BigDecimal.ONE, currency), new Money(BigDecimal.TWO, currency), null);
+        var protocol = ChatCompletionsSseProtocolAdapter.DEFINITION;
+        var target = java.net.URI.create("https://example.com/v1");
+        var template = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-m03-template", "db-v1" + suffix),
+                "deepseek", protocol, target, null, ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(30), 4096);
+        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-m03-plan", "v1" + suffix), "Fixture",
+                template.definition(), "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
+                4096, rateRef, at, subject, 1);
+        var catalog = new AiControlData.Catalog(List.of(), List.of(), List.of(template), List.of(
+                new ControlConfiguration.Rate(rateRef, rate.inputPerMillion(), rate.outputPerMillion(), null)), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()), Set.of(), List.of(plan));
+        var directory = new TenantAiCatalog.State(catalog, List.of(new TenantAiCatalog.PlanAudience(plan.planRef(),
+                new TenantAiCatalog.Audience(false, List.of(scope.workspaceId())))));
+        var credentialKind = ModelDrafts.CredentialKind.WORKSPACE;
+        var secret = new DefinitionRef("secret", "model-resource-" + RUN + "-m03", "v1");
+        var connection = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-m03-published", "v1"), "deepseek",
+                protocol, target, secret, template.state(), template.connectTimeout(), template.responseTimeout(), template.maxResponseBytes());
+        String family = ModelPublicationRules.family(ref);
+        var binding = new ResolvedBinding(new DefinitionRef("binding", family, "v1"), ReviewedModelPlanChecks.metadata(plan).capability(),
+                connection.definition(), plan.remoteModel(), plan.contextWindowTokens(), rateRef);
+        var publication = new ModelPublication(ModelPublication.Source.RESOURCE, 1L, RUN, binding, connection, rate, plan.planRef(), credentialKind);
+        var version = new ModelResourceVersion(ref, publication, subject, at);
+        var release = new ModelPublications.Release(ref, scope, binding.definition(), plan.planRef(), template.definition(),
+                ReviewedModelConnectionTemplates.templateDigest(template), ReviewedModelPlanChecks.digest(plan), credentialKind,
+                1, 1, 1, secret, RUN + "-m03-validation", 128, subject, at);
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var resource = new ModelResource(ref, ownership, "Shared fixture", subject, ModelResource.State.PUBLISHED, family, 1, at);
+        var credential = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture", "fixture", false, 1, at, credentialKind);
+        var access = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+        var grant = new ResourceGrant(RUN + "-m03-grant", ref, new GrantTarget.Subject(member.subjectId(),
+                new CommandScope(scope.tenantId(), scope.workspaceId()), 0), PlatformActions.MODEL_USE,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var edit = new ResourceGrant(RUN + "-m03-owner-edit", ref, new GrantTarget.Subject(subject,
+                new CommandScope(scope.tenantId(), scope.workspaceId()), 0), PlatformActions.MODEL_EDIT,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var draft = new ModelDrafts.Draft(ref, scope, resource.name(), new ModelDrafts.Settings(plan.planRef(), 4096, 128), plan, 1, at);
+        var rules = new PolicyRules(Set.of(PlatformResourceTypes.MODEL), Map.of(), false, false, Set.of(protocol.id()),
+                Set.of("deepseek"), Set.of("example.com"), Set.of(), Set.of(), Set.of(), true);
+        var initial = new Money(new BigDecimal("100"), currency);
+        var held = new Money(new BigDecimal("30"), currency);
+        var charged = new Money(new BigDecimal("40"), currency);
+        var lowered = new Money(new BigDecimal("60"), currency);
+        var budget = new BudgetCommands.Account(RUN + "-m03-budget", normal, initial, held, charged, rateRef, 3);
+        var budgetRule = new AiControlData.BudgetPreset(rateRef, initial);
+        var budgetRules = new AiControlData.BudgetRules(scope, List.of(budgetRule), 0);
+        var control = new R2dbcModelDispatchControl(db, transactions, identities, json, clock);
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        var beans = new StaticListableBeanFactory(Map.of("gateway", gateway));
+        var eligible = new R2dbcModelDispatchEligibility(db, transactions, control, json, clock, true,
+                beans.getBeanProvider(ModelGateway.class), beans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class));
+        var modelCommands = new R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
+        var cipher = new Sm4ModelCredentialCipher(new ModelManagementProperties("fixture", "fixture",
+                Map.of("fixture", java.util.Base64.getEncoder().encodeToString(new byte[16]))));
+        var governance = workspaceAiGovernance(json, clock, identities, modelCommands);
+        var memberContext = m03ExecutionContext(scope, ExecutionPrincipal.from(member, TARGET), budget.budgetRef());
+        var outsideContext = m03ExecutionContext(outside, ExecutionPrincipal.from(owner, ACTOR), budget.budgetRef());
+        var choose = List.of(new ModelSelection(ref.resourceId(), binding.definition()));
+        var check = eligible.requireUse(memberContext, binding, connection);
+        var approve = modelCommands.setWorkspaceCredentialUse(ownerAuth, new CommandMeta(RUN + "-m03-allow", RUN),
+                scope, ref, 1, 0, true);
+        var account = db.sql("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id")
+                .bind("id", ContentDigests.key(budget.budgetRef())).mapValue(String.class).one()
+                .map(payload -> codec.decode(payload, BudgetCommands.Account.class));
+        try {
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    seedRenameWorkspace(scope, subject, json)
+                            .then(seedDirectoryWorkspace(outside, subject, json, actorCreatedAt))
+                            .then(db.sql("""
+                                    INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
+                                    VALUES(:id, :tenant, :member, 2, 0, 0, 0)
+                                    """).bind("id", RUN + "-m03-member").bind("tenant", scope.tenantId()).bind("member", member.subjectId()).then())
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_platform_workspace_member (id, tenant_id, workspace_id, subject_id, subject_digest,
+                                        workspace_created_at, role, state, generation, version)
+                                    SELECT :id, tenant_id, id, :member, :digest, created_at, 2, 0, 0, 0
+                                    FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace
+                                    """).bind("id", RUN + "-m03-space-member").bind("member", member.subjectId())
+                                    .bind("digest", ContentDigests.sha256(member.subjectId())).then())
+                            .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                                    .bind("rules", json.write(rules)).bind("tenant", scope.tenantId()).then())
+                            .then(db.sql("UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant")
+                                    .bind("rules", json.write(rules)).bind("tenant", scope.tenantId()).then())
+                            .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = '[\"https://example.com\"]' WHERE id = 1").then())
+                            .then(seedDispatchCatalog(AiControlData.Catalog.empty(), subject, json))
+                            .then(db.sql("""
+                                    INSERT INTO arte_ai_tenant_catalog_revision (tenant_id, version, payload, published_by, published_at)
+                                    VALUES (:tenant, 1, :payload, :subject, UTC_TIMESTAMP(6))
+                                    """).bind("tenant", scope.tenantId()).bind("payload", json.write(directory)).bind("subject", subject).then())
+                            .then(db.sql("INSERT INTO arte_ai_tenant_catalog_head VALUES (:tenant, 1, TRUE)").bind("tenant", scope.tenantId()).then())
+                            .then(m03WorkspaceConfiguration(json, scope, choose, budgetRules))
+                            .then(m03WorkspaceConfiguration(json, outside, choose, new AiControlData.BudgetRules(outside, List.of(), 0)))
+                            .then(seedModelPublication(json, resource, version, release, credential))
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                                    VALUES (:key, :tenant, :workspace, 'model', :id, :payload, 0)
+                                    """).bind("key", resourceKey).bind("id", ref.resourceId()).bind("payload", json.write(access)).then())
+                            .then(db.sql("""
+                                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                    VALUES (:id, :key, :source, :payload, 0)
+                                    """).bind("id", grant.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                                    .bind("payload", json.write(grant)).then())
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_ai_budget_definition (budget_ref, tenant_id, workspace_id, subject_id, payload, version)
+                                    VALUES (:budget, :tenant, :workspace, :subject, :payload, 2)
+                                    """).bind("budget", budget.budgetRef()).bind("subject", member.subjectId())
+                                    .bind("payload", json.write(new ControlConfiguration.Budget(budget.budgetRef(), normal, initial, rateRef))).then())
+                            .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :payload)")
+                                    .bind("id", ContentDigests.key(budget.budgetRef())).bind("owner",
+                                            ContentDigests.key(scope.tenantId(), scope.workspaceId(), member.subjectId()))
+                                    .bind("payload", codec.encode(budget)).then())
+                            .then(db.sql("""
+                                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                    VALUES (:id, :key, :source, :payload, 0)
+                                    """).bind("id", edit.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(edit))
+                                    .bind("payload", json.write(edit)).then())
+                            .then(db.sql("INSERT INTO arte_ai_model_draft (resource_key, version, payload) VALUES (:key, 1, :payload)")
+                                    .bind("key", resourceKey).bind("payload", json.write(draft)).then())
+                            .then(assertModelDispatchDenied(check))
+                            .then(approve.doOnNext(saved -> assertTrue(saved.value().workspaceUse().approved())))
+                            .then(approve.doOnNext(saved -> assertEquals(CommandDeliveryEnum.REPLAYED, saved.delivery())))
+                            .then(check.doOnNext(found -> assertEquals(publication, found)))
+                            .then(assertModelDispatchDenied(eligible.requireUse(outsideContext, binding, connection)))
+                            .then(governance.updateTenantBudgetCaps(ownerAuth, new CommandMeta(RUN + "-m03-approve-budget", RUN),
+                                    scope, 0, List.of(budgetRule)))
+                            .then(governance.updateTenantBudgetCaps(ownerAuth, new CommandMeta(RUN + "-m03-reduce-budget", RUN),
+                                    scope, 1, List.of(new AiControlData.BudgetPreset(rateRef, lowered))))
+                            .then(account.doOnNext(after -> {
+                                assertEquals(lowered, after.limit());
+                                assertEquals(held, after.held());
+                                assertEquals(charged, after.charged());
+                                assertTrue(after.available().signum() < 0);
+                            }))
+                            .then(m03ReserveAfterLowering(codec, memberContext, normal, rateRef, binding))
+                            .then(modelCommands.replaceCredential(ownerAuth, new CommandMeta(RUN + "-m03-rotate", RUN), scope, ref,
+                                    1, "synthetic-key-2", credentialKind, cipher, gateway).doOnNext(saved -> {
+                                assertEquals(2L, saved.value().version());
+                                assertNull(saved.value().workspaceUse());
+                            }))
+                            .then(assertModelDispatchDenied(check))
+                            .then(scopeSql(scope, """
+                                    UPDATE arte_platform_workspace_member SET state = 1
+                                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :member
+                                    """).bind("member", member.subjectId()).then())
+                            .then(check.materialize().doOnNext(signal -> assertInstanceOf(AccessDeniedException.class, signal.getThrowable())).then())
+                            .then(Mono.error(new IllegalStateException("M03 authority fixture rollback")))).block(FIXTURE_DEADLINE));
+            assertEquals("M03 authority fixture rollback", rollback.getMessage());
+        } finally {
+            db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id IN (:subjects)")
+                    .bind("subjects", List.of(subject, member.subjectId())).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static ExecutionContext m03ExecutionContext(Scope scope, ExecutionPrincipal principal, String budget) {
+        return new ExecutionContext(RUN + "-m03-invocation", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
+                Set.of("ai:invoke"), RUN), Instant.now().plus(Duration.ofMinutes(10)), null, budget, RUN, RUN + "-m03-operation");
+    }
+
+    private static Mono<Void> m03WorkspaceConfiguration(PlatformJson json, Scope scope, List<ModelSelection> models, AiControlData.BudgetRules rules) {
+        return scopeSql(scope, """
+                        INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
+                        VALUES (:tenant, :workspace, :payload, 0)
+                        """).bind("payload", json.write(new AiControlData.WorkspaceConfiguration(scope, true, models, 1, 0))).then()
+                .then(scopeSql(scope, """
+                        INSERT INTO arte_ai_workspace_budget_rule (tenant_id, workspace_id, payload, version)
+                        VALUES (:tenant, :workspace, :payload, 0)
+                        """).bind("payload", json.write(rules)).then());
+    }
+
+    private static Mono<Void> m03ReserveAfterLowering(JacksonExecutionRecordCodec codec, ExecutionContext context, ExecutionOwner owner,
+                                                      DefinitionRef rate, ResolvedBinding binding) {
+        var service = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        return db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().map(Instant::ofEpochMilli).flatMap(now -> {
+                    String attemptId = RUN + "-m03-attempt";
+                    var options = new ExecutionOptions(context.deadline(), 1, 4096, 0, 0);
+                    var request = new InvocationRequest<>(binding.capability().definition(), binding.definition(), CapabilityDescriptor.Kind.GENERATION,
+                            new GenerationRequest(List.of(new ChatMessage("user", ChatMessage.Role.USER,
+                                    List.of(new ChatMessage.Text("fixture")), List.of(), null)), new GenerationOptions(64, null, null, List.of()),
+                                    List.of(), new GenerationRequest.TextOutput()), options, context);
+                    var invocation = new Invocation(request, "1".repeat(64), null, RUN + "-m03-input", null,
+                            Invocation.State.RUNNING, 1, attemptId, null, null, now, now);
+                    var attempt = new Attempt(attemptId, context.executionId(), 1, RUN, 1, now.plusSeconds(600), 0,
+                            Attempt.State.RUNNING, Attempt.Dispatch.NOT_STARTED, null, null, Usage.unknown(), null, now, now);
+                    String invocationKey = ContentDigests.key(context.executionId());
+                    var guard = ExecutionCommands.Guard.from(owner, invocation, attempt);
+                    var command = new BudgetCommands.Reserve(guard, RUN + "-m03-hold", new Money(BigDecimal.ONE, Currency.getInstance("CNY")),
+                            rate, Duration.ofMinutes(5));
+                    return db.sql("""
+                                    INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                        next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :data, 1, 1, 0, 0, 0)
+                                    """).bind("id", invocationKey).bind("owner", ContentDigests.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                            .bind("data", codec.encode(invocation)).then()
+                            .then(db.sql("""
+                                    INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                                    VALUES (:id, :invocation, 1, 'EXECUTE', :data)
+                                    """).bind("id", ContentDigests.key(attemptId)).bind("invocation", invocationKey)
+                                    .bind("data", codec.encode(attempt)).then())
+                            .then(service.reserve(command).doOnNext(result -> assertEquals(StoreOutcome.Code.INSUFFICIENT_BUDGET, result.code()))).then();
+                });
+    }
+
+    @Test
     void modelEgressAdministrationRechecksCurrentPermissionAndWritesGlobalReceipt() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();

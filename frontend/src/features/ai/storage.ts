@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {assistantCommandSchema} from '@/services/arte-ai/assistant';
 import {connectionCommandSchema} from '@/services/platform/connection';
-import {modelPlanCommandSchema, modelPlanStateCommandSchema} from '@/services/platform/modelPlan';
+import {audienceCommandSchema, modelPlanCommandSchema, modelPlanStateCommandSchema} from '@/services/platform/modelPlan';
 import {egressPolicyUpdate} from '@/services/platform/modelEgress';
 import {defaultAiPolicySchema} from '@/services/platform/defaultAiPolicyContract';
 import type {AiScope} from '@/services/arte-ai';
@@ -46,7 +46,7 @@ const baseSchemas = {
     }).strict()
   ]),
   'model-plan-configuration': z.object({
-    scope: scopeSchema, command: z.union([modelPlanCommandSchema, modelPlanStateCommandSchema])
+    scope: scopeSchema, command: z.union([modelPlanCommandSchema, modelPlanStateCommandSchema, audienceCommandSchema])
   }).strict(),
   'connection-configuration': z.object({scope: scopeSchema, command: connectionCommandSchema}).strict(),
   'ai-configuration': z.discriminatedUnion('kind', [
@@ -96,6 +96,13 @@ const baseSchemas = {
   'model-egress-policy': z.object({
     scope: scopeSchema,
     command: egressPolicyUpdate,
+  }).strict(),
+  'tenant-ai-budget-caps': z.object({
+    scope: scopeSchema, expectedVersion: version,
+    rules: z.array(z.object({
+      rate: ref.extend({type: z.literal('rate')}).strict(),
+      limit: z.object({amount: z.string().regex(/^[0-9]{1,18}(\.[0-9]{1,18})?$/), currency: z.string().regex(/^[A-Z]{3}$/)}).strict(),
+    }).strict()).max(100),
   }).strict(),
   'conversation-metadata': z.discriminatedUnion('kind', [
     z.object({

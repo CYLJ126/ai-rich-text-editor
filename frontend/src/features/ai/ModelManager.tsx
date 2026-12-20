@@ -76,6 +76,7 @@ const commandName = {
   createDraft: '创建模型草稿',
   save: '保存草稿',
   credential: '保存凭据',
+  credentialUse: '变更空间共用批准',
   revoke: '撤销凭据',
   validate: '连接验证',
   publish: '发布版本',
@@ -159,6 +160,7 @@ function ModelManager({
   const formRevision = useRef(0);
   const submittedDraftRevision = useRef<number | undefined>(undefined);
   const [token, setToken] = useState('');
+  const [credentialKind, setCredentialKind] = useState<'PERSONAL' | 'WORKSPACE'>('PERSONAL');
   const [formError, setFormError] = useState('');
   const [usageUnsafe, setUsageUnsafe] = useState(false);
   const [usageChecks, setUsageChecks] = useState<ModelUsageChecks | null>(null);
@@ -254,6 +256,11 @@ function ModelManager({
   const draft = creating ? null : detail?.draft.draft;
   const plan = draft ? refKey(draft.settings.planRef) : undefined;
   const credential = detail?.draft.credential;
+  const workspaceCredential = credential?.kind === 'WORKSPACE';
+  const workspaceUseReady = !workspaceCredential || credential.workspaceUse?.approved === true;
+  useEffect(() => {
+    setCredentialKind(workspaceCredential ? 'WORKSPACE' : 'PERSONAL');
+  }, [formTarget, workspaceCredential]);
   const validation = detail?.validation;
   const canCredential = !!credential && !!detail?.actions.has('model:edit') && (credential.state === 'MISSING' || credential.mayMaintain);
   const validationMatches = !!draft && !!validation && validation.draftVersion === draft.version && validation.credentialVersion === credential?.version;
@@ -265,7 +272,7 @@ function ModelManager({
     return () => window.clearTimeout(timer);
   }, [deadline]);
   const validationExpired = deadline !== undefined && (expiredDeadline === deadline || !(Date.now() < deadline));
-  const validationPassed = validationMatches && validation?.state === 'SUCCEEDED' && !validationExpired && credential?.state === 'CONFIGURED';
+  const validationPassed = validationMatches && validation?.state === 'SUCCEEDED' && !validationExpired && credential?.state === 'CONFIGURED' && workspaceUseReady;
   const planDisabled = !creating && detail?.draft.planDisabled === true;
   const savedPlanLabel = draft && planOptionLabel(draft.plan);
   const planOptions = creating ? creationPlans : detail?.options.filter(item => !planDisabled || refKey(item.planRef) !== plan) ?? [];
@@ -286,7 +293,7 @@ function ModelManager({
   const draftFormDisabled = !canEditDraft || (savingDraft ? blockedByOther || vm.closed : disabled);
   const publicationOption = planOptions.find(item => refKey(item.planRef) === plan);
   const currentPlanUnavailable = !creating && !!draft && canEditDraft && !planDisabled && !planOptionsLoading && !vm.optionsError && !publicationOption;
-  const canValidate = !planDisabled && !currentPlanUnavailable && !!draft && !!credential?.mayMaintain && credential.state === 'CONFIGURED' && !!detail?.actions.has('model:validate');
+  const canValidate = !planDisabled && !currentPlanUnavailable && !!draft && !!credential?.mayMaintain && credential.state === 'CONFIGURED' && workspaceUseReady && !!detail?.actions.has('model:validate');
   const selectPlanOptions = planOptions.map(item => ({
     value: refKey(item.planRef), label: planOptionLabel(item), title: planOptionLabel(item)
   }));
@@ -309,7 +316,8 @@ function ModelManager({
   const usagePassed = !!currentChecks && allConditions.every(check => check.status === 'PASS');
   const usageBlocked = allConditions.some(check => check.status === 'BLOCKED');
   const sameDraftPublished = detail?.model.state === 'PUBLISHED' && detail.draft.currentPublicationMatchesDraft !== false;
-  const next = dirty || (!draft && !sameDraftPublished) ? 'config' : credential?.state !== 'CONFIGURED' && (!sameDraftPublished || !!draft) ? 'key'
+  const next = dirty || (!draft && !sameDraftPublished) ? 'config'
+    : (credential?.state !== 'CONFIGURED' || !workspaceUseReady) && (!sameDraftPublished || !!draft) ? 'key'
     : !sameDraftPublished ? 'release' : 'usage';
   const nextAction = next === 'config'
     ? detail?.actions.has('model:edit') && !!planOptions.length ? '前往填写或保存配置' : null
@@ -683,7 +691,7 @@ function ModelManager({
 
         {!creating && detail && <>
             <Card id={`${sectionId}-key`} role="region" tabIndex={-1} aria-label="密钥"
-                  size="small" title={detail.model.ownershipType === 'TENANT' ? '租户凭据' : '个人凭据'}>
+                  size="small" title={detail.model.ownershipType === 'TENANT' ? '租户凭据' : workspaceCredential ? '空间共用凭据' : '个人凭据'}>
               <Flex vertical gap={8}>
                 <Typography.Text>
                   {credential?.state === 'MISSING' ? '尚未配置密钥' : credential?.state === 'REVOKED' ? '密钥已撤销' : '密钥已配置，不能读取原值'}
@@ -692,6 +700,10 @@ function ModelManager({
                 {!canCredential && <Typography.Text
                   type="secondary">当前不能维护此密钥。编辑或使用模型不自动转交凭据责任。</Typography.Text>}
 
+                {detail.model.ownershipType === 'WORKSPACE' && canCredential && <Select
+                  aria-label="密钥用途" value={credentialKind} disabled={disabled || !!token}
+                  onChange={setCredentialKind} options={[{value: 'PERSONAL', label: '仅本人使用'}, {value: 'WORKSPACE', label: '空间共用凭据'}]}/>}
+
                 <Input.Password aria-label={detail.model.ownershipType === 'TENANT' ? '租户 API 密钥' : '个人 API 密钥'}
                                 value={token}
                                 onChange={event => setToken(event.target.value)}
@@ -699,7 +711,7 @@ function ModelManager({
                                 visibilityToggle={false} autoComplete="new-password"
                                 maxLength={8192}
                                 placeholder={credential?.state === 'CONFIGURED' ? '••••••••'
-                                  : detail.model.ownershipType === 'TENANT' ? '仅输入有权提供给该租户使用的密钥' : '仅输入本人提供的密钥'}/>
+                                  : detail.model.ownershipType === 'TENANT' ? '仅输入有权提供给该租户使用的密钥' : credentialKind === 'WORKSPACE' ? '输入有权提供给本空间的密钥' : '仅输入本人提供的密钥'}/>
 
                 <Button disabled={disabled || dirty || !draft || !canCredential || !token}
                         loading={vm.saving && vm.pending?.kind === 'credential'}
@@ -707,14 +719,15 @@ function ModelManager({
                           if (credential) void submit('credential', {
                             ...located,
                             expectedVersion: credential.version,
-                            ...(detail.model.ownershipType === 'TENANT' ? {credentialKind: 'TENANT' as const} : {}),
+                            ...(detail.model.ownershipType === 'TENANT' ? {credentialKind: 'TENANT' as const}
+                              : credentialKind === 'WORKSPACE' ? {credentialKind} : {}),
                           }, token);
                         }}>
-                  {detail.model.ownershipType === 'TENANT' ? '保存或替换租户密钥' : '保存或替换本人密钥'}
+                  {detail.model.ownershipType === 'TENANT' ? '保存或替换租户密钥' : credentialKind === 'WORKSPACE' ? '保存或替换空间密钥' : '保存或替换本人密钥'}
                 </Button>
 
                 <Popconfirm
-                  title={`撤销${detail.model.ownershipType === 'TENANT' ? '租户' : '本人'}密钥？旧发布将停止新调用，历史和费用记录保留。`}
+                  title={`撤销${detail.model.ownershipType === 'TENANT' ? '租户' : workspaceCredential ? '空间' : '本人'}密钥？旧发布将停止新调用，历史和费用记录保留。`}
                   okText="确认撤销"
                   cancelText="取消"
                   onConfirm={async () => {
@@ -722,10 +735,20 @@ function ModelManager({
                   }}>
                   <Button danger disabled={disabled || !credential?.mayMaintain || credential.state !== 'CONFIGURED'}
                           loading={vm.saving && vm.pending?.kind === 'revoke'}>
-                    {detail.model.ownershipType === 'TENANT' ? '撤销租户密钥' : '撤销本人密钥'}
+                    {detail.model.ownershipType === 'TENANT' ? '撤销租户密钥' : workspaceCredential ? '撤销空间密钥' : '撤销本人密钥'}
                   </Button>
                 </Popconfirm>
-                {feedback(['credential', 'revoke'])}
+                {workspaceCredential && credential.state === 'CONFIGURED' && <>
+                  <Typography.Text>{workspaceUseReady ? '本代密钥已获空间共用批准' : '本代密钥待凭据责任人批准'}</Typography.Text>
+                  {credential.mayMaintain && <Popconfirm
+                    title={workspaceUseReady ? '撤回本代密钥的空间共用授权？' : '批准本代密钥供此模型使用？'}
+                    description={workspaceUseReady ? '撤回后，使用此代密钥的版本会停止接收新调用。' : '空间成员仍需具有此模型的使用权限。'}
+                    onConfirm={() => submit('credentialUse', {...located, credentialVersion: credential.version,
+                      approvalVersion: credential.workspaceUse?.version ?? 0, approved: !workspaceUseReady})}>
+                    <Button disabled={disabled || dirty || !!token}>{workspaceUseReady ? '撤回共用批准' : '批准本代密钥共用'}</Button>
+                  </Popconfirm>}
+                </>}
+                {feedback(['credential', 'revoke', 'credentialUse'])}
 
                 <Typography.Text
                   type="secondary">密钥不写入本地或会话存储。租户密钥须另行授权用途，模型共享不会转交个人密钥。替换后须重新验证并发布，旧代次不会自动升级。</Typography.Text>

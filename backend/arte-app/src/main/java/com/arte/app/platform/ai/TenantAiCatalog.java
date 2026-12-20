@@ -108,6 +108,10 @@ public final class TenantAiCatalog {
     }
 
     static boolean tenantPlan(DefinitionRef planRef) {
-        return planRef.version().matches("v[1-9][0-9]*-t-[0-9a-f]{64}");
+        return tenantReference(planRef);
+    }
+
+    static boolean tenantReference(DefinitionRef ref) {
+        return ref.version().matches("v[1-9][0-9]*-t-[0-9a-f]{64}");
     }
 }

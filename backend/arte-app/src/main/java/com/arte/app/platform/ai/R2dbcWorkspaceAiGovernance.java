@@ -52,6 +52,7 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +73,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 public final class R2dbcWorkspaceAiGovernance {
     private static final String UPDATE_RULES = "workspace:ai:rules:update";
     private static final String RULES_SCHEMA = "workspace:ai:rules:v1";
+    private static final String CAPS_SCHEMA = "tenant:ai:budget-caps:v1";
     private static final String VIEW_SCHEMA = "workspace:ai:view:v2";
 
     private final DatabaseClient database;
@@ -146,6 +148,71 @@ public final class R2dbcWorkspaceAiGovernance {
                 requireWorkspacePolicy(actor.actor().principal(), scope).flatMap(workspace ->
                         operations.permitted(actor.accountName(), R2dbcAiConfigurationService.CATALOG_OPERATIONS)
                                 .flatMap(canRaise -> budgetRulesView(scope, workspace, canRaise)))));
+    }
+
+    public Mono<TenantBudgetCapsView> tenantBudgetCaps(Authentication auth, Scope scope) {
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
+                requireTenantBudgetApproval(actor.actor().principal(), scope)
+                        .then(tenantBudgetCatalog(scope)).flatMap(catalog -> settings.tenantCaps(scope)
+                                .map(caps -> new TenantBudgetCapsView(caps, WorkspaceAiGovernanceRules.rateValues(json, catalog, caps))))));
+    }
+
+    public Mono<CommandReceipt<TenantBudgetCapsView>> updateTenantBudgetCaps(Authentication auth, CommandMeta meta, Scope scope,
+                                                                            long expected, List<BudgetPreset> rules) {
+        var proposed = new BudgetRules(scope, rules, Math.incrementExact(expected));
+        String digest = DefaultCommandExecutor.digest(List.of(json.write(proposed)));
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "tenant:ai-budget:approve", meta.operationKey());
+            return requireTenantBudgetApproval(principal, scope).then(receipts.findCurrent(identity)).flatMap(stored -> {
+                if (!digest.equals(stored.requestDigest())) {
+                    return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+                }
+                var saved = stored.receipt();
+                if (!CAPS_SCHEMA.equals(stored.resultSchema()) || saved.status() != CommandStatusEnum.APPLIED
+                        || !(saved.value() instanceof TenantBudgetCapsView view) || !scope.equals(view.approval().scope())
+                        || view.approval().version() != saved.resultVersion()) {
+                    return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                }
+                return Mono.just(new CommandReceipt<>(saved.operationId(), saved.status(), CommandDeliveryEnum.REPLAYED, view,
+                        saved.resultVersion(), saved.acceptedAt(), saved.completedAt()));
+            }).switchIfEmpty(Mono.defer(() -> saveTenantBudgetCaps(identity, digest, proposed, expected)));
+        }));
+    }
+
+    private Mono<Void> requireTenantBudgetApproval(Principal principal, Scope scope) {
+        return workspaces.currentTenantSnapshot(principal, scope.tenantId())
+                .doOnNext(snapshot -> requirePolicy(DefaultRolePermissions.tenant(TENANT_AI_BUDGET_APPROVE, snapshot)))
+                .then(scopeSql(scope, """
+                        SELECT state FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace FOR UPDATE
+                        """).mapValue(Integer.class).one())
+                .filter(state -> state == 0).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND))).then();
+    }
+
+    private Mono<Catalog> tenantBudgetCatalog(Scope scope) {
+        return R2dbcTenantAiCatalog.current(database, json, scope.tenantId())
+                .map(view -> view.state().forWorkspace(scope.workspaceId())).defaultIfEmpty(Catalog.empty());
+    }
+
+    private Mono<CommandReceipt<TenantBudgetCapsView>> saveTenantBudgetCaps(CommandIdentity identity, String digest,
+                                                                            BudgetRules proposed, long expected) {
+        var scope = proposed.scope();
+        return configurationState(scope).flatMap(state -> settings.tenantCaps(scope).flatMap(current -> {
+            if (current.version() != expected) return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+            return tenantBudgetCatalog(scope).flatMap(catalog -> {
+                AiCatalogRules.validateCatalog(catalog, new Preset(false, List.of(), proposed.rules()), infrastructure);
+                var operation = ids.nextId();
+                var accepted = PlatformTimes.businessNow(clock);
+                var view = new TenantBudgetCapsView(proposed, WorkspaceAiGovernanceRules.rateValues(json, catalog, proposed));
+                return settings.writeTenantCaps(proposed, expected)
+                        .then(state.rules() == null ? Mono.empty()
+                                : adjustExistingAccounts(scope, R2dbcWorkspaceAiConfigurationStore.boundedRules(state.rules(), proposed).rules()))
+                        .then(Mono.defer(() -> acl.appendChange(identity, identity.commandType(), operation, accepted,
+                                proposed.version(), ids, outbox, Map.of("operationId", operation))))
+                        .then(Mono.defer(() -> acl.saveApplied(receipts, identity, CAPS_SCHEMA, digest, operation, accepted, view, proposed.version())));
+            });
+        }));
     }
 
     public Mono<WorkspaceView> configuration(Authentication auth, Scope scope) {
@@ -291,9 +358,9 @@ public final class R2dbcWorkspaceAiGovernance {
 
     private Mono<BudgetRulesView> budgetRulesView(Scope scope, WorkspaceSnapshot workspace, boolean canRaise) {
         return configurationState(scope).flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json)
-                .flatMap(current -> templateCaps(state.configuration()).map(template ->
+                .flatMap(current -> templateCaps(state.configuration()).flatMap(template -> settings.tenantCaps(scope).map(tenantCaps ->
                         new BudgetRulesView(scope, state.rules(), workspace.workspace().version(), true, canRaise,
-                                WorkspaceAiGovernanceRules.approvedCaps(template, current.getT2().defaults().budgets(), state.rules())))));
+                                combinedCaps(template, current.getT2(), state.rules(), tenantCaps))))));
     }
 
     public Mono<CommandReceipt<BudgetRulesView>> updateRules(Authentication auth, CommandMeta meta, Scope scope,
@@ -332,20 +399,40 @@ public final class R2dbcWorkspaceAiGovernance {
                 return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
             }
             return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
-                    templateCaps(state.configuration()).flatMap(template -> {
-                        var catalog = current.getT2();
-                        AiCatalogRules.validateCatalog(catalog, new Preset(false, List.of(), proposed.rules()), infrastructure);
-                        var caps = WorkspaceAiGovernanceRules.approvedCaps(template, catalog.defaults().budgets(), state.rules());
-                        boolean exceedsCap = proposed.rules().stream().anyMatch(rule -> rule.limit().amount().compareTo(caps.stream()
-                                .filter(cap -> cap.rate().equals(rule.rate())).map(cap -> cap.limit().amount()).findFirst().orElse(BigDecimal.ZERO)) > 0);
-                        if (exceedsCap && !canRaise) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
-                        return saveRules(identity, digest, snapshot, canRaise, proposed, expectedRuleVersion, catalog, template);
-                    }));
+                    workspaceBudgetCatalog(scope, current.getT2()).flatMap(catalog ->
+                            templateCaps(state.configuration()).flatMap(template -> settings.tenantCaps(scope).flatMap(tenantCaps -> {
+                                AiCatalogRules.validateCatalog(catalog, new Preset(false, List.of(), proposed.rules()), infrastructure);
+                                var caps = combinedCaps(template, catalog, state.rules(), tenantCaps);
+                                boolean exceedsCap = proposed.rules().stream().filter(rule -> !canRaise || TenantAiCatalog.tenantReference(rule.rate()))
+                                        .anyMatch(rule -> rule.limit().amount().compareTo(caps.stream()
+                                                .filter(cap -> cap.rate().equals(rule.rate())).map(cap -> cap.limit().amount())
+                                                .findFirst().orElse(BigDecimal.ZERO)) > 0);
+                                if (exceedsCap) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                                return saveRules(identity, digest, snapshot, canRaise, proposed, expectedRuleVersion, catalog, template, tenantCaps);
+                            }))));
         });
     }
 
+    private Mono<Catalog> workspaceBudgetCatalog(Scope scope, Catalog legacy) {
+        return tenantBudgetCatalog(scope).map(tenant -> {
+            var rates = new ArrayList<>(legacy.rates());
+            rates.addAll(tenant.rates());
+            return new Catalog(legacy.capabilities(), legacy.bindings(), legacy.connections(), rates, legacy.legacyGrants(),
+                    legacy.legacyBudgets(), legacy.defaults(), legacy.disabledConnections(), legacy.reviewedPlans(),
+                    legacy.disabledModelPlans(), legacy.disabledConnectionVersions(), legacy.enabledConnectionVersions());
+        });
+    }
+
+    private static List<BudgetPreset> combinedCaps(List<BudgetPreset> template, Catalog legacy, BudgetRules rules, BudgetRules tenantCaps) {
+        var caps = new ArrayList<>(WorkspaceAiGovernanceRules.approvedCaps(template, legacy.defaults().budgets(), rules)
+                .stream().filter(cap -> !TenantAiCatalog.tenantReference(cap.rate())).toList());
+        caps.addAll(tenantCaps.rules());
+        return List.copyOf(caps);
+    }
+
     private Mono<CommandReceipt<BudgetRulesView>> saveRules(CommandIdentity identity, String digest, WorkspaceSnapshot snapshot, boolean canRaise,
-                                                          BudgetRules proposed, long expectedRuleVersion, Catalog catalog, List<BudgetPreset> template) {
+                                                          BudgetRules proposed, long expectedRuleVersion, Catalog catalog, List<BudgetPreset> template,
+                                                          BudgetRules tenantCaps) {
         var old = snapshot.workspace();
         var scope = old.scope();
         long workspaceVersion = Math.incrementExact(old.version());
@@ -353,13 +440,13 @@ public final class R2dbcWorkspaceAiGovernance {
         String operation = ids.nextId();
         var accepted = PlatformTimes.businessNow(clock);
         return settings.updateRules(scope, proposed, expectedRuleVersion)
-                .then(adjustExistingAccounts(scope, proposed.rules()))
+                .then(adjustExistingAccounts(scope, R2dbcWorkspaceAiConfigurationStore.boundedRules(proposed, tenantCaps).rules()))
                 .then(advanceWorkspace(old))
                 .then(Mono.defer(() -> acl.appendChange(identity, "workspace:ai:rules:updated", operation, PlatformTimes.businessNow(clock),
                         proposed.version(), ids, outbox, Map.of("workspaceEpoch", Long.toString(epoch), "operationId", operation))))
                 .then(Mono.defer(() -> acl.saveApplied(receipts, identity, RULES_SCHEMA, digest, operation, accepted,
                         new BudgetRulesView(scope, proposed, workspaceVersion, true, canRaise,
-                                WorkspaceAiGovernanceRules.approvedCaps(template, catalog.defaults().budgets(), proposed)), proposed.version())));
+                                combinedCaps(template, catalog, proposed, tenantCaps)), proposed.version())));
     }
 
     private Mono<Void> advanceWorkspace(Workspace old) {
@@ -384,6 +471,10 @@ public final class R2dbcWorkspaceAiGovernance {
         }).all().collectList().flatMapMany(rows -> Flux.fromIterable(rows).concatMap(row -> {
             var definition = row.getT1();
             var rule = byRate.get(definition.rate());
+            if (rule == null && TenantAiCatalog.tenantReference(definition.rate())) {
+                rule = new BudgetPreset(definition.rate(),
+                        new com.arte.ai.pojo.budget.Money(BigDecimal.ZERO, definition.limit().currency()));
+            }
             return rule == null ? Mono.empty() : adjustAccount(definition, row.getT2(), rule);
         }, 1)).then();
     }
@@ -443,10 +534,11 @@ public final class R2dbcWorkspaceAiGovernance {
     public Mono<BudgetRateOptions> rateOptions(Authentication auth, Scope scope, String cursor) {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
                 requireWorkspacePolicy(actor.actor().principal(), scope).flatMap(workspace -> configurationState(scope)
-                        .flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json).map(current -> {
+                        .flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
+                                workspaceBudgetCatalog(scope, current.getT2()).map(catalog -> {
                             String subject = actor.actor().principal().subjectId();
                             long revision = current.getT1();
-                            var values = WorkspaceAiGovernanceRules.rateValues(json, current.getT2(), state.rules());
+                            var values = WorkspaceAiGovernanceRules.rateValues(json, catalog, state.rules());
                             int offset = WorkspaceAiGovernanceRules.optionsOffset(json, cursorSecret, subject, scope, "rates", revision, values, cursor);
                             int end = Math.min(offset + 100, values.size());
                             String next = end < values.size()
@@ -454,7 +546,7 @@ public final class R2dbcWorkspaceAiGovernance {
                                     : null;
                             return new BudgetRateOptions(values.subList(offset, end), next, scope, workspace.workspace().version(),
                                     state.rules() == null ? null : state.rules().version(), revision);
-                        })))));
+                        }))))));
     }
 
     private Mono<List<BudgetPreset>> templateCaps(WorkspaceConfiguration configuration) {
@@ -474,7 +566,16 @@ public final class R2dbcWorkspaceAiGovernance {
     }
 
     Mono<ConfigurationState> completeLockedConfiguration(WorkspaceConfiguration configuration) {
-        return settings.completeLockedConfiguration(configuration);
+        return settings.completeLockedConfiguration(configuration).flatMap(this::withEffectiveRules);
+    }
+
+    Mono<ConfigurationState> withEffectiveRules(ConfigurationState state) {
+        return withEffectiveRules(state, true);
+    }
+
+    Mono<ConfigurationState> withEffectiveRules(ConfigurationState state, boolean lock) {
+        return state.rules() == null ? Mono.just(state)
+                : settings.effectiveRules(state.rules(), lock).map(rules -> new ConfigurationState(state.configuration(), rules));
     }
 
     private Mono<PolicyRules> currentCeiling(Principal principal, String tenantId, Scope scope) {

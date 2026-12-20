@@ -99,7 +99,7 @@ public final class ModelDraftPayload {
     public record CredentialRequest(@NotNull Scope scope, @NotBlank @Size(max = 256) String resourceId,
                                     @NotNull @Min(0) Long expectedVersion,
                                     @NotBlank @Size(max = 8192) String token,
-                                    @Pattern(regexp = "PERSONAL|TENANT") String credentialKind) implements StrictPlatformRequest {
+                                    @Pattern(regexp = "PERSONAL|TENANT|WORKSPACE") String credentialKind) implements StrictPlatformRequest {
         @Override
         public @NonNull String toString() {
             return "CredentialRequest[REDACTED]";
@@ -115,6 +115,11 @@ public final class ModelDraftPayload {
      */
     public record RevokeRequest(@NotNull Scope scope, @NotBlank @Size(max = 256) String resourceId,
                                 @NotNull @Min(0) Long expectedVersion) implements StrictPlatformRequest {
+    }
+
+    public record WorkspaceCredentialUseRequest(@NotNull Scope scope, @NotBlank @Size(max = 256) String resourceId,
+                                                @NotNull @Min(1) Long credentialVersion, @NotNull @Min(0) Long approvalVersion,
+                                                @NotNull Boolean approved) implements StrictPlatformRequest {
     }
 
     /**
