@@ -182,9 +182,10 @@ public class ArticleCollaborationController {
      * @param expiresAt 到期时间
      * @param items 本页或本次操作包含的条目
      * @param label 用于显示的标签
+     * @param allowCopy 是否允许登录读者另存，省略时默认为否
      */
     public record DeliveryRequest(Container source, DeliveryMode mode, Instant expiresAt, List<ItemSelection> items,
-                                  String label, boolean allowCopy) {
+                                  String label, Boolean allowCopy) {
     }
 
     /**
@@ -467,7 +468,7 @@ public class ArticleCollaborationController {
     public Mono<ResponseEntity<ResultContext<?>>> createDelivery(Authentication authentication, @PathVariable String channel,
             @RequestHeader("Idempotency-Key") String key, @RequestBody DeliveryRequest body) {
         return revisions.createDelivery(authentication, meta(key), body.source(), kind(channel), body.mode(),
-                        body.expiresAt(), body.label(), list(body.items()), body.allowCopy())
+                        body.expiresAt(), body.label(), list(body.items()), Boolean.TRUE.equals(body.allowCopy()))
                 .map(issued -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(issued)));
     }
 

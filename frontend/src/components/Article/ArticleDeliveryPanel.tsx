@@ -131,7 +131,7 @@ export function ArticleDeliveryPanel({source, channel, revisionNo, open, close, 
         expiresAt: record ? record.expiresAt : expires?.toISOString(),
         items,
         label,
-        ...(!link && single && !record && allowCopy ? {allowCopy: true} : {})
+        ...(!link && single && !record ? {allowCopy} : {})
       };
       const result = await articlePost<{ items: DeliveredArticle[] }>(`${channel}/preview`, body);
       setPreview({

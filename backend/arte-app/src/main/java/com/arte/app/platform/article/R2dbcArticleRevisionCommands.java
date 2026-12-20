@@ -1756,7 +1756,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     var target = new Target(source, articleId);
                     return requirePublicCopyScope(source)
                             .then(deliveryPolicies.read(source, true).doOnNext(policy -> ArticleDeliveryService.requireDeliveryRules(
-                                    policy.effective(), DeliveryKind.PUBLICATION, DeliveryMode.FIXED, null, PlatformTimes.businessNow(clock), false)))
+                                    policy, DeliveryKind.PUBLICATION, DeliveryMode.FIXED, null, PlatformTimes.businessNow(clock), false)))
                             .then(headForDelivery(target, true).filter(DeliveryHead::available)
                                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))))
                             .then(scoped(target, """
@@ -1863,7 +1863,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         if (snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) return Mono.error(new ArticleFailure(NOT_FOUND));
         Instant now = PlatformTimes.businessNow(clock);
         return deliveryPolicies.read(scope, true).doOnNext(policy ->
-                        ArticleDeliveryService.requireDeliveryRules(policy.effective(), kind, mode, expiresAt, now, true))
+                        ArticleDeliveryService.requireDeliveryRules(policy, kind, mode, expiresAt, now, true))
                 .then(database.sql("""
                         SELECT id FROM arte_article_delivery
                         WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = :sourceKind AND source_id = :source
@@ -1976,7 +1976,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     previous.label(), now, null, List.of(), false, previous.allowCopy());
             String operation = ids.nextId();
             return deliveryPolicies.read(scope, true).doOnNext(policy -> ArticleDeliveryService.requireDeliveryRules(
-                            policy.effective(), kind, Objects.requireNonNullElse(mode, previous.mode()), previous.expiresAt(), now, false))
+                            policy, kind, Objects.requireNonNullElse(mode, previous.mode()), previous.expiresAt(), now, false))
                     .then(deliveries.advanceDeliverySnapshot(next, expected, 1))
                     .then(writeDeliverySnapshot(principal, snapshot, next, selection))
                     .then(kind == DeliveryKind.PUBLICATION ? projections.publicDelivery(scope, id, version, now) : Mono.empty())
@@ -2030,7 +2030,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         var selection = new ItemSelection(source.resource().resourceId(), candidate.revisionNo(), null);
                         var kind = delivery.kind();
                         var checks = deliveryPolicies.read(scope, true).doOnNext(policy -> ArticleDeliveryService.requireDeliveryRules(
-                                        policy.effective(), kind, DeliveryMode.FOLLOW, delivery.expiresAt(), now, false))
+                                        policy, kind, DeliveryMode.FOLLOW, delivery.expiresAt(), now, false))
                                 .then(requireDeliveryChange(follower, snapshot, source, kind));
                         return checks.thenMany(Flux.fromIterable(submitters).filter(subject -> !subject.equals(follower.subjectId()))
                                         .concatMap(subject -> access.currentWorkspace(principals.get(subject), scope)
@@ -2158,7 +2158,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 if (snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) return Mono.error(new ArticleFailure(NOT_FOUND));
                 DeliveryMode selected = "setCopy".equals(operation) ? DeliveryMode.FIXED : Objects.requireNonNullElse(mode, previous.mode());
                 policy = deliveryPolicies.read(source.scope(), true).doOnNext(current -> ArticleDeliveryService.requireDeliveryRules(
-                        current.effective(), kind, selected, previous.expiresAt(), now, false)).then();
+                        current, kind, selected, previous.expiresAt(), now, false)).then();
             }
             return policy.then(Mono.defer(() -> {
                 var checked = "setMode".equals(operation) && mode == DeliveryMode.FOLLOW
@@ -2294,14 +2294,15 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         ArticleDeliveryService.validateSelection(source, mode, selection);
         return deliveryWorkspace(principal, source).flatMap(snapshot -> {
             if (snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) return Mono.error(new ArticleFailure(NOT_FOUND));
-            return deliveryPolicies.read(source.scope(), false).flatMap(policy -> {
-                var effective = policy.effective();
-                ArticleDeliveryService.requireDeliveryRules(effective, kind, mode, expiresAt, PlatformTimes.businessNow(clock), true);
-                return requireDeliverySource(principal, snapshot, source, kind)
-                        .thenMany(Flux.fromIterable(selection).concatMap(item ->
-                                previewDeliveryItem(principal, snapshot, source, kind, item, false), 1))
-                        .collectList().map(items -> new Preview(items, effective.tenantVersion(), effective.workspaceVersion()));
-            });
+            return requireDeliverySource(principal, snapshot, source, kind)
+                    .then(deliveryPolicies.read(source.scope(), false))
+                    .flatMap(policy -> {
+                        var effective = policy.effective();
+                        ArticleDeliveryService.requireDeliveryRules(policy, kind, mode, expiresAt, PlatformTimes.businessNow(clock), true);
+                        return Flux.fromIterable(selection).concatMap(item ->
+                                        previewDeliveryItem(principal, snapshot, source, kind, item, false), 1)
+                                .collectList().map(items -> new Preview(items, effective.tenantVersion(), effective.workspaceVersion()));
+                    });
         }).onErrorMap(PlatformException.class, R2dbcArticleRevisionCommands::deliveryReadFailure);
     }
 

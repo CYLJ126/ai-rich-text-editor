@@ -1,7 +1,10 @@
 package com.arte.article.contract;
 
+import com.arte.article.application.ArticleDeliveryService;
+import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleDeliveryPolicy;
+import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
 import org.junit.jupiter.api.Test;
@@ -15,6 +18,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static com.arte.article.contract.ArticleCollaboration.DeliveryKind.PUBLICATION;
+import static com.arte.article.contract.ArticleCollaboration.DeliveryMode.FIXED;
+import static com.arte.article.contract.ArticleCollaboration.DeliveryMode.FOLLOW;
+import static com.arte.article.contract.ArticleErrorCode.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -81,6 +88,33 @@ class ArticleContractTest {
         assertNull(applied.shareLinks());
         assertThrows(IllegalArgumentException.class,
                 () -> new ArticleDeliveryPolicy.LinkRules(Duration.ZERO, true, true));
+    }
+
+    @Test
+    void publicFollowDenialIdentifiesTheBlockingPolicyLevels() {
+        Rule allowsFollow = new Rule(1, true, true, null, Set.of());
+        Rule fixedOnly = new Rule(1, true, Set.of());
+        Rule disabled = new Rule(1, false, Set.of());
+
+        assertFollowDenied(fixedOnly, allowsFollow, TENANT_PUBLICATION_FOLLOW_DENIED);
+        assertFollowDenied(allowsFollow, fixedOnly, WORKSPACE_PUBLICATION_FOLLOW_DENIED);
+        assertFollowDenied(fixedOnly, fixedOnly, TENANT_AND_WORKSPACE_PUBLICATION_FOLLOW_DENIED);
+        assertFollowDenied(null, allowsFollow, TENANT_PUBLICATION_FOLLOW_DENIED);
+        assertFollowDenied(allowsFollow, null, WORKSPACE_PUBLICATION_FOLLOW_DENIED);
+        assertFollowDenied(null, disabled, TENANT_AND_WORKSPACE_PUBLICATION_FOLLOW_DENIED);
+
+        var fixedPolicy = new PolicyView(fixedOnly, fixedOnly, ArticleDeliveryPolicy.EffectiveRules.intersect(fixedOnly, fixedOnly));
+        assertDoesNotThrow(() -> ArticleDeliveryService.requireDeliveryRules(fixedPolicy, PUBLICATION, FIXED, null, Instant.EPOCH, true));
+        var followPolicy = new PolicyView(allowsFollow, allowsFollow, ArticleDeliveryPolicy.EffectiveRules.intersect(allowsFollow, allowsFollow));
+        assertDoesNotThrow(() -> ArticleDeliveryService.requireDeliveryRules(followPolicy, PUBLICATION, FOLLOW, null, Instant.EPOCH, true));
+    }
+
+    private static void assertFollowDenied(Rule tenant, Rule workspace, ArticleErrorCode expected) {
+        var policy = new PolicyView(tenant, workspace, ArticleDeliveryPolicy.EffectiveRules.intersect(tenant, workspace));
+        ArticleFailure failure = assertThrows(ArticleFailure.class,
+                () -> ArticleDeliveryService.requireDeliveryRules(policy, PUBLICATION, FOLLOW, null, Instant.EPOCH, true));
+        assertEquals(expected, failure.code());
+        assertEquals(403, failure.code().httpStatus());
     }
 
     @Test

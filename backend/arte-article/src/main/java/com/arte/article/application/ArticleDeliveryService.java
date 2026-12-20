@@ -189,8 +189,8 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                            Instant expiresAt, List<ItemSelection> selection) {
         validateSelection(source, mode, selection);
         return tx.readOnly(() -> {
-            EffectiveRules rules = deliveryRules(source.scope(), kind, mode, expiresAt, false, true);
             checkSource(actor, source, kind, false, false);
+            EffectiveRules rules = deliveryRules(source.scope(), kind, mode, expiresAt, false, true);
             List<DeliveredArticle> result = new ArrayList<>();
             for (ItemSelection item : selection) {
                 Item checked = checkItem(actor, source, kind, item, false);
@@ -812,16 +812,25 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         if ((state != WorkspaceStateEnum.ACTIVE && !(reading && state == WorkspaceStateEnum.ARCHIVED)) || (current ? tenants.lock(scope.tenantId()) : tenants.find(scope.tenantId())).filter(row -> row.state() == TenantStateEnum.ACTIVE).isEmpty()) {
             throw new ArticleFailure(NOT_FOUND);
         }
-        EffectiveRules rules = policies(scope, current).effective();
-        requireDeliveryRules(rules, kind, mode, expiresAt, commands.now(), starting);
-        return rules;
+        PolicyView policy = policies(scope, current);
+        requireDeliveryRules(policy, kind, mode, expiresAt, commands.now(), starting);
+        return policy.effective();
     }
 
     /** 在已复核的两级交付政策下检查通道、模式和到期时间。 */
-    public static void requireDeliveryRules(EffectiveRules rules, DeliveryKind kind, DeliveryMode mode, Instant expiresAt,
+    public static void requireDeliveryRules(PolicyView policy, DeliveryKind kind, DeliveryMode mode, Instant expiresAt,
                                             Instant now, boolean starting) {
+        EffectiveRules rules = policy.effective();
         if (kind == DeliveryKind.PUBLICATION) {
-            if (expiresAt != null || !rules.publicPublication() || mode == DeliveryMode.FOLLOW && !rules.publicFollowLatest()) {
+            if (expiresAt == null && mode == DeliveryMode.FOLLOW && !rules.publicFollowLatest()) {
+                boolean tenantDenied = policy.tenant() == null || !policy.tenant().publicFollowLatest();
+                boolean workspaceDenied = policy.workspace() == null || !policy.workspace().publicFollowLatest();
+                if (tenantDenied && workspaceDenied) {
+                    throw new ArticleFailure(TENANT_AND_WORKSPACE_PUBLICATION_FOLLOW_DENIED);
+                }
+                throw new ArticleFailure(tenantDenied ? TENANT_PUBLICATION_FOLLOW_DENIED : WORKSPACE_PUBLICATION_FOLLOW_DENIED);
+            }
+            if (expiresAt != null || !rules.publicPublication()) {
                 throw new ArticleFailure(ACCESS_DENIED);
             }
         } else {

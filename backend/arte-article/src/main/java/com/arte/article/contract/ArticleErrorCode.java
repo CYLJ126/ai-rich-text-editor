@@ -27,6 +27,9 @@ public enum ArticleErrorCode implements MyEnum<String> {
     TENANT_DELIVERY_POLICY_REQUIRED(403, "先切换到租户上限，进行租户政策设置"),
     // 空间交付规则超出当前租户交付政策允许的范围
     DELIVERY_POLICY_EXCEEDS_TENANT(403, "空间交付政策超出租户上限，请先检查对应的租户政策或调低空间设置"),
+    TENANT_PUBLICATION_FOLLOW_DENIED(403, "租户交付政策未允许公开发布跟随最新，请检查交付政策中的「租户上限」"),
+    WORKSPACE_PUBLICATION_FOLLOW_DENIED(403, "文章所属空间的交付政策未允许公开发布跟随最新，请检查交付政策中的「空间政策」"),
+    TENANT_AND_WORKSPACE_PUBLICATION_FOLLOW_DENIED(403, "租户和文章所属空间的交付政策均未允许公开发布跟随最新，请检查「租户上限」和「空间政策」"),
     // 正式文章版本已变化
     VERSION_CONFLICT(409, "文章版本冲突"),
     // 私有草稿版本已变化

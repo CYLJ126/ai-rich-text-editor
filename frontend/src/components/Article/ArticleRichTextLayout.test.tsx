@@ -683,7 +683,7 @@ describe('原版文章内容页', () => {
     expect(inline.queryByText('快照正文 3')).not.toBeInTheDocument();
     expect(deliveryRequest).not.toHaveBeenCalled();
     expect(copy).not.toHaveBeenCalled();
-    const payload = {source, mode: 'FIXED', items: [{articleId: 'doc', revisionNo: 3}]};
+    const payload = {source, mode: 'FIXED', items: [{articleId: 'doc', revisionNo: 3}], allowCopy: false};
     expect(articlePost).toHaveBeenCalledWith('publication/preview', expect.objectContaining(payload));
     const historyQueries = vi.mocked(getWritingHistory).mock.calls.length;
     const draftQueries = vi.mocked(getWritingDrafts).mock.calls.length;
