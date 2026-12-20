@@ -20,7 +20,14 @@ import java.util.Objects;
  */
 public record ConversationExecutionState(String conversationId, long version, ActiveExecution activeExecution,
                                          Instant observedAt, String activeMediaInvocationId, String activeMediaStage,
-                                         String latestMediaInvocationId) {
+                                         String latestMediaInvocationId, MediaProgress mediaProgress) {
+
+    public record MediaProgress(String blockedOrigin, Long saveUntil, long acceptedAt) {}
+
+    public ConversationExecutionState(String conversationId, long version, ActiveExecution activeExecution, Instant observedAt,
+                                      String activeMediaInvocationId, String activeMediaStage, String latestMediaInvocationId) {
+        this(conversationId, version, activeExecution, observedAt, activeMediaInvocationId, activeMediaStage, latestMediaInvocationId, null);
+    }
 
     public ConversationExecutionState(String conversationId, long version, ActiveExecution activeExecution, Instant observedAt) {
         this(conversationId, version, activeExecution, observedAt, null, null, null);

@@ -71,7 +71,7 @@ import static org.mockito.Mockito.*;
 class R2dbcChatImageGenerationMySqlIT {
     private static final Duration WAIT = Duration.ofSeconds(15);
 
-    private enum Scenario { SUCCESS, EXPIRED, MISSING_PRICE }
+    private enum Scenario { SUCCESS, EXPIRED, MISSING_PRICE, BLOCKED, UNSAFE, QUEUE_TIMEOUT, TRANSIENT }
 
     @ParameterizedTest
     @EnumSource(Scenario.class)
@@ -162,6 +162,18 @@ class R2dbcChatImageGenerationMySqlIT {
 
         OutboxMessage send = outbox.claim(OutboxMessage.Kind.DISPATCH, "worker-one", Duration.ofMinutes(1), 32).block(WAIT)
                 .stream().filter(found -> execution.equals(found.invocationId())).findFirst().orElseThrow();
+        if (scenario == Scenario.QUEUE_TIMEOUT) {
+            database.sql("UPDATE arte_ai_outbox SET queue_deadline=1 WHERE message_key=:id")
+                    .bind("id", send.messageId()).then().block(WAIT);
+            service.dispatch(send, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT);
+            var timedOut = lookups.find(owner, execution).block(WAIT);
+            assertEquals(Invocation.State.TIMED_OUT, timedOut.state());
+            assertNull(timedOut.activeAttemptId());
+            assertNull(conversations.conversationExecutionState(owner, chat).block(WAIT).activeMediaInvocationId());
+            assertTrue(outbox.acknowledge(send).block(WAIT).successful());
+            verify(remote, never()).start(any(), anyString(), any(), any());
+            return;
+        }
         assertThrows(DispatchDeferredException.class, () -> service.dispatch(send, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT));
         outbox.defer(send, Duration.ZERO).block(WAIT);
         assertEquals("REMOTE_PENDING", conversations.conversationExecutionState(owner, chat).block(WAIT).activeMediaStage());
@@ -171,6 +183,50 @@ class R2dbcChatImageGenerationMySqlIT {
         assertEquals(1, conversations.recentChatTurns(owner, chat, 2, 10).block(WAIT).size());
         OutboxMessage poll = outbox.claim(OutboxMessage.Kind.DISPATCH, "worker-two", Duration.ofMinutes(1), 32).block(WAIT)
                 .stream().filter(found -> execution.equals(found.invocationId())).findFirst().orElseThrow();
+        if (scenario == Scenario.BLOCKED || scenario == Scenario.UNSAFE || scenario == Scenario.TRANSIENT) {
+            String origin = "https://dashscope-a717.oss-accelerate.aliyuncs.com";
+            var url = URI.create(origin + "/image.png?signature=secret");
+            when(remote.poll(eq(connection), eq("original-task"), any())).thenReturn(Mono.just(
+                    new ImageGenerationHttp.Reply("original-task", "SUCCEEDED", null, url, Usage.unknown(), 1)));
+            if (scenario == Scenario.UNSAFE) {
+                when(remote.download(url)).thenReturn(Mono.error(new ImageGenerationHttp.Rejected("MEDIA_DOWNLOAD_TARGET_REJECTED", true)));
+                service.dispatch(poll, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT);
+                assertEquals("MEDIA_DOWNLOAD_TARGET_REJECTED", lookups.find(owner, execution).block(WAIT).error().code());
+                assertNull(conversations.conversationExecutionState(owner, chat).block(WAIT).activeMediaInvocationId());
+                assertEquals(price, budgets.account(owner, account).block(WAIT).charged());
+                assertTrue(outbox.acknowledge(poll).block(WAIT).successful());
+                return;
+            }
+            long revision = ResultEgress.policy(database, new PlatformJson()).block(WAIT).version();
+            boolean blocked = scenario == Scenario.BLOCKED;
+            when(remote.download(url)).thenReturn(Mono.error(blocked ? new ResultEgress.Blocked(origin, revision)
+                    : new ImageGenerationHttp.Rejected("MEDIA_PROVIDER_TRANSPORT", true)), Mono.just(new byte[4]));
+            assertThrows(DispatchDeferredException.Persisted.class, () ->
+                    service.dispatch(poll, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT));
+            var waiting = conversations.conversationExecutionState(owner, chat).block(WAIT);
+            assertEquals(blocked ? "WAITING_DOWNLOAD_POLICY" : "RETRYING_DOWNLOAD", waiting.activeMediaStage());
+            assertEquals(blocked ? origin : null, waiting.mediaProgress().blockedOrigin());
+            assertNotNull(waiting.mediaProgress().saveUntil());
+            assertEquals(zero, budgets.account(owner, account).block(WAIT).charged());
+            ResultEgress.wake(database, List.of("https://other.example")).block(WAIT);
+            assertTrue(outbox.claim(OutboxMessage.Kind.DISPATCH, "other", Duration.ofMinutes(1), 32).block(WAIT)
+                    .stream().noneMatch(found -> execution.equals(found.invocationId())));
+            ResultEgress.wake(database, List.of(origin)).block(WAIT);
+            if (!blocked) {
+                assertEquals(1L, database.sql("UPDATE arte_ai_outbox SET lease_until = 0 WHERE message_key=:id AND lease_until > 0")
+                        .bind("id", poll.messageId()).fetch().rowsUpdated().block(WAIT));
+            }
+            var retried = outbox.claim(OutboxMessage.Kind.DISPATCH, "worker-three", Duration.ofMinutes(1), 32).block(WAIT)
+                    .stream().filter(found -> execution.equals(found.invocationId())).findFirst().orElseThrow();
+            service.dispatch(retried, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT);
+            assertEquals(Invocation.State.SUCCEEDED, lookups.find(owner, execution).block(WAIT).state());
+            assertNull(conversations.conversationExecutionState(owner, chat).block(WAIT).activeMediaInvocationId());
+            assertTrue(outbox.acknowledge(retried).block(WAIT).successful());
+            verify(remote, times(1)).start(any(), anyString(), any(), any());
+            verify(remote, times(2)).poll(any(), eq("original-task"), any());
+            assertEquals(price, budgets.account(owner, account).block(WAIT).charged());
+            return;
+        }
         if (scenario != Scenario.SUCCESS) {
             var json = new PlatformJson();
             database.sql("""

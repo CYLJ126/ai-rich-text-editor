@@ -310,8 +310,10 @@ final class R2dbcChatImageGeneration implements ChatMedia {
     }
 
     private Mono<Void> output(OutboxMessage work, Invocation invocation, Attempt attempt, ImageRate rate, ImageGenerationHttp.Reply reply, Task task) {
+        Integer reported = task == null ? reply.images() : task.images();
         Mono<byte[]> bytes = reply.bytes() != null ? Mono.just(reply.bytes())
-                : reply.url() != null ? remote.download(reply.url()) : Mono.error(new IllegalArgumentException("Image output unavailable"));
+                : reply.url() != null ? remote.download(reply.url())
+                : Mono.error(new ImageGenerationHttp.Rejected("MEDIA_DOWNLOAD_TARGET_REJECTED", true));
         Mono<ArtifactRef> stage = bytes.flatMap(content -> images.stage(work.owner(), invocation, content));
         if (task != null && task.saveUntil() != null) {
             Duration remaining = Duration.between(clock.instant(), task.saveUntil());
@@ -320,18 +322,43 @@ final class R2dbcChatImageGeneration implements ChatMedia {
         }
         return stage.materialize().flatMap(signal -> {
             if (!signal.isOnNext()) {
+                if (signal.getThrowable() instanceof ImageGenerationHttp.Rejected rejected
+                        && ("MEDIA_DOWNLOAD_TARGET_REJECTED".equals(rejected.getMessage())
+                        || "MEDIA_RESULT_LIMIT_EXCEEDED".equals(rejected.getMessage())
+                        || rejected.getMessage().startsWith("MEDIA_PROVIDER_HTTP_3"))) {
+                    return complete(work, invocation, attempt, Invocation.State.FAILED, "MEDIA_DOWNLOAD_TARGET_REJECTED",
+                            reply.usage(), charge(rate, reply.usage(), reported), null);
+                }
                 if (task != null && task.saveUntil() != null && clock.instant().isBefore(task.saveUntil())) {
-                    return delay(POLL_INTERVAL);
+                    return park(work, task.saveUntil(), signal.getThrowable() instanceof ResultEgress.Blocked blocked ? blocked : null);
                 }
                 return complete(work, invocation, attempt, Invocation.State.FAILED, "MEDIA_RESULT_UNAVAILABLE", reply.usage(),
-                        charge(rate, reply.usage(), reply.images()), null);
+                        charge(rate, reply.usage(), reported), null);
             }
-            MediaResult.Completed image = new MediaResult.Completed(List.of(signal.get()), reply.usage(), reply.images());
+            MediaResult.Completed image = new MediaResult.Completed(List.of(signal.get()), reply.usage(), reported);
             return transactions.required(() -> outbox.requireClaim(work)
                             .then(results.put(work.owner(), work.invocationId(), attempt.attemptId(), "image-output", new InvocationResult.Media(image)))
                             .flatMap(R2dbcChatImageGeneration::applied))
                     .flatMap(ref -> finish(work, invocation, attempt, image, ref, rate));
         });
+    }
+
+    /** 保存等待原因和归还执行槽必须一起提交，放行只提前下一次原任务领取。 */
+    private Mono<Void> park(OutboxMessage work, Instant until, ResultEgress.Blocked blocked) {
+        Mono<Long> policy = blocked == null ? Mono.just(-1L) : ResultEgress.lockVersion(database);
+        return transactions.required(() -> policy.flatMap(version -> outbox.requireClaim(work).then(Mono.defer(() -> {
+            boolean wait = blocked != null && blocked.version == version;
+            Instant due = wait ? until : sooner(until, clock.instant().plusSeconds(blocked == null ? 30 : 0));
+            var update = database.sql("""
+                    INSERT INTO arte_ai_media_delivery (invocation_key, provider_id, delivery_state, origin, policy_version)
+                    VALUES (:call, 'qwen', :state, :origin, :version) AS incoming
+                    ON DUPLICATE KEY UPDATE delivery_state = incoming.delivery_state, origin = incoming.origin,
+                                            policy_version = incoming.policy_version
+                    """).bind("call", key(work.invocationId())).bind("state", wait ? "WAITING_POLICY" : "RETRYING");
+            update = wait ? update.bind("origin", blocked.origin).bind("version", version)
+                    : update.bindNull("origin", String.class).bindNull("version", Long.class);
+            return update.then().then(outbox.deferUntil(work, due)).flatMap(R2dbcChatImageGeneration::applied);
+        })))).then(Mono.error(new DispatchDeferredException.Persisted()));
     }
 
     private Mono<Void> finish(OutboxMessage work, Invocation invocation, Attempt attempt, MediaResult.Completed result,
@@ -352,14 +379,17 @@ final class R2dbcChatImageGeneration implements ChatMedia {
     private Mono<Void> complete(OutboxMessage work, Invocation invocation, Attempt attempt, Invocation.State state, String code,
                                 Usage usage, Money reported, ResultRef result) {
         boolean unknown = state == Invocation.State.UNKNOWN;
-        boolean effect = "MEDIA_RESULT_UNAVAILABLE".equals(code) || "MEDIA_PROVIDER_FAILED".equals(code) || "MEDIA_PROVIDER_CANCELED".equals(code);
+        boolean effect = "MEDIA_RESULT_UNAVAILABLE".equals(code) || "MEDIA_DOWNLOAD_TARGET_REJECTED".equals(code)
+                || "MEDIA_PROVIDER_FAILED".equals(code) || "MEDIA_PROVIDER_CANCELED".equals(code);
         ExecutionError failure = code == null ? null : error(invocation, code, unknown, effect);
         ExecutionPayload.Terminal event = new ExecutionPayload.Terminal(state, result, failure);
         String evidence = effect ? "media-outcome:" + attempt.attemptId() : null;
         return transactions.required(() -> outbox.requireClaim(work)
                 .then(completions.commitCompletion(new ExecutionCommands.Complete(ExecutionCommands.Guard.from(work.owner(), invocation, attempt),
                         key(attempt.attemptId(), "image-terminal"), event, usage, evidence))).flatMap(R2dbcChatImageGeneration::applied)
-                .then(settle(work, invocation, attempt, usage, reported, failure)));
+                .then(settle(work, invocation, attempt, usage, reported, failure))
+                .then(database.sql("DELETE FROM arte_ai_media_delivery WHERE invocation_key = :id")
+                        .bind("id", key(work.invocationId())).then()));
     }
 
     private Mono<Void> settle(OutboxMessage work, Invocation invocation, Attempt attempt, Usage usage,
@@ -424,11 +454,15 @@ final class R2dbcChatImageGeneration implements ChatMedia {
         return transactions.required(() -> outbox.requireClaim(work).then(budgets.databaseTime()).flatMap(now ->
                 database.sql("""
                                 INSERT INTO arte_ai_media_remote_task (invocation_key, attempt_key, task_id, phase,
-                                    observed_at, observe_until, reconcile_until) VALUES (:call, :attempt, :task, :phase, :at, :until, :retain)
+                                    observed_at, observe_until, reconcile_until, save_until, reported_images)
+                                VALUES (:call, :attempt, :task, :phase, :at, :until, :retain,
+                                    IF(:success = 1, :until, NULL), NULLIF(:images, 0))
                                 """).bind("call", key(work.invocationId())).bind("attempt", key(attempt.attemptId())).bind("task", reply.taskId())
                         .bind("phase", reply.phase()).bind("at", now.toEpochMilli())
                         .bind("until", sooner(now.plus(Duration.ofMinutes(30)), invocation.request().options().deadline()).toEpochMilli())
-                        .bind("retain", now.plus(TASK_WINDOW).toEpochMilli()).then()
+                        .bind("retain", now.plus(TASK_WINDOW).toEpochMilli())
+                        .bind("success", "SUCCEEDED".equals(reply.phase()) ? 1 : 0)
+                        .bind("images", reply.images() == null ? 0 : reply.images()).then()
                         .then(outbox.updateQueue(work.invocationId(), false))));
     }
 

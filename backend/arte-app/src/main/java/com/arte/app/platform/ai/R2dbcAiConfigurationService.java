@@ -224,6 +224,21 @@ public final class R2dbcAiConfigurationService {
         return viewEgress(auth, ResultEgress.policy(database, json));
     }
 
+    public record WaitingOrigin(String origin, long tasks, long earliestDeadline) {}
+
+    public Mono<List<WaitingOrigin>> waitingDownloads(Authentication auth) {
+        return viewEgress(auth, database.sql("""
+                SELECT d.origin, COUNT(*) AS tasks, MIN(t.save_until) AS earliest
+                FROM arte_ai_media_delivery d JOIN arte_ai_media_remote_task t USING (invocation_key)
+                  JOIN arte_ai_outbox o USING (invocation_key)
+                WHERE d.provider_id = 'qwen' AND d.delivery_state = 'WAITING_POLICY' AND t.phase = 'SUCCEEDED'
+                  AND t.save_until > TIMESTAMPDIFF(MICROSECOND, '1970-01-01', UTC_TIMESTAMP(3)) DIV 1000
+                  AND o.kind = 'DISPATCH' AND o.work_class = 'MEDIA' AND o.delivered = 0 AND o.finished = 0
+                GROUP BY d.origin ORDER BY earliest LIMIT 64
+                """).map((row, metadata) -> new WaitingOrigin(row.get("origin", String.class),
+                row.get("tasks", Long.class), row.get("earliest", Long.class))).all().collectList());
+    }
+
     public record EgressChange(String purpose, String actorId, long timestamp, EgressPolicyView policy) {}
 
     public Mono<List<EgressChange>> egressHistory(Authentication auth) {
@@ -310,6 +325,7 @@ public final class R2dbcAiConfigurationService {
                         UPDATE arte_ai_model_egress_policy SET payload = :payload, version = :next WHERE id = 1 AND version = :expected
                         """).bind("payload", payload).bind("next", next).bind("expected", expected).fetch().rowsUpdated()
                 .filter(rows -> rows == 1).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                .then(download ? ResultEgress.wake(database, origins) : Mono.empty())
                 .then(Mono.defer(() -> effects.appendChange(identity, download ? "ai:download-egress:updated" : "ai:egress:updated", operation, PlatformTimes.businessNow(clock),
                         next, ids, outbox, Map.of("operationId", operation))))
                 .then(Mono.defer(() -> effects.saveApplied(receipts, identity, EGRESS_RESULT, digest, operation, accepted,

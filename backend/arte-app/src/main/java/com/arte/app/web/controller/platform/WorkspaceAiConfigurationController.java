@@ -142,6 +142,12 @@ public class WorkspaceAiConfigurationController {
         return reactiveConfig.downloadEgress(auth).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
+    @PostMapping("/getWaitingDownloads")
+    public Mono<ResultContext<List<R2dbcAiConfigurationService.WaitingOrigin>>> waitingDownloads(
+            Authentication auth, @Valid @RequestBody CapabilitiesRequest request, Locale locale) {
+        return reactiveConfig.waitingDownloads(auth).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
+
     @PostMapping("/getEgressHistory")
     public Mono<ResultContext<List<R2dbcAiConfigurationService.EgressChange>>> history(
             Authentication auth, @Valid @RequestBody CapabilitiesRequest request, Locale locale) {

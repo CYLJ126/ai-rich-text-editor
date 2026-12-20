@@ -32,6 +32,24 @@ final class ResultEgress {
         return new HttpEgressPolicy(() -> List.of(URI.create(origin)));
     }
 
+    // 与管理员保存共用同一策略行锁，避免在放行和任务休眠之间丢失唤醒。
+    static Mono<Long> lockVersion(DatabaseClient db) {
+        return db.sql("SELECT version FROM arte_ai_result_egress_policy WHERE provider_id='qwen' FOR SHARE")
+                .mapValue(Long.class).one().switchIfEmpty(Mono.error(() -> new IllegalStateException("Download policy unavailable")));
+    }
+
+    static Mono<Void> wake(DatabaseClient db, List<String> origins) {
+        if (origins.isEmpty()) return Mono.empty();
+        return db.sql("""
+                UPDATE arte_ai_media_delivery d JOIN arte_ai_media_remote_task t USING (invocation_key)
+                JOIN arte_ai_outbox o USING (invocation_key)
+                SET o.lease_until = 0, d.delivery_state = 'RETRYING', d.origin = NULL, d.policy_version = NULL
+                WHERE d.provider_id = 'qwen' AND d.delivery_state = 'WAITING_POLICY' AND d.origin IN (:origins)
+                  AND t.phase = 'SUCCEEDED' AND t.save_until > TIMESTAMPDIFF(MICROSECOND, '1970-01-01', UTC_TIMESTAMP(3)) DIV 1000
+                  AND o.kind = 'DISPATCH' AND o.work_class = 'MEDIA' AND o.delivered = 0 AND o.finished = 0 AND o.worker_id IS NULL
+                """).bind("origins", origins).then();
+    }
+
     static final class Blocked extends RuntimeException {
         final String origin;
         final long version;

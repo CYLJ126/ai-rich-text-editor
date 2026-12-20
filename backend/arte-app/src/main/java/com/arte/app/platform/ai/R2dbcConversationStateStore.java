@@ -501,8 +501,9 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
             Mono<java.util.Optional<ConversationExecutionState.ActiveExecution>> chat = gate.active() == null
                     ? Mono.just(java.util.Optional.empty()) : activeExecution(gate).singleOptional();
             Mono<MediaDisplay> media = gate.activeMedia() == null ? Mono.empty() : database.sql("""
-                    SELECT i.workspace_snapshot, t.phase, t.observe_until FROM arte_ai_invocation i
+                    SELECT i.workspace_snapshot, t.phase, t.observe_until, t.save_until, d.delivery_state, d.origin FROM arte_ai_invocation i
                     LEFT JOIN arte_ai_media_remote_task t ON t.invocation_key = i.id_key
+                    LEFT JOIN arte_ai_media_delivery d ON d.invocation_key = i.id_key
                     WHERE i.id_key = :id AND i.owner_key = :owner
                     """).bind("id", gate.activeMedia()).bind("owner", ownerKey(owner)).map((row, metadata) -> {
                 Invocation invocation = codec.decode(row.get("workspace_snapshot", String.class), Invocation.class);
@@ -511,7 +512,9 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                     throw new IllegalStateException("Media invocation scope mismatch");
                 }
                 return new MediaDisplay(invocation.request().context().executionId(), invocation.state(), row.get("phase", String.class),
-                        row.get("observe_until", Long.class));
+                        row.get("observe_until", Long.class), row.get("delivery_state", String.class),
+                        new ConversationExecutionState.MediaProgress(row.get("origin", String.class), row.get("save_until", Long.class),
+                                invocation.acceptedAt().toEpochMilli()));
             }).one();
             return chat.flatMap(active -> media.singleOptional().flatMap(image -> {
                 Mono<String> latest = gate.articleImage() ? image.map(value -> Mono.just(value.id()))
@@ -519,7 +522,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                 return latest.singleOptional().flatMap(recent -> execution.databaseTime().map(now ->
                     new ConversationExecutionState(id, gate.conversation().version(), active.orElse(null), now,
                             image.map(MediaDisplay::id).orElse(null), image.map(value -> value.label(now)).orElse(null),
-                            recent.orElse(null))));
+                            recent.orElse(null), image.map(MediaDisplay::progress).orElse(null))));
             }));
         }));
     }
@@ -532,9 +535,12 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                 .map(payload -> decodeTurn(conversation, payload).invocationIds().getLast());
     }
 
-    private record MediaDisplay(String id, Invocation.State state, String phase, Long observeUntil) {
+    private record MediaDisplay(String id, Invocation.State state, String phase, Long observeUntil, String delivery,
+                                ConversationExecutionState.MediaProgress progress) {
         private String label(Instant now) {
             if ("SUCCEEDED".equals(phase)) {
+                if ("WAITING_POLICY".equals(delivery)) return "WAITING_DOWNLOAD_POLICY";
+                if ("RETRYING".equals(delivery)) return "RETRYING_DOWNLOAD";
                 return "SAVING";
             }
             if (observeUntil != null && now.toEpochMilli() >= observeUntil) {
