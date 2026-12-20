@@ -443,7 +443,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
       })) : []),
       ...(canViewEgress ? [{
         key: 'egress', label: '平台出口策略',
-        children: <ModelEgressPolicyEditor userId={userId} canEdit={canManageEgress}
+        children: <ModelEgressPolicyEditor key={JSON.stringify([userId, canManageEgress])} userId={userId} canEdit={canManageEgress}
           onSaved={() => setEgressRevision(value => value + 1)}/>,
       }] : []),
     ]}/>

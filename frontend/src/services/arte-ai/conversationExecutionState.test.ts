@@ -33,6 +33,16 @@ it('preserves the distinct image invocation and stage until the server clears th
   expect((await getConversationExecutionState(query)).body.data).toEqual(complete);
 });
 
+it('keeps download progress and rejects signed addresses in the state projection', async () => {
+  const blocked = {...state, activeMediaInvocationId: 'image', activeMediaStage: 'WAITING_DOWNLOAD_POLICY',
+    mediaProgress: {acceptedAt: 100, saveUntil: 500, blockedOrigin: 'https://dashscope-result.oss-cn.aliyuncs.com'}};
+  vi.mocked(request).mockResolvedValueOnce(response(blocked)).mockResolvedValueOnce(response({
+    ...blocked, mediaProgress: {...blocked.mediaProgress, blockedOrigin: 'https://example.org/?signature=secret'},
+  }));
+  expect((await getConversationExecutionState(query)).body.data).toEqual(blocked);
+  await expect(getConversationExecutionState(query)).rejects.toMatchObject({name: 'AiApiError'});
+});
+
 it.each([
   {...state, activeExecution: undefined}, {...state, version: -1}, {...state, version: 0.5},
   {...state, activeExecution: {kind: 'TOOL_CHAT_RUN', executionId: 'run'}},

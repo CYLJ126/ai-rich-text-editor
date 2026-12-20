@@ -1,3 +1,4 @@
+import {mediaFailureText, mediaProgressText} from '@/features/ai/mediaProgress';
 import {Alert, Button, Input, Modal, Select} from 'antd';
 import {useEffect, useState} from 'react';
 import {HistoricalChatImage} from '@/features/ai/ChatImageUploads';
@@ -31,11 +32,6 @@ interface Props {
   onChooseModel?: (model: ChatMediaOption) => void;
   onInsert: (result: ArticleImageResult) => Promise<void>;
 }
-
-const stageText: Record<string, string> = {
-  QUEUED: '图片排队中', GENERATING: '正在提交生图', REMOTE_PENDING: '远端已受理，等待生成',
-  REMOTE_RUNNING: '远端正在生图', SAVING: '正在保存图片', REMOTE_RECONCILING: '正在核对远端结果',
-};
 
 /** 文章任务只在写作生图页签打开时恢复，使用独立的会话及耐久执行记录。 */
 export default function ArticleImageGeneration(props: Props) {
@@ -138,7 +134,7 @@ function ArticleImageTask({active, editable, canInsert, context, conversationId,
           setImage(undefined);
         }
         if (isActive(status)) {
-          timer = setTimeout(() => void read(), 4000);
+          timer = setTimeout(() => void read(), current?.activeMediaStage === 'WAITING_DOWNLOAD_POLICY' ? 15000 : 4000);
         }
       } catch {
         if (!controller.signal.aborted) {
@@ -222,11 +218,11 @@ function ArticleImageTask({active, editable, canInsert, context, conversationId,
       {(command.pending || command.unregistered) && <Button size="small" disabled={!editable || command.busy}
         onClick={() => void command.recover('continue')}>继续原提交</Button>}
     </div>}
-    {running && <p role="status">{stageText[execution.state?.activeMediaStage ?? ''] ?? '图片生成中'}</p>}
+    {running && <p role="status">{mediaProgressText(execution.state)}</p>}
     {jobError && <Alert type="warning" title={jobError}/>}
     {currentJob && !running && !result && !jobError && <p role="status">{currentJob.state === 'UNKNOWN'
       ? '远端结果和费用待核对。' : currentJob.state === 'SUCCEEDED' ? '正在读取生成图片…'
-        : currentJob.state === 'TIMED_OUT' ? '生图任务排队超时。' : '生图未完成，可修改描述后重新提交。'}</p>}
+        : mediaFailureText(currentJob.error?.code) ?? (currentJob.state === 'TIMED_OUT' ? '生图任务排队超时。' : '生图未完成，可修改描述后重新提交。')}</p>}
     {result && mediaId && <div className="flex flex-col items-start gap-2">
       <HistoricalChatImage target={{scope: context.scope, conversationId}} id={result.artifactId}
                            version={result.version} mediaType={result.mediaType}/>

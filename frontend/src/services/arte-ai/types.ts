@@ -148,6 +148,7 @@ export interface ConversationExecutionState {
   observedAt: string;
   activeMediaInvocationId?: string | null;
   activeMediaStage?: string | null;
+  mediaProgress?: {blockedOrigin?: string | null; saveUntil?: number | null; acceptedAt: number} | null;
   latestMediaInvocationId?: string | null;
 }
 

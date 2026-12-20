@@ -10,7 +10,7 @@ import * as coordination from '@/features/workspace/useWorkspace';
 import * as api from '@/services/platform/workspace';
 import {AiApiError} from '@/services/arte-ai/request';
 import {getConfigurationCapabilities, listWorkspaceModelOptions, type ModelSelection} from '@/services/platform/ai';
-import {getEgressPolicy, updateEgressPolicy} from '@/services/platform/modelEgress';
+import {getEgressPolicy, updateEgressPolicy, getWaitingDownloads, updateDownloadEgressPolicy} from '@/services/platform/modelEgress';
 import {browseAccessibleTenants, getTenant, type TenantDetail} from '@/services/platform/tenant';
 import {aiLocation, parseAiIntent} from '@/features/ai/aiNavigation';
 import {workspaceStorageKey, writeValue} from '@/features/ai/storage';
@@ -40,6 +40,10 @@ vi.mock('@/services/platform/ai', async original => ({
 vi.mock('@/services/platform/modelEgress', async original => ({
   ...await original<typeof import('@/services/platform/modelEgress')>(),
   getEgressPolicy: vi.fn(),
+  getDownloadEgressPolicy: vi.fn(async () => ({version: 2, origins: []})),
+  updateDownloadEgressPolicy: vi.fn(),
+  getWaitingDownloads: vi.fn(async () => []),
+  getEgressHistory: vi.fn(async () => []),
   updateEgressPolicy: vi.fn(),
 }));
 vi.mock('@/services/platform/tenant', () => ({
@@ -353,17 +357,17 @@ it('opens the whitelist as a read-only tab without a selected management workspa
   vi.mocked(getConfigurationCapabilities).mockResolvedValue({...platformCapabilities, viewEgress: true});
   vi.mocked(getEgressPolicy).mockResolvedValue({version: 3, origins: ['https://fixture.example']});
   render(<ModelsPage/>);
-  expect(await screen.findByText('当前策略版本 3 · 1 个 origin')).toBeVisible();
+  expect(await screen.findByText('版本 3')).toBeVisible();
   expect(screen.getByRole('tab', {name: '平台出口策略', selected: true})).toBeVisible();
-  const policy = screen.getByRole('textbox', {name: '模型出口 origin 白名单'});
-  expect(policy).toHaveAttribute('readonly');
-  expect(policy).toHaveValue('https://fixture.example');
-  expect(screen.queryByRole('button', {name: '保存策略'})).not.toBeInTheDocument();
+  expect(screen.getByText('https://fixture.example')).toBeVisible();
+  expect(screen.getByText('结果下载白名单')).toBeVisible();
+  expect(screen.queryByRole('button', {name: /添加.*地址/})).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: '移除'})).not.toBeInTheDocument();
   expect(api.getWorkspace).not.toHaveBeenCalled();
   expect(history.replace).not.toHaveBeenCalled();
 });
 
-it('lets a platform maintainer save from the last tab and keeps the egress draft when switching tenants', async () => {
+it('saves one API origin with the current API revision', async () => {
   directory.preference = preference;
   vi.mocked(getConfigurationCapabilities).mockResolvedValue({...platformCapabilities, manageEgress: true});
   const origins = ['https://fixture.example'];
@@ -374,20 +378,34 @@ it('lets a platform maintainer save from the last tab and keeps the egress draft
   expect(screen.getAllByRole('tab').map(item => item.textContent))
     .toEqual(['模型管理', '供应商连接', '模型方案与费率', '平台出口策略']);
   await tab('平台出口策略');
-  const editor = await screen.findByRole('textbox', {name: '模型出口 origin 白名单'});
-  await waitFor(() => expect(editor).toBeEnabled());
+  const add = await screen.findByRole('button', {name: '添加模型 API 地址'});
+  await waitFor(() => expect(add).toBeEnabled());
+  fireEvent.click(add);
+  const editor = await screen.findByRole('textbox', {name: 'HTTPS 地址'});
   fireEvent.change(editor, {target: {value: origins[0]}});
-  await tab('供应商连接');
-  await screen.findByText('连接租户：tenant');
-  await choose('选择租户', '公司二');
-  expect(screen.queryByText('处理当前配置后继续')).not.toBeInTheDocument();
-  await tab('平台出口策略');
-  expect(editor).toHaveValue(origins[0]);
-  expect(getEgressPolicy).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole('button', {name: '保存策略'}));
-  fireEvent.click(await screen.findByRole('button', {name: '确认保存'}));
-  expect(await screen.findByText('策略版本 1 已保存。')).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', {name: '确认添加'}));
+  expect(await screen.findByText('模型 API 白名单版本 1 已保存。')).toBeInTheDocument();
   expect(updateEgressPolicy).toHaveBeenCalledWith({expectedVersion: 0, origins}, expect.any(String));
+});
+
+it('reviews a blocked download and retries the same uncertain operation without changing the API policy', async () => {
+  window.history.replaceState(null, '', '/Environment/Models?tab=egress');
+  vi.mocked(getConfigurationCapabilities).mockResolvedValue({...platformCapabilities, manageEgress: true});
+  vi.mocked(getEgressPolicy).mockResolvedValue({version: 3, origins: []});
+  const origin = 'https://dashscope-a717.oss-accelerate.aliyuncs.com';
+  vi.mocked(getWaitingDownloads).mockResolvedValueOnce([{origin, tasks: 2, earliestDeadline: Date.now() + 60000}]);
+  vi.mocked(updateDownloadEgressPolicy).mockRejectedValueOnce(new Error('lost')).mockResolvedValue({version: 3, origins: [origin]});
+  render(<ModelsPage/>);
+  fireEvent.click(await screen.findByRole('button', {name: '审核并加入'}));
+  expect(await screen.findByText(/仅重试下载和保存/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '确认加入'}));
+  fireEvent.click(await screen.findByRole('button', {name: '重试确认原操作'}));
+  await waitFor(() => expect(updateDownloadEgressPolicy).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(updateDownloadEgressPolicy).mock.calls;
+  expect(calls[0][0]).toEqual({expectedVersion: 2, origins: [origin]});
+  expect(calls[1]).toEqual(calls[0]);
+  expect(updateEgressPolicy).not.toHaveBeenCalled();
+  expect(await screen.findByText('结果下载白名单版本 3 已保存。')).toBeVisible();
 });
 
 it('keeps the default template action available with its own permission', async () => {

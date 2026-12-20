@@ -1246,7 +1246,8 @@ export function useChatSession(
       if (document.visibilityState === 'hidden' || recoveryPaused.current || historyRead.current || requests.current.submit) return;
       const previous = execution.current();
       void execution.refresh().then(current => {
-        if (current && (previous?.version !== current.version || JSON.stringify(previous?.activeExecution) !== JSON.stringify(current.activeExecution))) {
+        if (current && (previous?.version !== current.version || previous?.activeMediaInvocationId !== current.activeMediaInvocationId
+          || JSON.stringify(previous?.activeExecution) !== JSON.stringify(current.activeExecution))) {
           historyRevision.current++;
           void loadHistory();
         }
