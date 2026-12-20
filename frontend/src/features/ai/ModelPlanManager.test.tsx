@@ -12,7 +12,9 @@ vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/platform/modelPlan', async original => ({
   ...(await original<typeof import('@/services/platform/modelPlan')>()),
   getModelPlans: vi.fn(),
+  listCatalogWorkspaces: vi.fn(),
   publishModelPlan: vi.fn(),
+  setModelPlanAudience: vi.fn(),
   setModelPlanEnabled: vi.fn()
 }));
 vi.mock('@/services/platform/connection', async original => ({
@@ -43,6 +45,22 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+it('updates a tenant plan audience with a tenant-scoped recovery request', async () => {
+  const tenantId = 'arte-company';
+  const audience = {allWorkspaces: true, workspaceIds: []};
+  view = {...view, tenantId, adoptionEnabled: true, plans: [managedPlan],
+    audiences: [{planRef: managedPlan.planRef, audience}]};
+  vi.mocked(api.listCatalogWorkspaces).mockResolvedValue([{id: 'research-space', name: '研发空间'}]);
+  vi.mocked(api.setModelPlanAudience).mockResolvedValue();
+  render(<ModelPlanManager userId="alice" tenantId={tenantId}/>);
+  fireEvent.click(await screen.findByRole('button', {name: '适用空间'}));
+  expect(screen.getByText('移出空间后，该空间基于此方案的已发布模型将停止接收新调用。')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '保存适用空间'}));
+  await waitFor(() => expect(api.setModelPlanAudience).toHaveBeenCalledWith(
+    {expectedVersion: 1, planRef: managedPlan.planRef, audience}, expect.any(String), tenantId));
+  expect(vi.mocked(api.getModelPlans)).toHaveBeenCalledWith(expect.objectContaining({signal: expect.any(AbortSignal)}), tenantId);
+});
 
 async function fill() {
   await screen.findByText('尚无审核模型方案，可以从已有审核连接独立创建。');

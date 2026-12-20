@@ -3,6 +3,8 @@ package com.arte.app.platform.persistence;
 import com.arte.ai.pojo.model.ModelResourceVersion;
 import com.arte.ai.serialization.ResolvedBindingJson;
 import com.arte.app.platform.ai.AiControlData;
+import com.arte.app.platform.ai.R2dbcTenantAiCatalog;
+import com.arte.app.platform.ai.TenantAiCatalog;
 import com.arte.app.pojo.platform.PlatformCommandDto;
 import com.arte.article.application.ArticleAiAdoptionService;
 import com.arte.article.application.ArticleCollectionService;
@@ -101,6 +103,7 @@ public final class PlatformJson {
                     Map.entry("workspace:ai:view:v2", AiControlData.WorkspaceView.class),
                     Map.entry("workspace:ai:rules:v1", AiControlData.BudgetRulesView.class),
                     Map.entry("ai:catalog:view:v1", AiControlData.CatalogView.class),
+                    Map.entry(R2dbcTenantAiCatalog.RESULT_SCHEMA, TenantAiCatalog.View.class),
                     Map.entry("ai:egress:view:v1", AiControlData.EgressPolicyView.class),
                     Map.entry("resource:access:v1", com.arte.core.pojo.access.ResourceAccessViews.AccessView.class),
                     Map.entry("resource:grant:v1", com.arte.core.pojo.access.ResourceAccessViews.GrantResult.class),

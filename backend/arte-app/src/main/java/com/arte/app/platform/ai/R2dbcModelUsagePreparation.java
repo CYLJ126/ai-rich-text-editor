@@ -122,8 +122,6 @@ public final class R2dbcModelUsagePreparation {
         var publication = version.publication();
         var binding = publication.binding().definition();
         var ref = model.resource();
-        Mono<AiControlData.Catalog> currentCatalog = R2dbcModelDispatchControl.currentCatalog(database, json).filter(current -> current.getT1() > 0)
-                .map(reactor.util.function.Tuple2::getT2);
         if (publication.source() != ModelPublication.Source.RESOURCE) {
             return governance.configurationState(scope).map(state -> {
                 String selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
@@ -132,16 +130,20 @@ public final class R2dbcModelUsagePreparation {
             });
         }
         return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(state ->
-                currentCatalog.singleOptional().flatMap(catalog -> publicationFacts(model, release, catalog.orElseGet(AiControlData.Catalog::empty)).flatMap(facts -> {
+                R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).singleOptional().flatMap(catalog -> {
                     var rate = publication.rate().definition();
                     String selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
-                    String rule = catalog.isEmpty() ? "CATALOG_NOT_INITIALIZED"
-                            : budgetRuleBlocker(approvedRule(state.rules(), rate, catalog.orElseThrow()));
-                    boolean canConfigure = read && canManage(snapshot) && state.rules() != null && model.versionEnabled(binding);
-                    if (facts.blocker() != null) return Mono.just(checkView(snapshot, ref, binding, true, spaceUse, modelUse, canConfigure,
-                            facts.blocker(), null, null, selection, rule, null, null));
-                    return currentConditions(snapshot, publication, facts, state, catalog.orElseThrow(), canConfigure, spaceUse, modelUse, selection, rule);
-                }))));
+                    if (catalog.isEmpty()) return Mono.just(checkView(snapshot, ref, binding, true, spaceUse, modelUse, false,
+                            missingCatalogReason(release), null, null, selection, null, null, null));
+                    var current = catalog.orElseThrow();
+                    String rule = budgetRuleBlocker(approvedRule(state.rules(), rate, current));
+                    return publicationFacts(model, release, current).flatMap(facts -> {
+                        boolean canConfigure = read && canManage(snapshot) && state.rules() != null && model.versionEnabled(binding);
+                        if (facts.blocker() != null) return Mono.just(checkView(snapshot, ref, binding, true, spaceUse, modelUse, canConfigure,
+                                facts.blocker(), null, null, selection, rule, null, null));
+                        return currentConditions(snapshot, publication, facts, state, current, canConfigure, spaceUse, modelUse, selection, rule);
+                    });
+                })));
     }
 
     private Mono<ModelUsageChecks> currentConditions(WorkspaceSnapshot snapshot, ModelPublication publication, PublicationFacts facts,
@@ -264,15 +266,18 @@ public final class R2dbcModelUsagePreparation {
             return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(state -> {
                 var selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
                 if (selection != null) return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED, selection, List.of(), null));
-                return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current -> {
-                    if (current.getT1() == 0) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
-                    var catalog = current.getT2();
-                    return readiness(snapshot, model, release, publication, catalog).map(reason ->
+                return R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).flatMap(catalog ->
+                        readiness(snapshot, model, release, publication, catalog).map(reason ->
                                     view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED, reason, List.of(), null))
-                            .switchIfEmpty(Mono.defer(() -> budgetStatus(snapshot, ref, binding, rate, state.rules(), catalog, prepare)));
-                });
+                            .switchIfEmpty(Mono.defer(() -> budgetStatus(snapshot, ref, binding, rate, state.rules(), catalog, prepare))))
+                        .switchIfEmpty(Mono.fromSupplier(() -> view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED,
+                                missingCatalogReason(release), List.of(), null)));
             }));
         });
+    }
+
+    private static String missingCatalogReason(ModelPublications.Release release) {
+        return TenantAiCatalog.tenantPlan(release.planRef()) ? "PLAN_WORKSPACE_REVOKED" : "CATALOG_NOT_INITIALIZED";
     }
 
     private Mono<ModelResourceVersion> exactVersion(ModelResource model, DefinitionRef binding) {

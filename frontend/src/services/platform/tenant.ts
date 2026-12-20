@@ -17,15 +17,16 @@ const identity = z.object({
 });
 const consistentIdentity = (tenant: z.infer<typeof identity>) => !tenant.isPersonal || tenant.type === 0;
 const summary = identity.strict().refine(consistentIdentity);
-const action = z.enum(['tenant:read', 'tenant:policy:write', 'tenant:workspace:create', 'tenant:update']);
+const action = z.enum(['tenant:read', 'tenant:policy:write', 'tenant:workspace:create', 'tenant:update', 'tenant:ai-catalog:manage']);
 const detail = identity.extend({
   viewLevel: z.enum(['BASIC', 'GOVERNANCE']),
-  actions: z.array(action).max(4),
+  actions: z.array(action).max(5),
 }).strict().refine(consistentIdentity).refine(tenant => {
   const governance = tenant.currentRole !== 2;
   return tenant.actions.includes('tenant:read')
     && new Set(tenant.actions).size === tenant.actions.length
     && (!tenant.actions.includes('tenant:update') || governance)
+    && (!tenant.actions.includes('tenant:ai-catalog:manage') || governance)
     && tenant.actions.includes('tenant:policy:write') === governance
     && tenant.viewLevel === (governance ? 'GOVERNANCE' : 'BASIC');
 }, 'Invalid tenant detail eligibility');

@@ -237,7 +237,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
 
   const canConnections = capabilities?.available === true && capabilities.manageConnections;
   const canPlans = capabilities?.available === true && capabilities.managePlans;
-  const canEgress = capabilities?.available === true && capabilities.manageEgress;
+  const canEgress = capabilities?.available === true && (capabilities.manageEgress || capabilities.viewEgress);
   const active = (tab === 'connections' && canConnections) || (tab === 'plans' && canPlans) || (tab === 'egress' && canEgress)
     ? tab : 'models';
   const requestedPlatform = tab === 'connections' || tab === 'plans' || tab === 'egress';
@@ -318,7 +318,8 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
       }] : []),
       ...(canEgress ? [{
         key: 'egress', label: '平台出口策略', style: {height: '100%'},
-        children: <ModelEgressPolicyEditor userId={userId} onSaved={() => setEgressRevision(value => value + 1)}/>,
+        children: <ModelEgressPolicyEditor userId={userId} canEdit={capabilities?.manageEgress === true}
+          onSaved={() => setEgressRevision(value => value + 1)}/>,
       }] : []),
     ]}/>
     {canTemplate && <Modal title="平台默认 AI 模板" open={templateOpen} footer={null} width={800}

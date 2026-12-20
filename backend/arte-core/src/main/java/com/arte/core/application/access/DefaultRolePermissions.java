@@ -39,7 +39,7 @@ public final class DefaultRolePermissions {
         if (action.equals(TENANT_READ)) return AccessReasonEnum.ALLOWED;
         if (action.equals(TENANT_WORKSPACE_CREATE)) return decision(mayCreateWorkspace(tenant));
         boolean governor = tenant.member().role() == TenantRoleEnum.OWNER || tenant.member().role() == TenantRoleEnum.ADMIN;
-        if (Set.of(TENANT_POLICY_WRITE, TENANT_MEMBER_MANAGE).contains(action)) return decision(governor);
+        if (Set.of(TENANT_POLICY_WRITE, TENANT_MEMBER_MANAGE, TENANT_AI_CATALOG_MANAGE).contains(action)) return decision(governor);
         if (action.equals(TENANT_OWNER_TRANSFER)) return decision(tenant.member().role() == TenantRoleEnum.OWNER
                 && tenant.tenant().type() == TenantTypeEnum.ORGANIZATION);
         // 租户模型管理及 ACL 管理必须有专门授权，OWNER 预设也不包含它们。

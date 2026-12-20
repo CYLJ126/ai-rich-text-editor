@@ -10292,6 +10292,115 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void tenantAiCatalogIsolatesReferencesReceiptsAndWorkspaceAdoption() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var properties = new AiProperties(true, "fixture-release", null);
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        var protocol = ChatCompletionsSseProtocolAdapter.DEFINITION;
+        org.mockito.Mockito.when(gateway.routes()).thenReturn(List.of(new ModelRouteKey("deepseek", protocol, CapabilityDescriptor.Kind.GENERATION)));
+        var gateways = new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class);
+        var platform = new R2dbcAiConfigurationService(db, transactions, identities, receipts, outbox, ids, json, clock, properties, gateways);
+        var tenantCatalog = new R2dbcTenantAiCatalog(db, transactions, identities, receipts, outbox, ids, json, clock, properties, gateways, platform);
+        var models = new R2dbcModelAclOperations(db, transactions, identities, json, clock, receipts, outbox, ids, false);
+        var cipher = interfaceFixture(ModelCredentialCipher.class);
+        org.mockito.Mockito.when(cipher.fingerprint(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(call -> ContentDigests.sha256(call.<String>getArgument(0)));
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var a = new Scope(RUN + "-catalog-a", RUN + "-catalog-space-a");
+        var b = new Scope(RUN + "-catalog-b", RUN + "-catalog-space-b");
+        var unrelated = new Scope(a.tenantId(), RUN + "-catalog-other-space");
+        var kind = ModelResourceCommands.ModelKind.PERSONAL;
+        String host = "example.com";
+        var endpoint = java.net.URI.create("https://" + host + "/v1");
+        var connection = new AiControlData.ConnectionSettings("same-alias", "deepseek", endpoint, 5, 60, 4096, protocol);
+        var permissions = new PolicyRules(Set.of(PlatformResourceTypes.MODEL), Map.of(), false, true,
+                Set.of(protocol.id()), Set.of("deepseek"), Set.of(host), Set.of(), Set.of(), Set.of());
+        var original = platform.connectionOrigins().block(DEADLINE);
+        var key = new CommandMeta(RUN + "-tenant-connection", RUN);
+        try {
+            seedRenameWorkspace(a, subject, json, RUN + "-catalog-wm-a")
+                    .then(seedRenameWorkspace(b, subject, json, RUN + "-catalog-wm-b"))
+                    .then(seedDirectoryWorkspace(unrelated, subject, json, actorCreatedAt))
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant").bind("tenant", a.tenantId())
+                            .bind("rules", json.write(permissions)).then())
+                    .then(scopeSql(a, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", json.write(permissions)).then())
+                    .then(scopeSql(unrelated, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", json.write(permissions)).then())
+                    .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                            .bind("payload", json.write(List.of("https://" + host, "https://other.example"))).then())
+                    .block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> platform.egress(auth).block(DEADLINE)).getCode());
+            assertEquals(0, tenantCatalog.get(auth, a.tenantId()).block(DEADLINE).version());
+            var first = tenantCatalog.publishConnection(auth, a.tenantId(), key, 0, connection).block(DEADLINE);
+            var second = tenantCatalog.publishConnection(auth, b.tenantId(), key, 0, connection).block(DEADLINE);
+            assertNotEquals(first.operationId(), second.operationId());
+            assertEquals(List.of("https://" + host), tenantCatalog.allowedConnectionOrigins(first.value()).block(DEADLINE));
+            var aRef = first.value().state().catalog().connections().getFirst().definition();
+            var bRef = second.value().state().catalog().connections().getFirst().definition();
+            assertNotEquals(aRef, bRef);
+            assertEquals(aRef.id(), bRef.id());
+            var plan = new ReviewedModelSettings("fixture-plan", aRef, "fixture-model", 4096L, "CNY", "1", "2", false);
+            var planKey = new CommandMeta(RUN + "-tenant-plan", RUN);
+            var audience = new TenantAiCatalog.Audience(false, List.of(a.workspaceId()));
+            assertThrows(IllegalArgumentException.class, () -> tenantCatalog.publishModelPlan(auth, b.tenantId(), planKey, 1,
+                    plan, false, new TenantAiCatalog.Audience(true, List.of())).block(DEADLINE));
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
+                    tenantCatalog.publishModelPlan(auth, a.tenantId(), planKey, 1, plan, false,
+                            new TenantAiCatalog.Audience(false, List.of(b.workspaceId()))).block(DEADLINE)).getCode());
+            var applied = tenantCatalog.publishModelPlan(auth, a.tenantId(), planKey, 1, plan, false, audience).block(DEADLINE);
+            assertEquals(applied.operationId(), tenantCatalog.publishModelPlan(auth, a.tenantId(), planKey, 1, plan, false, audience)
+                    .block(DEADLINE).operationId());
+            var planRef = applied.value().state().catalog().reviewedPlans().getFirst().planRef();
+            assertTrue(applied.value().state().allows(planRef, a.workspaceId()));
+            assertFalse(applied.value().state().allows(planRef, unrelated.workspaceId()));
+            assertFalse(tenantCatalog.get(auth, a.tenantId()).block(DEADLINE).adoptionEnabled());
+            db.sql("UPDATE arte_ai_tenant_catalog_head SET adoption_enabled = TRUE WHERE tenant_id IN (:tenants)")
+                    .bind("tenants", List.of(a.tenantId(), b.tenantId())).then().block(DEADLINE);
+            assertEquals(1, models.creationPlans(auth, a, kind, null, 10, cipher, gateway).block(DEADLINE).records().size());
+            assertTrue(models.creationPlans(auth, unrelated, kind, null, 10, cipher, gateway).block(DEADLINE).records().isEmpty());
+            assertTrue(models.creationPlans(auth, b, kind, null, 10, cipher, gateway).block(DEADLINE).records().isEmpty());
+            var extraPlan = new ReviewedModelSettings("another-plan", aRef, "another-model", 4096L, "CNY", "2", "3", false);
+            var added = tenantCatalog.publishModelPlan(auth, a.tenantId(), new CommandMeta(RUN + "-another-plan", RUN), 2,
+                    extraPlan, false, audience).block(DEADLINE);
+            var firstPage = models.creationPlans(auth, a, kind, null, 1, cipher, gateway).block(DEADLINE);
+            assertNotNull(firstPage.nextCursor());
+            assertEquals(1, models.creationPlans(auth, a, kind, firstPage.nextCursor(), 1, cipher, gateway).block(DEADLINE).records().size());
+            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, assertThrows(PlatformException.class, () ->
+                    models.creationPlans(auth, unrelated, kind, firstPage.nextCursor(), 1, cipher, gateway).block(DEADLINE)).getCode());
+            tenantCatalog.setModelPlanEnabled(auth, a.tenantId(), new CommandMeta(RUN + "-retire-plan", RUN),
+                    added.resultVersion(), planRef, false).block(DEADLINE);
+            assertTrue(tenantCatalog.get(auth, a.tenantId()).block(DEADLINE).state().allows(planRef, a.workspaceId()));
+            assertEquals(List.of("another-model"), models.creationPlans(auth, a, kind, null, 10, cipher, gateway)
+                    .block(DEADLINE).records().stream().map(ReviewedModelPlan::remoteModel).toList());
+            tenantCatalog.setModelPlanAudience(auth, a.tenantId(), new CommandMeta(RUN + "-revoke-plan", RUN), 4, planRef,
+                    new TenantAiCatalog.Audience(false, List.of())).block(DEADLINE);
+            assertFalse(tenantCatalog.get(auth, a.tenantId()).block(DEADLINE).state().allows(planRef, a.workspaceId()));
+            db.sql("UPDATE arte_platform_tenant_member SET role = 2 WHERE tenant_id = :tenant")
+                    .bind("tenant", a.tenantId()).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    tenantCatalog.publishModelPlan(auth, a.tenantId(), planKey, 1, plan, false, audience).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                    .bind("payload", json.write(original)).then()
+                    .thenMany(Flux.fromIterable(List.of(a.tenantId(), b.tenantId())).concatMap(tenant ->
+                            db.sql("DELETE FROM arte_ai_tenant_catalog_head WHERE tenant_id = :tenant").bind("tenant", tenant).then()
+                                    .then(db.sql("DELETE FROM arte_ai_tenant_catalog_revision WHERE tenant_id = :tenant").bind("tenant", tenant).then())
+                                    .then(purgeWorkspaceTenantRows(tenant))))
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
+                    .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void modelEgressAdministrationRechecksCurrentPermissionAndWritesGlobalReceipt() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
@@ -10313,8 +10422,24 @@ class R2dbcMySqlIT {
             assertTrue(ordinary.available());
             assertFalse(ordinary.manageConnections());
             assertFalse(ordinary.manageEgress());
+            assertFalse(ordinary.viewEgress());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
                     assertThrows(PlatformException.class, () -> policy.block(DEADLINE)).getCode());
+            grant(ACTOR, "user_to_operation", "aiSecurity:viewEgress").block(DEADLINE);
+            try {
+                var viewOnly = capabilities.block(DEADLINE);
+                assertTrue(viewOnly.viewEgress());
+                assertFalse(viewOnly.manageEgress());
+                var visible = policy.block(DEADLINE);
+                var attemptedChange = new CommandMeta(RUN + "-read-only-egress", RUN);
+                assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                        service.updateEgress(auth, attemptedChange, visible.version(), List.of()).block(DEADLINE)).getCode());
+            } finally {
+                db.sql("""
+                        DELETE FROM arte_rbac_relation WHERE source = :account AND binding_type = 'user_to_operation'
+                          AND target = 'aiSecurity:viewEgress'
+                        """).bind("account", ACTOR).then().block(DEADLINE);
+            }
             grant(ACTOR, "user_to_operation", permission).block(DEADLINE);
             var enabled = capabilities.block(DEADLINE);
             assertTrue(enabled.manageEgress());

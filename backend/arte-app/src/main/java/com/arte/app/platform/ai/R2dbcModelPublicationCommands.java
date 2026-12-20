@@ -166,15 +166,18 @@ public final class R2dbcModelPublicationCommands {
 
     private Mono<CommandReceipt<ModelResourceVersion>> preparePublication(Publish command, CommandIdentity identity, String digest,
             LockedModel locked, Draft draft, Credential credential, Validation validation) {
-        return models.reviewedCatalog().flatMap(current -> {
-            var catalog = current.getT2();
+        return models.reviewedCatalog(command.scope()).flatMap(current -> {
+            var catalog = current.catalog();
+            if (current.tenantOwned() && locked.model().ownership().workspaceId() == null) {
+                return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+            }
             return models.availableTemplates(locked.snapshot(), catalog).flatMap(templates -> {
                 var template = templates.stream().filter(item -> item.definition().equals(draft.plan().connection()))
                         .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED));
                 Instant now = PlatformTimes.businessNow(clock);
                 String templateDigest = ReviewedModelConnectionTemplates.templateDigest(template);
                 verifyValidation(command, identity, draft, validation, templateDigest, now);
-                if (current.getT1() != command.catalogRevision()) {
+                if (current.version() != command.catalogRevision()) {
                     return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
                 }
                 var gateway = gateways.getIfAvailable();

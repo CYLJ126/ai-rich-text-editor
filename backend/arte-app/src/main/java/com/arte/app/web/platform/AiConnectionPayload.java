@@ -26,7 +26,16 @@ public final class AiConnectionPayload {
     }
 
     public record View(long version, boolean initialized, List<Connection> connections, List<String> allowedOrigins,
-                       List<ModelRouteKey> routes) {
+                       List<ModelRouteKey> routes,
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                       String tenantId) {
+        public View(long version, boolean initialized, List<Connection> connections, List<String> allowedOrigins, List<ModelRouteKey> routes) {
+            this(version, initialized, connections, allowedOrigins, routes, null);
+        }
+
+        public View scopedTo(String tenant) {
+            return new View(version, initialized, connections, allowedOrigins, routes, tenant);
+        }
         public static View from(CatalogView view, List<String> origins) {
             return from(view, origins, List.of());
         }

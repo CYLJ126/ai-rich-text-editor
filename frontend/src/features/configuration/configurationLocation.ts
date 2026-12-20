@@ -1,7 +1,7 @@
 import type {WorkspaceScope} from '@/services/platform/workspace';
 
 export type WorkspaceTab = 'overview' | 'ai' | 'policy' | 'members' | 'tags';
-export type TenantTab = 'overview' | 'workspaces' | 'policy' | 'members';
+export type TenantTab = 'overview' | 'workspaces' | 'policy' | 'members' | 'ai';
 
 export function readConfigurationLocation(search: string, userId: string) {
   const params = new URLSearchParams(search);

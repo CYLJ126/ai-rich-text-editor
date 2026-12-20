@@ -261,10 +261,21 @@ public final class R2dbcModelDispatchEligibility {
     private Mono<LockedModel> requireCurrent(LockedControl control, ModelResource model, ModelPublications.Release release,
                                              ModelPublication publication, ModelSharingPolicy sharing, List<ModelPublication> selectedVersions) {
         var scope = control.settings().scope();
+        var catalog = TenantAiCatalog.tenantPlan(release.planRef())
+                ? R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef())
+                : Mono.just(control.catalog());
+        return catalog.switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
+                .flatMap(current -> requireCurrent(control, model, release, publication, sharing, selectedVersions, current));
+    }
+
+    private Mono<LockedModel> requireCurrent(LockedControl control, ModelResource model, ModelPublications.Release release,
+                                             ModelPublication publication, ModelSharingPolicy sharing, List<ModelPublication> selectedVersions,
+                                             AiControlData.Catalog catalog) {
+        var scope = control.settings().scope();
         var snapshot = control.workspace();
-        var plan = control.catalog().reviewedPlans().stream().filter(value -> value.planRef().equals(release.planRef())).findFirst()
+        var plan = catalog.reviewedPlans().stream().filter(value -> value.planRef().equals(release.planRef())).findFirst()
                 .orElseThrow(R2dbcModelDispatchEligibility::unavailable);
-        var template = control.catalog().connections().stream().filter(value -> value.definition().equals(release.template())).findFirst()
+        var template = catalog.connections().stream().filter(value -> value.definition().equals(release.template())).findFirst()
                 .orElseThrow(R2dbcModelDispatchEligibility::unavailable);
         if (!ReviewedModelPlanChecks.digest(plan).equals(release.planDigest())) return Mono.error(unavailable());
         if (!model.versionEnabled(release.binding()) || !release.scope().equals(model.managementScope())
@@ -272,8 +283,8 @@ public final class R2dbcModelDispatchEligibility {
                 || !publication.binding().definition().id().equals(model.bindingId())
                 || model.ownership().workspaceId() != null && !scope.workspaceId().equals(model.ownership().workspaceId())
                 || model.ownership().workspaceId() == null && (sharing == null || !sharing.workspaceIds().contains(scope.workspaceId()))
-                || control.catalog().connectionDisabled(template)
-                || !ReviewedModelConnectionTemplates.templateDigest(control.catalog().effectiveConnection(template)).equals(release.templateDigest())
+                || catalog.connectionDisabled(template)
+                || !ReviewedModelConnectionTemplates.templateDigest(catalog.effectiveConnection(template)).equals(release.templateDigest())
                 || !template.protocol().equals(publication.connection().protocol())
                 || !template.providerId().equals(publication.connection().providerId())
                 || !snapshot.tenant().policy().rules().connectionRestrictions(template.protocol().id(), template.providerId(), template.endpoint().getHost()).isEmpty()

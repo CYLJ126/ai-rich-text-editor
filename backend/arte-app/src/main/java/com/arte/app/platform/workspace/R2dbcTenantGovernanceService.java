@@ -206,6 +206,9 @@ public final class R2dbcTenantGovernanceService {
         var tenant = directorySummary(snapshot);
         var actions = new ArrayList<String>();
         actions.add(TENANT_READ.value());
+        if (DefaultRolePermissions.tenant(TENANT_AI_CATALOG_MANAGE, snapshot) == AccessReasonEnum.ALLOWED) {
+            actions.add(TENANT_AI_CATALOG_MANAGE.value());
+        }
         if (governance) actions.add(TENANT_POLICY_WRITE.value());
         if (mayRename) actions.add(TENANT_UPDATE.value());
         if (DefaultRolePermissions.mayCreateWorkspace(snapshot)) actions.add(TENANT_WORKSPACE_CREATE.value());

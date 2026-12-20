@@ -4,6 +4,8 @@ import {Alert, Button, Card, Descriptions, Flex, Input, Select, Tabs, Typography
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
 import {useAiRoute} from '@/features/ai/aiNavigation';
+import ConnectionManager from '@/features/ai/ConnectionManager';
+import ModelPlanManager from '@/features/ai/ModelPlanManager';
 import {AiApiError} from '@/services/arte-ai/request';
 import ConfigurationBoundary, {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
 import ConfigurationTarget from '@/features/configuration/ConfigurationTarget';
@@ -35,7 +37,7 @@ import './index.css';
 const tenantKey = (tenant: TenantSummary) => tenant.id;
 const roles = ['负责人', '管理员', '成员'];
 const types = ['个人托管', '组织'];
-const tabs = new Set(['overview', 'workspaces', 'policy', 'members']);
+const tabs = new Set(['overview', 'workspaces', 'policy', 'members', 'ai']);
 
 export default function TenantConfigurationPage() {
   const {initialState} = useModel('@@initialState');
@@ -342,6 +344,7 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
     {workspacesAction}
   </>;
   const policyAllowed = detail.actions.includes('tenant:policy:write');
+  const catalogAllowed = detail.actions.includes('tenant:ai-catalog:manage');
   return <>
     {error && <Alert type="warning" title={error}/>}
     <Flex align="start" justify="space-between" wrap gap={8}>
@@ -349,7 +352,7 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
       {(tab !== 'policy' || !policyAllowed) &&
         <Button onClick={() => navigation.request(() => setRevision(value => value + 1))}>刷新租户详情</Button>}
     </Flex>
-    <Tabs activeKey={tab === 'members' && !caps?.manage ? 'overview' : tab}
+    <Tabs activeKey={(tab === 'members' && !caps?.manage) || (tab === 'ai' && !catalogAllowed) ? 'overview' : tab}
           onChange={value => setTab(value as TenantTab)} destroyOnHidden={false} items={[
       {
         key: 'overview', label: '概览', children: <Flex vertical gap={12} align="start">
@@ -392,6 +395,8 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
         children: <MembershipPanel target={membershipTarget} targetName={detail.name} version={detail.version}
                                    caps={caps} disabled={blocked}/>
       }] : []),
+      ...(catalogAllowed ? [{key: 'ai', label: 'AI 目录', children: <TenantCatalog userId={userId} tenantId={tenantId}/>}]
+        : []),
       {key: 'workspaces', label: '工作空间', children: <TenantWorkspaces userId={userId} tenantId={tenantId}/>},
       {
         key: 'policy', label: '租户政策', children: policyAllowed
@@ -403,4 +408,18 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
     ]}/>
     {(tab !== 'policy' || !policyAllowed) && workspacesAction}
   </>;
+}
+
+function TenantCatalog({userId, tenantId}: {userId: string; tenantId: string}) {
+  const [connectionRevision, setConnectionRevision] = useState(0);
+  const catalogChanged = () => notifyAiConfiguration(userId, {tenantId}, true);
+  return <Tabs destroyOnHidden={false} items={[
+    {key: 'connections', label: '供应商连接', children: <ConnectionManager userId={userId} tenantId={tenantId}
+      onCatalogChanged={() => {
+        setConnectionRevision(revision => revision + 1);
+        catalogChanged();
+      }}/>},
+    {key: 'plans', label: '模型方案与费率', children: <ModelPlanManager userId={userId} tenantId={tenantId}
+      connectionRevision={connectionRevision} onCatalogChanged={catalogChanged}/>},
+  ]}/>;
 }

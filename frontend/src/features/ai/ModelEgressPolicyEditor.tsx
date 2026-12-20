@@ -17,9 +17,9 @@ const kind = 'model-egress-policy';
 /**
  * 平台模型出口策略编辑器
  */
-export default function ModelEgressPolicyEditor({userId, onSaved}: { userId: string; onSaved: () => void }) {
+export default function ModelEgressPolicyEditor({userId, onSaved, canEdit = true}: { userId: string; onSaved?: () => void; canEdit?: boolean }) {
   const context = {userId, scope: {tenantId: 'control-admin', workspaceId: 'model-egress'}};
-  const [restored] = useState(() => readOperation<Saved>(context, kind, ''));
+  const [restored] = useState(() => canEdit ? readOperation<Saved>(context, kind, '') : {value: null, warning: undefined});
   const [pending, setPending] = useState(restored.value);
   const [blocked, setBlocked] = useState(!!restored.warning);
   const [view, setView] = useState<EgressPolicy>();
@@ -76,7 +76,7 @@ export default function ModelEgressPolicyEditor({userId, onSaved}: { userId: str
   }, []);
 
   async function save(operation: Operation<Saved>) {
-    if (writing.current || blocked) return;
+    if (!canEdit || writing.current || blocked) return;
     if (!saveOperation(context, kind, '', operation)) {
       setBlocked(true);
       return;
@@ -90,7 +90,7 @@ export default function ModelEgressPolicyEditor({userId, onSaved}: { userId: str
       const result = await updateEgressPolicy(operation.request.command, operation.key);
       if (!live.current) return;
       setNotice(`策略版本 ${result.version} 已保存。`);
-      onSaved();
+      onSaved?.();
       setPending(null);
       setBlocked(!saveOperation(context, kind, '', null));
       setDraft(result.origins.join('\n'));
@@ -126,7 +126,7 @@ export default function ModelEgressPolicyEditor({userId, onSaved}: { userId: str
     {error && <Alert type="error" title={error}/>}
     {notice && <Alert type="success" title={notice}/>}
     {blocked && <Alert type="warning" title="本地操作记录不可用，请检查浏览器存储后重新打开页面。"/>}
-    <Input.TextArea aria-label="模型出口 origin 白名单" value={draft} disabled={disabled || !view}
+    <Input.TextArea aria-label="模型出口 origin 白名单" value={draft} readOnly={!canEdit} disabled={disabled || !view}
                     maxLength={64 * 2049} autoSize={{minRows: 6, maxRows: 12}}
                     placeholder="https://api.deepseek.com" onChange={event => setDraft(event.target.value)}/>
     {request && !request.success && <Alert type="warning" title="最多填写 64 项，每项最长 2048 个字符。"/>}
@@ -134,7 +134,7 @@ export default function ModelEgressPolicyEditor({userId, onSaved}: { userId: str
       <Button loading={loading} disabled={saving || !!pending} onClick={() => void load()}>
         {dirty ? '放弃草稿并重新读取' : '重新读取'}
       </Button>
-      {pending ? <Button type="primary" disabled={blocked} loading={saving} onClick={() => void save(pending)}>
+      {canEdit && (pending ? <Button type="primary" disabled={blocked} loading={saving} onClick={() => void save(pending)}>
         重试确认原操作
       </Button> : <Popconfirm title="保存平台出口策略？"
                               description={origins.length === 0 ? '保存空名单会阻止所有新的模型请求。'
@@ -146,7 +146,7 @@ export default function ModelEgressPolicyEditor({userId, onSaved}: { userId: str
                                 });
                               }}>
         <Button type="primary" disabled={disabled || !dirty || !request?.success}>保存策略</Button>
-      </Popconfirm>}
+      </Popconfirm>)}
     </Flex>
   </Flex>;
 }

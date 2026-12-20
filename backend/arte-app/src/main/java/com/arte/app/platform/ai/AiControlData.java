@@ -28,7 +28,11 @@ public final class AiControlData {
     }
 
     public record ConfigurationCapabilities(boolean available, boolean manageConnections,
-                                            boolean managePlans, boolean manageDefaultTemplate, boolean manageEgress) {
+                                            boolean managePlans, boolean manageDefaultTemplate, boolean manageEgress, boolean viewEgress) {
+        public ConfigurationCapabilities(boolean available, boolean manageConnections, boolean managePlans,
+                                         boolean manageDefaultTemplate, boolean manageEgress) {
+            this(available, manageConnections, managePlans, manageDefaultTemplate, manageEgress, manageEgress);
+        }
     }
 
     public record ConnectionSettings(String id, String providerId, java.net.URI endpoint,
@@ -51,12 +55,16 @@ public final class AiControlData {
         }
 
         ConnectionDefinition define(long expected, List<ModelRouteKey> routes) {
+            return define(expected, routes, "");
+        }
+
+        ConnectionDefinition define(long expected, List<ModelRouteKey> routes, String versionSuffix) {
             List<ModelRouteKey> matches = routes.stream().filter(route -> route.providerId().equals(providerId)
                     && (protocol == null ? route.kind() == com.arte.ai.pojo.control.CapabilityDescriptor.Kind.GENERATION
                     : route.protocol().equals(protocol))).toList();
             if (matches.size() != 1)
                 throw new IllegalArgumentException("Connection requires one registered generation protocol");
-            return new ConnectionDefinition(new DefinitionRef("connection", id, "db-v" + Math.incrementExact(expected)),
+            return new ConnectionDefinition(new DefinitionRef("connection", id, "db-v" + Math.incrementExact(expected) + versionSuffix),
                     providerId, matches.getFirst().protocol(), endpoint, null, ConnectionDefinition.State.ENABLED,
                     java.time.Duration.ofSeconds(connectTimeoutSeconds), java.time.Duration.ofSeconds(responseTimeoutSeconds), maxResponseBytes);
         }

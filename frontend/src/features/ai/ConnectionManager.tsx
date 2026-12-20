@@ -18,6 +18,7 @@ import {
 import {AiApiError} from '@/services/arte-ai/request';
 import {
   type ConnectionCommand,
+  catalogVersionLabel,
   connectionRouteKey,
   type ConnectionSettings,
   connectionSettingsSchema,
@@ -32,7 +33,7 @@ import './configurationStateToggle.css';
 
 type Saved = { scope: { tenantId: string; workspaceId: string }; command: ConnectionCommand };
 type Props = {
-  userId: string; onUnsafeChange?: (unsafe: boolean) => void; egressRevision?: number;
+  userId: string; tenantId?: string; onUnsafeChange?: (unsafe: boolean) => void; egressRevision?: number;
   onCatalogChanged?: () => void;
 };
 type ConnectionForm = Omit<ConnectionSettings, 'providerId' | 'protocol'> & { route: string };
@@ -47,11 +48,11 @@ const defaults: Partial<ConnectionForm> = {
 
 /** 平台审核连接独立于空间 AI 准备；管理资格以服务端当前 RBAC 为准。 */
 export default function ConnectionManager(props: Props) {
-  return <Manager key={props.userId} {...props}/>;
+  return <Manager key={JSON.stringify([props.userId, props.tenantId])} {...props}/>;
 }
 
-function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Props) {
-  const context = useMemo(() => ({userId, scope: {tenantId: 'control-admin', workspaceId: 'connections'}}), [userId]);
+function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogChanged}: Props) {
+  const context = useMemo(() => ({userId, scope: {tenantId: tenantId ?? 'control-admin', workspaceId: 'connections'}}), [userId, tenantId]);
   const [restored] = useState(() => readOperation<Saved>(context, 'connection-configuration', ''));
   const pendingRef = useRef<Operation<Saved> | null>(restored.value);
   const [pending, setPending] = useState(pendingRef.current);
@@ -74,7 +75,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
   const unsafe = dirty || !!pending || blocked || saving;
   const disabled = !view || loading || saving || !!pending || blocked;
   useConfigurationDraft({
-    group: 'connections', label: '平台连接修改',
+    group: 'connections', label: tenantId ? '租户连接修改' : '平台连接修改',
     status: blocked ? 'blocked' : saving ? 'submitting' : pending ? 'pending' : dirty ? 'dirty' : 'clean',
     discard: () => {
       setDirty(false);
@@ -104,7 +105,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
   function failure(error: unknown) {
     if (error instanceof AiApiError) {
       if (error.httpStatus === 401) return '登录已失效，请重新登录后确认原操作。';
-      if (error.httpStatus === 403) return '只有平台配置管理员可以管理审核连接；租户或空间角色不会自动获得此权限。';
+      if (error.httpStatus === 403) return tenantId ? '当前账号没有此租户的 AI 目录管理权限。' : '只有平台配置管理员可以管理审核连接；租户或空间角色不会自动获得此权限。';
       if (error.httpStatus === 409) return '目录版本已变化或原操作参数不一致，请确认原操作或重新读取目录后修改。';
       if (error.httpStatus === 400) return '连接未保存，请检查字段、受支持供应商及平台出口策略允许的 origin。';
       if (error.httpStatus === 404) return '当前部署尚未开放数据库连接管理，请确认后端版本与 DATABASE 模式。';
@@ -119,7 +120,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
     setLoading(true);
     setError('');
     try {
-      const value = await getConnections({signal: controller.signal});
+      const value = await (tenantId ? getConnections({signal: controller.signal}, tenantId) : getConnections({signal: controller.signal}));
       if (live.current && !controller.signal.aborted)
         setView(previous => previous && previous.version > value.version ? previous : value);
     } catch (error) {
@@ -167,7 +168,8 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
     setError('');
     setNotice('');
     try {
-      const value = await executeConnectionCommand(operation.request.command, operation.key);
+      const value = await (tenantId ? executeConnectionCommand(operation.request.command, operation.key, tenantId)
+        : executeConnectionCommand(operation.request.command, operation.key));
       if (!live.current) return;
       setView(previous => previous && previous.version > value.version ? previous : value);
       pendingRef.current = null;
@@ -250,7 +252,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
                          className={`master-detail-card${selected === key ? ' master-detail-card-selected' : ''}`}
                          onClick={() => edit(connection)}>
               <div className="master-detail-card-select" role="button"
-                   aria-label={`以此版本编辑 ${id}@${connection.reference.version}`}
+                   aria-label={`以此版本编辑 ${id}@${catalogVersionLabel(connection.reference.version)}`}
                    aria-pressed={selected === key} aria-disabled={disabled || dirty || undefined}
                    tabIndex={disabled || dirty ? -1 : 0}
                    onKeyDown={event => {
@@ -261,7 +263,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
                    }}>
                 <Flex vertical gap={8}>
                   <Typography.Text
-                    strong>{connection.providerId} · {id}@{connection.reference.version}</Typography.Text>
+                    strong>{connection.providerId} · {id}@{catalogVersionLabel(connection.reference.version)}</Typography.Text>
                   <Typography.Text>{connection.endpoint}</Typography.Text>
                   <Typography.Text type="secondary">{connection.protocol.id}@{connection.protocol.version} ·
                     连接 {connection.connectTimeoutSeconds}s ·
@@ -269,7 +271,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
                 </Flex>
               </div>
               <Flex justify="end" className="master-detail-card-actions" onClick={event => event.stopPropagation()}>
-                <Popconfirm title={`${versionEnabled ? '停用' : '启用'}连接版本 ${id}@${connection.reference.version}？`}
+                <Popconfirm title={`${versionEnabled ? '停用' : '启用'}连接版本 ${id}@${catalogVersionLabel(connection.reference.version)}？`}
                             description={versionEnabled ? '此版本将不可选，引用它的模型可能无法调用；其他版本不受影响。' : '启用后此版本可供符合条件的方案选择。'}
                             okText={versionEnabled ? '确认停用版本' : '确认启用版本'} cancelText="取消"
                             disabled={disabled || dirty || !connectionEnabled}
@@ -281,7 +283,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
                             })}>
                   <Button size="small"
                           className={`configuration-state-toggle${versionEnabled && connectionEnabled ? ' is-enabled' : ''}`}
-                          aria-label={`${versionEnabled ? '停用' : '启用'}连接版本 ${id}@${connection.reference.version}`}
+                          aria-label={`${versionEnabled ? '停用' : '启用'}连接版本 ${id}@${catalogVersionLabel(connection.reference.version)}`}
                           aria-pressed={versionEnabled} disabled={disabled || dirty || !connectionEnabled}>
                     {versionEnabled ? '已启用' : '已停用'}{!connectionEnabled && ' · 连接已停用'}
                   </Button>
@@ -328,24 +330,24 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
     listHeader={view && <Flex vertical gap={4} style={{marginBlockEnd: 12}}>
       <Flex align="center" justify="space-between" gap={8}>
         <Typography.Text type="secondary" ellipsis style={{minWidth: 0}}>
-          目录版本 {view.version} · 平台出口策略（{view.allowedOrigins.length} 个地址）
+          目录版本 {view.version}{!tenantId && ` · 平台出口策略（${view.allowedOrigins.length} 个地址）`}
         </Typography.Text>
-        <Button type="text" size="small" style={{flexShrink: 0}}
+        {!tenantId && <Button type="text" size="small" style={{flexShrink: 0}}
                 icon={egressExpanded ? <DownOutlined/> : <RightOutlined/>}
                 aria-expanded={egressExpanded} aria-controls={egressDetailsId}
                 aria-label={egressExpanded ? '收起平台出口策略' : '展开平台出口策略'}
                 onClick={() => setEgressExpanded(expanded => !expanded)}>
           {egressExpanded ? '收起' : '展开'}
-        </Button>
+        </Button>}
       </Flex>
-      <div id={egressDetailsId} hidden={!egressExpanded}>
+      {!tenantId && <div id={egressDetailsId} hidden={!egressExpanded}>
         <Typography.Text type="secondary" style={{overflowWrap: 'anywhere'}}>
           {view.allowedOrigins.join('、') || '未配置，当前不能发布连接'}
         </Typography.Text>
-      </div>
+      </div>}
     </Flex>}
     items={[]} listContent={groupedConnections}>
-    <Typography.Paragraph>审核连接由平台配置管理员发布。可选供应商和协议由服务端提供，模型草稿单独配置并验证凭据。</Typography.Paragraph>
+    <Typography.Paragraph>{tenantId ? '填写本租户的供应商地址。发布时会校验平台出口策略。' : '审核连接由平台配置管理员发布。模型草稿单独配置并验证凭据。'}</Typography.Paragraph>
     {view && !view.routes.length && <Alert type="info" title="当前没有已登记的模型协议。"/>}
     {blocked &&
       <Alert type="warning" showIcon title="恢复记录无法可靠保存或读取，已阻止新操作；请保留本页并检查浏览器存储。"/>}
@@ -359,7 +361,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
     {view && !editing && !selected &&
       <Typography.Paragraph>选择连接版本查看，点击添加图标创建新版本。</Typography.Paragraph>}
     {view && !editing && selected && view.connections.filter(c => JSON.stringify(c.reference) === selected).map(connection =>
-      <Card key={selected} size="small" title={`${connection.reference.id} · ${connection.reference.version}`}
+      <Card key={selected} size="small" title={`${connection.reference.id} · ${catalogVersionLabel(connection.reference.version)}`}
             extra={<Button type="primary" disabled={disabled || dirty}
                            onClick={() => setEditing(true)}>以此版本创建新版本</Button>}>
         <Alert type="info" showIcon title="新版本默认启用，连接整体启用后可供方案选择。"/>

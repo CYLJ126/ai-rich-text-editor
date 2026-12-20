@@ -125,16 +125,20 @@ public final class R2dbcWorkspaceAiGovernance {
                 currentCeiling(actor.actor().principal(), tenantId, scope).flatMap(ceiling -> {
                     var platform = scope == null ? operations.permitted(actor.accountName(), R2dbcAiConfigurationService.CATALOG_OPERATIONS)
                             : Mono.just(false);
-                    return platform.flatMap(canUseCatalog -> R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current -> {
-                        var catalog = current.getT2();
-                        if (current.getT1() == 0) {
-                            return Mono.just(WorkspaceAiGovernanceRules.connectionOptions(tenantId, scope, ceiling, null, List.of(), canUseCatalog));
-                        }
-                        return R2dbcModelDispatchEligibility.egress(database, json, false).map(egress ->
-                                WorkspaceAiGovernanceRules.connectionOptions(tenantId, scope, ceiling, catalog,
-                                        egress.origins().stream().map(URI::create).toList(), canUseCatalog));
-                    }));
+                    return R2dbcTenantAiCatalog.current(database, json, tenantId)
+                            .flatMap(current -> connectionOptions(tenantId, scope, ceiling,
+                                    scope == null ? current.state().catalog() : current.state().forWorkspace(scope.workspaceId()), scope == null))
+                            .switchIfEmpty(Mono.defer(() -> platform.flatMap(canUseCatalog ->
+                                    R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
+                                            connectionOptions(tenantId, scope, ceiling, current.getT2(), canUseCatalog)))));
                 })));
+    }
+
+    private Mono<PolicyConnectionOptions> connectionOptions(String tenantId, Scope scope, PolicyRules ceiling,
+                                                             Catalog catalog, boolean manageCatalog) {
+        return R2dbcModelDispatchEligibility.egress(database, json, false).map(egress ->
+                WorkspaceAiGovernanceRules.connectionOptions(tenantId, scope, ceiling, catalog,
+                        egress.origins().stream().map(URI::create).toList(), manageCatalog));
     }
 
     public Mono<BudgetRulesView> budgetRules(Authentication auth, Scope scope) {
@@ -273,9 +277,14 @@ public final class R2dbcWorkspaceAiGovernance {
         }).concatMap(release -> R2dbcModelAclOperations.currentModel(database, json, release.resource())
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
                 .flatMap(model -> acl.allows(model.descriptor(), snapshot, List.of(MODEL_READ)).filter(Boolean::booleanValue)
-                        .flatMap(allowed -> operations.lockedPublicationVersion(release).map(version ->
-                                WorkspaceAiGovernanceRules.modelCandidate(model, release, ModelPublicationRules.requireVersion(release, version),
-                                        snapshot.tenant().policy().rules(), snapshot.policy().rules(), selections)))), 1)
+                        .flatMap(allowed -> operations.lockedPublicationVersion(release).flatMap(version -> {
+                            var candidate = WorkspaceAiGovernanceRules.modelCandidate(model, release, ModelPublicationRules.requireVersion(release, version),
+                                    snapshot.tenant().policy().rules(), snapshot.policy().rules(), selections);
+                            if (!TenantAiCatalog.tenantPlan(release.planRef())) return Mono.just(candidate);
+                            return R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).map(ignored -> candidate)
+                                    .defaultIfEmpty(new Model(candidate.resourceId(), candidate.binding(), candidate.name(), candidate.kind(),
+                                            candidate.connection(), candidate.rate(), candidate.enabled(), List.of("PLAN_WORKSPACE_REVOKED"), true));
+                        }))), 1)
                 .filter(model -> !model.versionDisabled() || model.enabled())
                 .sort(Comparator.comparing(Model::resourceId).thenComparing(model -> model.binding().version())).collectList().map(List::copyOf);
     }

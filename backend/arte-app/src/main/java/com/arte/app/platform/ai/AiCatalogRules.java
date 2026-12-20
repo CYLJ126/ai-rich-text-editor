@@ -162,6 +162,11 @@ final class AiCatalogRules {
 
     static Catalog appendReviewedPlan(Catalog old, long expected, ReviewedModelSettings settings, ConnectionDefinition connection,
                                       String subject, Instant publishedAt, ModelGateway gateway, boolean retireOtherVersions) {
+        return appendReviewedPlan(old, expected, settings, connection, subject, publishedAt, gateway, retireOtherVersions, "");
+    }
+
+    static Catalog appendReviewedPlan(Catalog old, long expected, ReviewedModelSettings settings, ConnectionDefinition connection,
+                                      String subject, Instant publishedAt, ModelGateway gateway, boolean retireOtherVersions, String versionSuffix) {
         String family = "reviewed-" + settings.id();
         List<ReviewedModelPlan> familyPlans = old.reviewedPlans().stream().filter(plan -> plan.planRef().id().equals(family)).toList();
         ReviewedModelPlan previous = familyPlans.isEmpty() ? null : familyPlans.getLast();
@@ -201,10 +206,10 @@ final class AiCatalogRules {
             rateRef = previous.rate();
         } else {
             long rateVersion = rates.stream().filter(rate -> rate.definition().id().equals(family)).count() + 1;
-            rateRef = new DefinitionRef("rate", family, "v" + rateVersion);
+            rateRef = new DefinitionRef("rate", family, "v" + rateVersion + versionSuffix);
             rates.add(new ControlConfiguration.Rate(rateRef, input, output, null, settings.imageRate()));
         }
-        ReviewedModelPlan plan = new ReviewedModelPlan(new DefinitionRef("model-plan", family, "v" + (familyPlans.size() + 1)),
+        ReviewedModelPlan plan = new ReviewedModelPlan(new DefinitionRef("model-plan", family, "v" + (familyPlans.size() + 1) + versionSuffix),
                 settings.remoteModel(), settings.connection(), settings.remoteModel(), features, settings.contextWindowTokens(), rateRef,
                 publishedAt, subject, Math.incrementExact(expected), image
                 ? new com.arte.ai.pojo.media.MediaRequest.ImageOptions("1024x1024", "standard", "png") : null);

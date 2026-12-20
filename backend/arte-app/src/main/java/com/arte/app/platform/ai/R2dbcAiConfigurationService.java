@@ -56,6 +56,7 @@ public final class R2dbcAiConfigurationService {
     private static final String EGRESS_RESULT = "ai:egress:view:v1";
     private static final String CATALOG_RESULT = "ai:catalog:view:v1";
     private static final CommandScope PLATFORM_SCOPE = new CommandScope(null, null);
+    private static final String VIEW_EGRESS = "aiSecurity:viewEgress";
     static final List<String> CATALOG_OPERATIONS = List.of("admin", "aiConfiguration:manage");
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -90,9 +91,11 @@ public final class R2dbcAiConfigurationService {
 
     public Mono<ConfigurationCapabilities> capabilities(Authentication auth) {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
-                operations.permitted(actor.accountName(), CATALOG_OPERATIONS).flatMap(catalog ->
-                        operations.permitted(actor.accountName(), MANAGE_EGRESS)
-                                .map(egress -> new ConfigurationCapabilities(true, catalog, catalog, catalog, egress)))));
+                operations.current(actor.accountName()).map(allowed -> {
+                    boolean catalog = CATALOG_OPERATIONS.stream().anyMatch(allowed::contains);
+                    boolean egress = allowed.contains(MANAGE_EGRESS);
+                    return new ConfigurationCapabilities(true, catalog, catalog, catalog, egress, egress || allowed.contains(VIEW_EGRESS));
+                })));
     }
 
     public Mono<CatalogView> catalog(Authentication auth) {
@@ -117,25 +120,32 @@ public final class R2dbcAiConfigurationService {
     public Mono<CommandReceipt<CatalogView>> publishConnection(Authentication auth, CommandMeta meta, long expected, ConnectionSettings settings) {
         return changeCatalog(auth, meta, expected, "ai:connection:publish", settings.toString(), (old, subject) ->
                 requireConnectionOrigin(settings.endpoint()).then(Mono.fromSupplier(() -> {
-                    List<ConnectionDefinition> connections = new ArrayList<>(old.connections());
-                    connections.add(settings.define(expected, generationRoutes()));
-                    return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                            old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions());
+                    return appendConnection(old, settings.define(expected, generationRoutes()));
                 })));
+    }
+
+    static Catalog appendConnection(Catalog old, ConnectionDefinition definition) {
+        List<ConnectionDefinition> connections = new ArrayList<>(old.connections());
+        connections.add(definition);
+        return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
+                old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions());
     }
 
     public Mono<CommandReceipt<CatalogView>> setConnectionEnabled(Authentication auth, CommandMeta meta, long expected, String id, boolean enabled) {
         PlatformChecks.id(id, "connectionId");
-        return changeCatalog(auth, meta, expected, "ai:connection:state", id + ":" + enabled, (old, subject) -> {
-            if (old.connections().stream().noneMatch(connection -> connection.definition().id().equals(id))) {
-                return Mono.error(new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "connection"));
-            }
-            var disabled = new HashSet<>(old.disabledConnections());
-            if (enabled) disabled.remove(id);
-            else disabled.add(id);
-            return Mono.just(new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                    old.defaults(), disabled, old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions()));
-        });
+        return changeCatalog(auth, meta, expected, "ai:connection:state", id + ":" + enabled, (old, subject) ->
+                Mono.fromSupplier(() -> changeConnectionState(old, id, enabled)));
+    }
+
+    static Catalog changeConnectionState(Catalog old, String id, boolean enabled) {
+        if (old.connections().stream().noneMatch(connection -> connection.definition().id().equals(id))) {
+            throw new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "connection");
+        }
+        var disabled = new HashSet<>(old.disabledConnections());
+        if (enabled) disabled.remove(id);
+        else disabled.add(id);
+        return new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
+                old.defaults(), disabled, old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions());
     }
 
     public Mono<CommandReceipt<CatalogView>> setConnectionVersionEnabled(Authentication auth, CommandMeta meta, long expected,
@@ -175,7 +185,7 @@ public final class R2dbcAiConfigurationService {
                         defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions())));
     }
 
-    private Mono<Void> requireConnectionOrigin(URI endpoint) {
+    Mono<Void> requireConnectionOrigin(URI endpoint) {
         return R2dbcModelDispatchEligibility.currentEgress(database, json)
                 .filter(policy -> HttpEgressPolicy.allows(policy.origins().stream().map(URI::create).toList(), endpoint))
                 .switchIfEmpty(Mono.error(() -> new IllegalArgumentException("Connection origin is not permitted by platform egress policy")))
@@ -252,7 +262,9 @@ public final class R2dbcAiConfigurationService {
 
     public Mono<EgressPolicyView> egress(Authentication auth) {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
-                requireEgress(actor.accountName()).then(R2dbcModelDispatchEligibility.storedEgress(database, json, false))));
+                operations.permitted(actor.accountName(), List.of(VIEW_EGRESS, MANAGE_EGRESS)).filter(Boolean::booleanValue)
+                        .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)))
+                        .then(R2dbcModelDispatchEligibility.storedEgress(database, json, false))));
     }
 
     public Mono<CommandReceipt<EgressPolicyView>> updateEgress(Authentication auth, CommandMeta meta, long expected, List<String> origins) {

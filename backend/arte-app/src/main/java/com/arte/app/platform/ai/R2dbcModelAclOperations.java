@@ -201,8 +201,8 @@ public final class R2dbcModelAclOperations {
     public Mono<List<ModelDrafts.TemplateView>> connectionTemplates(Authentication auth, Scope scope) {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current ->
                         workspaces.currentSnapshot(current.actor().principal(), scope))
-                .flatMap(snapshot -> R2dbcModelDispatchControl.currentCatalog(database, json)
-                        .flatMap(current -> availableTemplates(snapshot, current.getT2()))
+                .flatMap(snapshot -> reviewedCatalog(scope)
+                        .flatMap(current -> availableTemplates(snapshot, current.catalog()))
                         .map(connections -> connections.stream().map(connection -> new ModelDrafts.TemplateView(
                                 connection.definition(), connection.providerId(), connection.protocol())).toList())));
     }
@@ -229,9 +229,9 @@ public final class R2dbcModelAclOperations {
 
     private Mono<ModelDrafts.ReviewedPlanList> reviewedPlanPage(WorkspaceSnapshot snapshot, Scope scope, String cursorScope,
                                                                 String cursor, int size, ModelCredentialCipher cipher, ModelGateway gateway) {
-        return reviewedCatalog().flatMap(current -> availableTemplates(snapshot, current.getT2()).map(templates ->
-                ModelDraftChecks.reviewedPlanPage(current.getT2().adoptableModelPlans(), current.getT1(), cipher,
-                        snapshot.tenant().principal().subjectId(), scope, cursorScope, cursor, size, plan ->
+        return reviewedCatalog(scope).flatMap(current -> availableTemplates(snapshot, current.catalog()).map(templates ->
+                ModelDraftChecks.reviewedPlanPage(current.catalog().adoptableModelPlans(), current.version(), cipher,
+                        snapshot.tenant().principal().subjectId(), scope, current.tenantOwned() ? "tenant:" + cursorScope : cursorScope, cursor, size, plan ->
                                 templates.stream().filter(template -> template.definition().equals(plan.connection())).findFirst()
                                         .filter(template -> ModelDraftChecks.supportsPlan(gateway, plan, template)).isPresent())));
     }
@@ -244,8 +244,8 @@ public final class R2dbcModelAclOperations {
                         egress.origins().stream().map(URI::create).toList()));
     }
 
-    Mono<Tuple2<Long, AiControlData.Catalog>> reviewedCatalog() {
-        return R2dbcModelDispatchControl.currentCatalog(database, json).filter(current -> current.getT1() > 0)
+    Mono<R2dbcTenantAiCatalog.Adoption> reviewedCatalog(Scope scope) {
+        return R2dbcTenantAiCatalog.forAdoption(database, json, scope).filter(current -> current.version() > 0)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
     }
 
@@ -255,8 +255,8 @@ public final class R2dbcModelAclOperations {
 
     Mono<Tuple2<ReviewedModelPlan, ConnectionDefinition>> requireReviewedPlan(WorkspaceSnapshot workspace, ModelDrafts.Settings settings,
                                                                               ModelGateway gateway, boolean requireAdoptable) {
-        return reviewedCatalog().flatMap(current -> {
-            var catalog = current.getT2();
+        return reviewedCatalog(workspace.workspace().scope()).flatMap(current -> {
+            var catalog = current.catalog();
             var plans = requireAdoptable ? catalog.adoptableModelPlans() : catalog.reviewedPlans();
             var plan = plans.stream().filter(candidate -> candidate.planRef().equals(settings.planRef())).findFirst()
                     .orElseThrow(() -> error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
@@ -287,9 +287,10 @@ public final class R2dbcModelAclOperations {
                                 if (draft.isEmpty())
                                     return Mono.just(new ModelDrafts.DraftView(null, credential, matches));
                                 var current = draft.get();
-                                return R2dbcModelDispatchControl.currentCatalog(database, json).map(catalog ->
+                                return R2dbcTenantAiCatalog.forAdoption(database, json, scope).map(catalog ->
                                         new ModelDrafts.DraftView(current, credential, matches,
-                                                catalog.getT2().disabledModelPlans().contains(current.settings().planRef())));
+                                                catalog.catalog().adoptableModelPlans().stream()
+                                                        .noneMatch(plan -> plan.planRef().equals(current.settings().planRef()))));
                             })));
         }));
     }
@@ -414,8 +415,7 @@ public final class R2dbcModelAclOperations {
                 .filter(credential -> !credential.revoked() && credential.version() == release.credentialVersion()
                         && credential.kind() == release.credentialKind() && credential.kind() == kind
                         && new DefinitionRef("secret", credential.secret().id(), "v" + credential.version()).equals(release.secret()))
-                .flatMap(credential -> reviewedCatalog().map(current -> {
-                    var catalog = current.getT2();
+                .flatMap(credential -> R2dbcTenantAiCatalog.forRelease(database, json, release.scope(), release.planRef()).map(catalog -> {
                     var plan = catalog.reviewedPlans().stream().filter(candidate -> candidate.planRef().equals(release.planRef()))
                             .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
                     if (!ReviewedModelPlanChecks.digest(plan).equals(release.planDigest())) {
@@ -429,7 +429,8 @@ public final class R2dbcModelAclOperations {
                     }
                     return publicationStatus(release, ReviewedModelConnectionTemplates.templateDigest(catalog.effectiveConnection(template)).equals(release.templateDigest())
                             ? "VALID" : "TEMPLATE_STALE");
-                })).defaultIfEmpty(publicationStatus(release, "CREDENTIAL_STALE"));
+                }).defaultIfEmpty(publicationStatus(release, "PLAN_WORKSPACE_REVOKED")))
+                .defaultIfEmpty(publicationStatus(release, "CREDENTIAL_STALE"));
     }
 
     private static ModelPublications.Status publicationStatus(ModelPublications.Release release, String reason) {
@@ -900,7 +901,10 @@ public final class R2dbcModelAclOperations {
         if (!tenantOwned) return Mono.empty();
         var tenantPolicy = DefaultRolePermissions.tenant(TENANT_POLICY_WRITE, snapshot.tenant());
         if (tenantPolicy != AccessReasonEnum.ALLOWED) return Mono.error(actionDenied(tenantPolicy));
-        return operations.permitted(accountName, List.of("tenantModel:create", "aiConfiguration:manage", "admin"))
+        return R2dbcTenantAiCatalog.current(database, json, snapshot.workspace().scope().tenantId())
+                .filter(TenantAiCatalog.View::adoptionEnabled).hasElement()
+                .flatMap(scoped -> scoped ? Mono.just(false)
+                        : operations.permitted(accountName, List.of("tenantModel:create", "aiConfiguration:manage", "admin")))
                 .filter(Boolean::booleanValue).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED))).then();
     }
 

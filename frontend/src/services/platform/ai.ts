@@ -79,7 +79,9 @@ const base = '/arte/workspace/ai';
 const configurationCapabilities = z.object({
   available: z.boolean(), manageConnections: z.boolean(), managePlans: z.boolean(), manageDefaultTemplate: z.boolean(),
   manageEgress: z.boolean().default(false),
-}).strict().refine(value => value.available || !(value.manageConnections || value.managePlans || value.manageDefaultTemplate || value.manageEgress));
+  viewEgress: z.boolean().optional(),
+}).strict().refine(value => value.available || !(value.manageConnections || value.managePlans || value.manageDefaultTemplate
+  || value.manageEgress || value.viewEgress));
 export type ConfigurationCapabilities = z.infer<typeof configurationCapabilities>;
 
 export async function getConfigurationCapabilities(options?: AiRequestOptions): Promise<ConfigurationCapabilities> {
