@@ -20,6 +20,21 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class ImageGenerationHttpTest {
     @Test
+    void onlyAnExplicitDownloadOriginAllowsTheSignedResult() {
+        String origin = "https://dashscope-a717.oss-accelerate.aliyuncs.com";
+        var url = URI.create(origin + ":443/private.png?signature=secret");
+        var blocked = assertThrows(ResultEgress.Blocked.class, () -> ResultEgress.authorize(url,
+                new AiControlData.EgressPolicyView(7, java.util.List.of("https://dashscope.aliyuncs.com"))));
+        assertEquals(origin, blocked.origin);
+        assertEquals(7, blocked.version);
+        assertFalse(blocked.toString().contains("secret"));
+        var approved = new AiControlData.EgressPolicyView(8, java.util.List.of(origin));
+        assertNotNull(ResultEgress.authorize(url, approved));
+        assertThrows(ImageGenerationHttp.Rejected.class, () -> ResultEgress.authorize(URI.create(origin + ":8080/a"), approved));
+        assertThrows(ImageGenerationHttp.Rejected.class, () -> ResultEgress.authorize(URI.create("https://example.org"), approved));
+    }
+
+    @Test
     void openAiPreservesUsageEvenWhenTheImageCannotBeDecoded() {
         ImageGenerationHttp.Reply reply = ImageGenerationHttp.openAiReply(GenerationJson.mapper(4096).readTree("""
                 {"data":[{"b64_json":"aW1hZ2U="}],"usage":{"input_tokens":12,"output_tokens":33}}

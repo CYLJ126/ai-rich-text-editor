@@ -166,6 +166,14 @@ create table arte_ai_model_egress_policy
     comment '平台模型 HTTP 出口策略';
 
 
+create table arte_ai_result_egress_policy
+(
+    provider_id varchar(64) character set ascii collate ascii_bin not null primary key comment '下载协议所属供应商',
+    version bigint not null comment '下载策略版本，与模型 API 独立',
+    payload longtext not null comment '精确 HTTPS origin JSON 数组，不含路径和签名',
+    check (version >= 0)
+) engine=InnoDB comment '平台模型结果下载出口策略';
+
 -- section: assistant
 -- AS1. Install after platform workspace and resource ACL tables.
 CREATE TABLE arte_ai_assistant_resource

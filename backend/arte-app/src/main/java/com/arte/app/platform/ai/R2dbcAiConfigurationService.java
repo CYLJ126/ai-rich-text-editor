@@ -217,21 +217,56 @@ public final class R2dbcAiConfigurationService {
     }
 
     public Mono<EgressPolicyView> egress(Authentication auth) {
+        return viewEgress(auth, R2dbcModelDispatchEligibility.storedEgress(database, json, false));
+    }
+
+    public Mono<EgressPolicyView> downloadEgress(Authentication auth) {
+        return viewEgress(auth, ResultEgress.policy(database, json));
+    }
+
+    public record EgressChange(String purpose, String actorId, long timestamp, EgressPolicyView policy) {}
+
+    public Mono<List<EgressChange>> egressHistory(Authentication auth) {
+        return viewEgress(auth, database.sql("""
+                SELECT command_type, actor_id, receipt FROM arte_platform_command
+                 WHERE tenant_id IS NULL AND workspace_id IS NULL AND result_schema = :schema
+                   AND command_type IN ('ai:egress:update', 'ai:download-egress:update')
+                 ORDER BY JSON_UNQUOTE(JSON_EXTRACT(receipt, '$.receipt.acceptedAt')) DESC, operation_id DESC LIMIT 20
+                """).bind("schema", EGRESS_RESULT).map((row, metadata) -> {
+            var receipt = json.receipt(row.get("receipt", String.class)).receipt();
+            return new EgressChange("ai:egress:update".equals(row.get("command_type", String.class)) ? "API" : "QWEN_DOWNLOAD",
+                    row.get("actor_id", String.class), receipt.acceptedAt().toEpochMilli(), (EgressPolicyView) receipt.value());
+        }).all().collectList());
+    }
+
+    private <T> Mono<T> viewEgress(Authentication auth, Mono<T> query) {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
                 operations.permitted(actor.accountName(), List.of(VIEW_EGRESS, MANAGE_EGRESS)).filter(Boolean::booleanValue)
                         .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)))
-                        .then(R2dbcModelDispatchEligibility.storedEgress(database, json, false))));
+                        .then(query)));
     }
 
     public Mono<CommandReceipt<EgressPolicyView>> updateEgress(Authentication auth, CommandMeta meta, long expected, List<String> origins) {
+        return updateEgress(auth, meta, expected, origins, false);
+    }
+
+    public Mono<CommandReceipt<EgressPolicyView>> updateDownloadEgress(Authentication auth, CommandMeta meta, long expected, List<String> origins) {
+        return updateEgress(auth, meta, expected, origins, true);
+    }
+
+    private Mono<CommandReceipt<EgressPolicyView>> updateEgress(Authentication auth, CommandMeta meta, long expected,
+                                                                 List<String> origins, boolean download) {
         var canonical = canonicalOrigins(origins);
+        if (download && !canonical.stream().map(URI::create).allMatch(ImageGenerationHttp::allowedImage)) {
+            throw new IllegalArgumentException("Unsupported DashScope result origin");
+        }
         String payload = json.write(canonical);
         String digest = DefaultCommandExecutor.digest(List.of(Long.toString(expected), payload));
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor -> {
-            var identity = new CommandIdentity(actor.actor().principal().subjectId(), PLATFORM_SCOPE, "ai:egress:update", meta.operationKey());
+            var identity = new CommandIdentity(actor.actor().principal().subjectId(), PLATFORM_SCOPE, download ? "ai:download-egress:update" : "ai:egress:update", meta.operationKey());
             return requireEgress(actor.accountName()).then(receipts.findCurrent(identity))
                     .flatMap(stored -> replayEgress(stored, digest, meta))
-                    .switchIfEmpty(Mono.defer(() -> applyEgress(identity, digest, expected, canonical, payload)));
+                    .switchIfEmpty(Mono.defer(() -> applyEgress(identity, digest, expected, canonical, payload, download)));
         }));
     }
 
@@ -265,15 +300,17 @@ public final class R2dbcAiConfigurationService {
     }
 
     private Mono<CommandReceipt<EgressPolicyView>> applyEgress(CommandIdentity identity, String digest, long expected,
-                                                               List<String> origins, String payload) {
+                                                               List<String> origins, String payload, boolean download) {
         long next = Math.incrementExact(expected);
         var accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
-        return database.sql("""
+        return database.sql(download ? """
+                        UPDATE arte_ai_result_egress_policy SET payload = :payload, version = :next WHERE provider_id = 'qwen' AND version = :expected
+                        """ : """
                         UPDATE arte_ai_model_egress_policy SET payload = :payload, version = :next WHERE id = 1 AND version = :expected
                         """).bind("payload", payload).bind("next", next).bind("expected", expected).fetch().rowsUpdated()
                 .filter(rows -> rows == 1).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
-                .then(Mono.defer(() -> effects.appendChange(identity, "ai:egress:updated", operation, PlatformTimes.businessNow(clock),
+                .then(Mono.defer(() -> effects.appendChange(identity, download ? "ai:download-egress:updated" : "ai:egress:updated", operation, PlatformTimes.businessNow(clock),
                         next, ids, outbox, Map.of("operationId", operation))))
                 .then(Mono.defer(() -> effects.saveApplied(receipts, identity, EGRESS_RESULT, digest, operation, accepted,
                         new EgressPolicyView(next, origins), next)));

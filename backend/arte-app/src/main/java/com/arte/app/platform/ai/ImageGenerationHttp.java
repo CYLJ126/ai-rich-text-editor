@@ -2,6 +2,8 @@ package com.arte.app.platform.ai;
 
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.app.platform.persistence.PlatformJson;
+import org.springframework.r2dbc.core.DatabaseClient;
 import com.arte.ai.infrastructure.provider.ImageGenerationRoute;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.control.ResolvedBinding;
@@ -43,11 +45,15 @@ final class ImageGenerationHttp {
     private static final int MAX_OPENAI_RESPONSE = (MAX_IMAGE_BYTES + 2) / 3 * 4 + 64 * 1024;
     private static final JsonMapper JSON = com.arte.ai.infrastructure.http.GenerationJson.mapper(MAX_OPENAI_RESPONSE);
 
+    private final DatabaseClient database;
+    private final PlatformJson json;
     private final ConnectionCredentialResolver credentials;
     private final ObjectProvider<HttpEgressPolicy> controlled;
 
-    ImageGenerationHttp(ConnectionCredentialResolver credentials,
+    ImageGenerationHttp(ConnectionCredentialResolver credentials, DatabaseClient database, PlatformJson json,
                         @Qualifier("aiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> controlled) {
+        this.database = database;
+        this.json = json;
         this.credentials = credentials;
         this.controlled = controlled;
     }
@@ -79,7 +85,7 @@ final class ImageGenerationHttp {
         return credentials.resolve(connection.credential(), context)
                 .onErrorMap(error -> new Rejected("MEDIA_CREDENTIAL_UNAVAILABLE", false))
                 .switchIfEmpty(Mono.error(new Rejected("MEDIA_CREDENTIAL_UNAVAILABLE", false)))
-                .flatMap(secret -> exchange(uri, HttpMethod.POST, body, secret.token(), qwen, qwen ? 64 * 1024 : MAX_OPENAI_RESPONSE,
+                .flatMap(secret -> exchange(controlled.getIfAvailable(), uri, HttpMethod.POST, body, secret.token(), qwen, qwen ? 64 * 1024 : MAX_OPENAI_RESPONSE,
                         connection.connectTimeout(), qwen ? Duration.ofSeconds(20) : Duration.ofMinutes(4)))
                 .publishOn(Schedulers.boundedElastic()).map(bytes -> qwen ? qwenReply(JSON.readTree(bytes), null) : openAiReply(JSON.readTree(bytes)));
     }
@@ -91,7 +97,7 @@ final class ImageGenerationHttp {
         URI uri = URI.create(connection.endpoint() + "/tasks/" + taskId);
         return credentials.resolve(connection.credential(), context)
                 .switchIfEmpty(Mono.error(new Rejected("MEDIA_CREDENTIAL_UNAVAILABLE", false)))
-                .flatMap(secret -> exchange(uri, HttpMethod.GET, null, secret.token(), false, 64 * 1024,
+                .flatMap(secret -> exchange(controlled.getIfAvailable(), uri, HttpMethod.GET, null, secret.token(), false, 64 * 1024,
                         connection.connectTimeout(), Duration.ofSeconds(15)))
                 .map(bytes -> qwenReply(JSON.readTree(bytes), taskId));
     }
@@ -100,7 +106,9 @@ final class ImageGenerationHttp {
         if (!allowedImage(uri)) {
             return Mono.error(new Rejected("MEDIA_DOWNLOAD_TARGET_REJECTED", true));
         }
-        return exchange(uri, HttpMethod.GET, null, null, false, MAX_IMAGE_BYTES, Duration.ofSeconds(5), Duration.ofSeconds(25));
+        return ResultEgress.policy(database, json).flatMap(snapshot ->
+                exchange(ResultEgress.authorize(uri, snapshot), uri, HttpMethod.GET, null, null, false,
+                        MAX_IMAGE_BYTES, Duration.ofSeconds(5), Duration.ofSeconds(25)));
     }
 
     static boolean allowedImage(URI uri) {
@@ -113,14 +121,15 @@ final class ImageGenerationHttp {
                 || host.matches("dashscope-result(?:-[a-z0-9]+)?\\.oss-[a-z0-9-]+\\.aliyuncs\\.com");
     }
 
-    private Mono<byte[]> exchange(URI uri, HttpMethod method, Map<String, Object> body, String bearer,
+    private Mono<byte[]> exchange(HttpEgressPolicy policy, URI uri, HttpMethod method, Map<String, Object> body, String bearer,
                                   boolean asynchronous, int maximum, Duration connect, Duration response) {
-        HttpEgressPolicy policy = controlled.getIfAvailable();
         if (policy == null) {
             return Mono.error(new Rejected("MEDIA_EGRESS_NOT_ALLOWED", false));
         }
         return Mono.usingWhen(policy.resolveAddresses(uri, Schedulers.boundedElastic())
-                                .onErrorMap(error -> new Rejected("MEDIA_DESTINATION_UNAVAILABLE", false))
+                                .onErrorMap(error -> bearer == null && "EGRESS_ADDRESS_DENIED".equals(error.getMessage())
+                                        ? new Rejected("MEDIA_DOWNLOAD_TARGET_REJECTED", true)
+                                        : new Rejected("MEDIA_DESTINATION_UNAVAILABLE", false))
                                 .map(addresses -> HttpEgressPolicy.pinnedResolver(uri, addresses)), resolver -> {
                             WebClient.RequestBodySpec request = client(resolver, maximum, connect, response).method(method).uri(uri)
                                     .headers(headers -> {

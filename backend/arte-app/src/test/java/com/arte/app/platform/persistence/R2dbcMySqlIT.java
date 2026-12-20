@@ -10488,6 +10488,9 @@ class R2dbcMySqlIT {
                 assertFalse(viewOnly.manageEgress());
                 var visible = policy.block(DEADLINE);
                 var attemptedChange = new CommandMeta(RUN + "-read-only-egress", RUN);
+                var download = service.downloadEgress(auth).block(DEADLINE);
+                assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                        service.updateDownloadEgress(auth, attemptedChange, download.version(), List.of()).block(DEADLINE)).getCode());
                 assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
                         service.updateEgress(auth, attemptedChange, visible.version(), List.of()).block(DEADLINE)).getCode());
             } finally {
@@ -10501,6 +10504,12 @@ class R2dbcMySqlIT {
             assertTrue(enabled.manageEgress());
             assertFalse(enabled.managePlans());
             var initial = policy.block(DEADLINE);
+            var download = service.downloadEgress(auth).block(DEADLINE);
+            var meta = new CommandMeta(RUN + "-result-egress", RUN);
+            assertThrows(IllegalArgumentException.class, () -> service.updateDownloadEgress(auth, meta, download.version(),
+                    List.of("https://api.example")));
+            var origins = List.of("https://dashscope-a717.oss-accelerate.aliyuncs.com");
+            var allow = service.updateDownloadEgress(auth, meta, download.version(), origins);
             var update = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.UpdateEgressPolicyRequest(
                     initial.version(), List.of("https://Z.EXAMPLE:443/", "https://a.example"));
             var command = controller.updateEgressPolicy(auth, update, RUN + "-model-egress", org.springframework.mock.web.server.MockServerWebExchange.from(
@@ -10509,7 +10518,12 @@ class R2dbcMySqlIT {
             var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> command.flatMap(applied -> {
                 var expected = new AiControlData.EgressPolicyView(initial.version() + 1, List.of("https://a.example", "https://z.example"));
                 assertEquals(expected, applied.value());
-                return policy.doOnNext(current -> assertEquals(expected, current))
+                return allow.doOnNext(saved -> assertEquals(download.version() + 1, saved.resultVersion()))
+                        .then(allow.doOnNext(saved -> assertEquals(CommandDeliveryEnum.REPLAYED, saved.delivery())))
+                        .then(service.downloadEgress(auth).doOnNext(current -> assertEquals(origins, current.origins())))
+                        .then(service.egressHistory(auth).doOnNext(rows -> assertTrue(rows.stream().anyMatch(change ->
+                                change.purpose().equals("QWEN_DOWNLOAD") && change.policy().origins().equals(origins)))))
+                        .then(policy.doOnNext(current -> assertEquals(expected, current)))
                         .then(db.sql("""
                                 SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation
                                   AND action = 'ai:egress:updated' AND tenant_id IS NULL AND workspace_id IS NULL

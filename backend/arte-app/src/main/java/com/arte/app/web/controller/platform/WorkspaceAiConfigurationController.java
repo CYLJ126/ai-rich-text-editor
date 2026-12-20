@@ -136,6 +136,27 @@ public class WorkspaceAiConfigurationController {
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
+    @PostMapping("/getDownloadEgressPolicy")
+    public Mono<ResultContext<EgressPolicyView>> downloadPolicy(Authentication auth, @Valid @RequestBody CapabilitiesRequest request,
+                                                                Locale locale) {
+        return reactiveConfig.downloadEgress(auth).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
+
+    @PostMapping("/getEgressHistory")
+    public Mono<ResultContext<List<R2dbcAiConfigurationService.EgressChange>>> history(
+            Authentication auth, @Valid @RequestBody CapabilitiesRequest request, Locale locale) {
+        return reactiveConfig.egressHistory(auth).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
+
+    @PostMapping("/updateDownloadEgressPolicy")
+    public Mono<ResultContext<CommandReceipt<EgressPolicyView>>> updateDownloadPolicy(
+            Authentication auth, @Valid @RequestBody UpdateEgressPolicyRequest request,
+            @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        return reactiveConfig.updateDownloadEgress(auth, meta, request.expectedVersion(), request.origins())
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
+
     @PostMapping("/listPolicyConnectionOptions")
     public Mono<ResultContext<PolicyConnectionOptions>> policyConnectionOptions(Authentication auth,
                                                                                 @Valid @RequestBody PolicyConnectionOptionsRequest request, Locale locale) {

@@ -282,3 +282,6 @@ WHERE id = 1
   AND ROW_COUNT() = 1;
 
 COMMIT;
+
+insert into arte_ai_result_egress_policy (provider_id, version, payload)
+select 'qwen', 0, '[]' where not exists (select 1 from arte_ai_result_egress_policy where provider_id = 'qwen');
