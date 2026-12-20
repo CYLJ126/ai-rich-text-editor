@@ -10623,6 +10623,199 @@ class R2dbcMySqlIT {
                 });
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void workspaceModelCutoverImportsExactSourceAndResumesAfterDrain(boolean continueRate) {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var principal = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal();
+        var subject = principal.subjectId();
+        String marker = RUN + "-m04-" + continueRate;
+        var scope = new Scope(marker + "-t", marker + "-first");
+        var otherScope = new Scope(scope.tenantId(), marker + "-second");
+        var oldScope = continueRate ? otherScope : scope;
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var outbox = context.getBean(PublicOutboxStore.class);
+        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
+        var properties = new AiProperties(true, "fixture-release", null);
+        var protocol = ChatCompletionsSseProtocolAdapter.DEFINITION;
+        var currency = Currency.getInstance("CNY");
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var rateRef = new DefinitionRef("rate", marker + "-rate", "v1");
+        var rate = new RateDefinition(rateRef, new Money(BigDecimal.ONE, currency), new Money(BigDecimal.TWO, currency), null);
+        var oldTemplate = new ConnectionDefinition(new DefinitionRef("connection", marker + "-template", "db-v1"), "deepseek",
+                protocol, java.net.URI.create("https://example.com/v1"), null, ConnectionDefinition.State.ENABLED,
+                Duration.ofSeconds(1), Duration.ofSeconds(90), 4096);
+        var oldPlan = new ReviewedModelPlan(new DefinitionRef("model-plan", marker + "-plan", "v1"), "Legacy fixture",
+                oldTemplate.definition(), "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
+                4096, rateRef, at, subject, 1);
+        var legacy = new AiControlData.Catalog(List.of(), List.of(), List.of(oldTemplate), List.of(new ControlConfiguration.Rate(rateRef,
+                rate.inputPerMillion(), rate.outputPerMillion(), null)), List.of(), List.of(),
+                new AiControlData.Preset(true, List.of(), List.of()), Set.of(), List.of(oldPlan));
+        var old = migrationPublication(oldScope, marker + "-old", oldPlan, oldTemplate, rate, subject, at,
+                continueRate ? ModelDrafts.CredentialKind.TENANT : ModelDrafts.CredentialKind.PERSONAL);
+        var initialLimit = new Money(new BigDecimal("100"), currency);
+        var legacyRule = new AiControlData.BudgetPreset(rateRef, initialLimit);
+        var oldRules = new AiControlData.BudgetRules(scope, List.of(legacyRule), 0);
+        var workspacePolicies = new PolicyRules(Set.of(PlatformResourceTypes.MODEL), Map.of(), false, true,
+                Set.of(protocol.id()), Set.of("deepseek"), Set.of("example.com"), Set.of(), Set.of(), Set.of(), true);
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        org.mockito.Mockito.when(gateway.routes()).thenReturn(List.of(new ModelRouteKey("deepseek", protocol, CapabilityDescriptor.Kind.GENERATION)));
+        var beans = new StaticListableBeanFactory(Map.of("gateway", gateway));
+        var gateways = beans.getBeanProvider(ModelGateway.class);
+        var models = new R2dbcModelAclOperations(db, transactions, identities, json, clock, receipts, outbox, ids, true);
+        var governance = workspaceAiGovernance(json, clock, identities, models);
+        var platform = new R2dbcAiConfigurationService(db, transactions, identities, receipts, outbox, ids, json, clock, properties, gateways);
+        var directory = new R2dbcTenantAiCatalog(db, transactions, identities, receipts, outbox, ids, json, clock, properties, gateways, platform);
+        var cutover = new R2dbcWorkspaceModelCutover(db, json, clock, transactions, identities, models, receipts, outbox, ids);
+        var dispatch = new R2dbcModelDispatchEligibility(db, transactions, new R2dbcModelDispatchControl(db, transactions, identities, json, clock),
+                json, clock, true, gateways, beans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class));
+        var execution = m03ExecutionContext(scope, ExecutionPrincipal.from(principal, ACTOR), marker + "-budget");
+        var secondExecution = m03ExecutionContext(otherScope, ExecutionPrincipal.from(principal, ACTOR), marker + "-other-budget");
+        var check = dispatch.requireUse(execution, old.version().publication().binding(), old.version().publication().connection());
+        var otherCheck = dispatch.requireUse(secondExecution, old.version().publication().binding(), old.version().publication().connection());
+        try {
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> seedRenameWorkspace(scope, subject, json)
+                    .then(seedDirectoryWorkspace(otherScope, subject, json, actorCreatedAt))
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("rules", json.write(workspacePolicies)).bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("rules", json.write(workspacePolicies)).bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = '[\"https://example.com\"]' WHERE id = 1").then())
+                    .then(seedDispatchCatalog(legacy, subject, json))
+                    .then(m03WorkspaceConfiguration(json, scope, List.of(old.selection()), oldRules))
+                    .then(m03WorkspaceConfiguration(json, otherScope, continueRate ? List.of(old.selection()) : List.of(),
+                            new AiControlData.BudgetRules(otherScope, List.of(legacyRule), 0)))
+                    .then(migrationSeedModel(json, old, subject, at))
+                    .then(continueRate ? migrationSeedSharing(json, old.resource(), Set.of(scope.workspaceId(), otherScope.workspaceId())) : Mono.empty())
+                    .then(check.doOnNext(found -> assertEquals(old.version().publication(), found)))
+                    .then(directory.importLegacyPlan(auth, new CommandMeta(marker + "-import", RUN), scope, 0, old.release().binding(),
+                            marker + "-copied-connection", marker + "-copied-plan", continueRate, marker + "-import-approval", models))
+                    .flatMap(imported -> {
+                        var catalog = imported.value().state().catalog();
+                        var plan = catalog.reviewedPlans().getFirst();
+                        assertEquals(continueRate, rateRef.equals(plan.rate()));
+                        assertEquals(List.of(scope.workspaceId()), imported.value().state().audiences().getFirst().audience().workspaceIds());
+                        var targetRate = catalog.rates().getFirst();
+                        var newRate = new RateDefinition(targetRate.definition(), targetRate.inputPerMillion(), targetRate.outputPerMillion(), null);
+                        var target = migrationPublication(scope, marker + "-target", plan, catalog.connections().getFirst(), newRate,
+                                subject, at, ModelDrafts.CredentialKind.WORKSPACE);
+                        var cap = new AiControlData.BudgetPreset(newRate.definition(), initialLimit);
+                        var mode = continueRate ? WorkspaceModelCutover.BudgetTreatment.CONTINUE_EXACT_RATE : WorkspaceModelCutover.BudgetTreatment.APPROVED_NEW_PERIOD;
+                        var swaps = List.of(new WorkspaceModelCutover.Replacement(old.selection(), target.selection(), mode));
+                        var planToApply = new WorkspaceModelCutover.Plan(scope, 0, 1, 0, 1, 1, marker + "-cutover-approval", swaps);
+                        var freeze = cutover.freeze(auth, new CommandMeta(marker + "-freeze", RUN), planToApply);
+                        var switchVersion = cutover.finish(auth, new CommandMeta(marker + "-switch", RUN), scope, 1, false);
+                        var fields = Map.of("body", Map.of("state", "QUEUED", "request", Map.of("binding", old.release().binding(),
+                                "context", Map.of("authorization", scope))));
+                        var active = db.sql("""
+                                INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                    next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :payload, 0, 0, 0, 0, 0)
+                                """).bind("id", ContentDigests.key(marker + "-queued")).bind("owner", ContentDigests.key(subject))
+                                .bind("payload", json.write(fields)).then();
+                        return directory.activateAdoption(auth, scope.tenantId(), new CommandMeta(marker + "-activate", RUN), 1, marker + "-catalog-approval")
+                                .doOnNext(receipt -> assertTrue(receipt.value().adoptionEnabled()))
+                                .then(migrationSeedModel(json, target, subject, at))
+                                .then(governance.updateTenantBudgetCaps(auth, new CommandMeta(marker + "-cap", RUN), scope, 0, List.of(cap)))
+                                .then(governance.updateRules(auth, new CommandMeta(marker + "-rules", RUN), scope, 0, 0,
+                                        continueRate ? List.of(cap) : List.of(legacyRule, cap)))
+                                .then(active)
+                                .then(cutover.preview(auth, planToApply).doOnNext(preview -> {
+                                    assertTrue(preview.inFlight());
+                                    assertTrue(preview.accessChanges().stream().allMatch(change -> change.lostSubjects().isEmpty() && change.addedSubjects().isEmpty()));
+                                }))
+                                .then(freeze.materialize().doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT,
+                                        assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then())
+                                .then(db.sql("UPDATE arte_ai_invocation SET workspace_snapshot = JSON_SET(workspace_snapshot, '$.body.state', 'UNKNOWN') WHERE id_key = :id")
+                                        .bind("id", ContentDigests.key(marker + "-queued")).then())
+                                .then(freeze.doOnNext(receipt -> assertEquals(WorkspaceModelCutover.State.FROZEN, receipt.value().state())))
+                                .then(freeze.doOnNext(receipt -> assertEquals(CommandDeliveryEnum.REPLAYED, receipt.delivery())))
+                                .then(assertModelDispatchDenied(check))
+                                .then(continueRate ? otherCheck.doOnNext(found -> assertEquals(old.version().publication(), found)) : Mono.empty())
+                                .then(switchVersion.doOnNext(receipt -> assertEquals(List.of(target.selection()), receipt.value().after())))
+                                .then(switchVersion.doOnNext(receipt -> assertEquals(CommandDeliveryEnum.REPLAYED, receipt.delivery())))
+                                .then(assertModelDispatchDenied(check))
+                                .then(dispatch.requireUse(execution, target.version().publication().binding(), target.version().publication().connection())
+                                        .doOnNext(found -> assertEquals(target.version().publication(), found)))
+                                .then(cutover.finish(auth, new CommandMeta(marker + "-rollback", RUN), scope, 2, true)
+                                        .doOnNext(receipt -> assertEquals(WorkspaceModelCutover.State.ROLLED_BACK, receipt.value().state())))
+                                .then(check.doOnNext(found -> assertEquals(old.version().publication(), found)));
+                    }).then(Mono.error(new IllegalStateException("M04 fixture rollback")))).block(FIXTURE_DEADLINE));
+            assertEquals("M04 fixture rollback", rollback.getMessage());
+        } finally {
+            db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private record MigrationModel(ModelResource resource, ModelResourceVersion version, ModelPublications.Release release, ModelDrafts.Credential credential) {
+        ModelSelection selection() {
+            return new ModelSelection(resource.resource().resourceId(), release.binding());
+        }
+    }
+
+    private static MigrationModel migrationPublication(Scope scope, String name, ReviewedModelPlan plan, ConnectionDefinition template,
+            RateDefinition rate, String subject, Instant at, ModelDrafts.CredentialKind kind) {
+        var ref = new ResourceRef(scope.tenantId(), PlatformResourceTypes.MODEL, name);
+        boolean tenantModel = kind == ModelDrafts.CredentialKind.TENANT;
+        var ownership = new ResourceOwnership(tenantModel ? ResourceOwnershipTypeEnum.TENANT : ResourceOwnershipTypeEnum.WORKSPACE,
+                scope.tenantId(), tenantModel ? null : scope.workspaceId());
+        var secret = new DefinitionRef("secret", "model-resource-" + name, "v1");
+        var connection = new ConnectionDefinition(new DefinitionRef("connection", name + "-publication", "v1"), template.providerId(),
+                template.protocol(), template.endpoint(), secret, template.state(), template.connectTimeout(), template.responseTimeout(), template.maxResponseBytes());
+        String family = ModelPublicationRules.family(ref);
+        var binding = new ResolvedBinding(new DefinitionRef("binding", family, "v1"), ReviewedModelPlanChecks.metadata(plan).capability(),
+                connection.definition(), plan.remoteModel(), plan.contextWindowTokens(), rate.definition());
+        var publication = new ModelPublication(ModelPublication.Source.RESOURCE, plan.catalogRevision(), RUN, binding, connection, rate, plan.planRef(), kind);
+        var release = new ModelPublications.Release(ref, scope, binding.definition(), plan.planRef(), template.definition(),
+                ReviewedModelConnectionTemplates.templateDigest(template), ReviewedModelPlanChecks.digest(plan), kind,
+                plan.catalogRevision(), 1, 1, secret, name + "-validation", 128, subject, at);
+        var approval = kind == ModelDrafts.CredentialKind.WORKSPACE ? new ModelDrafts.WorkspaceUse(true, 1, 0, 0) : null;
+        var credential = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture", "fixture", false, 1, at, kind, approval);
+        return new MigrationModel(new ModelResource(ref, ownership, name, subject, ModelResource.State.PUBLISHED, family, 1, at, scope),
+                new ModelResourceVersion(ref, publication, subject, at), release, credential);
+    }
+
+    private static Mono<Void> migrationSeedModel(PlatformJson json, MigrationModel fixture, String subject, Instant at) {
+        var model = fixture.resource();
+        var ref = model.resource();
+        var scope = model.managementScope();
+        var key = PlatformJson.resourceKey(ref);
+        var ownership = model.ownership();
+        var access = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+        var grantScope = new CommandScope(scope.tenantId(), ownership.workspaceId());
+        var insert = db.sql("""
+                INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                VALUES (:key, :tenant, :workspace, 'model', :id, :payload, 0)
+                """).bind("key", key).bind("tenant", scope.tenantId()).bind("id", ref.resourceId()).bind("payload", json.write(access));
+        insert = ownership.workspaceId() == null ? insert.bindNull("workspace", String.class) : insert.bind("workspace", ownership.workspaceId());
+        return seedModelPublication(json, model, fixture.version(), fixture.release(), fixture.credential()).then(insert.then())
+                .thenMany(Flux.fromIterable(List.of(PlatformActions.MODEL_READ, PlatformActions.MODEL_USE)).concatMap(action -> {
+                    var grant = new ResourceGrant(ref.resourceId() + "-" + action.value(), ref, new GrantTarget.Subject(subject, grantScope, 0),
+                            action, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+                    return db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                            .bind("payload", json.write(grant)).then();
+                }, 1)).then();
+    }
+
+    private static Mono<Void> migrationSeedSharing(PlatformJson json, ModelResource model, Set<String> spaces) {
+        var key = PlatformJson.resourceKey(model.resource());
+        var scope = model.managementScope();
+        var sharing = new ModelSharingPolicy(model.resource(), scope, spaces, 0, Map.of(), 0);
+        return db.sql("""
+                        INSERT INTO arte_ai_model_sharing (resource_key, tenant_id, payload, version)
+                        VALUES (:key, :tenant, :payload, 0)
+                        """).bind("key", key).bind("tenant", scope.tenantId()).bind("payload", json.write(sharing)).then()
+                .thenMany(Flux.fromIterable(spaces).concatMap(space -> db.sql("""
+                        INSERT INTO arte_ai_model_use_scope (resource_key, tenant_id, workspace_id) VALUES (:key, :tenant, :space)
+                        """).bind("key", key).bind("tenant", scope.tenantId()).bind("space", space).then(), 1)).then();
+    }
+
     @Test
     void modelEgressAdministrationRechecksCurrentPermissionAndWritesGlobalReceipt() {
         var json = new PlatformJson();

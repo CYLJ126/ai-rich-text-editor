@@ -103,6 +103,7 @@ public final class PlatformJson {
                     Map.entry("workspace:ai:view:v2", AiControlData.WorkspaceView.class),
                     Map.entry("workspace:ai:rules:v1", AiControlData.BudgetRulesView.class),
                     Map.entry("tenant:ai:budget-caps:v1", AiControlData.TenantBudgetCapsView.class),
+                    Map.entry("workspace:ai:cutover:v1", com.arte.app.platform.ai.WorkspaceModelCutover.View.class),
                     Map.entry("ai:catalog:view:v1", AiControlData.CatalogView.class),
                     Map.entry(R2dbcTenantAiCatalog.RESULT_SCHEMA, TenantAiCatalog.View.class),
                     Map.entry("ai:egress:view:v1", AiControlData.EgressPolicyView.class),

@@ -60,7 +60,13 @@ const planSchema = z.object({
 const viewSchema = z.object({
   version, initialized: z.boolean(), plans: z.array(planSchema).max(256), tenantId: id.optional(),
   adoptionEnabled: z.boolean().optional(),
-  audiences: z.array(z.object({planRef: reference('model-plan'), audience: audienceSchema})).max(256).optional(),
+  audiences: z.array(z.object({
+    planRef: reference('model-plan'), audience: audienceSchema,
+    legacySource: z.object({
+      workspaceId: id, sourceBinding: reference('binding'), originalPlan: reference('model-plan'),
+      originalConnection: reference('connection'), originalRate: reference('rate'), continuesRate: z.boolean(), approvalReference: id,
+    }).optional(),
+  })).max(256).optional(),
 })
   .refine(view => view.initialized === (view.version > 0))
   .refine(view => new Set(view.plans.map(plan => JSON.stringify(plan.planRef))).size === view.plans.length)
@@ -71,6 +77,8 @@ const viewSchema = z.object({
     const pattern = view.tenantId ? /^v([1-9][0-9]*)-t-([0-9a-f]{64})$/ : /^v([1-9][0-9]*)$/;
     const planVersion = pattern.exec(plan.planRef.version);
     const rateVersion = pattern.exec(plan.rate.version);
+    const legacy = view.audiences?.find(entry => refKey(entry.planRef) === refKey(plan.planRef))?.legacySource;
+    if (legacy?.continuesRate) return !!planVersion && refKey(legacy.originalRate) === refKey(plan.rate) && plan.catalogRevision <= view.version;
     return planVersion && rateVersion && planVersion[2] === rateVersion[2] && plan.rate.id === plan.planRef.id
       && Number(rateVersion[1]) <= Number(planVersion[1]) && plan.catalogRevision <= view.version;
   }));

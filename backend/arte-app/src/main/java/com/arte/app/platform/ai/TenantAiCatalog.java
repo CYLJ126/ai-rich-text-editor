@@ -36,10 +36,32 @@ public final class TenantAiCatalog {
         }
     }
 
-    public record PlanAudience(DefinitionRef planRef, Audience audience) {
+    public record LegacySource(String workspaceId, DefinitionRef sourceBinding, DefinitionRef originalPlan,
+                               DefinitionRef originalConnection, DefinitionRef originalRate, boolean continuesRate, String approvalReference) {
+        public LegacySource {
+            PlatformChecks.id(workspaceId, "workspaceId");
+            Objects.requireNonNull(sourceBinding).requireType("binding");
+            Objects.requireNonNull(originalPlan).requireType("model-plan");
+            Objects.requireNonNull(originalConnection).requireType("connection");
+            Objects.requireNonNull(originalRate).requireType("rate");
+            PlatformChecks.id(approvalReference, "approvalReference");
+        }
+    }
+
+    public record PlanAudience(DefinitionRef planRef, Audience audience,
+                               @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                               LegacySource legacySource) {
+        public PlanAudience(DefinitionRef planRef, Audience audience) {
+            this(planRef, audience, null);
+        }
+
         public PlanAudience {
             Objects.requireNonNull(planRef).requireType("model-plan");
             Objects.requireNonNull(audience);
+            if (legacySource != null && legacySource.continuesRate() && (audience.allWorkspaces()
+                    || !List.of(legacySource.workspaceId()).containsAll(audience.workspaceIds()))) {
+                throw new IllegalArgumentException("Legacy rate adoption is limited to its approved workspace");
+            }
         }
     }
 
@@ -86,8 +108,14 @@ public final class TenantAiCatalog {
         }
 
         State withAudience(Catalog next, DefinitionRef planRef, Audience audience) {
-            var entries = new ArrayList<>(audiences.stream().filter(entry -> !entry.planRef().equals(planRef)).toList());
-            entries.add(new PlanAudience(planRef, audience));
+            var legacy = audiences.stream().filter(entry -> entry.planRef().equals(planRef)).findFirst()
+                    .map(PlanAudience::legacySource).orElse(null);
+            return withAudience(next, new PlanAudience(planRef, audience, legacy));
+        }
+
+        State withAudience(Catalog next, PlanAudience entry) {
+            var entries = new ArrayList<>(audiences.stream().filter(previous -> !previous.planRef().equals(entry.planRef())).toList());
+            entries.add(entry);
             return new State(next, entries);
         }
     }

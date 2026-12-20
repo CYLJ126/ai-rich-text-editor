@@ -2,9 +2,15 @@ package com.arte.app.platform.ai;
 
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.control.RateDefinition;
+import com.arte.ai.pojo.model.ReviewedModelPlan;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.AiControlData.ConnectionSettings;
+import com.arte.app.platform.ai.AiControlData.Catalog;
 import com.arte.app.platform.ai.TenantAiCatalog.Audience;
+import com.arte.app.platform.ai.TenantAiCatalog.LegacySource;
+import com.arte.app.platform.ai.TenantAiCatalog.PlanAudience;
 import com.arte.app.platform.ai.TenantAiCatalog.State;
 import com.arte.app.platform.ai.TenantAiCatalog.View;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
@@ -42,6 +48,7 @@ import reactor.util.function.Tuple2;
 
 import java.net.URI;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -163,6 +170,86 @@ public final class R2dbcTenantAiCatalog {
         });
     }
 
+    public Mono<CommandReceipt<View>> activateAdoption(Authentication auth, String tenantId, CommandMeta meta,
+                                                        long expected, String approvalReference) {
+        PlatformChecks.id(approvalReference, "approvalReference");
+        return change(auth, tenantId, meta, expected, "activate-adoption", approvalReference, (old, subject) ->
+                old.catalog().adoptableModelPlans().isEmpty() ? Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT)) : Mono.just(old),
+                true);
+    }
+
+    public Mono<CommandReceipt<View>> importLegacyPlan(Authentication auth, CommandMeta meta, Scope scope, long expected,
+            DefinitionRef sourceBinding, String connectionId, String planId, boolean continueRate, String approvalReference,
+            R2dbcModelAclOperations models) {
+        sourceBinding.requireType("binding");
+        PlatformChecks.id(approvalReference, "approvalReference");
+        var intent = json.write(List.of(scope, sourceBinding, connectionId, planId, continueRate, approvalReference));
+        return change(auth, scope.tenantId(), meta, expected, "import-legacy-plan", intent, (old, subject) ->
+                new R2dbcWorkspaceAiConfigurationStore(database, json).read(scope, true).flatMap(settings -> {
+                    if (settings.configuration() == null || !settings.configuration().enabled()) {
+                        return Mono.error(error(PlatformErrorCodeEnum.NOT_FOUND));
+                    }
+                    var selected = settings.configuration().models().stream().filter(model -> model.binding().equals(sourceBinding))
+                            .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.NOT_FOUND));
+                    return models.scopePublications(scope).flatMap(releases -> {
+                        var release = releases.stream().filter(candidate -> candidate.binding().equals(sourceBinding)
+                                && candidate.resource().resourceId().equals(selected.resourceId()) && !TenantAiCatalog.tenantPlan(candidate.planRef()))
+                                .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.NOT_FOUND));
+                        return models.lockedPublicationVersion(release).flatMap(version -> R2dbcModelDispatchControl.currentCatalog(database, json)
+                                .flatMap(legacy -> {
+                                    var prior = legacy.getT2().reviewedPlans().stream().filter(plan -> plan.planRef().equals(release.planRef()))
+                                            .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                                    var link = legacy.getT2().connections().stream().filter(item -> item.definition().equals(prior.connection()))
+                                            .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                                    var rate = legacy.getT2().rates().stream().filter(item -> item.definition().equals(prior.rate()))
+                                            .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                                    if (legacy.getT2().connectionDisabled(link) || !version.publication().rate().equals(asRateDefinition(rate))
+                                            || !release.template().equals(prior.connection())
+                                            || !release.planDigest().equals(com.arte.ai.application.model.ReviewedModelPlanChecks.digest(prior))
+                                            || !release.templateDigest().equals(ReviewedModelConnectionTemplates.templateDigest(legacy.getT2().effectiveConnection(link)))) {
+                                        return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+                                    }
+                                    var connectionSettings = new ConnectionSettings(connectionId, link.providerId(), link.endpoint(),
+                                            link.connectTimeout().toSeconds(), link.responseTimeout().toSeconds(), link.maxResponseBytes(), link.protocol());
+                                    return platform.requireConnectionOrigin(link.endpoint()).then(Mono.fromSupplier(() -> {
+                                        var suffix = TenantAiCatalog.versionSuffix(scope.tenantId());
+                                        var newConnection = connectionSettings.define(expected, platform.generationRoutes(), suffix);
+                                        var staged = R2dbcAiConfigurationService.appendConnection(old.catalog(), newConnection);
+                                        var review = new ReviewedModelSettings(planId, newConnection.definition(), prior.remoteModel(),
+                                                prior.contextWindowTokens(), rate.currency().getCurrencyCode(),
+                                                rate.inputPerMillion() == null ? null : rate.inputPerMillion().amount().toPlainString(),
+                                                rate.outputPerMillion() == null ? null : rate.outputPerMillion().amount().toPlainString(),
+                                                prior.features().contains(com.arte.ai.pojo.control.CapabilityDescriptor.Feature.USAGE_REPORTING),
+                                                prior.features().contains(com.arte.ai.pojo.control.CapabilityDescriptor.Feature.TOOL_CALLS),
+                                                prior.features().contains(com.arte.ai.pojo.control.CapabilityDescriptor.Feature.THINKING), rate.image());
+                                        var next = AiCatalogRules.appendReviewedPlan(staged, expected, review, newConnection, subject,
+                                                PlatformTimes.businessNow(clock), gateways.getIfAvailable(), false, suffix);
+                                        if (continueRate) next = inheritRate(staged, next, rate);
+                                        var plan = next.reviewedPlans().getLast();
+                                        var source = new LegacySource(scope.workspaceId(), sourceBinding, prior.planRef(),
+                                                link.definition(), rate.definition(), continueRate, approvalReference);
+                                        return old.withAudience(next, new PlanAudience(plan.planRef(), new Audience(false, List.of(scope.workspaceId())), source));
+                                    }));
+                                }));
+                    });
+                }));
+    }
+
+    private static RateDefinition asRateDefinition(ControlConfiguration.Rate rate) {
+        return new RateDefinition(rate.definition(), rate.inputPerMillion(), rate.outputPerMillion(), rate.toolPerCall(), rate.image());
+    }
+
+    private static Catalog inheritRate(Catalog before, Catalog next, ControlConfiguration.Rate rate) {
+        var plans = new ArrayList<>(next.reviewedPlans());
+        var plan = plans.removeLast();
+        plans.add(new ReviewedModelPlan(plan.planRef(), plan.displayName(), plan.connection(), plan.remoteModel(), plan.features(),
+                plan.contextWindowTokens(), rate.definition(), plan.publishedAt(), plan.publishedBy(), plan.catalogRevision(), plan.image()));
+        var rates = new ArrayList<>(before.rates());
+        if (rates.stream().noneMatch(existing -> existing.definition().equals(rate.definition()))) rates.add(rate);
+        return new Catalog(next.capabilities(), next.bindings(), next.connections(), rates, next.legacyGrants(), next.legacyBudgets(),
+                next.defaults(), next.disabledConnections(), plans, next.disabledModelPlans(), next.disabledConnectionVersions(), next.enabledConnectionVersions());
+    }
+
     private Mono<Void> verifyWorkspaceAudience(String tenantId, Audience audience) {
         if (audience.workspaceIds().isEmpty()) {
             return Mono.empty();
@@ -187,6 +274,11 @@ public final class R2dbcTenantAiCatalog {
 
     private Mono<CommandReceipt<View>> change(Authentication auth, String tenantId, CommandMeta meta, long expected,
                                                 String action, String intent, BiFunction<State, String, Mono<State>> update) {
+        return change(auth, tenantId, meta, expected, action, intent, update, false);
+    }
+
+    private Mono<CommandReceipt<View>> change(Authentication auth, String tenantId, CommandMeta meta, long expected,
+                                                String action, String intent, BiFunction<State, String, Mono<State>> update, boolean activateAdoption) {
         if (expected < 0) {
             throw new IllegalArgumentException("Invalid tenant catalog version");
         }
@@ -195,10 +287,10 @@ public final class R2dbcTenantAiCatalog {
             var identity = new CommandIdentity(subject, new CommandScope(tenantId, null), "tenant:ai-catalog:" + action, meta.operationKey());
             return receipts.findCurrent(identity).flatMap(stored -> replay(stored, tenantId, digest, meta))
                     .switchIfEmpty(Mono.defer(() -> currentOrEmpty(tenantId).flatMap(current -> {
-                        if (current.version() != expected) {
+                        if (current.version() != expected || activateAdoption && current.adoptionEnabled()) {
                             return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
                         }
-                        return update.apply(current.state(), subject).flatMap(next -> publish(identity, digest, current, next));
+                        return update.apply(current.state(), subject).flatMap(next -> publish(identity, digest, current, next, activateAdoption));
                     })));
         }));
     }
@@ -239,7 +331,7 @@ public final class R2dbcTenantAiCatalog {
                 .map(view -> view.state().catalog());
     }
 
-    private Mono<CommandReceipt<View>> publish(CommandIdentity identity, String digest, View previous, State next) {
+    private Mono<CommandReceipt<View>> publish(CommandIdentity identity, String digest, View previous, State next, boolean activateAdoption) {
         AiCatalogRules.validateCatalog(next.catalog(), next.catalog().defaults(), infrastructure);
         long expected = previous.version();
         long version = Math.incrementExact(expected);
@@ -254,13 +346,14 @@ public final class R2dbcTenantAiCatalog {
         var head = expected == 0 ? database.sql("""
                         INSERT INTO arte_ai_tenant_catalog_head (tenant_id, version) VALUES (:tenant, :version)
                         """) : database.sql("""
-                        UPDATE arte_ai_tenant_catalog_head SET version = :version WHERE tenant_id = :tenant AND version = :expected
-                        """).bind("expected", expected);
+                        UPDATE arte_ai_tenant_catalog_head SET version = :version, adoption_enabled = adoption_enabled OR :activate
+                        WHERE tenant_id = :tenant AND version = :expected
+                        """).bind("expected", expected).bind("activate", activateAdoption);
         return changed(revision).then(changed(head.bind("tenant", tenantId).bind("version", version)))
                 .then(Mono.defer(() -> effects.appendChange(identity, identity.commandType(), operation, accepted, version,
                         ids, outbox, Map.of("operationId", operation))))
                 .then(Mono.defer(() -> effects.saveApplied(receipts, identity, RESULT_SCHEMA, digest, operation, accepted,
-                        new View(tenantId, version, next, previous.adoptionEnabled()), version)));
+                        new View(tenantId, version, next, previous.adoptionEnabled() || activateAdoption), version)));
     }
 
     private static Mono<Void> changed(DatabaseClient.GenericExecuteSpec query) {

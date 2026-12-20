@@ -199,6 +199,7 @@ final class AiCatalogRules {
         Money output = image ? null : new Money(new BigDecimal(settings.outputPerMillion()), currency);
         ControlConfiguration.Rate priorRate = previous == null ? null : rates.stream().filter(rate -> rate.definition().equals(previous.rate())).findFirst().orElseThrow();
         boolean unchangedPrice = previous != null && previous.remoteModel().equals(settings.remoteModel())
+                && (versionSuffix.isEmpty() || previous.rate().version().endsWith(versionSuffix))
                 && java.util.Objects.equals(priorRate.inputPerMillion(), input) && java.util.Objects.equals(priorRate.outputPerMillion(), output)
                 && java.util.Objects.equals(priorRate.image(), settings.imageRate());
         DefinitionRef rateRef;

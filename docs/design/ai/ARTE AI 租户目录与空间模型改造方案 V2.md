@@ -140,3 +140,14 @@ M02 部署前对存量库执行 [租户目录增量 DDL](../../../backend/arte-a
 M03 部署前对存量库执行 [空间费率审批增量 DDL](../../../backend/arte-app/scripts/arte-ai-workspace-rate-cap-ddl-mysql.sql)。租户负责人和管理员在「AI 目录 → 空间预算审批」维护每个空间的精确费率上限。空间规则与租户审批分别保存。降低或撤回审批时，同一事务更新已有账户的有效上限，原账户标识、已计费用和在途预留继续沿用。
 
 租户与空间政策须分别打开「允许空间共用凭据」。空间模型维护者录入共用密钥后，凭据责任人在模型详情批准当前代次。批准绑定凭据责任人的租户及空间成员代次，成员加入后仍需取得模型使用权。凭据轮换后须重新批准、验证和发布。
+
+M04 对存量库先安装 [空间模型切换记录表](../../../backend/arte-app/scripts/arte-ai-workspace-model-cutover-ddl-mysql.sql)。每次操作以审批记录标识、租户和空间、精确发布引用及各配置版本为依据。写入接口沿用平台身份认证和 `Idempotency-Key`。
+
+1. 在目标空间核对 M01 盘点、旧配置和实际启用版本。租户目录管理员通过 `POST /arte/tenant/{tenantId}/ai/importLegacyPlan` 提交 `expectedVersion`、`workspaceId`、`sourceBinding`、`connectionId`、`planId`、`continueRate` 和 `approvalReference`。服务端以当前启用的旧发布和目录精确版本核对来源，按目标空间导入连接和方案。选择同价延续时，来源旧绑定、费率及目标空间记录在导入方案上，适用范围只允许缩小或恢复到原空间。
+2. 校验目标租户和空间政策。以相同路由和定价条件延续旧账本时，在空间审批并继续使用同一精确费率。使用独立费率时，在已批准的新预算边界配置额度，切换工具不会改写旧账户余额。打开目标空间的共用凭据政策，录入并批准目标密钥，再验证发布。工作空间按预览确认的有效成员范围建立新模型 ACL。
+3. 在批准的租户迁移窗口内调用 `POST /arte/tenant/{tenantId}/ai/activateAdoption`，携带目录 `expectedVersion` 与 `approvalReference`。启用本租户目录采用入口，同时冻结旧租户模型新建和扩围。撤权和缩小共享范围继续可用。
+4. 通过 `POST /arte/workspace/ai/model-cutover/preview` 提交 `plan`，包括 `scope`、`expectedVersion`、`workspaceVersion`、`configurationVersion`、`ruleVersion`、`capVersion`、`approvalReference`、`replacements`。每项替换固定 `source`、`target` 和 `budgetTreatment`，同价延续为 `CONTINUE_EXACT_RATE`，经审批的新预算边界为 `APPROVED_NEW_PERIOD`。检查预览返回的新旧选择、丢失或新增的模型使用主体和在途状态。
+5. 用同一份 `plan` 调用 `freeze`。在途受理、排队或运行仍可能需要旧模型时，冻结会拒绝执行，保留当前选择。确认已外送且留待核对的 `UNKNOWN` 记录按原快照处理。冻结成功后可用 `get` 查询进度。调用 `switch` 时带当前切换 `expectedVersion` 和 `scope`，同一事务重新核对配置、预算和使用资格，替换启用项。
+6. 核对固定模型入口和账务。需要回切时调用 `rollback` 并提供当前切换版本和空间，服务端检查配置未被其它操作改写且目标绑定已排空。新旧历史始终按原发布和原费率保留。
+
+同价延续的旧费率审批需要明确撤回时填 `0`，以保留已有账本限额的收回记录。

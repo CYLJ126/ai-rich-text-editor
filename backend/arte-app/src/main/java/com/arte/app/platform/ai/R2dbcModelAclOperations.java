@@ -439,6 +439,25 @@ public final class R2dbcModelAclOperations {
         return new ModelPublications.Status(release.binding(), "VALID".equals(reason), reason, release.maxOutputTokens());
     }
 
+    Mono<ModelResourceVersion> cutoverTarget(WorkspaceSnapshot snapshot, ModelPublications.Release release) {
+        var scope = snapshot.workspace().scope();
+        return lockModel(scope, release.resource(), snapshot)
+                .filter(locked -> scope.workspaceId().equals(locked.model().ownership().workspaceId()))
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.POLICY_DENIED)))
+                .flatMap(locked -> requireModelAction(locked, MODEL_READ).then(publicationReadiness(locked, release)))
+                .filter(ModelPublications.Status::valid)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.POLICY_DENIED)))
+                .then(lockedPublicationVersion(release)).flatMap(version -> {
+                    var connection = version.publication().connection();
+                    if (!WorkspaceModelCredentials.allowsConnection(snapshot, connection, release.credentialKind())) {
+                        return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+                    }
+                    return R2dbcModelDispatchEligibility.currentEgress(database, json).filter(policy ->
+                            com.arte.ai.infrastructure.http.HttpEgressPolicy.allows(policy.origins().stream().map(URI::create).toList(), connection.endpoint()))
+                            .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.POLICY_DENIED))).thenReturn(version);
+                });
+    }
+
     Mono<List<ModelPublications.Release>> scopePublications(Scope scope) {
         return scopePublications(scope, true);
     }
@@ -609,7 +628,8 @@ public final class R2dbcModelAclOperations {
                     .flatMap(locked -> {
                         var visible = Flux.fromIterable(selected).concatMap(target -> workspaces.currentSnapshot(principal, target), 1).then();
                         return requireModelAction(locked, RESOURCE_ACCESS_MANAGE).then(Mono.defer(() -> changeSharing(locked, identity,
-                                meta, expected, digest, old -> visible.then(Mono.fromSupplier(() -> new ModelSharingPolicy(ref, scope, workspaceIds,
+                                meta, expected, digest, old -> forbidLegacyExpansion(scope.tenantId(), old.workspaceIds().containsAll(workspaceIds))
+                                        .then(visible).then(Mono.fromSupplier(() -> new ModelSharingPolicy(ref, scope, workspaceIds,
                                         old.credentialVersion(), old.consumers(), Math.incrementExact(old.version())))))));
                     });
         }));
@@ -636,10 +656,19 @@ public final class R2dbcModelAclOperations {
                             .switchIfEmpty(Mono.error(() -> modelSharingError(PlatformErrorCodeEnum.ACCESS_DENIED)))
                             .flatMap(credential -> changeSharing(locked, identity, meta, expected, digest, old -> {
                                 if (credential.version() != credentialVersion) return Mono.error(modelSharingError(PlatformErrorCodeEnum.VERSION_CONFLICT));
-                                return consumerGenerations(scope.tenantId(), ordered).map(members -> new ModelSharingPolicy(ref, scope,
-                                        old.workspaceIds(), credentialVersion, members, Math.incrementExact(old.version())));
+                                return consumerGenerations(scope.tenantId(), ordered).flatMap(members ->
+                                        forbidLegacyExpansion(scope.tenantId(), credentialVersion == old.credentialVersion()
+                                                && old.consumers().entrySet().containsAll(members.entrySet()) || members.isEmpty())
+                                                .thenReturn(new ModelSharingPolicy(ref, scope, old.workspaceIds(), credentialVersion,
+                                                        members, Math.incrementExact(old.version()))));
                             })));
         }));
+    }
+
+    private Mono<Void> forbidLegacyExpansion(String tenantId, boolean reduction) {
+        if (reduction) return Mono.empty();
+        return R2dbcTenantAiCatalog.current(database, json, tenantId).filter(TenantAiCatalog.View::adoptionEnabled)
+                .flatMap(view -> Mono.error(modelSharingError(PlatformErrorCodeEnum.ACCESS_DENIED)));
     }
 
     private Mono<Map<String, Long>> consumerGenerations(String tenant, List<String> subjects) {
@@ -721,6 +750,17 @@ public final class R2dbcModelAclOperations {
     private Mono<Boolean> currentWorkspaceApproval(WorkspaceSnapshot snapshot, ModelDrafts.Credential credential) {
         return credential.kind() == ModelDrafts.CredentialKind.WORKSPACE
                 ? WorkspaceModelCredentials.mayUse(database, snapshot, credential) : Mono.just(true);
+    }
+
+    Mono<Boolean> credentialUseAllowed(WorkspaceSnapshot snapshot, ModelDrafts.Credential credential) {
+        String subject = snapshot.tenant().principal().subjectId();
+        if (credential.kind() == ModelDrafts.CredentialKind.WORKSPACE) {
+            return WorkspaceModelCredentials.mayUse(database, snapshot, credential);
+        }
+        if (subject.equals(credential.responsibleSubjectId())) return Mono.just(true);
+        if (credential.kind() != ModelDrafts.CredentialKind.TENANT) return Mono.just(false);
+        return sharingPolicy(credential.resource(), true).map(policy -> policy.credentialVersion() == credential.version()
+                && Objects.equals(policy.consumers().get(subject), snapshot.tenant().member().generation()));
     }
 
     Mono<ModelDrafts.Credential> currentCredential(Scope scope, ResourceRef ref) {

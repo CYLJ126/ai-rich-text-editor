@@ -266,12 +266,17 @@ public final class R2dbcModelUsagePreparation {
             return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(governance::withEffectiveRules).flatMap(state -> {
                 var selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
                 if (selection != null) return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED, selection, List.of(), null));
-                return R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).flatMap(catalog ->
+                return R2dbcWorkspaceModelCutover.current(database, json, scope).map(cutover -> cutover.denies(binding)).defaultIfEmpty(false)
+                        .flatMap(blocked -> {
+                    if (blocked) return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED,
+                            "MODEL_MIGRATION_BLOCKED", List.of(), null));
+                    return R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).flatMap(catalog ->
                         readiness(snapshot, model, release, publication, catalog).map(reason ->
                                     view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED, reason, List.of(), null))
                             .switchIfEmpty(Mono.defer(() -> budgetStatus(snapshot, ref, binding, rate, state.rules(), catalog, prepare))))
                         .switchIfEmpty(Mono.fromSupplier(() -> view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED,
                                 missingCatalogReason(release), List.of(), null)));
+                });
             }));
         });
     }
@@ -347,12 +352,7 @@ public final class R2dbcModelUsagePreparation {
     }
 
     private Mono<Boolean> canUseCredential(WorkspaceSnapshot snapshot, ModelDrafts.Credential credential) {
-        String subject = snapshot.tenant().principal().subjectId();
-        if (credential.kind() == ModelDrafts.CredentialKind.WORKSPACE) return WorkspaceModelCredentials.mayUse(database, snapshot, credential);
-        if (subject.equals(credential.responsibleSubjectId())) return Mono.just(true);
-        if (credential.kind() != ModelDrafts.CredentialKind.TENANT) return Mono.just(false);
-        return models.sharingPolicy(credential.resource(), true).map(policy -> policy.credentialVersion() == credential.version()
-                && Objects.equals(policy.consumers().get(subject), snapshot.tenant().member().generation()));
+        return models.credentialUseAllowed(snapshot, credential);
     }
 
     private Mono<ModelUsagePreparation> budgetStatus(WorkspaceSnapshot snapshot, ResourceRef ref, DefinitionRef binding, DefinitionRef rate,

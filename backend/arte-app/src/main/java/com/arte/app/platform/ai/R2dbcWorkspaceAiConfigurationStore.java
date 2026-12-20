@@ -100,14 +100,14 @@ final class R2dbcWorkspaceAiConfigurationStore {
     }
 
     Mono<BudgetRules> effectiveRules(BudgetRules rules, boolean lock) {
-        if (rules.rules().stream().noneMatch(rule -> TenantAiCatalog.tenantReference(rule.rate()))) return Mono.just(rules);
+        if (rules.rules().isEmpty()) return Mono.just(rules);
         return tenantCaps(rules.scope(), lock).map(caps -> boundedRules(rules, caps));
     }
 
     static BudgetRules boundedRules(BudgetRules rules, BudgetRules caps) {
         return new BudgetRules(rules.scope(), rules.rules().stream().map(rule -> {
-            if (!TenantAiCatalog.tenantReference(rule.rate())) return rule;
             var approved = caps.rules().stream().filter(cap -> cap.rate().equals(rule.rate())).findFirst().orElse(null);
+            if (approved == null && !TenantAiCatalog.tenantReference(rule.rate())) return rule;
             BigDecimal limit = BigDecimal.ZERO;
             if (approved != null) {
                 if (!approved.limit().currency().equals(rule.limit().currency())) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);

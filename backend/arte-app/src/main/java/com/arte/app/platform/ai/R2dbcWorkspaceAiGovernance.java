@@ -200,6 +200,10 @@ public final class R2dbcWorkspaceAiGovernance {
         var scope = proposed.scope();
         return configurationState(scope).flatMap(state -> settings.tenantCaps(scope).flatMap(current -> {
             if (current.version() != expected) return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+            if (current.rules().stream().filter(rule -> !TenantAiCatalog.tenantReference(rule.rate()))
+                    .anyMatch(rule -> proposed.rules().stream().noneMatch(next -> next.rate().equals(rule.rate())))) {
+                return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+            }
             return tenantBudgetCatalog(scope).flatMap(catalog -> {
                 AiCatalogRules.validateCatalog(catalog, new Preset(false, List.of(), proposed.rules()), infrastructure);
                 var operation = ids.nextId();
@@ -207,7 +211,7 @@ public final class R2dbcWorkspaceAiGovernance {
                 var view = new TenantBudgetCapsView(proposed, WorkspaceAiGovernanceRules.rateValues(json, catalog, proposed));
                 return settings.writeTenantCaps(proposed, expected)
                         .then(state.rules() == null ? Mono.empty()
-                                : adjustExistingAccounts(scope, R2dbcWorkspaceAiConfigurationStore.boundedRules(state.rules(), proposed).rules()))
+                                : adjustExistingAccounts(scope, R2dbcWorkspaceAiConfigurationStore.boundedRules(state.rules(), proposed).rules(), proposed))
                         .then(Mono.defer(() -> acl.appendChange(identity, identity.commandType(), operation, accepted,
                                 proposed.version(), ids, outbox, Map.of("operationId", operation))))
                         .then(Mono.defer(() -> acl.saveApplied(receipts, identity, CAPS_SCHEMA, digest, operation, accepted, view, proposed.version())));
@@ -257,7 +261,12 @@ public final class R2dbcWorkspaceAiGovernance {
                         return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
                     }
                     var configuration = new WorkspaceConfiguration(scope, enabled, proposed.models(), old.templateVersion(), Math.incrementExact(old.version()));
-                    return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
+                    return R2dbcWorkspaceModelCutover.current(database, json, scope).map(cutover ->
+                                    configuration.models().stream().filter(model -> !old.models().contains(model))
+                                            .noneMatch(model -> cutover.denies(model.binding())))
+                            .defaultIfEmpty(true).filter(Boolean::booleanValue)
+                            .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)))
+                            .then(R2dbcModelDispatchControl.currentCatalog(database, json)).flatMap(current ->
                             modelCandidates(snapshot, configuration).flatMap(candidates -> {
                                 var available = candidates.stream()
                                         .filter(model -> !model.versionDisabled() || old.models().contains(new ModelSelection(model.resourceId(), model.binding())))
@@ -403,7 +412,8 @@ public final class R2dbcWorkspaceAiGovernance {
                             templateCaps(state.configuration()).flatMap(template -> settings.tenantCaps(scope).flatMap(tenantCaps -> {
                                 AiCatalogRules.validateCatalog(catalog, new Preset(false, List.of(), proposed.rules()), infrastructure);
                                 var caps = combinedCaps(template, catalog, state.rules(), tenantCaps);
-                                boolean exceedsCap = proposed.rules().stream().filter(rule -> !canRaise || TenantAiCatalog.tenantReference(rule.rate()))
+                                boolean exceedsCap = proposed.rules().stream().filter(rule -> !canRaise || TenantAiCatalog.tenantReference(rule.rate())
+                                                || tenantCaps.rules().stream().anyMatch(cap -> cap.rate().equals(rule.rate())))
                                         .anyMatch(rule -> rule.limit().amount().compareTo(caps.stream()
                                                 .filter(cap -> cap.rate().equals(rule.rate())).map(cap -> cap.limit().amount())
                                                 .findFirst().orElse(BigDecimal.ZERO)) > 0);
@@ -416,7 +426,8 @@ public final class R2dbcWorkspaceAiGovernance {
     private Mono<Catalog> workspaceBudgetCatalog(Scope scope, Catalog legacy) {
         return tenantBudgetCatalog(scope).map(tenant -> {
             var rates = new ArrayList<>(legacy.rates());
-            rates.addAll(tenant.rates());
+            tenant.rates().stream().filter(rate -> legacy.rates().stream().noneMatch(prior -> prior.definition().equals(rate.definition())))
+                    .forEach(rates::add);
             return new Catalog(legacy.capabilities(), legacy.bindings(), legacy.connections(), rates, legacy.legacyGrants(),
                     legacy.legacyBudgets(), legacy.defaults(), legacy.disabledConnections(), legacy.reviewedPlans(),
                     legacy.disabledModelPlans(), legacy.disabledConnectionVersions(), legacy.enabledConnectionVersions());
@@ -425,7 +436,8 @@ public final class R2dbcWorkspaceAiGovernance {
 
     private static List<BudgetPreset> combinedCaps(List<BudgetPreset> template, Catalog legacy, BudgetRules rules, BudgetRules tenantCaps) {
         var caps = new ArrayList<>(WorkspaceAiGovernanceRules.approvedCaps(template, legacy.defaults().budgets(), rules)
-                .stream().filter(cap -> !TenantAiCatalog.tenantReference(cap.rate())).toList());
+                .stream().filter(cap -> !TenantAiCatalog.tenantReference(cap.rate())
+                        && tenantCaps.rules().stream().noneMatch(approved -> approved.rate().equals(cap.rate()))).toList());
         caps.addAll(tenantCaps.rules());
         return List.copyOf(caps);
     }
@@ -440,7 +452,7 @@ public final class R2dbcWorkspaceAiGovernance {
         String operation = ids.nextId();
         var accepted = PlatformTimes.businessNow(clock);
         return settings.updateRules(scope, proposed, expectedRuleVersion)
-                .then(adjustExistingAccounts(scope, R2dbcWorkspaceAiConfigurationStore.boundedRules(proposed, tenantCaps).rules()))
+                .then(adjustExistingAccounts(scope, R2dbcWorkspaceAiConfigurationStore.boundedRules(proposed, tenantCaps).rules(), tenantCaps))
                 .then(advanceWorkspace(old))
                 .then(Mono.defer(() -> acl.appendChange(identity, "workspace:ai:rules:updated", operation, PlatformTimes.businessNow(clock),
                         proposed.version(), ids, outbox, Map.of("workspaceEpoch", Long.toString(epoch), "operationId", operation))))
@@ -456,8 +468,9 @@ public final class R2dbcWorkspaceAiGovernance {
                 """).bind("expected", old.version()).bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, old.updatedAt()))));
     }
 
-    private Mono<Void> adjustExistingAccounts(Scope scope, List<BudgetPreset> rules) {
+    private Mono<Void> adjustExistingAccounts(Scope scope, List<BudgetPreset> rules, BudgetRules caps) {
         var byRate = rules.stream().collect(Collectors.toMap(BudgetPreset::rate, Function.identity()));
+        var explicitCaps = caps.rules().stream().map(BudgetPreset::rate).collect(Collectors.toSet());
         return scopeSql(scope, """
                 SELECT budget_ref, subject_id, payload, version FROM arte_ai_budget_definition
                 WHERE tenant_id = :tenant AND workspace_id = :workspace ORDER BY budget_ref FOR UPDATE
@@ -471,7 +484,7 @@ public final class R2dbcWorkspaceAiGovernance {
         }).all().collectList().flatMapMany(rows -> Flux.fromIterable(rows).concatMap(row -> {
             var definition = row.getT1();
             var rule = byRate.get(definition.rate());
-            if (rule == null && TenantAiCatalog.tenantReference(definition.rate())) {
+            if (rule == null && (TenantAiCatalog.tenantReference(definition.rate()) || explicitCaps.contains(definition.rate()))) {
                 rule = new BudgetPreset(definition.rate(),
                         new com.arte.ai.pojo.budget.Money(BigDecimal.ZERO, definition.limit().currency()));
             }
