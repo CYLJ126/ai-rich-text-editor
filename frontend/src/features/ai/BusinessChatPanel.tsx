@@ -272,7 +272,7 @@ export default function BusinessChatPanel({
       value: `media:${modelOptionKey(media)}`, label: media.displayName, media, capabilities: ['生图'],
     })) : []),
   ];
-  const mediaId = chat.executionState?.activeMediaInvocationId;
+  const mediaId = chat.mediaDisplay?.activeMediaInvocationId;
   const lastMediaId = useRef<string | null>(null);
   const mediaRefresh = useRef(chat.refreshExecutionState);
   mediaRefresh.current = chat.refreshExecutionState;
@@ -1303,11 +1303,11 @@ export default function BusinessChatPanel({
                 </div>)
                 : invocation?.status?.kind === 'MEDIA' ?
                   <Flex align="center" gap={8} className="ai-reply-placeholder" role="status">
-                    {!mediaTerminal && !(id === mediaId && chat.executionState?.activeMediaStage === 'WAITING_DOWNLOAD_POLICY') && <Spin size="small" aria-hidden="true"/>}
+                    {!mediaTerminal && !(id === mediaId && chat.mediaDisplay?.activeMediaStage === 'WAITING_DOWNLOAD_POLICY') && <Spin size="small" aria-hidden="true"/>}
                     <Typography.Text>{invocation.status.state === 'UNKNOWN'
                       ? '生成结果和费用待核对' : mediaFailureText(invocation.status.error?.code)
                         ?? (invocation.status.state === 'TIMED_OUT' ? '排队超时，未发送至供应商'
-                          : mediaTerminal ? '图片暂不可用' : id === mediaId ? mediaProgressText(chat.executionState) : '图片生成中')}
+                          : mediaTerminal ? '图片暂不可用' : id === mediaId ? mediaProgressText(chat.mediaDisplay) : '图片生成中')}
                     </Typography.Text>
                   </Flex>
                   : result || text ? <ChatMarkdownCitations
@@ -1551,10 +1551,9 @@ export default function BusinessChatPanel({
                                 disabled={command.busy || !writable}
                                 options={selectedMedia.budgetRefs.map(value => ({value, label: value}))}/>}
                       {mediaId && <Flex align="center" gap={8} role="status">
-                        {chat.executionState?.activeMediaStage !== 'REMOTE_RECONCILING'
-                          && chat.executionState?.activeMediaStage !== 'WAITING_DOWNLOAD_POLICY' && <Spin size="small" aria-hidden="true"/>}
-                        <Typography.Text type="secondary">{chat.executionState?.activeMediaStage === 'WAITING_DOWNLOAD_POLICY'
-                          ? '图片已生成，等待平台放行下载' : mediaProgressText(chat.executionState)}</Typography.Text>
+                        {chat.mediaDisplay?.activeMediaStage !== 'REMOTE_RECONCILING'
+                          && chat.mediaDisplay?.activeMediaStage !== 'WAITING_DOWNLOAD_POLICY' && <Spin size="small" aria-hidden="true"/>}
+                        <Typography.Text type="secondary">{mediaProgressText(chat.mediaDisplay, true)}</Typography.Text>
                       </Flex>}
                       {mediaId && writable && chat.executionState?.activeMediaStage === 'QUEUED' &&
                         <Button type="link" size="small" onClick={() => {

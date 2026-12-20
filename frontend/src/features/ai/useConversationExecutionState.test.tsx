@@ -51,6 +51,24 @@ it('accepts same-version release and coalesces concurrent refreshes', async () =
   expect(getConversationExecutionState).toHaveBeenCalledTimes(2);
 });
 
+it('retains only display progress during refresh and drops it on same-version release', async () => {
+  const saving = {...state('one', false), activeMediaInvocationId: 'image', activeMediaStage: 'SAVING'};
+  vi.mocked(getConversationExecutionState).mockResolvedValueOnce(response(saving));
+  const {result} = renderHook(() => useConversationExecutionState(scope, 'one'));
+  await waitFor(() => expect(result.current.state).toEqual(saving));
+  const read = deferred();
+  vi.mocked(getConversationExecutionState).mockReturnValueOnce(read.promise);
+  act(() => {
+    void result.current.refresh();
+  });
+  expect(result.current.mediaDisplay).toEqual(saving);
+  expect(result.current.current()).toBeUndefined();
+  expect(result.current.state).toBeUndefined();
+  await act(async () => read.resolve(response(state('one', false))));
+  expect(result.current.mediaDisplay?.activeMediaInvocationId).toBeUndefined();
+  expect(result.current.current()).toEqual(state('one', false));
+});
+
 it('rejects a late busy result after switching and returning to the same conversation', async () => {
   const first = deferred();
   const second = deferred();
@@ -105,13 +123,15 @@ it('unmount cancels the active read and ignores its completion', async () => {
 
 
 it('changing credentials hides the old projection before a new account read finishes', async () => {
-  vi.mocked(getConversationExecutionState).mockResolvedValueOnce(response(state()));
+  const saving = {...state(), activeMediaInvocationId: 'image', activeMediaStage: 'SAVING'};
+  vi.mocked(getConversationExecutionState).mockResolvedValueOnce(response(saving));
   const {result, rerender} = renderHook(() => useConversationExecutionState(scope, 'one'));
-  await waitFor(() => expect(result.current.state).toEqual(state()));
+  await waitFor(() => expect(result.current.state).toEqual(saving));
   const read = deferred();
   vi.mocked(getConversationExecutionState).mockReturnValueOnce(read.promise);
   localStorage.setItem('user_token', 'new-account');
   rerender();
+  expect(result.current.mediaDisplay).toBeUndefined();
   expect(result.current.state).toBeUndefined();
   await act(async () => read.resolve(response(state('one', false))));
   expect(result.current.state).toEqual(state('one', false));

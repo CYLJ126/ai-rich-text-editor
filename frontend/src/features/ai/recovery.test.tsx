@@ -945,11 +945,7 @@ it.each(['chat', 'article:a1'])('submits a fresh image request directly from %s 
   }), expect.any(String), expect.anything());
 });
 
-it.each([
-  {state: 'RUNNING', message: '图片生成中', spinning: true},
-  {state: 'UNKNOWN', message: '生成结果和费用待核对', spinning: false},
-  {state: 'SUCCEEDED', message: '用于下一轮提问', spinning: false},
-] as const)('renders media status and image actions ($state)', async ({state, message, spinning}) => {
+function renderImageTurn(state: 'RUNNING' | 'UNKNOWN' | 'SUCCEEDED') {
   const invocationId = 'image-invocation';
   const hasImage = state === 'SUCCEEDED';
   vi.mocked(api.queryTurnsOfConversation).mockResolvedValue(page([{
@@ -969,7 +965,7 @@ it.each([
     status: {
       invocationId, kind: 'MEDIA', state, blocksConversation: false, version: 1,
       conversation: {conversationId: conversation.conversationId, conversationVersion: 3, turnId: 'image-turn'},
-      activeAttemptId: null, budgetState: hasImage ? 'SETTLED' : spinning ? 'RESERVED' : 'PENDING_RECONCILIATION',
+      activeAttemptId: null, budgetState: hasImage ? 'SETTLED' : state === 'RUNNING' ? 'RESERVED' : 'PENDING_RECONCILIATION',
       resultAvailable: hasImage, partial: null, error: null,
       acceptedAt: conversation.createdAt, updatedAt: conversation.updatedAt,
     },
@@ -978,7 +974,36 @@ it.each([
                             presentation={{workArea: 'chat', publicSend: true}}
                             onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>);
-  if (hasImage) {
+}
+
+it('keeps the image stage during history refresh and reports an overdue save in both places', async () => {
+  const saving = {
+    conversationId: conversation.conversationId, version: conversation.version, activeExecution: null,
+    activeMediaInvocationId: 'image-invocation', activeMediaStage: 'SAVING', observedAt: '2026-01-01T00:00:30Z',
+    mediaProgress: {acceptedAt: Date.parse('2026-01-01T00:00:00Z'), saveUntil: Date.parse('2026-01-01T00:30:00Z')},
+  };
+  vi.mocked(api.getConversationExecutionState).mockResolvedValue(result(saving));
+  renderImageTurn('RUNNING');
+  await waitFor(() => expect(screen.getAllByText('正在保存图片')).toHaveLength(2));
+  const refresh = Promise.withResolvers<Awaited<ReturnType<typeof api.getConversationExecutionState>>>();
+  vi.mocked(api.getConversationExecutionState).mockReturnValueOnce(refresh.promise);
+  const history = screen.getByRole('button', {name: '刷新历史'});
+  fireEvent.click(history);
+  await waitFor(() => expect(history).toBeDisabled());
+  expect(screen.getAllByText('正在保存图片')).toHaveLength(2);
+  expect(screen.queryByText('图片生成中')).not.toBeInTheDocument();
+  await act(async () => refresh.resolve(result({...saving, observedAt: '2026-01-01T00:31:00Z'})));
+  await waitFor(() => expect(screen.getAllByText('图片保存已超时，正在处理任务及费用')).toHaveLength(2));
+  expect(screen.queryByRole('button', {name: '重新生图'})).not.toBeInTheDocument();
+});
+
+it.each([
+  {state: 'RUNNING', message: '图片生成中', spinning: true},
+  {state: 'UNKNOWN', message: '生成结果和费用待核对', spinning: false},
+  {state: 'SUCCEEDED', message: '用于下一轮提问', spinning: false},
+] as const)('renders media status and image actions ($state)', async ({state, message, spinning}) => {
+  renderImageTurn(state);
+  if (state === 'SUCCEEDED') {
     const useImage = await screen.findByRole('button', {name: message});
     const regenerate = screen.getByRole('button', {name: '重新生图'});
     expect(useImage.parentElement).toHaveClass('ant-flex');

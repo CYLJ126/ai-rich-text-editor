@@ -11,6 +11,7 @@ export function useConversationExecutionState(scope: AiScope, conversationId: st
   const [view, setView] = useState<{
     key: string;
     state?: ConversationExecutionState;
+    refreshingMedia?: ConversationExecutionState;
     loading: boolean;
     error?: unknown
   }>();
@@ -36,8 +37,10 @@ export function useConversationExecutionState(scope: AiScope, conversationId: st
     const requestSequence = ++sequence.current;
     const latest = () => !controller.signal.aborted && sequence.current === requestSequence && currentKey.current === key;
     if (!retainSnapshot) {
+      // 刷新时只保留同一会话的生图进度用于展示，操作仍须等待新快照。
+      const previous = snapshotKey.current === key ? snapshot.current : undefined;
       snapshot.current = undefined;
-      setView({key, loading: true});
+      setView({key, loading: true, refreshingMedia: previous?.activeMediaInvocationId ? previous : undefined});
     }
     const promise = recoveryRead(signal => getConversationExecutionState({
       scope: {tenantId, workspaceId}, conversationId
@@ -73,6 +76,7 @@ export function useConversationExecutionState(scope: AiScope, conversationId: st
 
   const visible = view?.key === key ? view : undefined;
   return {
+    mediaDisplay: visible?.state ?? visible?.refreshingMedia,
     state: visible?.state, loading: visible?.loading ?? true, error: visible?.error, refresh,
     current: () => currentKey.current === key && snapshotKey.current === key ? snapshot.current : undefined,
     invalidate: () => {

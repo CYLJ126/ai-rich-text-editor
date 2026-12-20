@@ -1337,6 +1337,7 @@ export function useChatSession(
         setStorageWarning('本页已临时隔离；浏览器保存失败，刷新后仍需确认。请复制保存草稿。');
     },
     executionState: execution.state,
+    mediaDisplay: execution.mediaDisplay,
     refreshExecutionState: execution.refresh,
     executionLoading: execution.loading,
     executionError: execution.error,

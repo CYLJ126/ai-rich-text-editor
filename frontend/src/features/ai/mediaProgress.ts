@@ -1,11 +1,17 @@
 import type {ConversationExecutionState} from '@/services/arte-ai/types';
 
-export function mediaProgressText(state?: ConversationExecutionState | null) {
+export function mediaProgressText(state?: ConversationExecutionState | null, compact = false) {
   const detail = state?.mediaProgress;
+  const stage = state?.activeMediaStage;
+  if (state && detail?.saveUntil != null && Date.parse(state.observedAt) >= detail.saveUntil
+    && (stage === 'SAVING' || stage === 'WAITING_DOWNLOAD_POLICY' || stage === 'RETRYING_DOWNLOAD')) {
+    return '图片保存已超时，正在处理任务及费用';
+  }
   const until = detail?.saveUntil ? new Date(detail.saveUntil).toLocaleString() : '';
   const limit = until ? `保存截止时间为 ${until}。` : '';
-  switch (state?.activeMediaStage) {
+  switch (stage) {
     case 'WAITING_DOWNLOAD_POLICY':
+      if (compact) return '图片已生成，等待平台放行下载';
       return `图片已生成，等待平台管理员放行下载来源${detail?.blockedOrigin ? ` ${detail.blockedOrigin}` : ''}。请在「模型配置 → 平台出口策略 → 结果下载白名单」审核。${limit}放行后自动重试保存，无需重新生成。`;
     case 'RETRYING_DOWNLOAD':
       return `图片已生成，正在重试下载和保存原图。${limit}`;
