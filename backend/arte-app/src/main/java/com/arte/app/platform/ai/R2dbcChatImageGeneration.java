@@ -202,8 +202,8 @@ final class R2dbcChatImageGeneration implements ChatMedia {
         return results.staged(work.owner(), work.invocationId(), attempt.attemptId(), "image-output").singleOptional()
                 .flatMap(staged -> {
                     if (staged.isPresent() && staged.get().result() instanceof InvocationResult.Media result) {
-                        return catalog.historicalRate(invocation.request().options().spendLimit().rate())
-                                .flatMap(rate -> finish(work, invocation, attempt, result.value(), staged.get().reference(), rate.image()));
+                        return historicalPrice(work, invocation)
+                                .flatMap(rate -> finish(work, invocation, attempt, result.value(), staged.get().reference(), rate.orElse(null)));
                     }
                     return findTask(work, attempt).singleOptional().flatMap(task -> task.isPresent()
                             ? poll(work, invocation, attempt, task.get(), runtime.execution())
@@ -256,12 +256,22 @@ final class R2dbcChatImageGeneration implements ChatMedia {
         });
     }
 
+    private Mono<java.util.Optional<ImageRate>> historicalPrice(OutboxMessage work, Invocation invocation) {
+        var spend = invocation.request().options().spendLimit();
+        return catalog.historicalRate(work.owner().tenantId(), spend.rate())
+                .filter(rate -> rate.image() != null && rate.image().maximum().equals(spend.maximum()))
+                .map(rate -> rate.image())
+                .onErrorResume(AdmissionException.class, error -> error.getResultCode() == ResultCodeEnum.AI_RATE_MISMATCH
+                        ? Mono.empty() : Mono.error(error))
+                .singleOptional();
+    }
+
     private Mono<Void> poll(OutboxMessage work, Invocation invocation, Attempt attempt, Task task, ExecutionContext actor) {
         Instant now = clock.instant();
         if (task.saveUntil() != null && !now.isBefore(task.saveUntil())) {
-            return catalog.historicalRate(invocation.request().options().spendLimit().rate())
+            return historicalPrice(work, invocation)
                     .flatMap(rate -> complete(work, invocation, attempt, Invocation.State.FAILED, "MEDIA_RESULT_UNAVAILABLE",
-                            Usage.unknown(), charge(rate.image(), Usage.unknown(), task.images()), null));
+                            Usage.unknown(), charge(rate.orElse(null), Usage.unknown(), task.images()), null));
         }
         if (!now.isBefore(task.reconcileUntil())) {
             return complete(work, invocation, attempt, Invocation.State.UNKNOWN, "MEDIA_REMOTE_RECONCILIATION_EXPIRED", Usage.unknown(), null, null);
@@ -482,6 +492,7 @@ final class R2dbcChatImageGeneration implements ChatMedia {
     }
 
     private static Money charge(ImageRate rate, Usage usage, Integer images) {
+        if (rate == null) return null;
         if (rate.perImage() != null) {
             return images != null && images == 1 ? rate.perImage() : null;
         }

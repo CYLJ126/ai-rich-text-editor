@@ -26,9 +26,14 @@ public final class SourceControlReadAdapter extends ControlReadAdapter {
 
     @Override
     public Mono<RateDefinition> historicalRate(DefinitionRef reference) {
+        return historicalRate(null, reference);
+    }
+
+    @Override
+    public Mono<RateDefinition> historicalRate(String tenantId, DefinitionRef reference) {
         return Mono.defer(() -> {
             reference.requireType("rate");
-            return source.historicalRateReactive(reference, scheduler);
+            return source.historicalRateReactive(tenantId, reference, scheduler);
         }).map(value -> {
             if (!reference.equals(value.definition()))
                 throw new IllegalStateException("Historical rate reference mismatch");

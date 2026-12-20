@@ -219,6 +219,10 @@ public class AiAdmissionConfiguration {
             public reactor.core.publisher.Mono<RateDefinition> historicalRate(com.arte.core.pojo.reference.DefinitionRef reference) {
                 return adapter.historicalRate(reference);
             }
+
+            public reactor.core.publisher.Mono<RateDefinition> historicalRate(String tenantId, com.arte.core.pojo.reference.DefinitionRef reference) {
+                return adapter.historicalRate(tenantId, reference);
+            }
         };
     }
 

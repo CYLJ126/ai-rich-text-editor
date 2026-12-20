@@ -230,6 +230,12 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
                 ? failure : new AccessDeniedException("Workspace AI access denied", failure));
     }
 
+    @Override
+    public Mono<ControlConfiguration.Rate> historicalRateReactive(String tenantId, DefinitionRef reference, Scheduler scheduler) {
+        if (!TenantAiCatalog.tenantReference(reference)) return readHistoricalRate(reference);
+        return R2dbcTenantAiCatalog.historicalRate(database, json, tenantId, reference);
+    }
+
     Mono<ControlConfiguration.Rate> readHistoricalRate(DefinitionRef reference) {
         reference.requireType("rate");
         return transactions.isTransactionActive().flatMap(active -> active

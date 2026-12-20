@@ -94,6 +94,10 @@ public interface AiControlConfigurationSource {
         return Mono.fromCallable(() -> historicalRate(reference)).subscribeOn(legacyScheduler);
     }
 
+    default Mono<ControlConfiguration.Rate> historicalRateReactive(String tenantId, DefinitionRef reference, Scheduler legacyScheduler) {
+        return historicalRateReactive(reference, legacyScheduler);
+    }
+
     ControlConfiguration.Grant grant(ExecutionContext context);
 
     default Mono<ControlConfiguration.Grant> grantReactive(ExecutionContext context, Scheduler legacyScheduler) {

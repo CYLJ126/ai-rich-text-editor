@@ -199,7 +199,7 @@ public final class InvocationDispatchWorker implements SmartLifecycle {
                         executionOutboxStore.defer(message, deferred.delay()).flatMap(value -> value.successful() ? Mono.empty()
                                 : Mono.error(AdmissionException.fromStoreRejection(value.code()))).then())
                 .onErrorResume(error -> {
-                    // 不 ACK，留待租约到期重领；非预期故障保留脱敏原因链，不改变恢复语义。
+                    // 媒体收尾异常时延期并归还许可，避免最老的任务一直独占媒体槽。
                     String code = error instanceof AdmissionException rejected ? rejected.getResultCode().name() : "WORKER_INFRASTRUCTURE_FAILURE";
                     if (error instanceof AdmissionException || error instanceof org.springframework.security.access.AccessDeniedException) {
                         log.warn("AI dispatch message not acknowledged; reclaim after lease expiry, invocationId={}, traceId={}, messageId={}, workerId={}, code={}, type={}",
@@ -208,6 +208,12 @@ public final class InvocationDispatchWorker implements SmartLifecycle {
                         log.error("AI dispatch message not acknowledged; reclaim after lease expiry, invocationId={}, traceId={}, messageId={}, workerId={}, code={}, type={}",
                                 message.invocationId(), traceId.get(), message.messageId(), workerId, code, error.getClass().getName(),
                                 SafeExceptionDiagnostics.forLogging(error));
+                    }
+                    if (message.workClass() == OutboxMessage.WorkClass.MEDIA) {
+                        return executionOutboxStore.defer(message, java.time.Duration.ofSeconds(30))
+                                .doOnError(failure -> log.warn("Media defer failed, invocationId={}, type={}",
+                                        message.invocationId(), failure.getClass().getName()))
+                                .onErrorComplete().then();
                     }
                     return Mono.empty();
                 }));

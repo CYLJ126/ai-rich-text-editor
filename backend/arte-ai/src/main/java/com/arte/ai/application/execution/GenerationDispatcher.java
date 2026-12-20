@@ -505,7 +505,7 @@ public final class GenerationDispatcher {
                             boolean reported = (invocation.state() == Invocation.State.SUCCEEDED
                                     || invocation.error() != null && invocation.error().code().equals("MODEL_OUTPUT_INCOMPLETE"))
                                     && GenerationPricing.known(attempt.usage());
-                            return publishedCatalog.historicalRate(reservation.rateVersion()).flatMap(price -> {
+                            return publishedCatalog.historicalRate(owner.tenantId(), reservation.rateVersion()).flatMap(price -> {
                                 var charge = release ? GenerationPricing.amount(price, 0, 0)
                                         : reported ? GenerationPricing.amount(price, attempt.usage().inputTokens(), attempt.usage().outputTokens()) : null;
                                 var state = release ? BudgetSettlement.State.RELEASED

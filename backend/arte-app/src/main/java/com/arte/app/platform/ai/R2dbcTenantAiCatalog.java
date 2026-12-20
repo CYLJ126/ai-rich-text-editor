@@ -207,6 +207,26 @@ public final class R2dbcTenantAiCatalog {
         return current(database, json, tenantId).defaultIfEmpty(new View(tenantId, 0, State.empty()));
     }
 
+    // 结算使用原租户不可变修订，允许已停用的费率，禁止借用其他租户的同名版本。
+    static Mono<com.arte.ai.pojo.control.ControlConfiguration.Rate> historicalRate(
+            DatabaseClient database, PlatformJson json, String tenantId, DefinitionRef reference) {
+        reference.requireType("rate");
+        var missing = new com.arte.ai.application.support.AdmissionException(com.arte.core.enums.ResultCodeEnum.AI_RATE_MISMATCH);
+        if (tenantId == null || !reference.version().endsWith(TenantAiCatalog.versionSuffix(tenantId))) {
+            return Mono.error(missing);
+        }
+        return database.sql("""
+                SELECT payload FROM arte_ai_tenant_catalog_revision
+                WHERE tenant_id = :tenant AND JSON_CONTAINS(payload,
+                    JSON_OBJECT('definition', JSON_OBJECT('id', :id, 'version', :version)), '$.catalog.rates')
+                ORDER BY version DESC LIMIT 1
+                """).bind("tenant", tenantId).bind("id", reference.id()).bind("version", reference.version())
+                .mapValue(String.class).one()
+                .flatMap(payload -> Mono.justOrEmpty(json.read(payload, State.class).catalog().rates().stream()
+                        .filter(rate -> reference.equals(rate.definition())).findFirst()))
+                .switchIfEmpty(Mono.error(missing));
+    }
+
     static Mono<View> current(DatabaseClient database, PlatformJson json, String tenantId) {
         return database.sql("""
                         SELECT h.version, r.payload FROM arte_ai_tenant_catalog_head h

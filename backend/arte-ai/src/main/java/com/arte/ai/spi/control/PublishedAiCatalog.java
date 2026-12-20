@@ -43,6 +43,10 @@ public interface PublishedAiCatalog {
      */
     Mono<RateDefinition> historicalRate(DefinitionRef reference);
 
+    default Mono<RateDefinition> historicalRate(String tenantId, DefinitionRef reference) {
+        return historicalRate(reference);
+    }
+
     default Mono<PublishedAiDefinitions> read(ExecutionContext context) {
         return inSnapshot(context, Mono::just);
     }

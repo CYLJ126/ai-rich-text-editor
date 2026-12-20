@@ -37,7 +37,9 @@ import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
-import org.junit.jupiter.api.Test;
+import com.arte.app.platform.persistence.PlatformJson;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
@@ -69,11 +71,14 @@ import static org.mockito.Mockito.*;
 class R2dbcChatImageGenerationMySqlIT {
     private static final Duration WAIT = Duration.ofSeconds(15);
 
-    @Test
+    private enum Scenario { SUCCESS, EXPIRED, MISSING_PRICE }
+
+    @ParameterizedTest
+    @EnumSource(Scenario.class)
     @SuppressWarnings("unchecked")
-    void qwenHandsOffTheOriginalTaskAndPublishesOneResultWithOneCharge() {
+    void originalTaskReleasesMediaAndSettlesOnce(Scenario scenario) {
         ConnectionFactory factory = ConnectionFactories.get(ConnectionFactoryOptions.parse(
-                        "r2dbc:mysql://127.0.0.1:" + System.getenv("ARTE_M2_IT_MYSQL_PORT") + "/arte_image_m2")
+                        "r2dbc:mysql://127.0.0.1:" + System.getenv("ARTE_M2_IT_MYSQL_PORT") + "/arte_image_m2?sslMode=REQUIRED")
                 .mutate().option(ConnectionFactoryOptions.USER, System.getenv("ARTE_M2_IT_MYSQL_USER"))
                 .option(ConnectionFactoryOptions.PASSWORD, System.getenv("ARTE_M2_IT_MYSQL_PASSWORD")).build());
         DatabaseClient database = DatabaseClient.create(factory);
@@ -106,10 +111,10 @@ class R2dbcChatImageGenerationMySqlIT {
         String chat = UUID.randomUUID().toString();
         String account = UUID.randomUUID().toString();
         String execution = UUID.randomUUID().toString();
-        ExecutionOwner owner = new ExecutionOwner("tenant", "workspace", UUID.randomUUID().toString());
+        ExecutionOwner owner = new ExecutionOwner(UUID.randomUUID().toString(), "workspace", UUID.randomUUID().toString());
         Instant at = clock.instant();
         ExecutionContext actor = context(owner, execution, at.plusSeconds(30), account);
-        DefinitionRef rate = new DefinitionRef("rate", "image-qwen", "v1");
+        DefinitionRef rate = new DefinitionRef("rate", "image-qwen", "v1" + TenantAiCatalog.versionSuffix(owner.tenantId()));
         ConnectionDefinition connection = new ConnectionDefinition(new DefinitionRef("connection", "image-qwen", "v1"), "qwen",
                 ImageGenerationRoute.QWEN_PROTOCOL, URI.create("https://dashscope.aliyuncs.com/api/v1"),
                 new DefinitionRef("secret", "demo", "v1"), ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(10), 65536);
@@ -166,6 +171,44 @@ class R2dbcChatImageGenerationMySqlIT {
         assertEquals(1, conversations.recentChatTurns(owner, chat, 2, 10).block(WAIT).size());
         OutboxMessage poll = outbox.claim(OutboxMessage.Kind.DISPATCH, "worker-two", Duration.ofMinutes(1), 32).block(WAIT)
                 .stream().filter(found -> execution.equals(found.invocationId())).findFirst().orElseThrow();
+        if (scenario != Scenario.SUCCESS) {
+            var json = new PlatformJson();
+            database.sql("""
+                    INSERT INTO arte_platform_tenant (id, name, type, state, created_by, version, auth_epoch, created_at, updated_at)
+                    VALUES (:id, :id, 1, 0, :id, 1, 1, NOW(), NOW())
+                    """).bind("id", owner.tenantId()).then().block(WAIT);
+            if (scenario == Scenario.EXPIRED) {
+                var historic = new AiControlData.Catalog(List.of(), List.of(), List.of(),
+                        List.of(new ControlConfiguration.Rate(rate, null, null, null, tariff)), List.of(), List.of(), AiControlData.Catalog.empty().defaults());
+                database.sql("""
+                        INSERT INTO arte_ai_tenant_catalog_revision (tenant_id, version, payload, published_by, published_at)
+                        VALUES (:tenant, 1, :old, 'test', NOW()), (:tenant, 2, :new, 'test', NOW())
+                        """).bind("tenant", owner.tenantId()).bind("old", json.write(new TenantAiCatalog.State(historic, List.of())))
+                        .bind("new", json.write(TenantAiCatalog.State.empty())).then().block(WAIT);
+                assertThrows(com.arte.ai.application.support.AdmissionException.class, () ->
+                        R2dbcTenantAiCatalog.historicalRate(database, json, "other", rate).block(WAIT));
+            }
+            when(catalog.historicalRate(owner.tenantId(), rate)).thenReturn(
+                    R2dbcTenantAiCatalog.historicalRate(database, json, owner.tenantId(), rate)
+                            .map(value -> new RateDefinition(rate, null, null, null, value.image())));
+            database.sql("""
+                    UPDATE arte_ai_media_remote_task SET phase='SUCCEEDED', save_until=1, reported_images=1
+                    WHERE invocation_key=:id
+                    """).bind("id", key(execution)).then().block(WAIT);
+            service.dispatch(poll, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT);
+            var ended = lookups.find(owner, execution).block(WAIT);
+            assertEquals(Invocation.State.FAILED, ended.state());
+            assertEquals("MEDIA_RESULT_UNAVAILABLE", ended.error().code());
+            assertNull(conversations.conversationExecutionState(owner, chat).block(WAIT).activeMediaInvocationId());
+            var attempt = lookups.findAttempt(owner, execution, ended.activeAttemptId()).block(WAIT);
+            var held = budgets.reservation(owner, attempt.budgetReservationId()).block(WAIT);
+            assertEquals(scenario == Scenario.EXPIRED ? "SETTLED" : "PENDING_RECONCILIATION", held.state().name());
+            assertEquals(scenario == Scenario.EXPIRED ? price : zero, budgets.account(owner, account).block(WAIT).charged());
+            verify(remote, times(1)).start(any(), anyString(), any(), any());
+            verify(remote, never()).poll(any(), anyString(), any());
+            assertTrue(outbox.acknowledge(poll).block(WAIT).successful());
+            return;
+        }
         service.dispatch(poll, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT);
         Invocation finished = lookups.find(owner, execution).block(WAIT);
         assertEquals(Invocation.State.SUCCEEDED, finished.state());
