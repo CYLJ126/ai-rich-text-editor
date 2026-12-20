@@ -8,6 +8,7 @@ import com.arte.ai.pojo.model.ModelSelection;
 import com.arte.ai.pojo.model.ReviewedModelPlan;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.HashSet;
 import java.util.List;
@@ -264,14 +265,20 @@ public final class AiControlData {
      * 预算规则治理投影，不包含其他主体的预算账户。
      */
     public record BudgetRulesView(Scope scope, BudgetRules configuration, long workspaceVersion, boolean canManage,
-                                  boolean canRaiseBudget, List<BudgetPreset> approvedCaps) {
+                                  boolean canRaiseBudget, List<BudgetPreset> approvedCaps,
+                                  @JsonInclude(JsonInclude.Include.NON_NULL) BudgetRules tenantApproval) {
+        public BudgetRulesView(Scope scope, BudgetRules configuration, long workspaceVersion, boolean canManage,
+                               boolean canRaiseBudget, List<BudgetPreset> approvedCaps) {
+            this(scope, configuration, workspaceVersion, canManage, canRaiseBudget, approvedCaps, null);
+        }
     }
 
     /**
      * 安全的精确费率候选，保留既有规则使用的历史版本供读取和撤销。
      */
     public record BudgetRateOption(DefinitionRef rate, String kind, String currency, boolean configured,
-                                   String inputPerMillion, String outputPerMillion, String toolPerCall) {
+                                   String inputPerMillion, String outputPerMillion, String toolPerCall,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) String perImage) {
     }
 
     /**

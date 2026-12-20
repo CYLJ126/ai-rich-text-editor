@@ -278,26 +278,38 @@ it('keeps edits made while saving an earlier draft and leaves the form mounted',
   expect(api.getModelDraft).toHaveBeenCalledTimes(1);
 });
 
-it('同名审核方案显示方案与连接版本，选择后按精确方案版本保存', async () => {
+it('审核方案显示短版本，支持用完整引用搜索并按精确版本保存', async () => {
+  const suffix = `-t-${'a'.repeat(64)}`;
   const options: api.PublicationOption[] = ['v1', 'v2'].map(version => ({
-    planRef: ref('model-plan', 'reviewed-model', version),
+    planRef: ref('model-plan', 'reviewed-model', `${version}${suffix}`),
     rate: ref('rate', 'reviewed-price', version),
     catalogRevision: 7,
     contextWindowTokens: 8192,
     displayName: 'Reviewed',
-    connection: ref('connection', 'reviewed', version),
+    connection: ref('connection', 'reviewed', `db-${version}${suffix}`),
     remoteModel: 'reviewed-model',
     features: ['TEXT_INPUT', 'STREAMING'],
   }));
+  vi.mocked(api.getModelDraft).mockResolvedValue(response({...draft, draft: {...draft.draft!,
+    settings: {...draft.draft!.settings, planRef: options[0].planRef},
+    plan: {...draft.draft!.plan, ...options[0]}
+  }}));
   vi.mocked(api.listPublicationOptions).mockResolvedValue(response(options));
   manager();
   await open();
-  expect(screen.getByRole('combobox', {name: '审核模型方案'}).closest('.ant-select')).toHaveTextContent('方案 v1');
+  const picker = screen.getByRole('combobox', {name: '审核模型方案'});
+  const current = 'Reviewed · 方案 v1 · 连接 reviewed@db-v1';
+  expect(picker.closest('.ant-select')).toHaveTextContent(current);
+  expect(screen.getByRole('combobox', {name: '审核发布方案'}).closest('.ant-select')).toHaveTextContent(current);
   expect(screen.getByLabelText('上下文窗口')).toHaveValue('8192');
   expect(screen.getByLabelText('输出上限')).toHaveValue('512');
-  fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
-  await screen.findByText('Reviewed · 方案 v1（reviewed-model） · 连接 reviewed@v1', {selector: '.ant-select-item-option-content'});
-  const choice = await screen.findByText('Reviewed · 方案 v2（reviewed-model） · 连接 reviewed@v2', {selector: '.ant-select-item-option-content'});
+  fireEvent.mouseDown(picker);
+  await screen.findByText(current, {selector: '.ant-select-item-option-content'});
+  const exactPlan = `reviewed-model@v2${suffix}`;
+  fireEvent.change(picker, {target: {value: exactPlan}});
+  const choice = await screen.findByText('Reviewed · 方案 v2 · 连接 reviewed@db-v2', {selector: '.ant-select-item-option-content'});
+  expect(choice.closest('[title]')).toHaveAttribute('title', `方案 ${exactPlan} · 连接 reviewed@db-v2${suffix}`);
+  expect(screen.queryByText(current, {selector: '.ant-select-item-option-content'})).not.toBeInTheDocument();
   fireEvent.click(choice);
   fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
   await waitFor(() => expect(api.executeModelCommand).toHaveBeenCalledWith(expect.objectContaining({
@@ -348,7 +360,7 @@ it('重新打开审核方案下拉时发现新发布的方案并保留正在输�
     catalogRevision: 10
   }, qwen]));
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
-  fireEvent.click(await screen.findByText('qwen4-max · 方案 v1（reviewed-Qwen） · 连接 qwen@db-v7',
+  fireEvent.click(await screen.findByText('qwen4-max · 方案 v1 · 连接 qwen@db-v7',
     {selector: '.ant-select-item-option-content'}));
   expect(name).toHaveValue('我的千问草稿');
   expect(api.getModelDraft).toHaveBeenCalledTimes(1);
@@ -620,7 +632,7 @@ it('applies ownership and status filters immediately after selection', async () 
     expect(api.listManagedModels).toHaveBeenCalledTimes(requests + 1);
   }
 
-  await selectFilter('筛选模型归属', '个人模型');
+  await selectFilter('筛选模型归属', '空间模型');
   expect(api.listManagedModels).toHaveBeenLastCalledWith(scope, null, expect.anything(), {modelKind: 'PERSONAL'});
   await selectFilter('筛选模型状态', '已发布');
   expect(api.listManagedModels).toHaveBeenLastCalledWith(scope, null, expect.anything(), {
@@ -642,7 +654,7 @@ it('restores all filters in the first list request after a remount, including a 
                                   onUpdated={updated}/>;
   const page = render(component);
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '筛选模型归属'}));
-  fireEvent.click(await screen.findByText('个人模型', {selector: '.ant-select-item-option-content'}));
+  fireEvent.click(await screen.findByText('空间模型', {selector: '.ant-select-item-option-content'}));
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '筛选模型状态'}));
   fireEvent.click(await screen.findByText('已发布', {selector: '.ant-select-item-option-content'}));
   fireEvent.change(screen.getByRole('searchbox', {name: '搜索模型名称'}), {target: {value: '目标'}});
@@ -651,7 +663,7 @@ it('restores all filters in the first list request after a remount, including a 
 
   const restored = render(component);
   expect(screen.getByRole('searchbox', {name: '搜索模型名称'})).toHaveValue('目标');
-  expect(screen.getByTitle('个人模型')).toBeVisible();
+  expect(screen.getByTitle('空间模型')).toBeVisible();
   expect(screen.getByTitle('已发布')).toBeVisible();
   expect(api.listManagedModels).toHaveBeenNthCalledWith(1, scope, null, expect.anything(), {
     search: '目标', modelKind: 'PERSONAL', state: 'PUBLISHED'

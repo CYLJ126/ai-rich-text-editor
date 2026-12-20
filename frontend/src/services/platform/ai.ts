@@ -118,6 +118,7 @@ export interface WorkspaceBudgetRulesView {
   canManage: boolean;
   canRaiseBudget: boolean;
   approvedCaps: BudgetPreset[];
+  tenantApproval?: TenantBudgetCaps['approval'] | null;
 }
 
 export interface BudgetRateOption {
@@ -127,7 +128,8 @@ export interface BudgetRateOption {
   configured: boolean;
   inputPerMillion: string | null;
   outputPerMillion: string | null;
-  toolPerCall: string | null
+  toolPerCall: string | null;
+  perImage?: string | null
 }
 
 export interface BudgetRatePage {
@@ -168,15 +170,21 @@ export const updateWorkspaceBudgetRules = async (request: {
   scope: WorkspaceScope;
   expectedWorkspaceVersion: number;
   expectedRuleVersion: number;
-  rules: BudgetPreset[]
+  rules: BudgetPreset[];
+  tenantApproval?: Omit<TenantBudgetCapsCommand, 'scope'>;
 }, key: string) => {
   requireIdempotencyKey(key);
   const response = await postResult<CommandReceipt<WorkspaceBudgetRulesView>>('updateBudgetRules', request, undefined, key, base);
   const receipt = response.body.data;
   const configuration = receipt?.value?.configuration;
+  const approval = receipt?.value?.tenantApproval;
   if (!validReceipt(receipt, request.expectedRuleVersion + 1) || !configuration || !sameTarget(receipt.value.scope, request.scope)
     || !sameTarget(configuration.scope, request.scope) || configuration.version !== receipt.resultVersion
-    || receipt.value.workspaceVersion !== request.expectedWorkspaceVersion + 1 || capKeys(configuration.rules) !== capKeys(request.rules)) {
+    || receipt.value.workspaceVersion !== request.expectedWorkspaceVersion + 1 || !sameBudgetPresets(configuration.rules, request.rules)
+    || (request.tenantApproval
+      ? !approval || !sameTarget(approval.scope, request.scope) || approval.version !== request.tenantApproval.expectedVersion + 1
+        || !sameBudgetPresets(approval.rules, request.tenantApproval.rules)
+      : !!approval)) {
     throw new AiApiError(response.httpStatus, {code: 'INVALID_WORKSPACE_RULE_RESPONSE'}, '预算规则回执无效，请确认原操作');
   }
   return response;
@@ -188,6 +196,7 @@ const validReceipt = (receipt: CommandReceipt<unknown>, version: number) => !!re
 const modelKeys = (models: ModelSelection[]) => JSON.stringify(models.map(model => [model.resourceId, refKey(model.binding)]).sort());
 const capKeys = (items: BudgetPreset[]) => JSON.stringify(items.map(item => [refKey(item.rate),
   String(item.limit.amount).replace(/^(0+)(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), item.limit.currency]).sort());
+export const sameBudgetPresets = (left: BudgetPreset[], right: BudgetPreset[]) => capKeys(left) === capKeys(right);
 
 export interface TenantBudgetCaps {
   approval: {scope: WorkspaceScope; version: number; rules: BudgetPreset[]};
@@ -211,7 +220,7 @@ export async function updateTenantBudgetCaps(request: TenantBudgetCapsCommand, k
   const response = await postResult<CommandReceipt<TenantBudgetCaps>>('updateTenantBudgetCaps', request, undefined, key, base);
   const receipt = response.body.data;
   if (!validReceipt(receipt, request.expectedVersion + 1) || !sameTarget(receipt.value?.approval?.scope, request.scope)
-    || receipt.value.approval.version !== receipt.resultVersion || capKeys(receipt.value.approval.rules) !== capKeys(request.rules)) {
+    || receipt.value.approval.version !== receipt.resultVersion || !sameBudgetPresets(receipt.value.approval.rules, request.rules)) {
     throw new AiApiError(response.httpStatus, {code: 'INVALID_TENANT_BUDGET_RESPONSE'});
   }
 }

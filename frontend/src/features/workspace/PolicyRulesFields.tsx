@@ -23,13 +23,13 @@ export default function PolicyRulesFields({form, directory, tenant, example}: {
   const deliveryOptions = [...resourceOptions, ...customTypes];
   const options = (values: string[] | undefined) => values?.map(value => ({value}));
   return <Flex vertical gap={12}>
-    <Card size="small" title="AI 与外部连接">
+    <Card size="small" title={tenant ? 'AI 相关配置' : 'AI 与外部连接'}>
       <Typography.Paragraph type="secondary">
         常用选项来自当前可读的审核目录。高级输入可手动添加精确标识，空名单表示禁止。
       </Typography.Paragraph>
-      {example && <Button onClick={example}>填入 DeepSeek 个人模型规则</Button>}
+      {example && <Button onClick={example}>填入 DeepSeek 个人凭据规则</Button>}
       <Form.Item name="personalCredentialsAllowed" label="允许个人凭据" valuePropName="checked"
-                 extra="租户和空间都允许时，个人模型才可以使用符合政策的连接。">
+                 extra="租户和空间都允许时，模型才可以用个人凭据调用符合政策的连接。">
         <Switch aria-label="允许个人凭据"/>
       </Form.Item>
 
@@ -58,7 +58,6 @@ export default function PolicyRulesFields({form, directory, tenant, example}: {
                  extra="这项政策上限不代替模型与 AI 使用授权。">
         <Switch aria-label="允许访客 AI"/>
       </Form.Item>
-
     </Card>
     <Card size="small" title="资源创建">
       {tenant && <Form.Item name="membersMayCreateWorkspace" label="允许成员创建工作空间" valuePropName="checked">

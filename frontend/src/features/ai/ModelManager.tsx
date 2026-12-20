@@ -33,6 +33,7 @@ import {
 import type {ModelUsageChecks} from '@/services/platform/modelUsage';
 import type {ModelSelection} from '@/services/platform/ai';
 import {refKey} from '@/services/platform/ai';
+import {catalogVersionLabel} from '@/services/platform/connection';
 import {type BrowserContext, readValue, storageKey, writeValue} from './storage';
 import {type ModelChange, useModelManagement} from './useModelManagement';
 import {modelStatusText, validationText} from './modelManagementState';
@@ -40,6 +41,7 @@ import ModelSharingManager from './ModelSharingManager';
 import {readSharingOperation} from './modelSharingRecovery';
 import {subscribeAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 import ModelUsagePreparationPanel from './ModelUsagePreparationPanel';
+import {RateLabel, rateDisplayLabel, rateDisplayLabels} from './rateDisplay';
 import './personalModels.css';
 import MasterDetailLayout, {type MasterDetailItem} from '@/components/MasterDetailLayout';
 
@@ -58,6 +60,8 @@ interface Props {
   useInChatDisabled?: boolean;
   showListFilters?: boolean;
   workspacePicker?: React.ReactNode;
+  renderCreationWorkspacePicker?: (props: {id: string; disabled: boolean}) => React.ReactNode;
+  initiallyCreating?: boolean;
   managementName?: string;
   reviewedPlansRevision?: number;
   onOpenPlans?: () => void;
@@ -68,8 +72,12 @@ type Fields = Omit<ModelFields, 'planRef' | 'contextWindowTokens' | 'maxOutputTo
   contextWindowTokens: number | null;
   maxOutputTokens: number | null;
 };
-const planOptionLabel = (option: Pick<PublicationOption, 'displayName' | 'planRef' | 'connection'>) =>
-  `${option.displayName} · 方案 ${option.planRef.version}（${option.planRef.id}） · 连接 ${option.connection.id}@${option.connection.version}`;
+function planSelectOption({displayName, planRef, connection}: Pick<PublicationOption, 'displayName' | 'planRef' | 'connection'>) {
+  const label = `${displayName} · 方案 ${catalogVersionLabel(planRef.version)} · 连接 ${connection.id}@${catalogVersionLabel(connection.version)}`;
+  const exactPlan = `${planRef.id}@${planRef.version}`;
+  const title = `方案 ${exactPlan} · 连接 ${connection.id}@${connection.version}`;
+  return {value: refKey(planRef), label, title, searchLabel: `${label} ${title}`, planId: planRef.id, exactPlan};
+}
 export const modelAddAction = {key: 'add', label: '添加模型', icon: 'PlusOutlined'};
 export const modelRefreshAction = {key: 'refresh', label: '重新读取模型', icon: 'ReloadOutlined'};
 const stateName = {DRAFT: '草稿', PUBLISHED: '已发布', DISABLED: '已停用'};
@@ -97,10 +105,8 @@ function buildModelItems(models: ManagedModel[], disabled: boolean): MasterDetai
     content: <Flex vertical gap={8}>
       <Typography.Text strong>{model.name}</Typography.Text>
       <Flex justify="end" wrap gap={6}>
-        <Tag color={model.ownershipType === 'TENANT' ? '#15c2c2' : 'blue'}
-             style={{marginInlineEnd: 0, ...(model.ownershipType !== 'TENANT' ? {color: '#2db7f5'} : {})}}>
-          {model.ownershipType === 'TENANT' ? '租户模型' : '个人模型'}
-        </Tag>
+        {model.ownershipType === 'TENANT' &&
+          <Tag color="#15c2c2" style={{marginInlineEnd: 0}}>租户模型</Tag>}
         <Tag color={model.state === 'PUBLISHED' ? 'green' : 'default'} style={{marginInlineEnd: 0}}>
           {stateName[model.state]}
         </Tag>
@@ -131,12 +137,8 @@ function ModelManager({
                         authorization,
                         onConfigureWorkspace,
                         disabled: blockedByOther = false,
-                        executionScope,
-                        showListFilters,
-                        workspacePicker,
-                        managementName,
-                        reviewedPlansRevision,
-                        onOpenPlans
+                        executionScope, showListFilters, workspacePicker, renderCreationWorkspacePicker, initiallyCreating,
+                        managementName, reviewedPlansRevision, onOpenPlans
                       }: Props) {
   const usageContext = useMemo(() => ({
     userId: context.userId,
@@ -151,11 +153,11 @@ function ModelManager({
     ? modelListFilterSchema.safeParse(readValue(filterKey).value).data ?? {} : {});
   const vm = useModelManagement(context, onUpdated, sharingResource ?? initialModel?.resourceId ?? initialResourceId, initialModel, initialFilter);
   const initialCreation = vm.pending?.kind === 'createDraft' ? vm.pending.request : null;
-  const [creating, setCreating] = useState(!!initialCreation);
-  const [overviewAfterForm, setOverviewAfterForm] = useState(!!initialCreation);
+  const [creating, setCreating] = useState(initiallyCreating || !!initialCreation);
+  const [overviewAfterForm, setOverviewAfterForm] = useState(creating);
   const [modelKind, setModelKind] = useState<ModelKind>(initialCreation?.modelKind ?? 'PERSONAL');
   const [creationPlans, setCreationPlans] = useState<PublicationOption[]>([]);
-  const [creationPlansLoading, setCreationPlansLoading] = useState(false);
+  const [creationPlansLoading, setCreationPlansLoading] = useState(creating);
   const [creationPlansError, setCreationPlansError] = useState(false);
   const [creationPlansRead, setCreationPlansRead] = useState(0);
   const [sharingUnsafe, setSharingUnsafe] = useState(false);
@@ -281,7 +283,7 @@ function ModelManager({
   const validationExpired = deadline !== undefined && (expiredDeadline === deadline || !(Date.now() < deadline));
   const validationPassed = validationMatches && validation?.state === 'SUCCEEDED' && !validationExpired && credential?.state === 'CONFIGURED' && workspaceUseReady;
   const planDisabled = !creating && detail?.draft.planDisabled === true;
-  const savedPlanLabel = draft && planOptionLabel(draft.plan);
+  const savedPlanOption = draft && planSelectOption(draft.plan);
   const planOptions = creating ? creationPlans : detail?.options.filter(item => !planDisabled || refKey(item.planRef) !== plan) ?? [];
   const draftPlan = planOptions.find(item => refKey(item.planRef) === draftTemplateKey)
     ?? (draftTemplateKey === plan ? draft?.plan : undefined);
@@ -301,20 +303,32 @@ function ModelManager({
   const publicationOption = planOptions.find(item => refKey(item.planRef) === plan);
   const currentPlanUnavailable = !creating && !!draft && canEditDraft && !planDisabled && !planOptionsLoading && !vm.optionsError && !publicationOption;
   const canValidate = !planDisabled && !currentPlanUnavailable && !!draft && !!credential?.mayMaintain && credential.state === 'CONFIGURED' && workspaceUseReady && !!detail?.actions.has('model:validate');
-  const selectPlanOptions = planOptions.map(item => ({
-    value: refKey(item.planRef), label: planOptionLabel(item), title: planOptionLabel(item)
-  }));
+  const optionsByLabel = new Map<string, string[]>();
+  const planChoices = planOptions.map(planSelectOption);
+  for (const choice of planChoices) {
+    const ids = optionsByLabel.get(choice.label) ?? [];
+    ids.push(choice.planId);
+    optionsByLabel.set(choice.label, ids);
+  }
+  const selectPlanOptions = planChoices.map(({planId, exactPlan, ...choice}) => {
+    const ids = optionsByLabel.get(choice.label);
+    if (!ids || ids.length === 1) return choice;
+    const distinction = ids.filter(id => id === planId).length > 1 ? exactPlan : planId;
+    return {...choice, label: `${choice.label}（${distinction}）`};
+  });
 
   function selectedPlanLabel(value: string | number, label: React.ReactNode) {
     if (selectPlanOptions.some(option => option.value === value)) return label;
-    if (value === plan && savedPlanLabel) {
-      return `${savedPlanLabel} · ${planDisabled ? '已停用' : '当前不可采用'}`;
+    if (value === plan && savedPlanOption) {
+      return <span title={savedPlanOption.title}>{savedPlanOption.label} · {planDisabled ? '已停用' : '当前不可采用'}</span>;
     }
     return label ? <>{label} · 当前不可采用</> : '当前不可采用';
   }
   const validationPending = validationMatches && (validation?.state === 'PENDING' || validation?.state === 'RUNNING');
   const canPublish = !planDisabled && validationPassed && !dirty && !vm.optionsLoading && !!publicationOption && !!detail?.actions.has('model:publish');
   const version = vm.selectedVersion;
+  const rateLabels = rateDisplayLabels([...(draft ? [draft.plan.rate] : []), ...(version ? [version.rate] : []),
+    ...(detail?.versions ?? []).map(item => item.rate), ...planOptions.map(item => item.rate)]);
   const currentChecks = version && usageChecks?.resource.resourceId === version.resourceId
   && refKey(usageChecks.binding) === refKey(version.binding)
   && usageChecks.scope.workspaceId === usageContext.scope.workspaceId
@@ -447,11 +461,6 @@ function ModelManager({
   const overview = detail && <>
     <Card size="small" title={detail.model.name}>
       <Descriptions column={1} size="small" className="ai-management-info" items={[
-        {
-          key: 'ownership',
-          label: '归属',
-          children: detail.model.ownershipType === 'TENANT' ? '租户模型' : '个人模型'
-        },
         {key: 'management', label: '管理空间', children: managementName ?? context.scope.workspaceId},
         ...(usageContext.scope.workspaceId !== context.scope.workspaceId ? [{
           key: 'execution', label: '使用检查的执行空间', children: usageContext.scope.workspaceId,
@@ -539,8 +548,8 @@ function ModelManager({
       void vm.open(key);
     })}
     listHeader={showListFilters && <ModelListControls onFilter={vm.setListFilter}
-                                                      initialFilter={initialFilter} filterKey={filterKey}
-                                                      workspacePicker={workspacePicker}/>}
+                                                  initialFilter={initialFilter} filterKey={filterKey}
+                                                  workspacePicker={workspacePicker}/>}
     emptyText={vm.loading ? '正在读取模型列表…' : vm.cursor ? '本批没有匹配模型，可以继续加载。' : '没有匹配的可读模型。'}
     listFooter={vm.cursor && <Button loading={vm.loading} disabled={vm.loading}
                                      onClick={() => void vm.loadList(true)}>继续查找可读模型</Button>}
@@ -602,24 +611,6 @@ function ModelManager({
         {(creating || detail) &&
           <Card id={`${sectionId}-config`} role="region" tabIndex={-1} aria-label="基本配置"
                 size="small" title={creating ? '新建模型草稿' : '配置草稿'}>
-            {creating && <Flex vertical gap={8} className="ai-management-form">
-              <Typography.Text>管理空间：{managementName ?? context.scope.workspaceId}</Typography.Text>
-              {vm.creationKinds.length > 1 ? <Select aria-label="模型归属" value={modelKind} disabled={disabled}
-                                                     options={vm.creationKinds.map(value => ({
-                                                       value,
-                                                       label: value === 'PERSONAL' ? '个人模型' : '租户模型'
-                                                     }))}
-                                                     onChange={value => {
-                                                       setModelKind(value);
-                                                       setDirty(true);
-                                                       setCreationPlans([]);
-                                                       setCreationPlansLoading(true);
-                                                       form.setFieldValue('template', undefined);
-                                                     }}/>
-                : <Typography.Text>{modelKind === 'PERSONAL' ? '个人模型' : '租户模型'}</Typography.Text>}
-              {!canEditDraft && !vm.loading &&
-                <Typography.Text type="secondary">当前无权在此空间创建该归属的模型。</Typography.Text>}
-            </Flex>}
             {!creating && !canEditDraft &&
               <Typography.Paragraph>当前只有读取资格，不能编辑此草稿。</Typography.Paragraph>}
             {!creating && vm.optionsError && <Alert type="warning" title={vm.optionsError}/>}
@@ -629,12 +620,31 @@ function ModelManager({
               <Alert type="warning" title="草稿所用方案或连接版本当前不可采用，请检查连接状态和政策，或选择其他方案。"/>}
             {!creating && !planOptionsLoading && !vm.optionsError && !planOptions.length &&
               <Alert type="info" title="当前没有可采用审核方案，请核对租户与空间的连接政策、平台出口和审核方案。"/>}
-            <Form<Fields> form={form} layout="vertical" className="ai-management-form" onFinish={save}
+            <Form<Fields> form={form} layout="vertical" onFinish={save}
+                          className={creating ? 'ai-management-form model-create-form' : 'ai-management-form'}
                           onValuesChange={() => {
                             formRevision.current++;
                             setDirty(true);
                           }}
                           disabled={draftFormDisabled} autoComplete="off">
+              {creating && <Form.Item className="model-create-wide" label="工作空间" htmlFor={`${sectionId}-workspace`}
+                                     extra={!canEditDraft && !vm.loading && '当前无权在此空间创建该归属的模型。'}>
+                {renderCreationWorkspacePicker?.({id: `${sectionId}-workspace`, disabled}) ??
+                  <Select id={`${sectionId}-workspace`} disabled value={context.scope.workspaceId}
+                          options={[{value: context.scope.workspaceId, label: managementName ?? context.scope.workspaceId}]}/>}
+              </Form.Item>}
+              {creating && vm.creationKinds.length > 1 && <Form.Item className="model-create-wide" label="模型归属"
+                                                                      htmlFor={`${sectionId}-kind`}>
+                <Select id={`${sectionId}-kind`} value={modelKind} disabled={disabled}
+                        options={vm.creationKinds.map(value => ({value, label: value === 'PERSONAL' ? '空间模型' : '租户模型'}))}
+                        onChange={value => {
+                          setModelKind(value);
+                          setDirty(true);
+                          setCreationPlans([]);
+                          setCreationPlansLoading(true);
+                          form.setFieldValue('template', undefined);
+                        }}/>
+              </Form.Item>}
               <Form.Item name="name" label="展示名称" rules={[{required: true, whitespace: true, max: 100}]}><Input
                 aria-label="模型展示名称" maxLength={100}/></Form.Item>
               <Form.Item name="template" label="审核模型方案" rules={[{required: true}]}
@@ -647,7 +657,7 @@ function ModelManager({
                              {onOpenPlans &&
                                <Button type="link" size="small" onClick={onOpenPlans}>前往模型方案与费率</Button>}
                            </Flex>}><Select
-                aria-label="审核模型方案" loading={planOptionsLoading}
+                aria-label="审核模型方案" loading={planOptionsLoading} showSearch={{optionFilterProp: 'searchLabel'}}
                 onOpenChange={open => {
                   if (open && !creating) void vm.refreshPublicationOptions();
                 }}
@@ -657,16 +667,16 @@ function ModelManager({
                 <summary>审核方案技术详情</summary>
                 <Typography.Text type="secondary">{draft.plan.planRef.id}@{draft.plan.planRef.version} ·
                   方案模型 {draft.plan.remoteModel} ·
-                  费率 {draft.plan.rate.id}@{draft.plan.rate.version}</Typography.Text>
+                  费率 <RateLabel rate={draft.plan.rate} label={rateDisplayLabel(draft.plan.rate, undefined, rateLabels)}/></Typography.Text>
               </details>}
-              {draftIsMedia ? <Typography.Text type="secondary">单张生图 · 1024 × 1024 · PNG</Typography.Text> : <>
+              {draftIsMedia ? <Typography.Text className="model-create-wide" type="secondary">单张生图 · 1024 × 1024 · PNG</Typography.Text> : <>
               <Form.Item name="contextWindowTokens" label="上下文窗口（Token）" rules={[{required: true}]}><InputNumber
                 aria-label="上下文窗口" min={2} max={draftContextLimit} precision={0} placeholder={contextPlaceholder}/></Form.Item>
               <Form.Item name="maxOutputTokens" label="输出上限（Token）" rules={[{required: true}]}><InputNumber
                 aria-label="输出上限" min={1} max={draftOutputLimit} precision={0}
                 placeholder={outputPlaceholder}/></Form.Item></>}
 
-              <Flex gap={8} wrap>
+              <Flex className="model-create-wide" gap={8} wrap>
                 <Button htmlType="submit" aria-label="保存模型草稿"
                         type={canEditDraft && planOptions.length ? 'primary' : 'default'}
                         loading={vm.saving && (vm.pending?.kind === 'save' || vm.pending?.kind === 'createDraft')}
@@ -710,7 +720,8 @@ function ModelManager({
                   aria-label="密钥用途" value={credentialKind} disabled={disabled || !!token}
                   onChange={setCredentialKind} options={[{value: 'PERSONAL', label: '仅本人使用'}, {value: 'WORKSPACE', label: '空间共用凭据'}]}/>}
 
-                <Input.Password aria-label={detail.model.ownershipType === 'TENANT' ? '租户 API 密钥' : '个人 API 密钥'}
+                <Input.Password aria-label={detail.model.ownershipType === 'TENANT' ? '租户 API 密钥'
+                  : credentialKind === 'WORKSPACE' ? '空间共用 API 密钥' : '个人 API 密钥'}
                                 value={token}
                                 onChange={event => setToken(event.target.value)}
                                 disabled={disabled || !canCredential || !draft}
@@ -745,13 +756,13 @@ function ModelManager({
                   </Button>
                 </Popconfirm>
                 {workspaceCredential && credential.state === 'CONFIGURED' && <>
-                  <Typography.Text>{workspaceUseReady ? '本代密钥已获空间共用批准' : '本代密钥待凭据责任人批准'}</Typography.Text>
+                  <Typography.Text>{workspaceUseReady ? '密钥已获空间共用批准' : '密钥待凭据责任人批准'}</Typography.Text>
                   {credential.mayMaintain && <Popconfirm
-                    title={workspaceUseReady ? '撤回本代密钥的空间共用授权？' : '批准本代密钥供此模型使用？'}
-                    description={workspaceUseReady ? '撤回后，使用此代密钥的版本会停止接收新调用。' : '空间成员仍需具有此模型的使用权限。'}
+                    title={workspaceUseReady ? '撤回当前密钥的空间共用授权？' : '允许在此空间共用此模型的密钥？'}
+                    description={workspaceUseReady ? '撤回后，使用当前密钥的版本会停止接收新调用。' : '空间成员仍需具有此模型的使用权限。'}
                     onConfirm={() => submit('credentialUse', {...located, credentialVersion: credential.version,
                       approvalVersion: credential.workspaceUse?.version ?? 0, approved: !workspaceUseReady})}>
-                    <Button disabled={disabled || dirty || !!token}>{workspaceUseReady ? '撤回共用批准' : '批准本代密钥共用'}</Button>
+                    <Button disabled={disabled || dirty || !!token}>{workspaceUseReady ? '撤回共用批准' : '允许密钥共用'}</Button>
                   </Popconfirm>}
                 </>}
                 {feedback(['credential', 'revoke', 'credentialUse'])}
@@ -880,7 +891,8 @@ function ModelManager({
                                                             })}>
                   选择执行空间
                 </Button>}
-                {version && <Typography.Text>对应费率：{version.rate.id}@{version.rate.version}</Typography.Text>}
+                {version && <Typography.Text>对应费率 <RateLabel rate={version.rate}
+                  label={rateDisplayLabel(version.rate, undefined, rateLabels)}/></Typography.Text>}
                 {vm.selectedVersion && <details>
                   <summary>所选版本技术详情</summary>
                   <Typography.Paragraph type="secondary">
@@ -1007,7 +1019,7 @@ export function ModelListControls({onFilter, initialFilter = {}, filterKey, work
            onPressEnter={event => updateFilter({search: event.currentTarget.value.trim() || undefined})}/>
     </div>
     <Select aria-label="筛选模型归属" placeholder="全部归属" allowClear disabled={!onFilter} value={query.modelKind}
-            options={[{label: '个人模型', value: 'PERSONAL'}, {label: '租户模型', value: 'TENANT'}]}
+            options={[{label: '空间模型', value: 'PERSONAL'}, {label: '租户模型', value: 'TENANT'}]}
             onChange={modelKind => updateFilter({modelKind, search: search.trim() || undefined})}/>
     <Select aria-label="筛选模型状态" placeholder="全部状态" allowClear disabled={!onFilter} value={query.state}
             options={Object.entries(stateName).map(([value, label]) => ({value, label}))}

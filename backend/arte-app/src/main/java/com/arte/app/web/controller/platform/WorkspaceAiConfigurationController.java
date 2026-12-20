@@ -87,7 +87,15 @@ public class WorkspaceAiConfigurationController {
      */
     public record RulesRequest(@NotNull Scope scope, @NotNull @Min(0) Long expectedWorkspaceVersion,
                                @NotNull @Min(0) Long expectedRuleVersion,
-                               @NotNull @Size(max = 100) List<@NotNull @Valid DefaultRateCap> rules) implements StrictPlatformRequest {
+                               @NotNull @Size(max = 100) List<@NotNull @Valid DefaultRateCap> rules,
+                               @Valid TenantApprovalChange tenantApproval) implements StrictPlatformRequest {
+        public RulesRequest(Scope scope, Long expectedWorkspaceVersion, Long expectedRuleVersion, List<DefaultRateCap> rules) {
+            this(scope, expectedWorkspaceVersion, expectedRuleVersion, rules, null);
+        }
+    }
+
+    public record TenantApprovalChange(@NotNull @Min(0) Long expectedVersion,
+                                       @NotNull @Size(max = 100) List<@NotNull @Valid DefaultRateCap> rules) implements StrictPlatformRequest {
     }
 
     public record TenantBudgetCapsRequest(@NotNull Scope scope, @NotNull @Min(0) Long expectedVersion,
@@ -192,7 +200,10 @@ public class WorkspaceAiConfigurationController {
                                                                                   @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var rules = request.rules().stream().map(DefaultRateCap::preset).toList();
-        return reactiveGovernance.updateRules(auth, meta, request.scope(), request.expectedWorkspaceVersion(), request.expectedRuleVersion(), rules)
+        var approval = request.tenantApproval();
+        var proposedCaps = approval == null ? null : new BudgetRules(request.scope(),
+                approval.rules().stream().map(DefaultRateCap::preset).toList(), Math.incrementExact(approval.expectedVersion()));
+        return reactiveGovernance.updateRules(auth, meta, request.scope(), request.expectedWorkspaceVersion(), request.expectedRuleVersion(), rules, proposedCaps)
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 

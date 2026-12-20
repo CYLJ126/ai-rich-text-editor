@@ -63,9 +63,14 @@ final class WorkspaceAiGovernanceRules {
         if (catalog == null) return List.of();
         Set<DefinitionRef> configured = rules == null ? Set.of()
                 : rules.rules().stream().map(BudgetPreset::rate).collect(java.util.stream.Collectors.toSet());
-        return catalog.rates().stream().map(rate -> new BudgetRateOption(rate.definition(), rate.toolPerCall() == null ? "MODEL" : "TOOL",
-                        rate.currency().getCurrencyCode(), configured.contains(rate.definition()), amount(rate.inputPerMillion()),
-                        amount(rate.outputPerMillion()), amount(rate.toolPerCall())))
+        return catalog.rates().stream().map(rate -> {
+                    var image = rate.image();
+                    return new BudgetRateOption(rate.definition(), rate.toolPerCall() == null ? "MODEL" : "TOOL",
+                            rate.currency().getCurrencyCode(), configured.contains(rate.definition()),
+                            amount(image == null ? rate.inputPerMillion() : image.inputPerMillion()),
+                            amount(image == null ? rate.outputPerMillion() : image.outputPerMillion()),
+                            amount(rate.toolPerCall()), image == null ? null : amount(image.perImage()));
+                })
                 .sorted(Comparator.comparing(item -> json.write(item.rate()))).toList();
     }
 

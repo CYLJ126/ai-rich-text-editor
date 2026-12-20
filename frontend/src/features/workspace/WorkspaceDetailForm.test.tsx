@@ -18,6 +18,7 @@ vi.mock('@umijs/max', () => ({
 vi.mock('@/services/platform/ai', async original => ({
   ...await original<typeof import('@/services/platform/ai')>(),
   getWorkspaceAi: vi.fn(), getWorkspaceBudgetRules: vi.fn(), listWorkspaceBudgetRateOptions: vi.fn(),
+  getTenantBudgetCaps: vi.fn(async () => { throw new Error('Tenant budget approval unavailable in this fixture'); }),
   updateWorkspaceAi: vi.fn(), updateWorkspaceBudgetRules: vi.fn(), prepareWorkspaceAi: vi.fn(),
 }));
 vi.mock('@/services/platform/policy', async original => ({
@@ -313,7 +314,7 @@ it('preserves the inline policy draft and updates its CAS version even when the 
   const pane = await screen.findByLabelText('空间政策编辑');
   expect(await screen.findByText(/你当前无权查看完整租户政策/)).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '查看租户政策'})).not.toBeInTheDocument();
-  fireEvent.click(await within(pane).findByRole('button', {name: '填入 DeepSeek 个人模型规则'}));
+  fireEvent.click(await within(pane).findByRole('button', {name: '填入 DeepSeek 个人凭据规则'}));
   fireEvent.click(screen.getByRole('tab', {name: '概览'}));
   fireEvent.change(screen.getByLabelText('空间描述'), {target: {value: '新描述'}});
   fireEvent.click(screen.getByRole('button', {name: '保存空间信息'}));

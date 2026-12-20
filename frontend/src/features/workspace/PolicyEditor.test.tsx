@@ -51,7 +51,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 async function draft(kind: api.PolicyKind = 'tenant') {
-  fireEvent.click(await screen.findByRole('button', {name: '填入 DeepSeek 个人模型规则'}));
+  fireEvent.click(await screen.findByRole('button', {name: '填入 DeepSeek 个人凭据规则'}));
   const save = screen.getByRole('button', {name: kind === 'tenant' ? '保存租户政策' : '保存空间政策'});
   await waitFor(() => expect(save).toBeEnabled());
   return save;
@@ -147,7 +147,7 @@ it('keeps workspace governance usable when tenant policy read is denied', async 
     <PolicyEditor userId="alice" scope={policyScope} kind="workspace" workspaceName="研究空间"/></>);
   await screen.findByText('当前无权读取或修改租户政策；需要租户负责人或管理员的治理资格。空间政策可单独检查。');
   const region = within(screen.getByLabelText('空间政策编辑'));
-  fireEvent.click(await region.findByRole('button', {name: '填入 DeepSeek 个人模型规则'}));
+  fireEvent.click(await region.findByRole('button', {name: '填入 DeepSeek 个人凭据规则'}));
   fireEvent.click(region.getByRole('button', {name: '保存空间政策'}));
   await region.findByText('政策已保存，已重新读取当前版本。');
   expect(vi.mocked(api.executePolicyCommand).mock.calls[0][0]).toMatchObject({

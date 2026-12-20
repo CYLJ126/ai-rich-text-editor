@@ -85,7 +85,7 @@ export default function WorkspaceAiUsagePanel({
     <Select aria-label="检查模型使用条件" placeholder="选择精确模型版本检查本人预算" value={selected}
             disabled={disabled || unsafe} options={models.map(model => ({
       value: JSON.stringify([model.resourceId, refKey(model.binding)]),
-      label: `${model.name} · ${model.kind === 'PERSONAL' ? '个人' : '租户'} · ${model.binding.id}@${model.binding.version}`
+      label: `${model.name}${model.kind === 'TENANT' ? ' · 租户' : ''} · ${model.binding.id}@${model.binding.version}`
     }))} onChange={value => {
       setSelected(value);
       onClearAutomaticTarget?.();

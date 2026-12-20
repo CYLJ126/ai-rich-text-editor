@@ -51,7 +51,7 @@ it('publishes only default switch and rate caps and retries an uncertain operati
   expect(await screen.findByRole('button', {name: '发布默认 AI 模板'})).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '发布新模型'})).not.toBeInTheDocument();
   expect(screen.queryByLabelText('新空间默认模型')).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('默认预算额度 price'), {target: {value: '80'}});
+  fireEvent.change(screen.getByLabelText('默认预算额度 price · v1 · CNY'), {target: {value: '80'}});
   fireEvent.click(screen.getByRole('button', {name: '发布默认 AI 模板'}));
   await waitFor(() => expect(api.updateDefaultAiPolicy).toHaveBeenCalledTimes(1));
   const original = vi.mocked(api.updateDefaultAiPolicy).mock.calls[0];

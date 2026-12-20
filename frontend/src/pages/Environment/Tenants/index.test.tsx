@@ -128,12 +128,28 @@ it('uses the policy refresh entry on the tenant policy tab', async () => {
   await choose(admin.name);
   await tab('租户政策');
   await screen.findByRole('button', {name: '保存租户政策'});
+  expect(screen.queryByRole('region', {name: '空间预算审批'})).not.toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '刷新租户详情'})).not.toBeInTheDocument();
   vi.mocked(policy.getPolicy).mockClear();
   const refresh = screen.getByRole('button', {name: '刷新政策'});
   await waitFor(() => expect(refresh).toBeEnabled());
   fireEvent.click(refresh);
   expect(policy.getPolicy).toHaveBeenCalledWith('tenant', {tenantId: admin.id}, expect.anything());
+});
+
+it('opens old AI directory links on the tenant policy without offering workspace budget controls', async () => {
+  window.history.replaceState(null, '', '/Environment/Tenants?account=alice&tenantId=admin&tab=ai');
+  vi.mocked(getTenant).mockResolvedValue(response({
+    ...details(admin), actions: [...details(admin).actions, 'tenant:ai-catalog:manage', 'tenant:ai-budget:approve']
+  }));
+  render(<Page/>);
+  await screen.findByText('AI 相关配置');
+  expect(screen.getByRole('tab', {name: '租户政策'})).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('tab', {name: 'AI 目录'})).not.toBeInTheDocument();
+  expect(screen.getByRole('switch', {name: '允许访客 AI'})).toBeVisible();
+  expect(screen.queryByRole('combobox', {name: '预算审批空间'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: '打开空间预算规则'})).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '保存租户政策'})).toBeDisabled();
 });
 
 it('loads an independent tenant directory and shows a member overview for a tenant with no spaces', async () => {
@@ -222,7 +238,7 @@ it('preserves a policy draft across tabs and guards changing tenants', async () 
   render(<Page/>);
   await choose(admin.name);
   await tab('租户政策');
-  fireEvent.click(await screen.findByRole('button', {name: '填入 DeepSeek 个人模型规则'}));
+  fireEvent.click(await screen.findByRole('button', {name: '填入 DeepSeek 个人凭据规则'}));
   await tab('概览');
   await choose(team.name);
   expect(screen.getByText('处理当前配置后继续')).toBeInTheDocument();
@@ -348,7 +364,7 @@ it('keeps an unsaved policy draft when the same tenant name is saved', async () 
   render(<Page/>);
   await choose(admin.name);
   await tab('租户政策');
-  fireEvent.click(await screen.findByRole('button', {name: '填入 DeepSeek 个人模型规则'}));
+  fireEvent.click(await screen.findByRole('button', {name: '填入 DeepSeek 个人凭据规则'}));
   await tab('概览');
   fireEvent.click(screen.getByRole('button', {name: '编辑租户名称'}));
   fireEvent.change(screen.getByLabelText('租户名称'), {target: {value: updated.name}});

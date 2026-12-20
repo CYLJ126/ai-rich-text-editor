@@ -893,7 +893,6 @@ function WorkspaceChat({
                      }}/>
           {/* 可用模型 Tab页 */}
           <div hidden={modelMode !== 'catalog'} className="ai-model-catalog">
-            <Typography.Paragraph>当前可用目录；可在“我可管理”中维护个人／租户模型。</Typography.Paragraph>
             <WorkspaceAiUsagePanel context={context}
                                    automaticTarget={automaticBudgetTarget?.request}
                                    onClearAutomaticTarget={() => setAutomaticBudgetTarget(undefined)}
@@ -916,7 +915,7 @@ function WorkspaceChat({
               <Card
                 size="small" className="ai-model-card" key={modelOptionKey(item)} styles={{body: {padding: 12}}}>
                 <Flex vertical gap={8} align="flex-start">
-                  <Tag>{item.source === 'PERSONAL' ? '个人凭据发布' : item.source ? '平台目录发布' : '既有目录'}</Tag>
+                  {item.source !== 'PERSONAL' && <Tag>{item.source ? '平台目录发布' : '既有目录'}</Tag>}
                   <Typography.Text strong>{item.displayName}</Typography.Text>
                   <Typography.Paragraph type="secondary" className="ai-muted">文本／流式
                     · {item.binding.id}@{item.binding.version}
@@ -947,10 +946,11 @@ function WorkspaceChat({
               </Card>)}
 
           </div>
-          {/* 个人模型管理，即“我可管理” Tab页 */}
+          {/* 我可管理 Tab页 */}
           {modelManagementVisited && <div hidden={modelMode !== 'manage'}>
             <ModelManager
               context={context}
+              managementName={workspace.name}
               disabled={aiSettingsUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
               onUnsafeChange={setModelManagementUnsafe}
               onUpdated={modelsUpdated}

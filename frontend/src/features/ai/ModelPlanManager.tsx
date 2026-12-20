@@ -39,6 +39,7 @@ import {
 } from '@/services/platform/modelPlan';
 import {refKey} from '@/services/platform/ai';
 import {type Operation, readOperation, readValue, saveOperation, storageKey, writeValue} from './storage';
+import {RateLabel, rateDisplayLabel, rateDisplayLabels, TokenRatePrice} from './rateDisplay';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 import './configurationStateToggle.css';
 
@@ -115,6 +116,7 @@ function Manager({userId, tenantId, onUnsafeChange, connectionRevision, onCatalo
     const audience = audiences.get(refKey(plan.planRef));
     return audience?.allWorkspaces || audience?.workspaceIds.includes(workspaceFilter);
   }).reverse() ?? [];
+  const rateLabels = rateDisplayLabels((view?.plans ?? []).map(plan => plan.rate));
 
   useEffect(() => {
     writeValue(filterKey, {showDisabled, workspaceId: workspaceFilter});
@@ -400,11 +402,14 @@ function Manager({userId, tenantId, onUnsafeChange, connectionRevision, onCatalo
                                  <Typography.Text type="secondary">
                                    {describePlanAudience(audiences.get(refKey(plan.planRef)), workspaceNames)}
                                  </Typography.Text>
-                                 {plan.imageRate ? <Typography.Text>费率 {plan.rate.id}@{catalogVersionLabel(plan.rate.version)} ·
-                                     审核证据 {plan.imageRate.evidence}</Typography.Text>
-                                   : <Typography.Text>输入 {plan.inputPerMillion} /
-                                   输出 {plan.outputPerMillion} {plan.currency}／百万 Token ·
-                                     费率 {plan.rate.id}@{catalogVersionLabel(plan.rate.version)}</Typography.Text>}
+                                 <Typography.Text>费率 <RateLabel rate={plan.rate}
+                                   label={rateDisplayLabel(plan.rate, plan.currency, rateLabels)}/></Typography.Text>
+                                 {plan.imageRate?.perImage
+                                   ? <Typography.Text>{plan.imageRate.perImage.amount} {plan.imageRate.perImage.currency} / 张</Typography.Text>
+                                   : <div><TokenRatePrice input={plan.imageRate?.inputPerMillion?.amount ?? plan.inputPerMillion}
+                                     output={plan.imageRate?.outputPerMillion?.amount ?? plan.outputPerMillion}
+                                     currency={plan.imageRate?.inputPerMillion?.currency ?? plan.currency}/></div>}
+                                 {plan.imageRate && <Typography.Text type="secondary">审核证据 {plan.imageRate.evidence}</Typography.Text>}
                                </Flex>
                              })) : []}>
     <Typography.Paragraph>向本租户的指定空间发布方案和费率。空间维护者采用后，需要验证、发布并启用模型。</Typography.Paragraph>

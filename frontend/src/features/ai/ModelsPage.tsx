@@ -3,32 +3,24 @@ import {history, useModel} from '@umijs/max';
 import {Alert, Button, Flex, message, Modal, Select, Tabs, Typography} from 'antd';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
-import ModelManager, {modelAddAction, ModelListControls, modelRefreshAction} from '@/features/ai/ModelManager';
+import ModelManager, {modelAddAction, modelRefreshAction, ModelListControls} from '@/features/ai/ModelManager';
 import ConnectionManager from '@/features/ai/ConnectionManager';
 import ModelPlanManager from '@/features/ai/ModelPlanManager';
 import ModelEgressPolicyEditor from '@/features/ai/ModelEgressPolicyEditor';
 import DefaultAiTemplateEditor from '@/features/ai/DefaultAiTemplateEditor';
 import {useCurrentWorkspace, useWorkspaceManagement} from '@/features/workspace/useWorkspace';
-import {
-  readWorkspaceSelection,
-  rememberWorkspaceSelection,
-  workspaceSelectionOrder
-} from '@/features/workspace/workspaceSelection';
+import {readWorkspaceSelection, rememberWorkspaceSelection, workspaceSelectionOrder} from '@/features/workspace/workspaceSelection';
 import {useDefaultWorkspace} from '@/features/workspace/useDefaultWorkspace';
 import {
   browseAccessibleWorkspaces,
   browseTenantWorkspaces,
   getWorkspace,
-  type WorkspacePreference,
   type WorkspaceScope,
   type WorkspaceSummary,
+  type WorkspacePreference,
   type WorkspaceView
 } from '@/services/platform/workspace';
-import {
-  type ConfigurationCapabilities,
-  getConfigurationCapabilities,
-  type ModelSelection
-} from '@/services/platform/ai';
+import {getConfigurationCapabilities, type ConfigurationCapabilities, type ModelSelection} from '@/services/platform/ai';
 import {browseAccessibleTenants, getTenant, type TenantDetail, type TenantSummary} from '@/services/platform/tenant';
 import {notifyAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 import {readValue, sameScope, workspaceStorageKey, writeValue} from '@/features/ai/storage';
@@ -65,7 +57,7 @@ function readCatalogTenant(userId: string, tab: CatalogTab) {
 }
 
 function useCatalogAccess(tenantId: string | undefined) {
-  const [result, setResult] = useState<{ tenantId: string; detail?: TenantDetail; error?: string }>();
+  const [result, setResult] = useState<{tenantId: string; detail?: TenantDetail; error?: string}>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!tenantId) return;
@@ -127,6 +119,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   const intent = route.intent;
   const chatReturn = useChatReturn(userId, chat?.scope, intent?.chat);
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);
+  const [creationScope, setCreationScope] = useState<WorkspaceScope>();
   const [localIntent, setLocalIntent] = useState(true);
   const [closed, setClosed] = useState(false);
   const [scopeError, setScopeError] = useState('');
@@ -261,6 +254,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     initializedIntent.current = intent;
     setLocalIntent(true);
     setTargetModel(null);
+    setCreationScope(undefined);
     if (scopes.length) readScopes(scopes, intent.model, intent.execution);
     else {
       scopeRead.current?.abort();
@@ -278,11 +272,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   for (const result of [modelAccess, connectionsAccess, plansAccess]) {
     if (result.detail) tenantNames.set(result.detail.id, result.detail.name);
   }
-  const workspaceGroups = new Map<string, {
-    key: string;
-    label: string;
-    options: { value: string; label: string; searchLabel: string }[]
-  }>();
+  const workspaceGroups = new Map<string, {key: string; label: string; options: {value: string; label: string; searchLabel: string}[]}>();
   const workspaceNames = new Set<string>();
   const duplicateWorkspaceNames = new Set<string>();
   for (const [value, item] of choices) {
@@ -323,13 +313,14 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     }, [target]);
   }
 
-  function selectWorkspace(key: string) {
+  function selectWorkspace(key: string, continueCreating = false) {
     const next = choices.get(key);
     if (!next || sameScope(selectedScope, next.scope)) return;
     navigation.request(() => {
       initializedIntent.current = intent;
       setLocalIntent(false);
       setTargetModel(null);
+      setCreationScope(continueCreating ? next.scope : undefined);
       readScopes([next.scope]);
     }, ['models']);
   }
@@ -348,23 +339,23 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     });
   }
 
-  const workspacePicker = <Select className="model-list-workspace-picker" aria-label="选择管理空间"
-                                  placeholder="选择空间"
-                                  value={selectedScope && choices.has(scopeKey(selectedScope)) ? scopeKey(selectedScope) : undefined}
-                                  loading={!!loadingText || workspaceDirectory.loading} showSearch
-                                  optionFilterProp="searchLabel"
-                                  popupMatchSelectWidth={false}
-                                  options={[...workspaceGroups.values()]} onChange={selectWorkspace}
-                                  labelRender={({value, label}) => {
-                                    const item = choices.get(String(value));
-                                    return item && duplicateWorkspaceNames.has(item.name)
-                                      ? `${item.name} · ${workspaceGroups.get(item.scope.tenantId)?.label}` : label;
-                                  }}
-                                  popupRender={menu => <>{menu}{workspaceDirectory.nextCursor && !workspaceDirectory.expired &&
-                                    <Button loading={workspaceDirectory.loading}
-                                            onClick={workspaceDirectory.more}>加载更多工作空间</Button>}
-                                    {workspaceDirectory.error &&
-                                      <Button onClick={workspaceDirectory.reload}>重新加载工作空间</Button>}</>}/>;
+  const renderWorkspacePicker = (draft?: {id: string; disabled: boolean}) => <Select
+    id={draft?.id} disabled={draft?.disabled}
+    className={draft ? undefined : 'model-list-workspace-picker'}
+    aria-label={draft ? '选择模型所属空间' : '选择管理空间'} placeholder="选择空间"
+    value={selectedScope && choices.has(scopeKey(selectedScope)) ? scopeKey(selectedScope) : undefined}
+    loading={!!loadingText || workspaceDirectory.loading} showSearch={{optionFilterProp: 'searchLabel'}}
+    popupMatchSelectWidth={false}
+    options={[...workspaceGroups.values()]} onChange={key => selectWorkspace(key, !!draft)}
+    labelRender={({value, label}) => {
+      const item = choices.get(String(value));
+      return item && duplicateWorkspaceNames.has(item.name)
+        ? `${item.name} · ${workspaceGroups.get(item.scope.tenantId)?.label}` : label;
+    }}
+    popupRender={menu => <>{menu}{workspaceDirectory.nextCursor && !workspaceDirectory.expired &&
+      <Button loading={workspaceDirectory.loading} onClick={workspaceDirectory.more}>加载更多工作空间</Button>}
+      {workspaceDirectory.error && <Button onClick={workspaceDirectory.reload}>重新加载工作空间</Button>}</>}/>;
+  const workspacePicker = renderWorkspacePicker();
 
   function renderCatalog(target: CatalogTab) {
     const tenantId = catalogTenants[target];
@@ -373,33 +364,27 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     if (modelAccess.canManage && modelAccess.detail) options.set(modelAccess.detail.id, modelAccess.detail.name);
     if (tenantId && !options.has(tenantId)) options.set(tenantId, access.detail?.name ?? '当前租户');
     const picker = <Select className="model-catalog-tenant-picker" aria-label="选择租户" placeholder="选择租户"
-                           value={tenantId} loading={tenantDirectory.loading} showSearch optionFilterProp="label"
-                           popupMatchSelectWidth={false}
-                           labelRender={({label}) => `租户：${label}`}
-                           options={[...options].map(([value, label]) => ({value, label}))}
-                           onChange={value => selectCatalogTenant(target, value)}
-                           popupRender={menu => <>{menu}{tenantDirectory.nextCursor && !tenantDirectory.expired &&
-                             <Button loading={tenantDirectory.loading}
-                                     onClick={tenantDirectory.more}>加载更多租户</Button>}
-                             {tenantDirectory.error &&
-                               <Button onClick={tenantDirectory.reload}>重新加载租户</Button>}</>}/>;
+      value={tenantId} loading={tenantDirectory.loading} showSearch optionFilterProp="label" popupMatchSelectWidth={false}
+      labelRender={({label}) => `租户：${label}`}
+      options={[...options].map(([value, label]) => ({value, label}))}
+      onChange={value => selectCatalogTenant(target, value)}
+      popupRender={menu => <>{menu}{tenantDirectory.nextCursor && !tenantDirectory.expired &&
+        <Button loading={tenantDirectory.loading} onClick={tenantDirectory.more}>加载更多租户</Button>}
+        {tenantDirectory.error && <Button onClick={tenantDirectory.reload}>重新加载租户</Button>}</>}/>;
     if (tenantId && access.canManage) {
       const revision = (catalogRevisions[tenantId] ?? 0) + egressRevision;
       return target === 'connections' ?
         <ConnectionManager userId={userId} tenantId={tenantId} toolbarStart={picker}
-                           onUnsafeChange={setConnectionUnsafe} egressRevision={revision}
-                           onCatalogChanged={() => catalogChanged(tenantId)}/> :
+          onUnsafeChange={setConnectionUnsafe} egressRevision={revision} onCatalogChanged={() => catalogChanged(tenantId)}/> :
         <ModelPlanManager userId={userId} tenantId={tenantId} toolbarStart={picker}
-                          onUnsafeChange={setPlanUnsafe} connectionRevision={revision}
-                          onCatalogChanged={() => catalogChanged(tenantId)}/>;
+          onUnsafeChange={setPlanUnsafe} connectionRevision={revision} onCatalogChanged={() => catalogChanged(tenantId)}/>;
     }
     const status = access.error ?? (tenantId ? (access.detail
       ? '当前账号没有此租户的 AI 目录管理权限。' : '正在核验租户目录权限。') : '请选择要管理的租户。');
-    return <MasterDetailLayout label={catalogLabels[target]} actions={[]} items={[]} onSelect={() => {
-    }} toolbarStart={picker}
-                               emptyText={status}>
+    return <MasterDetailLayout label={catalogLabels[target]} actions={[]} items={[]} onSelect={() => {}} toolbarStart={picker}
+      emptyText={status}>
       {access.error && <Alert type="warning" title={access.error}
-                              action={<Button onClick={access.retry}>重新核验租户权限</Button>}/>}
+        action={<Button onClick={access.retry}>重新核验租户权限</Button>}/>}
     </MasterDetailLayout>;
   }
 
@@ -410,15 +395,14 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     {catalogTab && !showCatalogTabs && <Alert type="info" title={tenantDirectory.loading
       ? '正在读取可管理租户。' : '当前账号没有可管理的租户 AI 目录。'}/>}
     {platformReadFailed ? <Alert type="warning" title="平台 AI 配置权限读取失败。"
-                                 action={<Button
-                                   onClick={() => setPlatformReadAttempt(value => value + 1)}>重新核验平台权限</Button>}/>
+      action={<Button onClick={() => setPlatformReadAttempt(value => value + 1)}>重新核验平台权限</Button>}/>
       : tab === 'egress' && !canViewEgress && <Alert type="info" title={platformCapabilities
-      ? '当前账号没有平台出口策略权限。' : '正在核验平台出口策略权限。'}/>}
+        ? '当前账号没有平台出口策略权限。' : '正在核验平台出口策略权限。'}/>}
     {unsafe && <Alert type="info" title="当前有未保存内容、临时密钥或待确认操作。切换页签保留内容，离开前请先处理。"/>}
     <Tabs tabBarExtraContent={<Flex gap={8}>
-      {canManageTemplate && <Button onClick={() => setTemplateOpen(true)}>平台默认 AI 模板</Button>}
-      <Button disabled={chatReturn.changed} loading={chatReturn.loading} onClick={chatReturn.back}>返回聊天</Button>
-    </Flex>}
+            {canManageTemplate && <Button onClick={() => setTemplateOpen(true)}>平台默认 AI 模板</Button>}
+            <Button disabled={chatReturn.changed} loading={chatReturn.loading} onClick={chatReturn.back}>返回聊天</Button>
+          </Flex>}
           activeKey={active} onChange={value => setTab(value as ModelConfigurationTab)} destroyOnHidden={false} items={[
       {
         key: 'models', label: '模型管理', children: context ? <ModelManager context={context} onUpdated={modelUpdated}
@@ -427,6 +411,8 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
                                                                               ? () => selectCatalogTenant('plans', context.scope.tenantId, true) : undefined}
                                                                             showListFilters
                                                                             workspacePicker={workspacePicker}
+                                                                            renderCreationWorkspacePicker={renderWorkspacePicker}
+                                                                            initiallyCreating={sameScope(creationScope, context.scope)}
                                                                             managementName={workspace?.name}
                                                                             initialModel={exact}
                                                                             executionScope={execution}
@@ -458,14 +444,14 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
       ...(canViewEgress ? [{
         key: 'egress', label: '平台出口策略',
         children: <ModelEgressPolicyEditor userId={userId} canEdit={canManageEgress}
-                                           onSaved={() => setEgressRevision(value => value + 1)}/>,
+          onSaved={() => setEgressRevision(value => value + 1)}/>,
       }] : []),
     ]}/>
     {canManageTemplate && templateOpen && <Modal title="平台默认 AI 模板" open footer={null}
-                                                 onCancel={() => navigation.request(() => setTemplateOpen(false), ['template'])}
-                                                 styles={{body: {maxHeight: '70dvh', overflowY: 'auto'}}}>
+      onCancel={() => navigation.request(() => setTemplateOpen(false), ['template'])}
+      styles={{body: {maxHeight: '70dvh', overflowY: 'auto'}}}>
       <DefaultAiTemplateEditor context={{userId, scope: {tenantId: 'control-admin', workspaceId: 'default-template'}}}
-                               onUpdated={modelUpdated}/>
+        onUpdated={modelUpdated}/>
     </Modal>}
     {targetModel &&
       <ExecutionSpaceDialog userId={userId} preference={directory.preference} tenantId={targetModel.management.tenantId} onClose={() => setTargetModel(null)}

@@ -18,6 +18,10 @@ const id = z.string().min(1).max(256);
 const scopeSchema = z.object({tenantId: id, workspaceId: id});
 const ref = z.object({type: id, id, version: id});
 const version = z.number().int().nonnegative();
+const tenantApprovalRules = z.array(z.object({
+  rate: ref.extend({type: z.literal('rate')}).strict(),
+  limit: z.object({amount: z.string().regex(/^[0-9]{1,18}(\.[0-9]{1,18})?$/), currency: z.string().regex(/^[A-Z]{3}$/)}).strict(),
+}).strict()).max(100);
 const baseSchemas = {
   'assistant-command': assistantCommandSchema,
   'workspace-ai-governance': z.discriminatedUnion('kind', [
@@ -41,7 +45,8 @@ const baseSchemas = {
         rules: z.array(z.object({
           rate: ref,
           limit: z.object({amount: z.union([z.string().min(1), z.number()]), currency: id}).strict()
-        }).strict()).max(100)
+        }).strict()).max(100),
+        tenantApproval: z.object({expectedVersion: version, rules: tenantApprovalRules}).strict().optional()
       }).strict()
     }).strict()
   ]),
@@ -99,10 +104,7 @@ const baseSchemas = {
   }).strict(),
   'tenant-ai-budget-caps': z.object({
     scope: scopeSchema, expectedVersion: version,
-    rules: z.array(z.object({
-      rate: ref.extend({type: z.literal('rate')}).strict(),
-      limit: z.object({amount: z.string().regex(/^[0-9]{1,18}(\.[0-9]{1,18})?$/), currency: z.string().regex(/^[A-Z]{3}$/)}).strict(),
-    }).strict()).max(100),
+    rules: tenantApprovalRules,
   }).strict(),
   'conversation-metadata': z.discriminatedUnion('kind', [
     z.object({

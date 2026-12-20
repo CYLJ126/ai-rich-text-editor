@@ -22,6 +22,22 @@
   margin-top: 12px;
 }
 
+.model-create-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+}
+
+.model-create-form > .model-create-wide {
+  grid-column: 1 / -1;
+}
+
+@container (max-width: 420px) {
+  .model-create-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .personal-models .ant-input-number, .personal-models .ant-select {
   width: 100%;
   min-width: 0;

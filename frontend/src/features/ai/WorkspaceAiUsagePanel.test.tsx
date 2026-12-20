@@ -51,7 +51,7 @@ function panel() {
 
 async function choose() {
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '检查模型使用条件'}));
-  fireEvent.click(await screen.findByText('My model · 个人 · b@v1'));
+  fireEvent.click(await screen.findByText('My model · b@v1'));
 }
 
 it('only reads budget eligibility when an ordinary user inspects a model', async () => {

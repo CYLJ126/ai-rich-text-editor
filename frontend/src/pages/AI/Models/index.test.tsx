@@ -47,16 +47,11 @@ vi.mock('@/services/platform/tenant', () => ({
 }));
 vi.mock('@/features/ai/ModelManager', async original => ({
   ...await original<typeof import('@/features/ai/ModelManager')>(),
-  default: ({
-              context,
-              executionScope,
-              initialModel,
-              onConfigureWorkspace,
-              onUnsafeChange,
-              workspacePicker,
-              onOpenPlans
-            }: EditorProps) =>
+  default: ({context, executionScope, initialModel, onConfigureWorkspace, onUnsafeChange, workspacePicker, onOpenPlans,
+    renderCreationWorkspacePicker, initiallyCreating}: EditorProps) =>
     <>{workspacePicker}<Editor name="模型草稿" onUnsafeChange={onUnsafeChange}/>
+      {renderCreationWorkspacePicker?.({id: 'draft-workspace', disabled: false})}
+      {initiallyCreating && <span>新建草稿空间：{context?.scope.workspaceId}</span>}
       <span>管理：{context?.scope.workspaceId}</span>
       {executionScope && <span>使用：{executionScope.workspaceId}</span>}
       {initialModel && <span>定位：{initialModel.binding.version}</span>}
@@ -66,8 +61,7 @@ vi.mock('@/features/ai/ModelManager', async original => ({
 }));
 vi.mock('@/features/ai/ConnectionManager', () => ({
   default: ({tenantId, onUnsafeChange, toolbarStart}: EditorProps) =>
-    <>{toolbarStart}<span>连接租户：{tenantId}</span><Editor key={tenantId} name="连接草稿"
-                                                            onUnsafeChange={onUnsafeChange}/></>,
+    <>{toolbarStart}<span>连接租户：{tenantId}</span><Editor key={tenantId} name="连接草稿" onUnsafeChange={onUnsafeChange}/></>,
 }));
 vi.mock('@/features/ai/ModelPlanManager', () => ({
   default: ({tenantId, onUnsafeChange, toolbarStart}: EditorProps) =>
@@ -80,6 +74,8 @@ type EditorProps = {
   tenantId?: string; onConfigureWorkspace?: (model: ModelSelection) => void;
   onUnsafeChange?: (value: boolean) => void;
   workspacePicker?: React.ReactNode; toolbarStart?: React.ReactNode; onOpenPlans?: () => void;
+  renderCreationWorkspacePicker?: (props: {id: string; disabled: boolean}) => React.ReactNode;
+  initiallyCreating?: boolean;
 };
 
 function Editor({name, onUnsafeChange}: { name: string; onUnsafeChange?: (value: boolean) => void }) {
@@ -128,14 +124,10 @@ beforeEach(() => {
   vi.mocked(api.getWorkspace).mockImplementation(async scope =>
     ({body: {data: [...spaces, otherSpace].find(space => space.scope.workspaceId === scope.workspaceId
       && space.scope.tenantId === scope.tenantId)}}) as never);
-  vi.mocked(api.browseAccessibleWorkspaces).mockImplementation(async () => ({
-    body: {
-      data: {
-        records: [...spaces, otherSpace].map(space => ({...space, defaultWorkspace: false})),
-        nextCursor: null, exhausted: true,
-      }
-    }
-  }) as never);
+  vi.mocked(api.browseAccessibleWorkspaces).mockImplementation(async () => ({body: {data: {
+    records: [...spaces, otherSpace].map(space => ({...space, defaultWorkspace: false})),
+    nextCursor: null, exhausted: true,
+  }}}) as never);
   vi.mocked(api.browseTenantWorkspaces).mockImplementation(async id => ({body: {data: {
     records: (id === 'other' ? [otherSpace] : [c]).map(space => ({...space, defaultWorkspace: false})),
     nextCursor: null, exhausted: true,
@@ -185,16 +177,23 @@ it('keeps the three tab scopes independent and retains hidden drafts', async () 
   expect(directory.select).not.toHaveBeenCalled();
 });
 
+it('continues creating in the verified workspace selected from the draft', async () => {
+  directory.preference = preference;
+  render(<ModelsPage/>);
+  await screen.findByText('管理：C');
+  await choose('选择模型所属空间', '空间 D');
+  expect(await screen.findByText('新建草稿空间：D')).toBeVisible();
+  expect(api.getWorkspace).toHaveBeenCalledWith(otherSpace.scope, {signal: expect.any(AbortSignal)});
+  expect(screen.getByText('管理：D')).toBeVisible();
+  expect(directory.select).not.toHaveBeenCalled();
+});
+
 it('groups same-named spaces by tenant without using the workspace management list filter', async () => {
   directory.records = [];
-  vi.mocked(api.browseAccessibleWorkspaces).mockResolvedValue({
-    body: {
-      data: {
-        records: [{...a, defaultWorkspace: false}, {...otherSpace, name: a.name, defaultWorkspace: false}],
-        nextCursor: null, exhausted: true,
-      }
-    }
-  } as never);
+  vi.mocked(api.browseAccessibleWorkspaces).mockResolvedValue({body: {data: {
+    records: [{...a, defaultWorkspace: false}, {...otherSpace, name: a.name, defaultWorkspace: false}],
+    nextCursor: null, exhausted: true,
+  }}} as never);
   render(<ModelsPage/>);
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择管理空间'}));
   expect(await screen.findByText('公司一', {selector: '.ant-select-item-group'})).toBeInTheDocument();
@@ -209,9 +208,7 @@ it('groups same-named spaces by tenant without using the workspace management li
 it('withholds the next tenant editor while authorizing it without clearing the model workspace', async () => {
   directory.preference = preference;
   let finish!: (result: Awaited<ReturnType<typeof getTenant>>) => void;
-  const pendingTenant = new Promise<Awaited<ReturnType<typeof getTenant>>>(resolve => {
-    finish = resolve;
-  });
+  const pendingTenant = new Promise<Awaited<ReturnType<typeof getTenant>>>(resolve => {finish = resolve;});
   vi.mocked(getTenant).mockImplementation(async id => id === 'tenant' ? ({body: {data: org}}) as never
     : pendingTenant);
   render(<ModelsPage/>);

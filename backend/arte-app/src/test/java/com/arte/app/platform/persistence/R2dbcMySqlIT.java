@@ -10363,8 +10363,24 @@ class R2dbcMySqlIT {
                             .then(assertModelDispatchDenied(eligible.requireUse(outsideContext, binding, connection)))
                             .then(governance.updateTenantBudgetCaps(ownerAuth, new CommandMeta(RUN + "-m03-approve-budget", RUN),
                                     scope, 0, List.of(budgetRule)))
-                            .then(governance.updateTenantBudgetCaps(ownerAuth, new CommandMeta(RUN + "-m03-reduce-budget", RUN),
-                                    scope, 1, List.of(new AiControlData.BudgetPreset(rateRef, lowered))))
+                            .then(governance.budgetRules(ownerAuth, scope).flatMap(before -> {
+                                var loweredRule = new AiControlData.BudgetPreset(rateRef, lowered);
+                                var tenantApproval = new AiControlData.BudgetRules(scope, List.of(loweredRule), 2);
+                                var overLimit = governance.updateRules(ownerAuth, new CommandMeta(RUN + "-m03-over-cap", RUN),
+                                        scope, before.workspaceVersion(), before.configuration().version(), List.of(budgetRule), tenantApproval);
+                                var save = governance.updateRules(ownerAuth, new CommandMeta(RUN + "-m03-reduce-budget", RUN),
+                                        scope, before.workspaceVersion(), before.configuration().version(), List.of(loweredRule), tenantApproval);
+                                return overLimit.materialize().doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                                                assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode()))
+                                        .then(governance.tenantBudgetCaps(ownerAuth, scope).doOnNext(caps -> {
+                                            assertEquals(1, caps.approval().version());
+                                            assertEquals(List.of(budgetRule), caps.approval().rules());
+                                        })).then(save.doOnNext(receipt -> {
+                                    assertEquals(List.of(loweredRule), receipt.value().configuration().rules());
+                                    assertEquals(tenantApproval, receipt.value().tenantApproval());
+                                    assertEquals(before.workspaceVersion() + 1, receipt.value().workspaceVersion());
+                                })).then(save.doOnNext(receipt -> assertEquals(CommandDeliveryEnum.REPLAYED, receipt.delivery())));
+                            }))
                             .then(account.doOnNext(after -> {
                                 assertEquals(lowered, after.limit());
                                 assertEquals(held, after.held());

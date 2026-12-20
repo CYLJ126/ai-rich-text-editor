@@ -4,8 +4,6 @@ import {Alert, Button, Card, Descriptions, Flex, Input, Select, Tabs, Typography
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
 import {useAiRoute} from '@/features/ai/aiNavigation';
-import ConnectionManager from '@/features/ai/ConnectionManager';
-import ModelPlanManager from '@/features/ai/ModelPlanManager';
 import {AiApiError} from '@/services/arte-ai/request';
 import ConfigurationBoundary, {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
 import ConfigurationTarget from '@/features/configuration/ConfigurationTarget';
@@ -29,7 +27,6 @@ import {
   type TenantType
 } from '@/services/platform/tenant';
 import TenantWorkspaces from './TenantWorkspaces';
-import TenantBudgetCaps from './TenantBudgetCaps';
 import TenantNameEditor from './TenantNameEditor';
 import {type TenantGovernance, useTenantGovernance} from './useTenantGovernance';
 import {configurationReadError, useConfigurationDirectory} from '@/features/configuration/useConfigurationDirectory';
@@ -38,7 +35,7 @@ import './index.css';
 const tenantKey = (tenant: TenantSummary) => tenant.id;
 const roles = ['负责人', '管理员', '成员'];
 const types = ['个人托管', '组织'];
-const tabs = new Set(['overview', 'workspaces', 'policy', 'members', 'ai']);
+const tabs = new Set(['overview', 'workspaces', 'policy', 'members']);
 
 export default function TenantConfigurationPage() {
   const {initialState} = useModel('@@initialState');
@@ -47,9 +44,10 @@ export default function TenantConfigurationPage() {
   if (!userId) return <Alert type="info" title="请登录后管理租户。"/>;
   try {
     const {tenantId, workspaceId, tab} = readConfigurationLocation(search, userId);
-    if (workspaceId || (tab !== undefined && !tabs.has(tab))) throw new Error('租户定位无效，请重新选择。');
-    return <TenantSettings key={JSON.stringify([userId, tenantId, tab])} userId={userId}
-                           initialTenantId={tenantId} initialTab={tab as TenantTab | undefined}/>;
+    const targetTab = tab === 'ai' ? 'policy' : tab;
+    if (workspaceId || (targetTab !== undefined && !tabs.has(targetTab))) throw new Error('租户定位无效，请重新选择。');
+    return <TenantSettings key={JSON.stringify([userId, tenantId, targetTab])} userId={userId}
+                           initialTenantId={tenantId} initialTab={targetTab as TenantTab | undefined}/>;
   } catch (failure) {
     return <Alert type="warning" title={failure instanceof Error ? failure.message : '租户定位无效，请重新选择。'}
                   action={<Button onClick={() => history.replace('/Environment/Tenants')}>打开租户目录</Button>}/>;
@@ -345,8 +343,6 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
     {workspacesAction}
   </>;
   const policyAllowed = detail.actions.includes('tenant:policy:write');
-  const catalogAllowed = detail.actions.includes('tenant:ai-catalog:manage');
-  const budgetApprovalAllowed = detail.actions.includes('tenant:ai-budget:approve');
   return <>
     {error && <Alert type="warning" title={error}/>}
     <Flex align="start" justify="space-between" wrap gap={8}>
@@ -354,7 +350,7 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
       {(tab !== 'policy' || !policyAllowed) &&
         <Button onClick={() => navigation.request(() => setRevision(value => value + 1))}>刷新租户详情</Button>}
     </Flex>
-    <Tabs activeKey={(tab === 'members' && !caps?.manage) || (tab === 'ai' && !catalogAllowed) ? 'overview' : tab}
+    <Tabs activeKey={tab === 'members' && !caps?.manage ? 'overview' : tab}
           onChange={value => setTab(value as TenantTab)} destroyOnHidden={false} items={[
       {
         key: 'overview', label: '概览', children: <Flex vertical gap={12} align="start">
@@ -397,8 +393,6 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
         children: <MembershipPanel target={membershipTarget} targetName={detail.name} version={detail.version}
                                    caps={caps} disabled={blocked}/>
       }] : []),
-      ...(catalogAllowed ? [{key: 'ai', label: 'AI 目录', children: <TenantCatalog userId={userId} tenantId={tenantId} budgetApprovalAllowed={budgetApprovalAllowed}/>}]
-        : []),
       {key: 'workspaces', label: '工作空间', children: <TenantWorkspaces userId={userId} tenantId={tenantId}/>},
       {
         key: 'policy', label: '租户政策', children: policyAllowed
@@ -410,19 +404,4 @@ function TenantDetails({userId, tenantId, initialTab, governance, blocked, works
     ]}/>
     {(tab !== 'policy' || !policyAllowed) && workspacesAction}
   </>;
-}
-
-function TenantCatalog({userId, tenantId, budgetApprovalAllowed}: {userId: string; tenantId: string; budgetApprovalAllowed: boolean}) {
-  const [connectionRevision, setConnectionRevision] = useState(0);
-  const catalogChanged = () => notifyAiConfiguration(userId, {tenantId}, true);
-  return <Tabs destroyOnHidden={false} items={[
-    {key: 'connections', label: '供应商连接', children: <ConnectionManager userId={userId} tenantId={tenantId}
-      onCatalogChanged={() => {
-        setConnectionRevision(revision => revision + 1);
-        catalogChanged();
-      }}/>},
-    {key: 'plans', label: '模型方案与费率', children: <ModelPlanManager userId={userId} tenantId={tenantId}
-      connectionRevision={connectionRevision} onCatalogChanged={catalogChanged}/>},
-    ...(budgetApprovalAllowed ? [{key: 'budget', label: '空间预算审批', children: <TenantBudgetCaps userId={userId} tenantId={tenantId}/>}]: []),
-  ]}/>;
 }

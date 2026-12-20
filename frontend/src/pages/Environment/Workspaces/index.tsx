@@ -8,6 +8,8 @@ import MasterDetailLayout from '@/components/MasterDetailLayout';
 import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
 import DynamicIcon from '@/components/DynamicIcon/MyDynamicIcon';
 import WorkspaceDetailForm from '@/features/workspace/WorkspaceDetailForm';
+import WorkspaceAiGovernanceEditor from '@/features/workspace/WorkspaceAiGovernanceEditor';
+import {notifyAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 import {retainWorkspaceSelection, useCurrentWorkspace, useWorkspaceManagement} from '@/features/workspace/useWorkspace';
 import {readWorkspaceSelection, rememberWorkspaceSelection, workspaceSelectionOrder} from '@/features/workspace/workspaceSelection';
 import {AiApiError} from '@/services/arte-ai/request';
@@ -27,6 +29,7 @@ import {
   verifyAiModel
 } from '@/features/ai/aiNavigation';
 import {getManagedModel} from '@/services/platform/model';
+import {listCatalogWorkspaces} from '@/services/platform/modelPlan';
 import type {AiModel} from '@/services/platform/ai';
 import type {WorkspaceTab} from '@/features/configuration/configurationLocation';
 import {configurationReadError, useConfigurationDirectory} from '@/features/configuration/useConfigurationDirectory';
@@ -39,7 +42,7 @@ const keyOf = (scope: WorkspaceScope) => JSON.stringify([scope.tenantId, scope.w
 const tabs = new Set(['overview', 'ai', 'policy', 'members', 'tags']);
 const tenantKey = (tenant: TenantSummary) => tenant.id;
 const configurationPurpose = 'workspace-configuration-scope';
-type Location = { scope: WorkspaceScope; tab: WorkspaceTab; intent: AiIntent };
+type Location = { scope: WorkspaceScope; tab: WorkspaceTab; intent: AiIntent; budgetApproval: boolean };
 type PreferenceChange = Parameters<ReturnType<typeof useWorkspaceManagement>['updatePreference']>[0];
 
 export default function WorkspaceConfigurationPage() {
@@ -48,9 +51,14 @@ export default function WorkspaceConfigurationPage() {
   const search = useAiRoute();
   if (!userId) return <Alert type="info" title="请登录后管理工作空间。"/>;
   let location: Location | undefined;
-  const tab = new URLSearchParams(search).get('tab');
+  const params = new URLSearchParams(search);
+  const tab = params.get('tab');
   try {
     const intent = parseAiIntent(search, userId);
+    const approval = params.getAll('budgetApproval');
+    if (approval.length > 0 && (approval.length !== 1 || approval[0] !== '1' || !intent.scope || intent.model || tab !== 'ai')) {
+      throw new Error('预算审批定位需要工作空间和 AI 配置页签。');
+    }
     if (tab !== null && !tabs.has(tab)) throw new Error('工作空间页签无效。');
     if (intent.model && (!intent.scope || !intent.management || tab !== 'ai'))
       throw new Error('模型定位需要完整的管理空间、执行空间和 AI 页签。');
@@ -58,7 +66,7 @@ export default function WorkspaceConfigurationPage() {
       throw new Error('执行空间定位不一致。');
     if (intent.returnTo === 'chat' && !intent.chat)
       throw new Error('返回聊天定位缺少原聊天空间。');
-    if (intent.scope) location = {scope: intent.scope, tab: (tab ?? 'overview') as WorkspaceTab, intent};
+    if (intent.scope) location = {scope: intent.scope, tab: (tab ?? 'overview') as WorkspaceTab, intent, budgetApproval: approval.length === 1};
   } catch (failure) {
     return <Alert type="warning" title={failure instanceof Error ? failure.message : '工作空间定位无效，请重新选择。'}
                   action={<Button onClick={() => history.replace('/Environment/Workspaces')}>打开空间目录</Button>}/>;
@@ -88,6 +96,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
   const [focusedModel, setFocusedModel] = useState<AiModel>();
   const chatReturn = useChatReturn(userId, chat?.scope, task?.chat);
   const [target, setTarget] = useState<WorkspaceView | null>(null);
+  const [approvalTarget, setApprovalTarget] = useState<{scope: WorkspaceScope; name: string}>();
   const [locating, setLocating] = useState(!!location);
   const [locationError, setLocationError] = useState('');
   const [initialLocation] = useState(location);
@@ -129,6 +138,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
       alive.current = false;
       autoRead.current?.abort();
       setTarget(null);
+      setApprovalTarget(undefined);
       setCreating(false);
       setClosed(true);
     };
@@ -144,9 +154,18 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
   useEffect(() => {
     if (!initialLocation) return;
     const request = new AbortController();
-    const {scope, tab, intent} = initialLocation;
+    const {scope, tab, intent, budgetApproval} = initialLocation;
     const load = async () => {
-      const {body} = await getWorkspace(scope, {signal: request.signal});
+      const response = await getWorkspace(scope, {signal: request.signal}).catch(async failure => {
+        if (!budgetApproval || !(failure instanceof AiApiError) || ![403, 404].includes(failure.httpStatus)) throw failure;
+        const spaces = await listCatalogWorkspaces(scope.tenantId, {signal: request.signal});
+        const space = spaces.find(item => item.id === scope.workspaceId);
+        if (!space) throw failure;
+        if (!request.signal.aborted && alive.current) setApprovalTarget({scope, name: space.name});
+        return null;
+      });
+      if (!response) return;
+      const {body} = response;
       if (!sameScope(body.data.scope, scope)) throw new Error('空间范围不一致。');
       if (intent.model && intent.management) {
         const [source, focused] = await Promise.all([
@@ -218,6 +237,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
         setTargetTab('overview');
         setTask(undefined);
         setFocusedModel(undefined);
+        setApprovalTarget(undefined);
         setTarget({
           scope, name: operation.request.name, description: operation.request.description,
           version: operation.request.expectedVersion, state: 0, currentRole: 3
@@ -228,6 +248,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
       navigation.request(() => {
         autoStarted.current = true;
         setTarget(null);
+        setApprovalTarget(undefined);
         setInitialTenantId(operation.request.tenantId);
         setCreating(true);
       }, ['workspace-ai', 'space-policy']);
@@ -251,6 +272,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
             setTask(undefined);
             setFocusedModel(undefined);
             setTargetTab(defaultTab);
+            setApprovalTarget(undefined);
             setTarget(item);
             rememberWorkspaceSelection(userId, configurationPurpose, item.scope);
           });
@@ -271,6 +293,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
                       autoStarted.current = true;
                       setInitialTenantId(target?.scope.tenantId ?? '');
                       setTarget(null);
+                      setApprovalTarget(undefined);
                       setTask(undefined);
                       setFocusedModel(undefined);
                       setLocationError('');
@@ -344,6 +367,7 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
             <WorkspaceDetailForm userId={userId} scope={target.scope} tab={targetTab} focusedModel={focusedModel}
                                  showScopeIds
                                  focusBudget={task?.focus === 'budget'}
+                                 focusBudgetSection={initialLocation?.budgetApproval && sameScope(initialLocation.scope, target.scope)}
                                  onClosed={() => {
                                    setTarget(null);
                                    setLocationError('');
@@ -354,6 +378,12 @@ function WorkspaceConfiguration({userId, location, defaultTab}: {
                                    setTarget(null);
                                    setLocationError('当前账号已无法访问此工作空间。');
                                  }}/>
+          </> : approvalTarget ? <>
+            <Typography.Text strong>{approvalTarget.name} · AI 配置</Typography.Text>
+            <WorkspaceAiGovernanceEditor approvalOnly scope={approvalTarget.scope}
+                                         context={{userId, scope: approvalTarget.scope}}
+                                         onUnsafeChange={setFormUnsafe}
+                                         onUpdated={() => notifyAiConfiguration(userId, approvalTarget.scope, true)}/>
           </> : !locating && <Typography.Paragraph>
             从左侧选择工作空间，或点击列表上方的新建按钮。
           </Typography.Paragraph>}

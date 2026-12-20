@@ -10,6 +10,7 @@ import {
   updateDefaultAiPolicy,
 } from '@/services/platform/ai';
 import {type BrowserContext, readOperation, saveOperation} from './storage';
+import {RateLabel, rateDisplayLabel, rateDisplayLabels, rateSelectOption} from './rateDisplay';
 import '../aiManagement.css';
 
 type Props = { context: BrowserContext; onUpdated: () => void; onUnsafeChange?: (unsafe: boolean) => void };
@@ -162,6 +163,10 @@ export default function DefaultAiTemplateEditor({context, onUpdated, onUnsafeCha
   }
 
   const publishedCatalog = catalog?.catalog;
+  const rateCaps = publishedCatalog?.defaults.rateCaps ?? [];
+  const rateLabels = rateDisplayLabels([...(publishedCatalog?.rates ?? []).map(rate => rate.definition),
+    ...rateCaps.map(item => item.rate)]);
+  const capCurrencies = new Map(rateCaps.map(item => [refKey(item.rate), item.limit.currency]));
   return <Flex component="section" vertical gap={12} className="ai-management-panel" aria-label="平台默认 AI 模板">
     <Typography.Paragraph>维护首次空间准备采用的默认开关与费率上限。已有空间保持自己的配置。</Typography.Paragraph>
     {unsafe && <Alert type="warning" title="配置操作无法保存到当前浏览器，请保留本页并确认原操作后再切换。"/>}
@@ -194,12 +199,13 @@ export default function DefaultAiTemplateEditor({context, onUpdated, onUnsafeCha
                                                        });
                                                      }}/></Form.Item>
         <Form.Item label="默认费率批准上限"><Select aria-label="默认费率批准上限" mode="multiple"
+                                                    showSearch={{optionFilterProp: 'searchLabel'}}
                                                     disabled={saving || uncertain || unsafe}
                                                     value={publishedCatalog.defaults.rateCaps.map(item => refKey(item.rate))}
-                                                    options={publishedCatalog.rates.map(rate => ({
-                                                      value: refKey(rate.definition),
-                                                      label: `${rate.definition.id}@${rate.definition.version} · ${(rate.inputPerMillion ?? rate.toolPerCall)?.currency}`
-                                                    }))}
+                                                    options={publishedCatalog.rates.map(rate => rateSelectOption(rate.definition,
+                                                      rateDisplayLabel(rate.definition,
+                                                        (rate.inputPerMillion ?? rate.outputPerMillion ?? rate.toolPerCall)?.currency
+                                                        ?? capCurrencies.get(refKey(rate.definition)), rateLabels)))}
                                                     onChange={keys => {
                                                       setPolicyDirty(true);
                                                       const data = publishedCatalog;
@@ -219,9 +225,9 @@ export default function DefaultAiTemplateEditor({context, onUpdated, onUnsafeCha
                                                         }
                                                       });
                                                     }}/></Form.Item>
-        {publishedCatalog.defaults.rateCaps.map((item, index) => <Form.Item key={refKey(item.rate)}
-                                                                            label={`默认费率上限 · ${item.limit.currency} · ${item.rate.id}@${item.rate.version}`}>
-          <InputNumber aria-label={`默认预算额度 ${item.rate.id}`} stringMode min="0" max="1000000000"
+        {rateCaps.map((item, index) => <Form.Item key={refKey(item.rate)} label={<>默认费率上限 · <RateLabel
+          rate={item.rate} label={rateDisplayLabel(item.rate, item.limit.currency, rateLabels)}/></>}>
+          <InputNumber aria-label={`默认预算额度 ${rateDisplayLabel(item.rate, item.limit.currency, rateLabels)}`} stringMode min="0" max="1000000000"
                        disabled={saving || uncertain || unsafe} value={String(item.limit.amount)} onChange={amount => {
             setPolicyDirty(true);
             const data = publishedCatalog;

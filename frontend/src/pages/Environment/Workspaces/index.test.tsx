@@ -5,7 +5,9 @@ import {history} from '@umijs/max';
 import {ConfigProvider} from 'antd';
 import {getWorkspace} from '@/services/platform/workspace';
 import {getManagedModel} from '@/services/platform/model';
-import {listWorkspaceModelOptions} from '@/services/platform/ai';
+import {getTenantBudgetCaps, getWorkspaceAi, listWorkspaceModelOptions} from '@/services/platform/ai';
+import {listCatalogWorkspaces} from '@/services/platform/modelPlan';
+import {AiApiError} from '@/services/arte-ai/request';
 import {aiLocation, parseAiIntent} from '@/features/ai/aiNavigation';
 import {browseAccessibleTenants} from '@/services/platform/tenant';
 import {retainWorkspaceSelection} from '@/features/workspace/useWorkspace';
@@ -28,11 +30,33 @@ vi.mock('@/features/workspace/useWorkspace', () => ({
   retainWorkspaceSelection: vi.fn(),
 }));
 vi.mock('@/services/platform/model', () => ({getManagedModel: vi.fn()}));
-vi.mock('@/services/platform/ai', () => ({listWorkspaceModelOptions: vi.fn()}));
+vi.mock('@/services/platform/ai', async original => ({
+  ...await original<typeof import('@/services/platform/ai')>(),
+  listWorkspaceModelOptions: vi.fn(), getTenantBudgetCaps: vi.fn(), getWorkspaceAi: vi.fn()
+}));
+vi.mock('@/services/platform/modelPlan', async original => ({
+  ...await original<typeof import('@/services/platform/modelPlan')>(), listCatalogWorkspaces: vi.fn()
+}));
 vi.mock('@/services/platform/tenant', () => ({browseAccessibleTenants: vi.fn()}));
 vi.mock('@/services/platform/workspace', async original => ({
   ...await original<typeof import('@/services/platform/workspace')>(), getWorkspace: vi.fn()
 }));
+
+it('opens only the approval column when a tenant approver is not a member of the target workspace', async () => {
+  const scope = {tenantId: 'tenant', workspaceId: 'approvals-only'};
+  const rate = {type: 'rate', id: 'reviewed-flash', version: 'v1'};
+  window.history.replaceState(null, '', '/Environment/Workspaces?account=alice&tenantId=tenant&workspaceId=approvals-only&tab=ai&budgetApproval=1');
+  vi.mocked(getWorkspace).mockRejectedValue(new AiApiError(403, {}));
+  vi.mocked(listCatalogWorkspaces).mockResolvedValue([{id: scope.workspaceId, name: '部门空间'}]);
+  vi.mocked(getTenantBudgetCaps).mockResolvedValue({approval: {scope, version: 0, rules: []}, rates: [{
+    rate, kind: 'MODEL', currency: 'CNY', configured: false, inputPerMillion: '2', outputPerMillion: '8', toolPerCall: null
+  }]});
+  render(<Page/>);
+  expect(await screen.findByLabelText('租户上限 flash · v1 · CNY')).toBeEnabled();
+  expect(screen.getByText('部门空间 · AI 配置')).toBeVisible();
+  expect(screen.queryByRole('columnheader', {name: '空间额度'})).not.toBeInTheDocument();
+  expect(getWorkspaceAi).not.toHaveBeenCalled();
+});
 vi.mock('@/features/workspace/WorkspaceDetailForm', () => ({
   default: function Detail({
                              scope,

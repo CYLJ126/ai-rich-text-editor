@@ -40,6 +40,7 @@ interface Props {
   onTabChange?: (tab: WorkspaceTab) => void;
   focusedModel?: AiModel;
   focusBudget?: boolean;
+  focusBudgetSection?: boolean;
 }
 
 /** 目标由调用方提供；编辑与新增均不选择聊天空间。换目标时卸载旧草稿与读取。 */
@@ -61,7 +62,7 @@ function Detail({
                   showScopeIds,
                   tab,
                   onTabChange,
-                  focusedModel, focusBudget
+                  focusedModel, focusBudget, focusBudgetSection
                 }: Props) {
   const directory = useWorkspaceManagement(userId);
   const [view, setView] = useState<WorkspaceView>();
@@ -393,6 +394,7 @@ function Detail({
                                                                                         context={context}
                                                                                         focusedModel={focusedModel}
                                                                                         focusBudget={focusBudget}
+                                                                                        focusBudgetSection={focusBudgetSection}
                                                                                         onPolicyField={field => {
                                                                                           setPolicyFocus({field});
                                                                                           (onTabChange ?? setLocalTab)('policy');
