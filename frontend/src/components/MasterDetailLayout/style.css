@@ -20,8 +20,19 @@
 
 .master-detail-toolbar {
   flex-shrink: 0;
+  align-items: center;
   padding: 12px;
   border-bottom: 1px solid var(--ant-color-border-secondary, #eee);
+}
+
+.master-detail-toolbar-start {
+  flex: 0 1 50%;
+  min-width: 0;
+  margin-inline-end: auto;
+}
+
+.master-detail-toolbar-start ~ .ant-btn {
+  flex-shrink: 0;
 }
 
 .master-detail-scroll {

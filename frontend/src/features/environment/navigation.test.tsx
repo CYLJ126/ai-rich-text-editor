@@ -26,11 +26,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it('only links configuration entries assigned to the signed-in account', () => {
-  session.user = {id: 'operator', menus: ['Environment', 'EnvironmentTenants', 'EnvironmentModels', 'EnvironmentPlatformAi']};
+  session.user = {id: 'operator', menus: ['Environment', 'EnvironmentTenants', 'EnvironmentModels']};
   render(<EnvironmentPage/>);
   expect(screen.getByRole('link', {name: '进入租户配置'})).toHaveAttribute('href', '/Environment/Tenants');
   expect(screen.getByRole('link', {name: '进入模型配置'})).toHaveAttribute('href', '/Environment/Models');
-  expect(screen.getByRole('link', {name: '进入AI 出口与策略'})).toHaveAttribute('href', '/Environment/PlatformAi');
   expect(screen.queryByRole('link', {name: '进入工作空间配置'})).not.toBeInTheDocument();
   expect(screen.queryByRole('link', {name: '进入工具配置'})).not.toBeInTheDocument();
 });

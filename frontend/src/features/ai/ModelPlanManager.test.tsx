@@ -67,7 +67,7 @@ it('updates a tenant plan audience with a tenant-scoped recovery request', async
   expect(vi.mocked(api.getModelPlans)).toHaveBeenCalledWith(expect.objectContaining({signal: expect.any(AbortSignal)}), tenantId);
 });
 
-it('shows the tenant catalog by default and filters its plans by the current workspace without reloading it', async () => {
+it('shows the tenant catalog by default and filters by a workspace selected within the plans tab', async () => {
   const tenantId = 'arte-company';
   const operationsPlan = {...managedPlan, remoteModel: 'operations-model', planRef: {...managedPlan.planRef, id: 'reviewed-operations'}};
   view = {...view, tenantId, plans: [managedPlan, operationsPlan], audiences: [
@@ -77,12 +77,15 @@ it('shows the tenant catalog by default and filters its plans by the current wor
   vi.mocked(api.listCatalogWorkspaces).mockResolvedValue([
     {id: 'research', name: '研发空间'}, {id: 'operations', name: '运营空间'},
   ]);
-  const page = render(<ModelPlanManager userId="alice" tenantId={tenantId} workspaceId="research"/>);
+  render(<ModelPlanManager userId="alice" tenantId={tenantId}/>);
   await screen.findByText('适用空间 · 研发空间');
   expect(screen.getByText('适用空间 · 运营空间')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('checkbox', {name: '仅看适用当前空间的方案'}));
+  const filter = screen.getByRole('combobox', {name: '筛选适用空间'});
+  fireEvent.mouseDown(filter);
+  fireEvent.click(await screen.findByText('研发空间', {selector: '.ant-select-item-option-content'}));
   expect(screen.queryByText('适用空间 · 运营空间')).not.toBeInTheDocument();
-  page.rerender(<ModelPlanManager userId="alice" tenantId={tenantId} workspaceId="operations"/>);
+  fireEvent.mouseDown(filter);
+  fireEvent.click(await screen.findByText('运营空间', {selector: '.ant-select-item-option-content'}));
   expect(screen.queryByText('适用空间 · 研发空间')).not.toBeInTheDocument();
   expect(screen.getByText('适用空间 · 运营空间')).toBeInTheDocument();
   expect(api.getModelPlans).toHaveBeenCalledTimes(1);

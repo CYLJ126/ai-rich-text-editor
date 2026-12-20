@@ -57,6 +57,7 @@ interface Props {
   onUseInChat?: () => void;
   useInChatDisabled?: boolean;
   showListFilters?: boolean;
+  workspacePicker?: React.ReactNode;
   managementName?: string;
   reviewedPlansRevision?: number;
   onOpenPlans?: () => void;
@@ -70,6 +71,7 @@ type Fields = Omit<ModelFields, 'planRef' | 'contextWindowTokens' | 'maxOutputTo
 const planOptionLabel = (option: Pick<PublicationOption, 'displayName' | 'planRef' | 'connection'>) =>
   `${option.displayName} · 方案 ${option.planRef.version}（${option.planRef.id}） · 连接 ${option.connection.id}@${option.connection.version}`;
 export const modelAddAction = {key: 'add', label: '添加模型', icon: 'PlusOutlined'};
+export const modelRefreshAction = {key: 'refresh', label: '重新读取模型', icon: 'ReloadOutlined'};
 const stateName = {DRAFT: '草稿', PUBLISHED: '已发布', DISABLED: '已停用'};
 const commandName = {
   create: '创建模型',
@@ -129,7 +131,12 @@ function ModelManager({
                         authorization,
                         onConfigureWorkspace,
                         disabled: blockedByOther = false,
-                        executionScope, showListFilters, managementName, reviewedPlansRevision, onOpenPlans
+                        executionScope,
+                        showListFilters,
+                        workspacePicker,
+                        managementName,
+                        reviewedPlansRevision,
+                        onOpenPlans
                       }: Props) {
   const usageContext = useMemo(() => ({
     userId: context.userId,
@@ -503,17 +510,15 @@ function ModelManager({
   return <MasterDetailLayout
     label="模型管理" style={onBrowse ? {height: '75dvh'} : undefined}
     actions={[
-      ...(!showListFilters ? [{
-        key: 'refresh',
-        label: '重新读取模型',
-        icon: 'ReloadOutlined',
-        loading: vm.loading,
-        disabled: !canMove || vm.closed,
+      {
+        ...modelRefreshAction,
+        loading: !showListFilters && vm.loading,
+        disabled: !canMove || vm.closed || vm.loading,
         onClick: () => {
           void vm.loadList();
           if (vm.selected) void vm.open(vm.selected);
         }
-      }] : []),
+      },
       {
         ...modelAddAction,
         disabled: creating || (!navigation.available && !canMove) || !vm.canCreate,
@@ -534,7 +539,8 @@ function ModelManager({
       void vm.open(key);
     })}
     listHeader={showListFilters && <ModelListControls onFilter={vm.setListFilter}
-                                                  initialFilter={initialFilter} filterKey={filterKey}/>}
+                                                      initialFilter={initialFilter} filterKey={filterKey}
+                                                      workspacePicker={workspacePicker}/>}
     emptyText={vm.loading ? '正在读取模型列表…' : vm.cursor ? '本批没有匹配模型，可以继续加载。' : '没有匹配的可读模型。'}
     listFooter={vm.cursor && <Button loading={vm.loading} disabled={vm.loading}
                                      onClick={() => void vm.loadList(true)}>继续查找可读模型</Button>}
@@ -951,10 +957,11 @@ function ModelManager({
   </MasterDetailLayout>;
 }
 
-export function ModelListControls({onFilter, initialFilter = {}, filterKey}: {
+export function ModelListControls({onFilter, initialFilter = {}, filterKey, workspacePicker}: {
   onFilter?: (query: ModelListFilter) => void;
   initialFilter?: ModelListFilter;
   filterKey?: string;
+  workspacePicker?: React.ReactNode;
 }) {
   const [search, setSearch] = useState(initialFilter.search ?? '');
   const [query, setQuery] = useState(initialFilter);
@@ -980,7 +987,9 @@ export function ModelListControls({onFilter, initialFilter = {}, filterKey}: {
   }
 
   return <div className="model-list-filters">
-    <Input type="search" aria-label="搜索模型名称" placeholder="搜索模型名称" maxLength={100} allowClear
+    <div className="model-list-search">
+      {workspacePicker}
+      <Input type="search" aria-label="搜索模型名称" placeholder="搜索模型名称" maxLength={100} allowClear
            disabled={!onFilter} value={search}
            onChange={event => {
              const value = event.target.value;
@@ -996,6 +1005,7 @@ export function ModelListControls({onFilter, initialFilter = {}, filterKey}: {
              updateFilter({search: event.currentTarget.value.trim() || undefined}, true);
            }}
            onPressEnter={event => updateFilter({search: event.currentTarget.value.trim() || undefined})}/>
+    </div>
     <Select aria-label="筛选模型归属" placeholder="全部归属" allowClear disabled={!onFilter} value={query.modelKind}
             options={[{label: '个人模型', value: 'PERSONAL'}, {label: '租户模型', value: 'TENANT'}]}
             onChange={modelKind => updateFilter({modelKind, search: search.trim() || undefined})}/>

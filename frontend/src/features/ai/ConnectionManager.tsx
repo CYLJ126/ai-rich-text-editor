@@ -17,8 +17,8 @@ import {
 } from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
 import {
-  type ConnectionCommand,
   catalogVersionLabel,
+  type ConnectionCommand,
   connectionRouteKey,
   type ConnectionSettings,
   connectionSettingsSchema,
@@ -35,6 +35,7 @@ type Saved = { scope: { tenantId: string; workspaceId: string }; command: Connec
 type Props = {
   userId: string; tenantId: string; onUnsafeChange?: (unsafe: boolean) => void; egressRevision?: number;
   onCatalogChanged?: () => void;
+  toolbarStart?: React.ReactNode;
 };
 type ConnectionForm = Omit<ConnectionSettings, 'providerId' | 'protocol'> & { route: string };
 
@@ -51,7 +52,7 @@ export default function ConnectionManager(props: Props) {
   return <Manager key={JSON.stringify([props.userId, props.tenantId])} {...props}/>;
 }
 
-function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogChanged}: Props) {
+function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogChanged, toolbarStart}: Props) {
   const context = useMemo(() => ({userId, scope: {tenantId, workspaceId: 'connections'}}), [userId, tenantId]);
   const [restored] = useState(() => readOperation<Saved>(context, 'connection-configuration', ''));
   const pendingRef = useRef<Operation<Saved> | null>(restored.value);
@@ -295,6 +296,7 @@ function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogCha
 
   return <MasterDetailLayout
     label="数据库连接管理"
+    toolbarStart={toolbarStart}
     actions={[
       {
         key: 'refresh',

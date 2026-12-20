@@ -270,12 +270,5 @@ VALUES ('rbac', 'grant', '管理授权', 1, '可分配任意角色和操作权�
 INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
 VALUES ('admin', 'rbac:grant', 'user_to_operation', 'system', CURRENT_TIMESTAMP);
 
--- section: platform-ai-egress-menu
-INSERT INTO arte_rbac_menu (menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag, row_version, create_by, create_time, update_by, update_time)
-SELECT 'EnvironmentPlatformAi', 'AI 出口与策略', 'SafetyCertificateOutlined', '/Environment/PlatformAi', id, 5, 1, '查看或维护平台模型出口策略', '1', 0, 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP FROM arte_rbac_menu WHERE menu_code = 'Environment' AND menu_url = '/Environment' AND father_id IS NULL AND NOT EXISTS (SELECT 1 FROM arte_rbac_menu existing WHERE existing.menu_code = 'EnvironmentPlatformAi' OR existing.menu_url = '/Environment/PlatformAi');
-
-INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
-SELECT 'admin', 'EnvironmentPlatformAi', 'role_to_menu', 'system', CURRENT_TIMESTAMP WHERE EXISTS (SELECT 1 FROM arte_rbac_role WHERE role_code = 'admin') AND EXISTS (SELECT 1 FROM arte_rbac_menu WHERE menu_code = 'EnvironmentPlatformAi' AND menu_url = '/Environment/PlatformAi') AND NOT EXISTS (SELECT 1 FROM arte_rbac_relation WHERE source = 'admin' AND target = 'EnvironmentPlatformAi' AND binding_type = 'role_to_menu');
-
 INSERT INTO arte_rbac_menu_operation (menu_code, operation_code, operation_name, status, description, row_version, create_by, create_time, update_by, update_time)
 SELECT 'aiSecurity', 'viewEgress', '查看平台 AI 出口', 1, '读取平台模型出口白名单', 0, 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM arte_rbac_menu_operation WHERE menu_code = 'aiSecurity' AND operation_code = 'viewEgress');

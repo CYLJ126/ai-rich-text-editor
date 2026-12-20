@@ -63,3 +63,11 @@ it('does not mark another top tab active while routing is blocked', async () => 
   act(() => history.replace('/Environment/Models'));
   expect(drop).not.toHaveBeenCalled();
 });
+
+it('reuses the model configuration tab when opening the egress tab directly', async () => {
+  render(<TabsLayout/>);
+  await screen.findByRole('tab', {name: /Models/});
+  act(() => history.push('/Environment/Models?tab=egress'));
+  expect(screen.getAllByRole('tab', {name: /Models/})).toHaveLength(1);
+  expect(screen.getByRole('tab', {name: /Models/})).toHaveAttribute('aria-selected', 'true');
+});

@@ -597,7 +597,7 @@ it('resets pagination when search changes without losing an open model draft', a
   fireEvent.change(screen.getByRole('textbox', {name: '模型展示名称'}), {target: {value: '保留的草稿'}});
   const search = screen.getByRole('searchbox', {name: '搜索模型名称'});
   const requests = vi.mocked(api.listManagedModels).mock.calls.length;
-  expect(screen.queryByRole('button', {name: '重新读取模型'})).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '重新读取模型'})).toBeDisabled();
   expect(screen.queryByRole('button', {name: 'search'})).not.toBeInTheDocument();
   fireEvent.change(search, {target: {value: '目'}});
   fireEvent.change(search, {target: {value: '目标'}});
@@ -623,6 +623,15 @@ it('applies ownership and status filters immediately after selection', async () 
   await selectFilter('筛选模型归属', '个人模型');
   expect(api.listManagedModels).toHaveBeenLastCalledWith(scope, null, expect.anything(), {modelKind: 'PERSONAL'});
   await selectFilter('筛选模型状态', '已发布');
+  expect(api.listManagedModels).toHaveBeenLastCalledWith(scope, null, expect.anything(), {
+    modelKind: 'PERSONAL',
+    state: 'PUBLISHED'
+  });
+  const refresh = screen.getByRole('button', {name: '重新读取模型'});
+  await waitFor(() => expect(refresh).toBeEnabled());
+  const requests = vi.mocked(api.listManagedModels).mock.calls.length;
+  fireEvent.click(refresh);
+  expect(api.listManagedModels).toHaveBeenCalledTimes(requests + 1);
   expect(api.listManagedModels).toHaveBeenLastCalledWith(scope, null, expect.anything(), {
     modelKind: 'PERSONAL',
     state: 'PUBLISHED'

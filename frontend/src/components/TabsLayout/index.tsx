@@ -214,7 +214,8 @@ const TabsLayout: React.FC = () => {
   // 根据路径生成标签页信息
   const generateTabInfo = (pathname: string, search?: string): TabItem => {
     const identityPath = getTabIdentityPath(pathname, search);
-    const reusesManagementTab = identityPath !== pathname;
+    const reusesManagementTab = identityPath !== pathname
+      || (pathname === '/Environment/Models' && new URLSearchParams(search).get('tab') === 'egress');
     const key = reusesManagementTab
       ? identityPath
       : `${pathname}${search || ''}`;

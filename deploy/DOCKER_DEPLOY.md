@@ -262,24 +262,20 @@ the [migration tool](../materials/migration/README.md#新库发布与历史导�
 Configure a separate Redis session namespace for the new application. Complete import verification and validate
 login, authorization, and session revocation before opening the new application to users.
 
-### Account session cutover
+### Account session readiness
 
-For an in-place upgrade of an existing database, use a maintenance window and plan for all users to sign in again.
+For an existing database, run `./mysql/upgrade-rbac-sessions.sh --check DB [mysql client options]` before deployment.
+Use a MySQL client option file for credentials. The check reads the account security epoch, its nonnegative constraint,
+and the structured audit column from the schema. Fresh databases receive these definitions from the initialization
+manifest.
 
-1. Stop routing protected requests and pause account writers. Drain in-flight requests and verify that every old
-   application process is out of rotation. Capture a database backup and record the application build and session namespace.
-2. Against the reviewed MySQL schema, run `./mysql/upgrade-rbac-sessions.sh --apply-after-drain DB [mysql client options]`.
-   Use a MySQL client option file for credentials. The script validates schema drift and can be run again after partial DDL completion.
-   `./mysql/upgrade-rbac-sessions.sh --check DB [mysql client options]` checks the resulting schema without writing it.
-3. Start every node from the session-aware build and check that all use the same `ARTE_RBAC_SESSION_NAMESPACE`
-   and single-login configuration. Compose checks each node over loopback for access to the account and audit columns
-   on writable MySQL and for Redis session script access. The Redis ACL must permit the probe key in the `v2:`
-   session namespace. Use `--check` for full schema validation and retain the ingress drain until the acceptance
-   checks pass. On a closed test ingress, verify that pre-cutover sessions fail, fresh login works,
-   and a committed password change revokes both nodes. Restore traffic after those checks pass.
-4. Keep protected traffic closed if the procedure fails. Resume only with a build that enforces account security epochs.
-   After restoring an older database backup, reconcile account security facts and use a fresh session namespace on all nodes
-   before resuming traffic. Leave the affected ingress closed if the authoritative facts cannot be verified.
+All nodes must use the same `ARTE_RBAC_SESSION_NAMESPACE` and single-login configuration. Compose checks each node over
+loopback for access to the account and audit columns on writable MySQL and for Redis session script access. The Redis
+ACL must permit the probe key in the `v2:` session namespace. On a closed test ingress, verify that fresh login works
+and a committed password change revokes sessions on both nodes.
+
+After restoring an older database backup, reconcile account security facts and use a fresh session namespace on all
+nodes before resuming traffic. Leave the affected ingress closed if the authoritative facts cannot be verified.
 
     docker compose pull
     docker compose -f docker-compose.yml -f docker-compose.logging.yml up -d --wait

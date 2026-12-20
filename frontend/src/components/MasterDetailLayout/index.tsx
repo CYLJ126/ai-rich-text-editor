@@ -29,6 +29,7 @@ interface Props {
   actions: MasterDetailAction[];
   items: MasterDetailItem[];
   listContent?: React.ReactNode;
+  toolbarStart?: React.ReactNode;
   selectedKey?: string;
   detailScrollKey?: string;
   onSelect: (key: string) => void;
@@ -44,7 +45,12 @@ interface Props {
  */
 export default function MasterDetailLayout({
                                              label, style, actions, items, selectedKey, detailScrollKey, onSelect,
-                                             listHeader, listFooter, listContent, emptyText = '暂无记录', children
+                                             toolbarStart,
+                                             listHeader,
+                                             listFooter,
+                                             listContent,
+                                             emptyText = '暂无记录',
+                                             children
                                            }: Props) {
   const editor = React.useRef<HTMLDivElement>(null);
   const [vertical, setVertical] = React.useState(() => window.matchMedia('(max-width: 640px)').matches);
@@ -66,8 +72,9 @@ export default function MasterDetailLayout({
     <Splitter orientation={vertical ? 'vertical' : 'horizontal'}>
       <Splitter.Panel defaultSize="30%" min="20%" max="80%">
         <div className="master-detail-directory">
-          {actions.length > 0 &&
+          {(toolbarStart || actions.length > 0) &&
             <Flex className="master-detail-toolbar" gap={8} role="toolbar" aria-label={`${label}操作`}>
+              {toolbarStart && <div className="master-detail-toolbar-start">{toolbarStart}</div>}
               {/* 左侧上方操作图标 */}
               {actions.map(action =>
                 <Tooltip key={action.key} title={action.label}>

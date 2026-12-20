@@ -9,7 +9,8 @@ import ModelSharingPage from '@/pages/AI/ModelSharing';
 import * as coordination from '@/features/workspace/useWorkspace';
 import * as api from '@/services/platform/workspace';
 import {AiApiError} from '@/services/arte-ai/request';
-import {listWorkspaceModelOptions, type ModelSelection} from '@/services/platform/ai';
+import {getConfigurationCapabilities, listWorkspaceModelOptions, type ModelSelection} from '@/services/platform/ai';
+import {getEgressPolicy, updateEgressPolicy} from '@/services/platform/modelEgress';
 import {browseAccessibleTenants, getTenant, type TenantDetail} from '@/services/platform/tenant';
 import {aiLocation, parseAiIntent} from '@/features/ai/aiNavigation';
 import {workspaceStorageKey, writeValue} from '@/features/ai/storage';
@@ -29,39 +30,56 @@ vi.mock('@/features/workspace/useWorkspace', () => ({
 }));
 vi.mock('@/services/platform/workspace', async original => ({
   ...await original<typeof import('@/services/platform/workspace')>(),
-  getWorkspace: vi.fn(), browseTenantWorkspaces: vi.fn(),
+  getWorkspace: vi.fn(), browseAccessibleWorkspaces: vi.fn(), browseTenantWorkspaces: vi.fn(),
 }));
 vi.mock('@/services/platform/ai', async original => ({
   ...await original<typeof import('@/services/platform/ai')>(),
+  getConfigurationCapabilities: vi.fn(),
   listWorkspaceModelOptions: vi.fn(),
+}));
+vi.mock('@/services/platform/modelEgress', async original => ({
+  ...await original<typeof import('@/services/platform/modelEgress')>(),
+  getEgressPolicy: vi.fn(),
+  updateEgressPolicy: vi.fn(),
 }));
 vi.mock('@/services/platform/tenant', () => ({
   browseAccessibleTenants: vi.fn(), getTenant: vi.fn(),
 }));
 vi.mock('@/features/ai/ModelManager', async original => ({
   ...await original<typeof import('@/features/ai/ModelManager')>(),
-  default: ({context, executionScope, initialModel, onConfigureWorkspace, onUnsafeChange}: EditorProps) =>
-    <><Editor name="模型草稿" onUnsafeChange={onUnsafeChange}/>
+  default: ({
+              context,
+              executionScope,
+              initialModel,
+              onConfigureWorkspace,
+              onUnsafeChange,
+              workspacePicker,
+              onOpenPlans
+            }: EditorProps) =>
+    <>{workspacePicker}<Editor name="模型草稿" onUnsafeChange={onUnsafeChange}/>
       <span>管理：{context?.scope.workspaceId}</span>
       {executionScope && <span>使用：{executionScope.workspaceId}</span>}
       {initialModel && <span>定位：{initialModel.binding.version}</span>}
+      {onOpenPlans && <button type="button" onClick={onOpenPlans}>前往模型方案与费率</button>}
       {onConfigureWorkspace &&
         <button type="button" onClick={() => onConfigureWorkspace(exact)}>选择执行空间</button>}</>,
 }));
 vi.mock('@/features/ai/ConnectionManager', () => ({
-  default: ({tenantId, onUnsafeChange}: EditorProps) =>
-    <><span>连接租户：{tenantId}</span><Editor key={tenantId} name="连接草稿" onUnsafeChange={onUnsafeChange}/></>,
+  default: ({tenantId, onUnsafeChange, toolbarStart}: EditorProps) =>
+    <>{toolbarStart}<span>连接租户：{tenantId}</span><Editor key={tenantId} name="连接草稿"
+                                                            onUnsafeChange={onUnsafeChange}/></>,
 }));
 vi.mock('@/features/ai/ModelPlanManager', () => ({
-  default: ({tenantId, workspaceId, onUnsafeChange}: EditorProps) =>
-    <><span>方案租户：{tenantId}</span><span>方案预览空间：{workspaceId}</span>
+  default: ({tenantId, onUnsafeChange, toolbarStart}: EditorProps) =>
+    <>{toolbarStart}<span>方案租户：{tenantId}</span>
       <Editor key={tenantId} name="费率草稿" onUnsafeChange={onUnsafeChange}/></>,
 }));
 
 type EditorProps = {
   executionScope?: api.WorkspaceScope; context?: { scope: api.WorkspaceScope }; initialModel?: ModelSelection;
-  tenantId?: string; workspaceId?: string; onConfigureWorkspace?: (model: ModelSelection) => void;
+  tenantId?: string; onConfigureWorkspace?: (model: ModelSelection) => void;
   onUnsafeChange?: (value: boolean) => void;
+  workspacePicker?: React.ReactNode; toolbarStart?: React.ReactNode; onOpenPlans?: () => void;
 };
 
 function Editor({name, onUnsafeChange}: { name: string; onUnsafeChange?: (value: boolean) => void }) {
@@ -84,6 +102,10 @@ const org: TenantDetail = {
 };
 const otherOrg: TenantDetail = {...org, id: 'other', name: '公司二'};
 const preference = {defaultScope: a.scope, startupScope: c.scope, lastScope: b.scope, favorites: [], version: 0};
+const platformCapabilities = {
+  available: true, manageConnections: false, managePlans: false, manageDefaultTemplate: false,
+  manageEgress: false, viewEgress: false,
+};
 let user: { id: string; menus?: string[] } | null;
 let directory: Pick<ReturnType<typeof coordination.useWorkspaceDirectory>, 'current' | 'records' | 'loading' | 'exhausted'
   | 'cursorExpired' | 'nextCursor' | 'error' | 'select' | 'load' | 'loadMore' | 'loaded' | 'preference'>;
@@ -94,7 +116,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/Environment/Models');
   user = {id: 'operator', menus: ['EnvironmentWorkspaces']};
   directory = {
-    current: a, records: spaces.map(space => ({...space, defaultWorkspace: false})),
+    current: a, records: [...spaces, otherSpace].map(space => ({...space, defaultWorkspace: false})),
     loading: false, exhausted: true, cursorExpired: false, nextCursor: null, error: null,
     loaded: true, preference: null,
     select: vi.fn(), load: vi.fn(), loadMore: vi.fn()
@@ -106,11 +128,20 @@ beforeEach(() => {
   vi.mocked(api.getWorkspace).mockImplementation(async scope =>
     ({body: {data: [...spaces, otherSpace].find(space => space.scope.workspaceId === scope.workspaceId
       && space.scope.tenantId === scope.tenantId)}}) as never);
+  vi.mocked(api.browseAccessibleWorkspaces).mockImplementation(async () => ({
+    body: {
+      data: {
+        records: [...spaces, otherSpace].map(space => ({...space, defaultWorkspace: false})),
+        nextCursor: null, exhausted: true,
+      }
+    }
+  }) as never);
   vi.mocked(api.browseTenantWorkspaces).mockImplementation(async id => ({body: {data: {
     records: (id === 'other' ? [otherSpace] : [c]).map(space => ({...space, defaultWorkspace: false})),
     nextCursor: null, exhausted: true,
   }}}) as never);
   vi.mocked(listWorkspaceModelOptions).mockResolvedValue({body: {data: {items: [exact], nextCursor: null}}} as never);
+  vi.mocked(getConfigurationCapabilities).mockResolvedValue(platformCapabilities);
   vi.mocked(coordination.registerWorkspaceGuard).mockImplementation(() => () => {
   });
 });
@@ -122,7 +153,7 @@ async function choose(label: string, option: string) {
   fireEvent.click(await screen.findByText(option, {selector: '.ant-select-item-option-content'}));
 }
 
-it('shares one space picker across tabs and retains the tenant directory draft on a space change', async () => {
+it('keeps the three tab scopes independent and retains hidden drafts', async () => {
   render(<ModelsPage/>);
   expect(screen.queryByLabelText('模型草稿')).not.toBeInTheDocument();
   const addModel = screen.getByRole('button', {name: '添加模型'});
@@ -134,46 +165,111 @@ it('shares one space picker across tabs and retains the tenant directory draft o
   await screen.findByText('管理：B');
   await tab('供应商连接');
   expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual(['模型管理', '供应商连接', '模型方案与费率']);
-  expect(screen.getByText('连接租户：tenant')).toBeInTheDocument();
+  await screen.findByText('连接租户：tenant');
+  expect(screen.queryByRole('combobox', {name: '选择管理空间'})).not.toBeInTheDocument();
+  await choose('选择租户', '公司二');
+  await screen.findByText('连接租户：other');
   fireEvent.change(screen.getByLabelText('连接草稿'), {target: {value: '连接未保存'}});
-  expect(screen.getAllByRole('combobox', {name: '选择管理空间'})).toHaveLength(1);
+  await tab('模型管理');
+  expect(screen.queryByRole('combobox', {name: '选择租户'})).not.toBeInTheDocument();
   await choose('选择管理空间', '空间 C');
   await waitFor(() => expect(api.getWorkspace).toHaveBeenCalledWith(c.scope, {signal: expect.any(AbortSignal)}));
+  expect(screen.queryByText('处理当前配置后继续')).not.toBeInTheDocument();
+  await tab('供应商连接');
+  expect(screen.getByText('连接租户：other')).toBeVisible();
   expect(screen.getByLabelText('连接草稿')).toHaveValue('连接未保存');
   await tab('模型方案与费率');
-  expect(screen.getByText('方案租户：tenant')).toBeInTheDocument();
-  await screen.findByText('方案预览空间：C');
+  expect(await screen.findByText('方案租户：tenant')).toBeVisible();
   await tab('模型管理');
   expect(screen.getByText('管理：C')).toBeInTheDocument();
-  expect(getTenant).toHaveBeenCalledExactlyOnceWith('tenant', {signal: expect.any(AbortSignal)});
   expect(directory.select).not.toHaveBeenCalled();
 });
 
-it('clears the model scope and tenant editors while authorizing the next tenant', async () => {
+it('groups same-named spaces by tenant without using the workspace management list filter', async () => {
+  directory.records = [];
+  vi.mocked(api.browseAccessibleWorkspaces).mockResolvedValue({
+    body: {
+      data: {
+        records: [{...a, defaultWorkspace: false}, {...otherSpace, name: a.name, defaultWorkspace: false}],
+        nextCursor: null, exhausted: true,
+      }
+    }
+  } as never);
+  render(<ModelsPage/>);
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '选择管理空间'}));
+  expect(await screen.findByText('公司一', {selector: '.ant-select-item-group'})).toBeInTheDocument();
+  expect(screen.getByText('公司二', {selector: '.ant-select-item-group'})).toBeInTheDocument();
+  const duplicateOptions = screen.getAllByText(a.name, {selector: '.ant-select-item-option-content'});
+  expect(duplicateOptions).toHaveLength(2);
+  fireEvent.click(duplicateOptions[1]);
+  expect(await screen.findByText('管理：D')).toBeVisible();
+  expect(api.getWorkspace).toHaveBeenCalledWith(otherSpace.scope, {signal: expect.any(AbortSignal)});
+});
+
+it('withholds the next tenant editor while authorizing it without clearing the model workspace', async () => {
   directory.preference = preference;
   let finish!: (result: Awaited<ReturnType<typeof getTenant>>) => void;
+  const pendingTenant = new Promise<Awaited<ReturnType<typeof getTenant>>>(resolve => {
+    finish = resolve;
+  });
   vi.mocked(getTenant).mockImplementation(async id => id === 'tenant' ? ({body: {data: org}}) as never
-    : new Promise(resolve => {finish = resolve;}));
+    : pendingTenant);
   render(<ModelsPage/>);
   await tab('供应商连接');
   await screen.findByText('连接租户：tenant');
   await choose('选择租户', '公司二');
   expect(screen.queryByText('连接租户：tenant')).not.toBeInTheDocument();
-  expect(screen.queryByLabelText('模型草稿')).not.toBeInTheDocument();
+  expect(screen.getByText('正在核验租户目录权限。')).toBeVisible();
+  await tab('模型管理');
+  expect(await screen.findByText('管理：C')).toBeVisible();
   await act(async () => finish({body: {data: otherOrg}} as never));
+  await tab('供应商连接');
   await screen.findByText('连接租户：other');
+  await tab('模型管理');
   await choose('选择管理空间', '空间 D');
+  expect(await screen.findByText('管理：D')).toBeVisible();
   await tab('模型方案与费率');
-  expect(screen.getByText('方案租户：other')).toBeInTheDocument();
-  await screen.findByText('方案预览空间：D');
-  expect(api.browseTenantWorkspaces).toHaveBeenCalledWith('other', null, '', expect.anything());
+  expect(await screen.findByText('方案租户：other')).toBeVisible();
+  expect(api.browseTenantWorkspaces).not.toHaveBeenCalled();
   expect(directory.current).toBe(a);
+});
+
+it('opens the model draft tenant from the plans shortcut but restores the last catalog on ordinary tab clicks', async () => {
+  directory.preference = preference;
+  render(<ModelsPage/>);
+  await tab('模型方案与费率');
+  await screen.findByText('方案租户：tenant');
+  await choose('选择租户', '公司二');
+  await screen.findByText('方案租户：other');
+  await tab('模型管理');
+  await tab('模型方案与费率');
+  expect(screen.getByText('方案租户：other')).toBeVisible();
+  await tab('模型管理');
+  fireEvent.click(await screen.findByRole('button', {name: '前往模型方案与费率'}));
+  expect(await screen.findByText('方案租户：tenant')).toBeVisible();
+});
+
+it('restores each catalog tenant independently after reopening', async () => {
+  const page = render(<ModelsPage/>);
+  await tab('供应商连接');
+  await screen.findByText('连接租户：tenant');
+  await choose('选择租户', '公司二');
+  await screen.findByText('连接租户：other');
+  await tab('模型方案与费率');
+  await screen.findByText('方案租户：tenant');
+  page.unmount();
+  render(<ModelsPage/>);
+  await tab('供应商连接');
+  expect(await screen.findByText('连接租户：other')).toBeVisible();
+  await tab('模型方案与费率');
+  expect(await screen.findByText('方案租户：tenant')).toBeVisible();
 });
 
 it('guards a tenant switch while its connection editor has an unsaved draft', async () => {
   directory.preference = preference;
   render(<ModelsPage/>);
   await tab('供应商连接');
+  await screen.findByText('连接租户：tenant');
   fireEvent.change(screen.getByLabelText('连接草稿'), {target: {value: '连接未保存'}});
   await choose('选择租户', '公司二');
   expect(screen.getByText('处理当前配置后继续')).toBeInTheDocument();
@@ -186,12 +282,12 @@ it('does not mount tenant editors when the tenant permission is denied or unavai
   vi.mocked(getTenant).mockResolvedValue({body: {data: {...org, actions: ['tenant:read', 'tenant:policy:write']}}} as never);
   const first = render(<ConnectionsPage/>);
   await screen.findByText('当前账号没有此租户的 AI 目录管理权限。');
-  expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual(['模型管理']);
+  expect(screen.getByRole('combobox', {name: '选择租户'})).toBeVisible();
   expect(screen.queryByLabelText('连接草稿')).not.toBeInTheDocument();
   first.unmount();
   vi.mocked(getTenant).mockRejectedValue(new Error('offline'));
   render(<ModelPlansPage/>);
-  await screen.findByText('租户目录权限暂不可核验，请重试。');
+  await screen.findByRole('button', {name: '重新核验租户权限'});
   expect(screen.queryByLabelText('费率草稿')).not.toBeInTheDocument();
 });
 
@@ -247,12 +343,61 @@ it('keeps a manual space selection made while the preferences are loading', asyn
   expect(api.getWorkspace).toHaveBeenCalledExactlyOnceWith(b.scope, {signal: expect.any(AbortSignal)});
 });
 
-it('redirects the platform egress link to the dedicated platform page', () => {
+it('hides the egress tab and does not read the whitelist without platform permission', async () => {
   window.history.replaceState(null, '', '/Environment/Models?tab=egress');
   render(<ModelsPage/>);
-  expect(history.replace).toHaveBeenCalledWith('/Environment/PlatformAi');
+  await screen.findByText('当前账号没有平台出口策略权限。');
+  expect(screen.queryByRole('tab', {name: '平台出口策略'})).not.toBeInTheDocument();
+  expect(getEgressPolicy).not.toHaveBeenCalled();
+});
+
+it('opens the whitelist as a read-only tab without a selected management workspace', async () => {
+  window.history.replaceState(null, '', '/Environment/Models?tab=egress');
+  vi.mocked(getConfigurationCapabilities).mockResolvedValue({...platformCapabilities, viewEgress: true});
+  vi.mocked(getEgressPolicy).mockResolvedValue({version: 3, origins: ['https://fixture.example']});
+  render(<ModelsPage/>);
+  expect(await screen.findByText('当前策略版本 3 · 1 个 origin')).toBeVisible();
+  expect(screen.getByRole('tab', {name: '平台出口策略', selected: true})).toBeVisible();
+  const policy = screen.getByRole('textbox', {name: '模型出口 origin 白名单'});
+  expect(policy).toHaveAttribute('readonly');
+  expect(policy).toHaveValue('https://fixture.example');
+  expect(screen.queryByRole('button', {name: '保存策略'})).not.toBeInTheDocument();
   expect(api.getWorkspace).not.toHaveBeenCalled();
-  expect(getTenant).not.toHaveBeenCalled();
+  expect(history.replace).not.toHaveBeenCalled();
+});
+
+it('lets a platform maintainer save from the last tab and keeps the egress draft when switching tenants', async () => {
+  directory.preference = preference;
+  vi.mocked(getConfigurationCapabilities).mockResolvedValue({...platformCapabilities, manageEgress: true});
+  const origins = ['https://fixture.example'];
+  vi.mocked(getEgressPolicy).mockResolvedValueOnce({version: 0, origins: []}).mockResolvedValue({version: 1, origins});
+  vi.mocked(updateEgressPolicy).mockResolvedValue({version: 1, origins});
+  render(<ModelsPage/>);
+  await screen.findByRole('tab', {name: '模型方案与费率'});
+  expect(screen.getAllByRole('tab').map(item => item.textContent))
+    .toEqual(['模型管理', '供应商连接', '模型方案与费率', '平台出口策略']);
+  await tab('平台出口策略');
+  const editor = await screen.findByRole('textbox', {name: '模型出口 origin 白名单'});
+  await waitFor(() => expect(editor).toBeEnabled());
+  fireEvent.change(editor, {target: {value: origins[0]}});
+  await tab('供应商连接');
+  await screen.findByText('连接租户：tenant');
+  await choose('选择租户', '公司二');
+  expect(screen.queryByText('处理当前配置后继续')).not.toBeInTheDocument();
+  await tab('平台出口策略');
+  expect(editor).toHaveValue(origins[0]);
+  expect(getEgressPolicy).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', {name: '保存策略'}));
+  fireEvent.click(await screen.findByRole('button', {name: '确认保存'}));
+  expect(await screen.findByText('策略版本 1 已保存。')).toBeInTheDocument();
+  expect(updateEgressPolicy).toHaveBeenCalledWith({expectedVersion: 0, origins}, expect.any(String));
+});
+
+it('keeps the default template action available with its own permission', async () => {
+  vi.mocked(getConfigurationCapabilities).mockResolvedValue({...platformCapabilities, manageDefaultTemplate: true});
+  render(<ModelsPage/>);
+  expect(await screen.findByRole('button', {name: '平台默认 AI 模板'})).toBeVisible();
+  expect(screen.queryByRole('tab', {name: '平台出口策略'})).not.toBeInTheDocument();
 });
 
 it('guards leaving a dirty model when returning to the original chat', async () => {

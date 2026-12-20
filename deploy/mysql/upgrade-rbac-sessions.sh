@@ -1,23 +1,12 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -lt 2 ] || [ -z "$2" ]; then
-    echo "Usage: $0 --check|--apply-after-drain DATABASE [mysql client options]" >&2
+if [ "$#" -lt 2 ] || [ "$1" != "--check" ] || [ -z "$2" ]; then
+    echo "Usage: $0 --check DATABASE [mysql client options]" >&2
     exit 2
 fi
-mode=$1
 database=$2
 shift 2
-
-case "$mode" in
-    --apply-after-drain)
-        mysql_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-        migration="$mysql_dir/../../backend/arte-app/scripts/arte-rbac-session-upgrade-mysql.sql"
-        mysql "$@" --batch --skip-force --database="$database" < "$migration"
-        ;;
-    --check) ;;
-    *) echo 'Use --check or --apply-after-drain.' >&2; exit 2 ;;
-esac
 
 ready=$(mysql "$@" --batch --skip-force --skip-column-names --database="$database" <<'SQL'
 SELECT

@@ -16,13 +16,18 @@ import {
   Typography
 } from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
-import {catalogVersionLabel, connectionRouteKey, type ConnectionView, getConnections} from '@/services/platform/connection';
+import {
+  catalogVersionLabel,
+  connectionRouteKey,
+  type ConnectionView,
+  getConnections
+} from '@/services/platform/connection';
 import {
   getModelPlans,
   listCatalogWorkspaces,
+  type ManagedModelPlan,
   type ModelPlanAudience,
   type ModelPlanAudienceCommand,
-  type ManagedModelPlan,
   type ModelPlanCommand,
   type ModelPlanSettings,
   modelPlanSettingsSchema,
@@ -33,7 +38,7 @@ import {
   setModelPlanEnabled
 } from '@/services/platform/modelPlan';
 import {refKey} from '@/services/platform/ai';
-import {type Operation, readOperation, saveOperation} from './storage';
+import {type Operation, readOperation, readValue, saveOperation, storageKey, writeValue} from './storage';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 import './configurationStateToggle.css';
 
@@ -56,7 +61,7 @@ type Props = {
   userId: string; tenantId: string; onUnsafeChange?: (value: boolean) => void;
   connectionRevision?: number;
   onCatalogChanged?: () => void;
-  workspaceId?: string;
+  toolbarStart?: React.ReactNode;
 };
 const defaults = {
   currency: 'CNY',
@@ -71,8 +76,10 @@ export default function ModelPlanManager(props: Props) {
   return <Manager key={JSON.stringify([props.userId, props.tenantId])} {...props}/>;
 }
 
-function Manager({userId, tenantId, onUnsafeChange, connectionRevision, onCatalogChanged, workspaceId}: Props) {
+function Manager({userId, tenantId, onUnsafeChange, connectionRevision, onCatalogChanged, toolbarStart}: Props) {
   const context = useMemo(() => ({userId, scope: {tenantId, workspaceId: 'model-plans'}}), [userId, tenantId]);
+  const filterKey = storageKey(context, 'model-plan-list-filter');
+  const [initialFilters] = useState(() => readValue<{ showDisabled?: boolean; workspaceId?: string }>(filterKey).value);
   const [restored] = useState(() => readOperation<Saved>(context, 'model-plan-configuration', ''));
   const operation = useRef<Operation<Saved> | null>(restored.value);
   const [pending, setPending] = useState(operation.current);
@@ -85,8 +92,9 @@ function Manager({userId, tenantId, onUnsafeChange, connectionRevision, onCatalo
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [editing, setEditing] = useState(() => !!restored.value && 'settings' in restored.value.request.command);
-  const [showDisabled, setShowDisabled] = useState(false);
-  const [onlyWorkspace, setOnlyWorkspace] = useState(false);
+  const [showDisabled, setShowDisabled] = useState(initialFilters?.showDisabled === true);
+  const [workspaceFilter, setWorkspaceFilter] = useState(
+    typeof initialFilters?.workspaceId === 'string' ? initialFilters.workspaceId : undefined);
   const [selected, setSelected] = useState<string>();
   const [publishConfirmation, setPublishConfirmation] = useState<{ command: ModelPlanCommand; affected: string[] }>();
   const [stale, setStale] = useState(false);
@@ -103,10 +111,14 @@ function Manager({userId, tenantId, onUnsafeChange, connectionRevision, onCatalo
   const workspaceNames = new Map(workspaces.map(space => [space.id, space.name]));
   const visiblePlans = view?.plans.filter(plan => {
     if (!showDisabled && !plan.enabled) return false;
-    if (!onlyWorkspace) return true;
+    if (!workspaceFilter) return true;
     const audience = audiences.get(refKey(plan.planRef));
-    return !!workspaceId && (audience?.allWorkspaces || audience?.workspaceIds.includes(workspaceId));
+    return audience?.allWorkspaces || audience?.workspaceIds.includes(workspaceFilter);
   }).reverse() ?? [];
+
+  useEffect(() => {
+    writeValue(filterKey, {showDisabled, workspaceId: workspaceFilter});
+  }, [filterKey, showDisabled, workspaceFilter]);
   useConfigurationDraft({
     group: 'plans', label: '模型方案与费率修改',
     status: blocked ? 'blocked' : saving ? 'submitting' : pending ? 'pending' : dirty || audienceEditor ? 'dirty' : 'clean',
@@ -175,6 +187,7 @@ function Manager({userId, tenantId, onUnsafeChange, connectionRevision, onCatalo
       setView(plans);
       setConnections(links);
       setWorkspaces(spaces);
+      setWorkspaceFilter(current => spaces.some(space => space.id === current) ? current : undefined);
       setStale(false);
       return true;
     } catch (value) {
@@ -300,6 +313,7 @@ function Manager({userId, tenantId, onUnsafeChange, connectionRevision, onCatalo
   }
 
   return <MasterDetailLayout label="审核模型与费率管理"
+                             toolbarStart={toolbarStart}
                              actions={[
                                {
                                  key: 'refresh',
@@ -334,12 +348,21 @@ function Manager({userId, tenantId, onUnsafeChange, connectionRevision, onCatalo
     const plan = view?.plans.find(p => refKey(p.planRef) === key);
     if (plan) edit(plan);
   }}
-                             emptyText={onlyWorkspace ? '当前空间暂无匹配方案。' : view?.plans.length ? '暂无可采用版本，可显示已停用版本。'
+                             emptyText={workspaceFilter ? '所选空间暂无匹配方案。' : view?.plans.length ? '暂无可采用版本，可显示已停用版本。'
                                : '尚无审核模型方案，可以从已有审核连接独立创建。'}
                              listHeader={view && <Flex vertical gap={8}>
                                <Typography.Text type="secondary">目录版本 {view.version}</Typography.Text>
-                               {(workspaceId || onlyWorkspace) && <Checkbox checked={onlyWorkspace}
-                                 onChange={event => setOnlyWorkspace(event.target.checked)}>仅看适用当前空间的方案</Checkbox>}
+                               {(workspaces.length > 0 || workspaceFilter) && <Select aria-label="筛选适用空间"
+                                                                                      placeholder="不限适用空间"
+                                                                                      className="model-plan-space-filter"
+                                                                                      allowClear showSearch
+                                                                                      optionFilterProp="label"
+                                                                                      value={workspaceFilter}
+                                                                                      onChange={setWorkspaceFilter}
+                                                                                      options={workspaces.map(space => ({
+                                                                                        value: space.id,
+                                                                                        label: space.name
+                                                                                      }))}/>}
                              </Flex>}
                              items={view ? visiblePlans.map(plan => ({
                                key: refKey(plan.planRef),

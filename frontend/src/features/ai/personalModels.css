@@ -74,8 +74,24 @@
   min-width: 0;
 }
 
-.model-list-filters > :first-child {
+.model-list-search {
   grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+}
+
+.model-list-search > .ant-input-affix-wrapper {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-list-search > .model-list-workspace-picker {
+  flex: 0 0 50%;
+  min-width: 0;
+}
+
+.model-catalog-tenant-picker {
+  width: 100%;
 }
 
 @container (min-width: 760px) {
@@ -104,29 +120,13 @@
   margin-inline: 12px;
 }
 
-.model-configuration-scope {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 20px;
-  padding: 10px 12px;
+.model-configuration-page .master-detail-toolbar {
+  justify-content: flex-end;
 }
 
-.model-configuration-scope-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 1 300px;
-  min-width: 0;
-}
-
-.model-configuration-scope-field > label {
-  white-space: nowrap;
-}
-
-.model-configuration-scope-field > .ant-select {
-  flex: 1;
-  min-width: 0;
+.model-plan-space-filter {
+  width: 156px;
+  max-width: 100%;
 }
 
 .model-configuration-page > .ant-tabs {

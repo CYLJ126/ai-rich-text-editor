@@ -19,12 +19,6 @@ export const environmentEntries = [
     description: '管理当前空间的模型与授权，并维护当前租户的连接、方案和费率。',
   },
   {
-    menuCode: 'EnvironmentPlatformAi',
-    path: '/Environment/PlatformAi',
-    title: 'AI 出口与策略',
-    description: '查看或维护平台统一的 AI 出口规则。',
-  },
-  {
     menuCode: 'EnvironmentTools',
     path: '/Environment/Tools',
     title: '工具配置',
