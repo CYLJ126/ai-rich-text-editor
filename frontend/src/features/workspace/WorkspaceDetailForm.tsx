@@ -84,12 +84,16 @@ function Detail({
   const live = useRef(true);
   const reader = useRef<AbortController | null>(null);
   const [metadataChanged, setMetadataChanged] = useState(false);
+  const [conflictReadFailed, setConflictReadFailed] = useState(false);
   const ownNotification = useRef(false);
   const callbacks = useRef({onSaved, onAccessLost});
   callbacks.current = {onSaved, onAccessLost};
   const pending = directory.pending;
   const ownPending = pending?.kind === 'rename' ? sameScope(scope, pending.request.scope)
     : pending?.kind === 'create' && !scope;
+  const conflict = directory.versionConflict;
+  const ownConflict = conflict?.kind === 'rename' ? sameScope(scope, conflict.request.scope)
+    : conflict?.kind === 'create' && !scope;
   const dirty = scope ? !!view && (name !== view.name || description !== (view.description ?? ''))
     : !!name || !!description || tenantId !== initialTenantId;
   const locked = closed || loading || directory.saving || !!pending || directory.recoveryBlocked;
@@ -130,7 +134,8 @@ function Detail({
     return () => window.removeEventListener('beforeunload', warn);
   }, [unsafe]);
 
-  async function read(membershipRefresh = false) {
+  async function read(mode: 'replace' | 'membership' | 'conflict' = 'replace') {
+    const membershipRefresh = mode === 'membership';
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
@@ -154,7 +159,9 @@ function Detail({
         setMetadataChanged(true);
         setNotice('空间信息已被更新，原草稿仍保留。请重新读取并核对后保存。');
       }
-      if (!membershipRefresh || !dirty) {
+      setConflictReadFailed(false);
+      if (mode === 'conflict') setMetadataChanged(false);
+      else if (!membershipRefresh || !dirty) {
         setMetadataChanged(false);
         setName(restored?.name ?? body.data.name);
         setDescription(restored?.description ?? body.data.description ?? '');
@@ -164,6 +171,7 @@ function Detail({
     } catch (failure) {
       if (live.current && !controller.signal.aborted) {
         setAllowed(false);
+        if (mode === 'conflict') setConflictReadFailed(true);
         if (membershipRefresh && failure instanceof AiApiError && [401, 403, 404].includes(failure.httpStatus)) {
           setView(undefined);
           callbacks.current.onAccessLost?.();
@@ -202,13 +210,16 @@ function Detail({
     };
   }, [stableScope, userId]);
 
-  const refreshRead = useRef(() => read(true));
-  refreshRead.current = () => read(true);
+  const refreshRead = useRef(read);
+  refreshRead.current = read;
+  useEffect(() => {
+    if (ownConflict && conflict?.kind === 'rename') void refreshRead.current('conflict');
+  }, [conflict, ownConflict]);
   const lastMembershipRevision = useRef(membershipRevision);
   useEffect(() => {
     if (lastMembershipRevision.current !== membershipRevision && stableScope) {
       lastMembershipRevision.current = membershipRevision;
-      void refreshRead.current();
+      void refreshRead.current('membership');
     }
   }, [membershipRevision, stableScope]);
 
@@ -297,9 +308,16 @@ function Detail({
   return <Flex component="section" vertical gap={12} className="ai-management-panel"
                aria-label={scope ? '工作空间详情表单' : '新建工作空间表单'}>
     {closed && <Alert type="warning" title="账号会话已结束，请重新登录。"/>}
-    {error && <Alert type="warning" title={error}/>}
+    {error && <Alert type="warning" title={error} action={conflictReadFailed &&
+      <Button size="small" disabled={loading} onClick={() => void read('conflict')}>重新读取并保留草稿</Button>}/>}
     {notice && <Alert type="info" title={notice}/>}
     {directory.warning && <Alert type="warning" title={directory.warning}/>}
+    {ownConflict && <Alert type="warning" title="空间版本已更新，草稿已保留。请核对后再保存。"
+      description={conflict?.kind === 'rename' && !loading && !conflictReadFailed && view && <>
+        <div>当前空间名称：{view.name}</div>
+        <div>当前空间描述：{view.description || '无'}</div>
+      </>}
+      closable={{'aria-label': '关闭版本冲突提示', onClose: directory.dismissVersionConflict}}/>}
     {directory.error != null && <Alert type="warning"
                                        title={directory.error instanceof Error ? directory.error.message : '空间操作失败，请重试。'}/>}
     {pending && !ownPending && <Alert type="warning" title="另一个空间操作待确认，请在工作空间配置页处理原操作。"/>}
@@ -359,7 +377,7 @@ function Detail({
                                                    </Card>
                                                    <WorkspaceLifecyclePanel view={view}
                                                                             disabled={locked || unsafe || !!membership?.locked}
-                                                                            onUpdated={() => void read(true)}
+                                                                            onUpdated={() => void read('membership')}
                                                                             onClosed={() => {
                                                                               setClosed(true);
                                                                               onClosed?.();

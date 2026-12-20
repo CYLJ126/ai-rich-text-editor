@@ -70,9 +70,11 @@ interface DirectoryState {
   saving: boolean;
   preferenceSaving: boolean;
   preferenceFailure: Error | null;
+  preferenceRefresh: 'loading' | 'failed' | null;
   loaded: boolean;
   error: unknown;
   warning: string | null;
+  versionConflict: WorkspaceOperation | null;
   pending: WorkspaceOperation | null;
   recoveryBlocked: boolean;
   unsafeToLeave: boolean;
@@ -91,7 +93,7 @@ const empty: DirectoryState = {
   exhausted: false,
   cursorExpired: false,
   loading: false, selecting: false, saving: false, loaded: false, error: null, warning: null,
-  preferenceSaving: false, preferenceFailure: null,
+  preferenceSaving: false, preferenceFailure: null, preferenceRefresh: null, versionConflict: null,
   pending: null, recoveryBlocked: false, unsafeToLeave: false, canCreate: false, canRename: false, lastReceipt: null,
 };
 const stores = new Map<string, WorkspaceDirectory>();
@@ -116,6 +118,7 @@ class WorkspaceDirectory {
   private state: DirectoryState = {...empty};
   private listeners = new Set<() => void>();
   private reads?: AbortController;
+  private preferenceRead?: AbortController;
   private selection?: AbortController;
   private write?: AbortController;
   private permissions?: AbortController;
@@ -156,8 +159,13 @@ class WorkspaceDirectory {
       this.selection?.abort();
       this.write?.abort();
       this.permissions?.abort();
+      this.preferenceRead?.abort();
+      this.preferenceRead = undefined;
       this.write = undefined;
-      this.update({loading: false, selecting: false, saving: false, preferenceSaving: false});
+      this.update({
+        loading: false, selecting: false, saving: false, preferenceSaving: false,
+        preferenceRefresh: this.state.preferenceRefresh === 'loading' ? 'failed' : this.state.preferenceRefresh,
+      });
     };
   };
   clear = () => {
@@ -167,6 +175,8 @@ class WorkspaceDirectory {
     this.selection?.abort();
     this.write?.abort();
     this.permissions?.abort();
+    this.preferenceRead?.abort();
+    this.preferenceRead = undefined;
     this.write = undefined;
     this.update({...empty, loaded: true});
   };
@@ -333,7 +343,7 @@ class WorkspaceDirectory {
       const preference = prefs?.body.data ?? null;
       const currentPreference = this.state.preference;
       this.update({
-        preference: this.management && preference && currentPreference && preference.version < currentPreference.version
+        preference: preference && currentPreference && preference.version < currentPreference.version
           ? currentPreference : preference,
         records: list.body.data.records,
         nextCursor: list.body.data.nextCursor,
@@ -434,13 +444,38 @@ class WorkspaceDirectory {
     }
   }
 
+  dismissVersionConflict = () => this.update({versionConflict: null});
+
+  refreshRecentSpacePreference = async () => {
+    if (this.stopped || this.preferenceRead) return;
+    const controller = new AbortController();
+    this.preferenceRead = controller;
+    this.update({preferenceRefresh: 'loading'});
+    try {
+      const {body} = await api.getWorkspacePreference({signal: controller.signal});
+      if (this.stopped || controller.signal.aborted) return;
+      const current = this.state.preference;
+      this.update({
+        preference: current && current.version > body.data.version ? current : body.data,
+        preferenceRefresh: null,
+      });
+    } catch {
+      if (!this.stopped && !controller.signal.aborted) this.update({preferenceRefresh: 'failed'});
+    } finally {
+      if (this.preferenceRead === controller) this.preferenceRead = undefined;
+    }
+  };
+
   private async execute(operation: WorkspaceOperation): Promise<boolean> {
     if (this.write || this.state.recoveryBlocked || this.stopped) return false;
     const selectionRevision = this.revision;
     const quietPreference = this.management && operation.kind === 'preference';
+    // The chat directory only writes preferences to remember the recent workspace.
+    const recentSpacePreference = !this.management && operation.kind === 'preference';
     const controller = new AbortController();
     this.write = controller;
-    this.update(quietPreference ? {preferenceSaving: true, preferenceFailure: null} : {saving: true, error: null});
+    this.update(quietPreference ? {preferenceSaving: true, preferenceFailure: null}
+      : {saving: true, error: null, ...(recentSpacePreference ? {} : {versionConflict: null})});
     try {
       if (!this.persist(operation, quietPreference) && this.management) {
         this.update({recoveryBlocked: true});
@@ -463,7 +498,9 @@ class WorkspaceDirectory {
         this.update({preference: personal.preference, personalTenant: personal.tenant});
         if (!this.management && selectionRevision === this.revision) this.accept(personal.workspace);
       } else if (operation.kind === 'preference') {
-        this.update({preference: api.workspacePreferenceSchema.parse(receipt.value)});
+        const preference = api.workspacePreferenceSchema.parse(receipt.value);
+        const current = this.state.preference;
+        if (!current || preference.version >= current.version) this.update({preference});
       } else {
         const view = api.workspaceViewSchema.parse(receipt.value);
         if (operation.kind === 'rename') validateView(operation.request.scope, view);
@@ -490,15 +527,19 @@ class WorkspaceDirectory {
       }
       if (!quietPreference) this.update({lastReceipt: receipt});
       this.persist(null, quietPreference);
+      if (recentSpacePreference && this.state.preferenceRefresh === 'failed') this.update({preferenceRefresh: null});
       if (!quietPreference) await this.load();
       return true;
     } catch (failure) {
       if (!this.stopped && !controller.signal.aborted) {
         const rejected = failure instanceof AiApiError && failure.httpStatus >= 400 && failure.httpStatus < 500
           && failure.httpStatus !== 408 && failure.code !== 'PLATFORM_IDEMPOTENCY_CONFLICT';
-        if (quietPreference) {
+        const conflict = rejected && failure.httpStatus === 409;
+        if (recentSpacePreference && conflict) {
+          this.persist(null);
+          await this.refreshRecentSpacePreference();
+        } else if (quietPreference) {
           if (rejected) this.persist(null, true);
-          const conflict = rejected && failure.httpStatus === 409;
           if (conflict) {
             // 更新偏好版本即可，保留空间目录及当前分页。
             const latest = await api.getWorkspacePreference({signal: controller.signal}).catch(() => null);
@@ -511,13 +552,15 @@ class WorkspaceDirectory {
             });
           }
         } else {
-          this.update({error: failure});
-          if (!rejected) return false;
-          this.persist(null);
-          if (authExpired(failure)) this.update({current: null, records: [], canCreate: false, canRename: false});
-          if (failure.httpStatus === 409) {
-            this.update({warning: '空间或偏好版本已更新，请检查刷新后的内容再操作。'});
+          if (conflict) {
+            this.persist(null);
+            this.update({versionConflict: operation});
             await this.load();
+          } else {
+            this.update({error: failure});
+            if (!rejected) return false;
+            this.persist(null);
+            if (authExpired(failure)) this.update({current: null, records: [], canCreate: false, canRename: false});
           }
         }
       }
@@ -638,6 +681,8 @@ function useDirectory(directory: WorkspaceDirectory) {
     select: directory.select,
     initialize: directory.initialize,
     retry: directory.retry,
+    refreshRecentSpacePreference: directory.refreshRecentSpacePreference,
+    dismissVersionConflict: directory.dismissVersionConflict,
     create: directory.create,
     rename: directory.rename,
     updatePreference: directory.updatePreference,

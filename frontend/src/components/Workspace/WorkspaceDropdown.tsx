@@ -175,6 +175,11 @@ export default function WorkspaceDropdown({
     </div>
     {children}
     {notice && <Alert type="warning" title={notice}/>}
+    {directory.versionConflict && <Alert type="warning" title="空间或偏好版本已更新，请检查刷新后的内容再操作。"
+                                         closable={{'aria-label': '关闭版本冲突提示', onClose: directory.dismissVersionConflict}}/>}
+    {directory.preferenceRefresh === 'loading' && <Alert type="info" title="正在重新读取个人空间偏好…"/>}
+    {directory.preferenceRefresh === 'failed' && <Alert type="warning" title="暂时无法读取最新的个人空间偏好。"
+      description={<Button size="small" onClick={() => void directory.refreshRecentSpacePreference()}>重试读取偏好</Button>}/>}
     {onConnect && connectionUser === userId && <WorkspaceConnectionDialog
       key={userId} userId={userId} onConnect={onConnect} onClose={closeConnection}/>}
   </Flex>;

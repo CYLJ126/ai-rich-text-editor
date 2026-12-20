@@ -1,4 +1,5 @@
-import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
+import React from 'react';
+import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {request} from '@umijs/max';
 import * as api from '@/services/platform/workspace';
@@ -11,6 +12,7 @@ import {
   workspaceStorageKey
 } from './useWorkspace';
 import {AiApiError} from '@/services/arte-ai';
+import WorkspaceDropdown from '@/components/Workspace/WorkspaceDropdown';
 import {clearAccountSession, readValue, writeValue} from '@/features/ai/storage';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
@@ -142,6 +144,39 @@ it('refreshes only preferences after a management preference version conflict', 
   expect(hook.result.current.records).toBe(records);
   expect(hook.result.current.nextCursor).toBe(nextCursor);
   expect(api.browseAccessibleWorkspaces).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('rereads only preferences after a recent workspace conflict (retry: %s)', async failsFirst => {
+  const userId = `recent-workspace-conflict-${++counter}`;
+  const hook = renderHook(() => useWorkspaceDirectory(userId));
+  await waitFor(() => expect(hook.result.current.current?.scope).toEqual(a));
+  const {records, nextCursor} = hook.result.current;
+  render(<WorkspaceDropdown userId={userId}/>);
+  const latest = {...preference, favorites: [b], version: 2};
+  vi.mocked(api.getWorkspacePreference).mockResolvedValue(reply(latest));
+  if (failsFirst) vi.mocked(api.getWorkspacePreference).mockRejectedValueOnce(new TypeError('network'));
+  vi.mocked(api.updateWorkspacePreference).mockRejectedValueOnce(new AiApiError(409, {code: 'PLATFORM_VERSION_CONFLICT'}));
+
+  await act(async () => {
+    await expect(hook.result.current.select(b)).resolves.toBe(true);
+  });
+  if (failsFirst) {
+    const retryRead = await screen.findByRole('button', {name: '重试读取偏好'});
+    expect(hook.result.current.preference?.version).toBe(0);
+    fireEvent.click(retryRead);
+  }
+  await waitFor(() => expect(hook.result.current.preference).toEqual(latest));
+  expect(screen.queryByText('暂时无法读取最新的个人空间偏好。')).not.toBeInTheDocument();
+  expect(hook.result.current.preferenceRefresh).toBeNull();
+  expect(hook.result.current.versionConflict).toBeNull();
+  expect(hook.result.current.pending).toBeNull();
+  expect(hook.result.current.current?.scope).toEqual(b);
+  expect(hook.result.current.records).toBe(records);
+  expect(hook.result.current.nextCursor).toBe(nextCursor);
+  expect(api.getWorkspacePreference).toHaveBeenCalledTimes(failsFirst ? 3 : 2);
+  expect(api.updateWorkspacePreference).toHaveBeenCalledOnce();
+  expect(api.browseAccessibleWorkspaces).toHaveBeenCalledOnce();
+  expect(api.getWorkspace).toHaveBeenCalledTimes(2);
 });
 
 it('browses management candidates without a personal preference and never initializes or selects chat', async () => {
@@ -443,7 +478,7 @@ it('refreshes a version conflict without automatically resubmitting a renamed sp
     await hook.result.current.rename(view(), '改名', '');
   });
   expect(hook.result.current.pending).toBeNull();
-  expect(hook.result.current.warning).toContain('版本已更新');
+  expect(hook.result.current.versionConflict?.kind).toBe('rename');
   expect(api.renameWorkspace).toHaveBeenCalledTimes(1);
 });
 it('queries a known server receipt ID instead of issuing another write', async () => {

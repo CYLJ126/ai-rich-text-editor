@@ -133,6 +133,32 @@ it('saves metadata before a guarded target change and keeps the chat preference 
   expect(api.updateWorkspacePreference).not.toHaveBeenCalled();
 });
 
+it('dismisses a metadata conflict while retaining the draft and reusing the newly read version', async () => {
+  render(<WorkspaceDetailForm userId={userId} scope={scope}/>);
+  await waitFor(() => expect(screen.getByLabelText('空间名称')).toHaveValue('空间 B'));
+  fireEvent.change(screen.getByLabelText('空间名称'), {target: {value: '我的空间名'}});
+  fireEvent.change(screen.getByLabelText('空间描述'), {target: {value: '我的描述'}});
+  vi.mocked(api.renameWorkspace).mockRejectedValueOnce(new AiApiError(409, {code: 'PLATFORM_VERSION_CONFLICT'}));
+  vi.mocked(api.getWorkspace).mockResolvedValueOnce(reply({...view(), version: 8, name: '其他入口的修改'}));
+
+  const save = screen.getByRole('button', {name: '保存空间信息'});
+  fireEvent.click(save);
+  expect(await screen.findByText('当前空间名称：其他入口的修改')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '关闭版本冲突提示'}));
+  expect(screen.queryByText('空间版本已更新，草稿已保留。请核对后再保存。')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('空间名称')).toHaveValue('我的空间名');
+  expect(screen.getByLabelText('空间描述')).toHaveValue('我的描述');
+  expect(api.renameWorkspace).toHaveBeenCalledOnce();
+
+  vi.mocked(api.renameWorkspace).mockResolvedValueOnce(receipt({...view(), version: 9, name: '我的空间名', description: '我的描述'}));
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await screen.findByText('空间信息已保存。');
+  expect(api.renameWorkspace).toHaveBeenNthCalledWith(2, {
+    scope, expectedVersion: 8, name: '我的空间名', description: '我的描述'
+  }, expect.any(String), expect.anything());
+});
+
 it('keeps the AI draft and its target through a metadata save, then uses the confirmed parent version', async () => {
   const saved = vi.fn();
   render(<WorkspaceDetailForm userId={userId} scope={scope} onSaved={saved}/>);
