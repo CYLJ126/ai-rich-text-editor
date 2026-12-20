@@ -1,6 +1,6 @@
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
-import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {DownOutlined, RightOutlined} from '@ant-design/icons';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   Alert,
   Button,
@@ -33,7 +33,7 @@ import './configurationStateToggle.css';
 
 type Saved = { scope: { tenantId: string; workspaceId: string }; command: ConnectionCommand };
 type Props = {
-  userId: string; tenantId?: string; onUnsafeChange?: (unsafe: boolean) => void; egressRevision?: number;
+  userId: string; tenantId: string; onUnsafeChange?: (unsafe: boolean) => void; egressRevision?: number;
   onCatalogChanged?: () => void;
 };
 type ConnectionForm = Omit<ConnectionSettings, 'providerId' | 'protocol'> & { route: string };
@@ -52,7 +52,7 @@ export default function ConnectionManager(props: Props) {
 }
 
 function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogChanged}: Props) {
-  const context = useMemo(() => ({userId, scope: {tenantId: tenantId ?? 'control-admin', workspaceId: 'connections'}}), [userId, tenantId]);
+  const context = useMemo(() => ({userId, scope: {tenantId, workspaceId: 'connections'}}), [userId, tenantId]);
   const [restored] = useState(() => readOperation<Saved>(context, 'connection-configuration', ''));
   const pendingRef = useRef<Operation<Saved> | null>(restored.value);
   const [pending, setPending] = useState(pendingRef.current);
@@ -65,8 +65,6 @@ function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogCha
   const [editing, setEditing] = useState(!!restored.value);
   const [selected, setSelected] = useState<string>();
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
-  const [egressExpanded, setEgressExpanded] = useState(true);
-  const egressDetailsId = useId();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [form] = Form.useForm<ConnectionForm>();
@@ -75,7 +73,7 @@ function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogCha
   const unsafe = dirty || !!pending || blocked || saving;
   const disabled = !view || loading || saving || !!pending || blocked;
   useConfigurationDraft({
-    group: 'connections', label: tenantId ? '租户连接修改' : '平台连接修改',
+    group: 'connections', label: '租户连接修改',
     status: blocked ? 'blocked' : saving ? 'submitting' : pending ? 'pending' : dirty ? 'dirty' : 'clean',
     discard: () => {
       setDirty(false);
@@ -105,7 +103,7 @@ function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogCha
   function failure(error: unknown) {
     if (error instanceof AiApiError) {
       if (error.httpStatus === 401) return '登录已失效，请重新登录后确认原操作。';
-      if (error.httpStatus === 403) return tenantId ? '当前账号没有此租户的 AI 目录管理权限。' : '只有平台配置管理员可以管理审核连接；租户或空间角色不会自动获得此权限。';
+      if (error.httpStatus === 403) return '当前账号没有此租户的 AI 目录管理权限。';
       if (error.httpStatus === 409) return '目录版本已变化或原操作参数不一致，请确认原操作或重新读取目录后修改。';
       if (error.httpStatus === 400) return '连接未保存，请检查字段、受支持供应商及平台出口策略允许的 origin。';
       if (error.httpStatus === 404) return '当前部署尚未开放数据库连接管理，请确认后端版本与 DATABASE 模式。';
@@ -120,7 +118,7 @@ function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogCha
     setLoading(true);
     setError('');
     try {
-      const value = await (tenantId ? getConnections({signal: controller.signal}, tenantId) : getConnections({signal: controller.signal}));
+      const value = await getConnections({signal: controller.signal}, tenantId);
       if (live.current && !controller.signal.aborted)
         setView(previous => previous && previous.version > value.version ? previous : value);
     } catch (error) {
@@ -168,8 +166,7 @@ function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogCha
     setError('');
     setNotice('');
     try {
-      const value = await (tenantId ? executeConnectionCommand(operation.request.command, operation.key, tenantId)
-        : executeConnectionCommand(operation.request.command, operation.key));
+      const value = await executeConnectionCommand(operation.request.command, operation.key, tenantId);
       if (!live.current) return;
       setView(previous => previous && previous.version > value.version ? previous : value);
       pendingRef.current = null;
@@ -327,27 +324,9 @@ function Manager({userId, tenantId, onUnsafeChange, egressRevision, onCatalogCha
     if (connection) edit(connection);
   }}
     emptyText="尚无审核连接。"
-    listHeader={view && <Flex vertical gap={4} style={{marginBlockEnd: 12}}>
-      <Flex align="center" justify="space-between" gap={8}>
-        <Typography.Text type="secondary" ellipsis style={{minWidth: 0}}>
-          目录版本 {view.version}{!tenantId && ` · 平台出口策略（${view.allowedOrigins.length} 个地址）`}
-        </Typography.Text>
-        {!tenantId && <Button type="text" size="small" style={{flexShrink: 0}}
-                icon={egressExpanded ? <DownOutlined/> : <RightOutlined/>}
-                aria-expanded={egressExpanded} aria-controls={egressDetailsId}
-                aria-label={egressExpanded ? '收起平台出口策略' : '展开平台出口策略'}
-                onClick={() => setEgressExpanded(expanded => !expanded)}>
-          {egressExpanded ? '收起' : '展开'}
-        </Button>}
-      </Flex>
-      {!tenantId && <div id={egressDetailsId} hidden={!egressExpanded}>
-        <Typography.Text type="secondary" style={{overflowWrap: 'anywhere'}}>
-          {view.allowedOrigins.join('、') || '未配置，当前不能发布连接'}
-        </Typography.Text>
-      </div>}
-    </Flex>}
+    listHeader={view && <Typography.Text type="secondary">目录版本 {view.version}</Typography.Text>}
     items={[]} listContent={groupedConnections}>
-    <Typography.Paragraph>{tenantId ? '填写本租户的供应商地址。发布时会校验平台出口策略。' : '审核连接由平台配置管理员发布。模型草稿单独配置并验证凭据。'}</Typography.Paragraph>
+    <Typography.Paragraph>填写本租户的供应商地址。发布时会校验平台出口策略。</Typography.Paragraph>
     {view && !view.routes.length && <Alert type="info" title="当前没有已登记的模型协议。"/>}
     {blocked &&
       <Alert type="warning" showIcon title="恢复记录无法可靠保存或读取，已阻止新操作；请保留本页并检查浏览器存储。"/>}

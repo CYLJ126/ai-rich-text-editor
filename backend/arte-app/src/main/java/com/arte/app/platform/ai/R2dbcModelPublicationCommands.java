@@ -166,7 +166,7 @@ public final class R2dbcModelPublicationCommands {
             LockedModel locked, Draft draft, Credential credential, Validation validation) {
         return models.reviewedCatalog(command.scope()).flatMap(current -> {
             var catalog = current.catalog();
-            if (current.tenantOwned() && locked.model().ownership().workspaceId() == null) {
+            if (locked.model().ownership().workspaceId() == null) {
                 return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
             }
             return models.availableTemplates(locked.snapshot(), catalog).flatMap(templates -> {

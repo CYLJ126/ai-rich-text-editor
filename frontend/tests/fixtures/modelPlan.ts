@@ -1,8 +1,11 @@
 import type {ConnectionView} from '@/services/platform/connection';
 import type {ManagedModelPlan, ModelPlanCommand} from '@/services/platform/modelPlan';
 
+export const planTenantId = 'arte-company';
+export const planAudience = {allWorkspaces: true, workspaceIds: []};
+
 export const planCommand: ModelPlanCommand = {
-  expectedVersion: 1, settings: {
+  expectedVersion: 1, audience: planAudience, settings: {
     id: 'new-model',
     connection: {type: 'connection', id: 'reviewed', version: 'db-v1'},
     remoteModel: 'new-remote-model',
@@ -23,7 +26,7 @@ export const managedPlan: ManagedModelPlan = {
   rate: {type: 'rate', id: 'reviewed-new-model', version: 'v1'}, ...planCommand.settings
 };
 export const planConnections: ConnectionView = {
-  version: 1, initialized: true, allowedOrigins: ['https://api.deepseek.com'],
+  tenantId: planTenantId, version: 1, initialized: true, allowedOrigins: ['https://api.deepseek.com'],
   routes: [{
     providerId: 'deepseek',
     protocol: {type: 'protocol', id: 'chat-completions-sse', version: 'v1'},

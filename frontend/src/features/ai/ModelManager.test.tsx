@@ -592,7 +592,7 @@ it('resets pagination when search changes without losing an open model draft', a
   vi.mocked(api.listManagedModels).mockResolvedValueOnce(response({records: [model], nextCursor: 'old'}))
     .mockResolvedValueOnce(response({records: [], nextCursor: 'filtered'}))
     .mockResolvedValueOnce(response({records: [], nextCursor: null}));
-  render(<ModelManager context={context} scopeFilter={<span>管理空间选择</span>} onUpdated={updated}/>);
+  render(<ModelManager context={context} showListFilters onUpdated={updated}/>);
   await open();
   fireEvent.change(screen.getByRole('textbox', {name: '模型展示名称'}), {target: {value: '保留的草稿'}});
   const search = screen.getByRole('searchbox', {name: '搜索模型名称'});
@@ -609,7 +609,7 @@ it('resets pagination when search changes without losing an open model draft', a
   await waitFor(() => expect(api.listManagedModels).toHaveBeenLastCalledWith(scope, 'filtered', expect.anything(), {search: '目标'}));
 });
 it('applies ownership and status filters immediately after selection', async () => {
-  render(<ModelManager context={context} scopeFilter={<span>管理空间选择</span>} onUpdated={updated}/>);
+  render(<ModelManager context={context} showListFilters onUpdated={updated}/>);
   await screen.findByRole('button', {name: '管理 我的模型'});
 
   async function selectFilter(label: string, option: string) {
@@ -629,7 +629,7 @@ it('applies ownership and status filters immediately after selection', async () 
   });
 });
 it('restores all filters in the first list request after a remount, including a pending search', async () => {
-  const component = <ModelManager context={context} scopeFilter={<span>管理空间选择</span>}
+  const component = <ModelManager context={context} showListFilters
                                   onUpdated={updated}/>;
   const page = render(component);
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '筛选模型归属'}));
@@ -648,7 +648,7 @@ it('restores all filters in the first list request after a remount, including a 
     search: '目标', modelKind: 'PERSONAL', state: 'PUBLISHED'
   });
   const other = {...context, scope: {...scope, workspaceId: 'other'}};
-  restored.rerender(<ModelManager context={other} scopeFilter={<span>管理空间选择</span>}
+  restored.rerender(<ModelManager context={other} showListFilters
                                   onUpdated={updated}/>);
   expect(screen.getByRole('searchbox', {name: '搜索模型名称'})).toHaveValue('');
   expect(api.listManagedModels).toHaveBeenLastCalledWith(other.scope, null, expect.anything(), {});

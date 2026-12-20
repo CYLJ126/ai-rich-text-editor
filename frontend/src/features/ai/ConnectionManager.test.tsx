@@ -10,8 +10,9 @@ vi.mock('@/services/platform/connection', async original => ({
   ...(await original<typeof import('@/services/platform/connection')>()),
   getConnections: vi.fn(), executeConnectionCommand: vi.fn(),
 }));
+const tenantId = 'arte-company';
 const empty: api.ConnectionView = {
-  version: 0,
+  tenantId, version: 0,
   initialized: false,
   connections: [],
   allowedOrigins: ['https://api.deepseek.com'],
@@ -22,7 +23,7 @@ const empty: api.ConnectionView = {
   }]
 };
 const saved: api.ConnectionView = {
-  version: 1, initialized: true, allowedOrigins: empty.allowedOrigins, routes: empty.routes, connections: [{
+  tenantId, version: 1, initialized: true, allowedOrigins: empty.allowedOrigins, routes: empty.routes, connections: [{
     reference: {type: 'connection', id: 'personal-deepseek', version: 'db-v1'}, providerId: 'deepseek',
     protocol: {type: 'protocol', id: 'chat-completions-sse', version: 'v1'}, endpoint: 'https://api.deepseek.com/v1',
     state: 'ENABLED', connectionEnabled: true, versionEnabled: true,
@@ -45,29 +46,15 @@ async function create() {
   fireEvent.click(screen.getByRole('button', {name: '发布连接版本'}));
 }
 
-it('shows the egress origins by default and lets users collapse and reopen them', async () => {
-  const allowedOrigins = ['https://api.deepseek.com', 'https://api.openai.com'];
-  vi.mocked(api.getConnections).mockResolvedValue({...saved, allowedOrigins});
-  render(<ConnectionManager userId="alice"/>);
-
-  const toggle = await screen.findByRole('button', {name: '收起平台出口策略'});
-  const addresses = screen.getByText(allowedOrigins.join('、'));
-  expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  expect(addresses).toBeVisible();
-
-  fireEvent.click(toggle);
-  expect(screen.getByRole('button', {name: '展开平台出口策略'})).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.getByText('目录版本 1 · 平台出口策略（2 个地址）')).toBeVisible();
-  expect(addresses).not.toBeVisible();
-
-  fireEvent.click(screen.getByRole('button', {name: '展开平台出口策略'}));
-  expect(screen.getByRole('button', {name: '收起平台出口策略'})).toHaveAttribute('aria-expanded', 'true');
-  expect(addresses).toBeVisible();
+it('loads the selected tenant directory', async () => {
+  render(<ConnectionManager userId="alice" tenantId={tenantId}/>);
+  await screen.findByText('数据库目录为空，可以直接创建第一个审核连接。');
+  expect(api.getConnections).toHaveBeenCalledWith(expect.objectContaining({signal: expect.any(AbortSignal)}), tenantId);
 });
 
 it('publishes the first connection enabled with explicit CAS fields and no credentials', async () => {
   const onCatalogChanged = vi.fn();
-  render(<ConnectionManager userId="alice" onCatalogChanged={onCatalogChanged}/>);
+  render(<ConnectionManager userId="alice" tenantId={tenantId} onCatalogChanged={onCatalogChanged}/>);
   await create();
   await screen.findByText('连接版本已发布。');
   expect(api.executeConnectionCommand).toHaveBeenCalledWith({
@@ -78,7 +65,7 @@ it('publishes the first connection enabled with explicit CAS fields and no crede
         connectTimeoutSeconds: 5, responseTimeoutSeconds: 120, maxResponseBytes: 1048576,
       }
     }
-  }, expect.any(String));
+  }, expect.any(String), tenantId);
   expect(screen.getByText('deepseek · personal-deepseek@db-v1')).toBeInTheDocument();
   expect(screen.getByRole('button', {name: '停用连接版本 personal-deepseek@db-v1'})).toHaveTextContent('已启用');
   expect(onCatalogChanged).toHaveBeenCalledTimes(1);
@@ -86,12 +73,12 @@ it('publishes the first connection enabled with explicit CAS fields and no crede
 
 it('restores an uncertain original operation without resubmitting and retries the same key', async () => {
   vi.mocked(api.executeConnectionCommand).mockRejectedValueOnce(new TypeError('network'));
-  render(<ConnectionManager userId="alice"/>);
+  render(<ConnectionManager userId="alice" tenantId={tenantId}/>);
   await create();
   await screen.findByRole('button', {name: '重试确认原连接操作'});
   const original = vi.mocked(api.executeConnectionCommand).mock.calls[0];
   cleanup();
-  render(<ConnectionManager userId="alice"/>);
+  render(<ConnectionManager userId="alice" tenantId={tenantId}/>);
   await screen.findByRole('button', {name: '重试确认原连接操作'});
   expect(api.executeConnectionCommand).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', {name: '重试确认原连接操作'}));
@@ -100,7 +87,7 @@ it('restores an uncertain original operation without resubmitting and retries th
 });
 
 it('blocks a new mutation when session recovery storage fails', async () => {
-  render(<ConnectionManager userId="alice"/>);
+  render(<ConnectionManager userId="alice" tenantId={tenantId}/>);
   const storage = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
     throw new Error('unavailable');
   });
@@ -115,14 +102,14 @@ it('blocks a new mutation when session recovery storage fails', async () => {
 
 it('shows permission denial without offering a writable form', async () => {
   vi.mocked(api.getConnections).mockRejectedValue(new AiApiError(403, {}));
-  render(<ConnectionManager userId="alice"/>);
-  await screen.findByText('只有平台配置管理员可以管理审核连接；租户或空间角色不会自动获得此权限。');
+  render(<ConnectionManager userId="alice" tenantId={tenantId}/>);
+  await screen.findByText('当前账号没有此租户的 AI 目录管理权限。');
   expect(screen.queryByRole('button', {name: '发布连接版本'})).not.toBeInTheDocument();
 });
 
 it('reports a version conflict and reloads before creating a fresh operation', async () => {
   vi.mocked(api.executeConnectionCommand).mockRejectedValueOnce(new AiApiError(409, {code: 'PLATFORM_VERSION_CONFLICT'}));
-  render(<ConnectionManager userId="alice"/>);
+  render(<ConnectionManager userId="alice" tenantId={tenantId}/>);
   await create();
   await screen.findByText('目录版本已变化或原操作参数不一致，请确认原操作或重新读取目录后修改。');
   expect(screen.queryByRole('button', {name: '重试确认原连接操作'})).not.toBeInTheDocument();
@@ -137,17 +124,17 @@ it('reports a version conflict and reloads before creating a fresh operation', a
 
 it('does not restore another account’s pending connection mutation', async () => {
   vi.mocked(api.executeConnectionCommand).mockRejectedValueOnce(new TypeError('network'));
-  const {rerender} = render(<ConnectionManager userId="alice"/>);
+  const {rerender} = render(<ConnectionManager userId="alice" tenantId={tenantId}/>);
   await create();
   await screen.findByRole('button', {name: '重试确认原连接操作'});
-  rerender(<ConnectionManager userId="bob"/>);
+  rerender(<ConnectionManager userId="bob" tenantId={tenantId}/>);
   await screen.findByText('尚无审核连接。');
   expect(screen.queryByRole('button', {name: '重试确认原连接操作'})).not.toBeInTheDocument();
 });
 
 it('selects a published connection in the right form and protects edits until cancellation', async () => {
   vi.mocked(api.getConnections).mockResolvedValue(saved);
-  render(<ConnectionManager userId="alice"/>);
+  render(<ConnectionManager userId="alice" tenantId={tenantId}/>);
   expect(screen.queryByRole('textbox', {name: '连接标识'})).not.toBeInTheDocument();
   const card = await screen.findByRole('button', {name: '以此版本编辑 personal-deepseek@db-v1'});
   fireEvent.keyDown(card, {key: 'Enter'});
@@ -184,7 +171,7 @@ it('toggles one version independently and preserves its state when the group is 
   const groupOn = {...versionOff, version: 5};
   vi.mocked(api.getConnections).mockResolvedValue(enabled);
   vi.mocked(api.executeConnectionCommand).mockResolvedValueOnce(versionOff).mockResolvedValueOnce(groupOff).mockResolvedValueOnce(groupOn);
-  render(<ConnectionManager userId="alice"/>);
+  render(<ConnectionManager userId="alice" tenantId={tenantId}/>);
   const toggle = await screen.findByRole('button', {name: '停用连接版本 personal-deepseek@db-v2'});
   expect(toggle).toHaveTextContent('已启用');
   fireEvent.click(toggle);
@@ -193,21 +180,21 @@ it('toggles one version independently and preserves its state when the group is 
   fireEvent.click(await screen.findByRole('button', {name: '确认停用版本'}));
   await waitFor(() => expect(api.executeConnectionCommand).toHaveBeenCalledWith({
     kind: 'versionState', request: {expectedVersion: 2, reference: second.reference, enabled: false}
-  }, expect.any(String)));
+  }, expect.any(String), tenantId));
   expect(await screen.findByRole('button', {name: '启用连接版本 personal-deepseek@db-v2'})).toHaveTextContent('已停用');
   expect(screen.getByRole('button', {name: '停用连接版本 personal-deepseek@db-v1'})).toBeEnabled();
   fireEvent.click(screen.getByRole('button', {name: '停用全部版本'}));
   fireEvent.click(await screen.findByRole('button', {name: '确认停用'}));
   await waitFor(() => expect(api.executeConnectionCommand).toHaveBeenLastCalledWith({
     kind: 'state', request: {expectedVersion: 3, id: 'personal-deepseek', enabled: false}
-  }, expect.any(String)));
+  }, expect.any(String), tenantId));
   expect(await screen.findByText('连接已停用')).toBeInTheDocument();
   expect(screen.getByRole('button', {name: '启用连接版本 personal-deepseek@db-v2'})).toBeDisabled();
   fireEvent.click(screen.getByRole('button', {name: '启用连接'}));
   fireEvent.click(await screen.findByRole('button', {name: '确认启用'}));
   await waitFor(() => expect(api.executeConnectionCommand).toHaveBeenLastCalledWith({
     kind: 'state', request: {expectedVersion: 4, id: 'personal-deepseek', enabled: true}
-  }, expect.any(String)));
+  }, expect.any(String), tenantId));
   expect(await screen.findByRole('button', {name: '启用连接版本 personal-deepseek@db-v2'})).toBeEnabled();
   expect(screen.getByRole('button', {name: '停用连接版本 personal-deepseek@db-v1'})).toBeEnabled();
 });

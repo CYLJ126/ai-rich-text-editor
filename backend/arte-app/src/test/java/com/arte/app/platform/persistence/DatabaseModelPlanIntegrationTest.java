@@ -209,44 +209,26 @@ class DatabaseModelPlanIntegrationTest {
     }
 
     @Test
-    void httpRequiresPermissionStrictFieldsAndOperationKeyAndReturnsOnlySafePlans() {
+    void platformPlanRoutesAreGoneAndDefaultPolicyStillValidatesRequests() {
         f.context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class)
                 .run(c -> {
-                    prepare(c);
+                    var catalog = prepare(c);
+                    catalog.publishModelPlan(f.f.f.actor, f.f.meta("policy-fixture-plan"), 1, settings("1"));
                     tools.jackson.databind.json.JsonMapper mapper = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
                     UserOnlineInfo online = new UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.f.f.fixtureSql.queryForObject(
                             "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
                     org.springframework.security.core.Authentication auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
                             .authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
                     try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
-                        assertEquals(403, f.f.http(http, "getModelPlans", "{}", null, auth, online, false));
-                        String request = mapper.writeValueAsString(Map.of("expectedVersion", 1, "settings", settings("1")));
-                        assertEquals(400, f.f.http(http, "publishModelPlan", request, null, auth, online, true));
-                        assertEquals(400, f.f.http(http, "publishModelPlan", request.replace("\"currency\"", "\"token\":\"secret\",\"currency\""), "secret", auth, online, true));
-                        var result = f.f.httpResponse(http, "publishModelPlan", request, "http-plan", auth, online, true);
-                        assertEquals(200, result.getStatus().value(), result.getResponseBody());
-                        String body = result.getResponseBody();
-                        assertTrue(body.contains("never-seeded-model"));
-                        assertFalse(body.contains("legacyGrants"));
-                        assertFalse(body.contains("endpoint"));
-                        String state = mapper.writeValueAsString(Map.of("expectedVersion", 2, "planRef",
-                                new DefinitionRef("model-plan", "reviewed-brand-new", "v1"), "enabled", false));
-                        assertEquals(403, f.f.http(http, "setModelPlanEnabled", state, "state-denied", auth, online, false));
-                        assertEquals(400, f.f.http(http, "setModelPlanEnabled", state, null, auth, online, true));
-                        var retired = f.f.httpResponse(http, "setModelPlanEnabled", state, "state-allowed", auth, online, true);
-                        assertEquals(200, retired.getStatus().value(), retired.getResponseBody());
-                        var planState = mapper.readTree(retired.getResponseBody()).path("data").path("value").path("plans").path(0).path("enabled");
-                        assertTrue(planState.isBoolean(), retired.getResponseBody());
-                        assertFalse(planState.asBoolean());
-                        assertFalse(body.contains("credential"));
-                        assertEquals(200, f.f.http(http, "getModelPlans", "{}", null, auth, online, true));
-                        assertEquals(404, f.f.http(http, "publishCatalog", "{}", "old-path", auth, online, true));
-                        String policy = "{\"expectedCatalogVersion\":3,\"enabled\":true,\"rateCaps\":[]}";
+                        assertEquals(404, f.f.http(http, "getModelPlans", "{}", null, auth, online, true));
+                        assertEquals(404, f.f.http(http, "publishModelPlan", "{}", "old-plan", auth, online, true));
+                        assertEquals(404, f.f.http(http, "setModelPlanEnabled", "{}", "old-state", auth, online, true));
+                        String policy = "{\"expectedCatalogVersion\":2,\"enabled\":true,\"rateCaps\":[]}";
                         assertEquals(403, f.f.http(http, "updateDefaultAiPolicy", policy, "policy", auth, online, false));
                         assertEquals(400, f.f.http(http, "updateDefaultAiPolicy", policy, null, auth, online, true));
                         assertEquals(400, f.f.http(http, "updateDefaultAiPolicy", policy.replace("\"enabled\"", "\"bindings\":[],\"enabled\""), "inject", auth, online, true));
                         assertEquals(200, f.f.http(http, "updateDefaultAiPolicy", policy, "policy", auth, online, true));
-                        String caps = mapper.writeValueAsString(Map.of("expectedCatalogVersion", 4, "enabled", true, "rateCaps", List.of(
+                        String caps = mapper.writeValueAsString(Map.of("expectedCatalogVersion", 3, "enabled", true, "rateCaps", List.of(
                                 Map.of("rate", new DefinitionRef("rate", "reviewed-brand-new", "v1"),
                                         "limit", Map.of("amount", "0.000000000000000001", "currency", "CNY")))));
                         var capResult = f.f.httpResponse(http, "updateDefaultAiPolicy", caps, "exact-cap", auth, online, true);

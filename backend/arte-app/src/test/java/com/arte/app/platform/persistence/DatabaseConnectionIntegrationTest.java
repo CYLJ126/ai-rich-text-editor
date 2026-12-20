@@ -357,48 +357,22 @@ class DatabaseConnectionIntegrationTest {
     }
 
     @Test
-    void httpPublishesSafeDtoRejectsSecretsAndRequiresCurrentPlatformPermission() {
-        context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class)
-                .run(c -> {
-                    var mapper = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
-                    var online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.f.fixtureSql.queryForObject(
-                            "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
-                    var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
-                    try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
-                        assertEquals(403, f.http(http, "getConnections", "{}", null, auth, online, false));
-                        assertEquals(403, f.http(http, "getEgressPolicy", "{}", null, auth, online, true));
-                        String request = mapper.writeValueAsString(java.util.Map.of("expectedVersion", 0, "settings", settings("v1")));
-                        var saved = f.httpResponse(http, "publishConnection", request, "http-create", auth, online, true);
-                        assertEquals(200, saved.getStatus().value(), saved.getResponseBody());
-                        var body = mapper.readTree(saved.getResponseBody()).get("data");
-                        assertEquals("db-v1", body.get("value").get("connections").get(0).get("reference").get("version").asString());
-                        assertTrue(body.path("value").path("connections").get(0).path("versionEnabled").asBoolean());
-                        assertTrue(body.path("value").path("connections").get(0).path("connectionEnabled").asBoolean());
-                        assertFalse(body.get("value").get("connections").get(0).has("credential"));
-                        var route = body.path("value").path("routes").get(0);
-                        assertEquals("deepseek", route.path("providerId").asString());
-                        assertEquals("v1", route.path("protocol").path("version").asString());
-                        assertEquals("GENERATION", route.path("kind").asString());
-                        assertEquals(400, f.http(http, "publishConnection", request.replace("\"https://api.deepseek.com/v1\"", "null"), "no-endpoint", auth, online, true));
-                        assertEquals(400, f.http(http, "publishConnection", request.replace("\"providerId\"", "\"token\":\"forbidden\",\"providerId\""), "secret", auth, online, true));
-                        assertEquals(400, f.http(http, "publishConnection", request, null, auth, online, true));
-                        String versionState = mapper.writeValueAsString(Map.of("expectedVersion", 1, "reference",
-                                new DefinitionRef("connection", "reviewed-deepseek", "db-v1"), "enabled", false));
-                        assertEquals(403, f.http(http, "setConnectionVersionEnabled", versionState, "version-denied", auth, online, false));
-                        assertEquals(400, f.http(http, "setConnectionVersionEnabled", versionState, null, auth, online, true));
-                        var disabled = f.httpResponse(http, "setConnectionVersionEnabled", versionState, "version-disabled", auth, online, true);
-                        assertEquals(200, disabled.getStatus().value(), disabled.getResponseBody());
-                        assertFalse(mapper.readTree(disabled.getResponseBody()).path("data").path("value").path("connections").get(0).path("versionEnabled").asBoolean());
-                        f.f.fixtureSql.update("DELETE FROM arte_rbac_relation");
-                        assertEquals(403, f.http(http, "publishConnection", request, "http-create", auth, online, true));
-                        f.f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiSecurity:manageEgress')");
-                        assertEquals(200, f.http(http, "getEgressPolicy", "{}", null, auth, online, false));
-                        assertEquals(200, f.http(http, "updateEgressPolicy", "{\"expectedVersion\":0,\"origins\":[]}", "http-egress", auth, online, false));
-                        assertEquals(403, f.http(http, "getConnections", "{}", null, auth, online, true));
-                    } catch (Exception failure) {
-                        throw new AssertionError(failure);
-                    }
-                });
+    void platformConnectionRoutesAreGoneAndEgressKeepsItsOwnPermission() {
+        context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class).run(c -> {
+            var online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.f.fixtureSql.queryForObject(
+                    "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
+            var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+                    new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
+            try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
+                assertEquals(404, f.http(http, "getConnections", "{}", null, auth, online, true));
+                assertEquals(404, f.http(http, "publishConnection", "{}", "old-connection", auth, online, true));
+                assertEquals(404, f.http(http, "setConnectionVersionEnabled", "{}", "old-version", auth, online, true));
+                assertEquals(403, f.http(http, "getEgressPolicy", "{}", null, auth, online, true));
+                f.f.fixtureSql.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiSecurity:manageEgress')");
+                assertEquals(200, f.http(http, "getEgressPolicy", "{}", null, auth, online, false));
+                assertEquals(200, f.http(http, "updateEgressPolicy", "{\"expectedVersion\":0,\"origins\":[]}", "http-egress", auth, online, false));
+            }
+        });
     }
 
     void allowPersonalConnection(ApplicationContext c) {

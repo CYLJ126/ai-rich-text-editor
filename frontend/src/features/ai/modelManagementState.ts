@@ -47,7 +47,6 @@ export const modelStatusText: Record<string, string> = {
   TEMPLATE_UNAVAILABLE: '连接版本或当前政策已不可用，请联系平台配置管理员或空间负责人。',
   WORKSPACE_CREDENTIAL_USE_REQUIRED: '当前密钥代次需要凭据责任人批准共用。',
   PLAN_WORKSPACE_REVOKED: '该方案已撤回本空间的使用资格，请联系租户目录管理员。',
-  MODEL_MIGRATION_BLOCKED: '此版本的迁移已开始或已退役。请在当前空间重新选择模型。',
   CONNECTION_DISABLED: '此模型引用的连接已整体停用，请联系平台配置管理员。',
   CONNECTION_VERSION_DISABLED: '此模型引用的连接版本已停用，请联系平台配置管理员。',
   NO_COMPATIBLE_BUDGET: '已发布，但缺少本人兼容预算。请联系空间负责人；发布不会创建预算或提高额度。',

@@ -41,7 +41,7 @@ const viewSchema = z.object({
   connections: z.array(connectionSchema).max(256),
   allowedOrigins: z.array(z.string()),
   routes: z.array(routeSchema),
-  tenantId: id.optional(),
+  tenantId: id,
 }).refine(value => value.initialized === (value.version > 0))
   .refine(value => new Set(value.connections.map(c => JSON.stringify(c.reference))).size === value.connections.length)
   .refine(value => new Set(value.routes.map(connectionRouteKey)).size === value.routes.length);
@@ -64,11 +64,11 @@ export type ConnectionCommand = z.infer<typeof connectionCommandSchema>;
 export type ConnectionSettings = z.infer<typeof connectionSettingsSchema>;
 export type ConnectionView = z.infer<typeof viewSchema>;
 export type ManagedConnection = z.infer<typeof connectionSchema>;
-export function catalogApiBase(tenantId?: string): string {
-  return tenantId ? `/arte/tenant/${encodeURIComponent(tenantId)}/ai` : '/arte/workspace/ai';
+export function catalogApiBase(tenantId: string): string {
+  return `/arte/tenant/${encodeURIComponent(tenantId)}/ai`;
 }
 
-export async function getConnections(options?: AiRequestOptions, tenantId?: string): Promise<ConnectionView> {
+export async function getConnections(options: AiRequestOptions | undefined, tenantId: string): Promise<ConnectionView> {
   const result = await postResult<unknown>('getConnections', {}, options, undefined, catalogApiBase(tenantId));
   const parsed = viewSchema.safeParse(result.body.data);
   if (!parsed.success || parsed.data.tenantId !== tenantId)
@@ -76,7 +76,7 @@ export async function getConnections(options?: AiRequestOptions, tenantId?: stri
   return parsed.data;
 }
 
-export async function executeConnectionCommand(command: ConnectionCommand, key: string, tenantId?: string): Promise<ConnectionView> {
+export async function executeConnectionCommand(command: ConnectionCommand, key: string, tenantId: string): Promise<ConnectionView> {
   requireIdempotencyKey(key);
   const validated = connectionCommandSchema.parse(command);
   const endpoint = validated.kind === 'publish' ? 'publishConnection' : validated.kind === 'state' ? 'setConnectionEnabled' : 'setConnectionVersionEnabled';
@@ -93,7 +93,7 @@ export async function executeConnectionCommand(command: ConnectionCommand, key: 
     const settings = validated.request.settings;
     const version = `db-v${parsed.data.value.version}`;
     const published = parsed.data.value.connections.find(connection => connection.reference.id === settings.id
-      && (tenantId ? scopedVersion(connection.reference.version, version) : connection.reference.version === version));
+      && scopedVersion(connection.reference.version, version));
     if (!published || connectionRouteKey(published) !== connectionRouteKey(settings))
       throw new AiApiError(result.httpStatus, {code: 'INVALID_CONNECTION_RESPONSE'});
   }

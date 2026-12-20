@@ -441,7 +441,6 @@ CREATE TABLE arte_ai_tenant_catalog_head
 (
     tenant_id varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT '目录所属租户',
     version   bigint NOT NULL COMMENT '当前已发布修订',
-    adoption_enabled boolean NOT NULL DEFAULT FALSE COMMENT '是否已切换本租户的模型新采用入口',
     PRIMARY KEY (tenant_id),
     FOREIGN KEY (tenant_id, version) REFERENCES arte_ai_tenant_catalog_revision (tenant_id, version)
 ) ENGINE=InnoDB COMMENT='租户 AI 目录当前修订';
@@ -456,26 +455,6 @@ CREATE TABLE arte_ai_workspace_configuration
     FOREIGN KEY (tenant_id, workspace_id) REFERENCES arte_platform_workspace (tenant_id, id),
     CHECK (version >= 0)
 ) ENGINE=InnoDB COMMENT='空间独立 AI 设置；模板发布不覆盖已有配置';
-
-CREATE TABLE arte_ai_legacy_model_retirement
-(
-    id int NOT NULL COMMENT '平台唯一行，固定为 1',
-    version bigint NOT NULL COMMENT '平台退役 CAS 版本',
-    retired boolean NOT NULL COMMENT '是否永久关闭旧模型目录的新采用和执行',
-    PRIMARY KEY (id),
-    CHECK (id = 1 AND version >= 0)
-) ENGINE=InnoDB COMMENT='平台旧模型目录退役开关';
-
-CREATE TABLE arte_ai_workspace_model_cutover
-(
-    tenant_id varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT '切换所属租户',
-    workspace_id varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT '切换执行空间',
-    version bigint NOT NULL COMMENT '切换操作的 CAS 版本',
-    payload longtext NOT NULL COMMENT '固定替换版本、配置和预算版本、审批编号及切换状态',
-    PRIMARY KEY (tenant_id, workspace_id),
-    FOREIGN KEY (tenant_id, workspace_id) REFERENCES arte_platform_workspace (tenant_id, id),
-    CHECK (version > 0)
-) ENGINE=InnoDB COMMENT='空间模型迁移与显式回切记录';
 
 CREATE TABLE arte_ai_workspace_rate_cap
 (

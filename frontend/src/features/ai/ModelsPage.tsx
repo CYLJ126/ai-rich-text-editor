@@ -6,8 +6,6 @@ import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
 import ModelManager, {modelAddAction, ModelListControls} from '@/features/ai/ModelManager';
 import ConnectionManager from '@/features/ai/ConnectionManager';
 import ModelPlanManager from '@/features/ai/ModelPlanManager';
-import ModelEgressPolicyEditor from '@/features/ai/ModelEgressPolicyEditor';
-import DefaultAiTemplateEditor from '@/features/ai/DefaultAiTemplateEditor';
 import {useCurrentWorkspace, useWorkspaceManagement} from '@/features/workspace/useWorkspace';
 import {readWorkspaceSelection, rememberWorkspaceSelection, workspaceSelectionOrder} from '@/features/workspace/workspaceSelection';
 import {useDefaultWorkspace} from '@/features/workspace/useDefaultWorkspace';
@@ -19,11 +17,9 @@ import {
   type WorkspacePreference,
   type WorkspaceView
 } from '@/services/platform/workspace';
-import {
-  type ConfigurationCapabilities,
-  getConfigurationCapabilities,
-  type ModelSelection
-} from '@/services/platform/ai';
+import {type ModelSelection} from '@/services/platform/ai';
+import {browseAccessibleTenants, getTenant, type TenantDetail, type TenantSummary} from '@/services/platform/tenant';
+import {notifyAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 import {sameScope} from '@/features/ai/storage';
 import {aiLocation, parseAiIntent, useAiRoute, useChatReturn, verifyAiModel} from '@/features/ai/aiNavigation';
 import {AiApiError} from '@/services/arte-ai/request';
@@ -32,11 +28,14 @@ import ConfigurationBoundary, {
   useConfigurationFallback,
   useConfigurationNavigation
 } from '@/features/configuration/ConfigurationBoundary';
-import {useConfigurationDirectory} from '@/features/configuration/useConfigurationDirectory';
+import {configurationReadError, useConfigurationDirectory} from '@/features/configuration/useConfigurationDirectory';
 
-export type ModelConfigurationTab = 'models' | 'sharing' | 'connections' | 'plans' | 'egress';
+export type ModelConfigurationTab = 'models' | 'sharing' | 'connections' | 'plans';
 const scopeKey = (scope: WorkspaceScope) => JSON.stringify([scope.tenantId, scope.workspaceId]);
 const spaceKey = (space: WorkspaceSummary) => scopeKey(space.scope);
+const tenantKey = (tenant: TenantSummary) => tenant.id;
+const readTenants = async (cursor: string | null, signal: AbortSignal) =>
+  (await browseAccessibleTenants({cursor}, {signal})).body.data;
 const managementPurpose = 'model-management-scope';
 const modelUpdated = () => {
 };
@@ -61,6 +60,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   const search = useAiRoute();
   const requestedTab = new URLSearchParams(search).get('tab');
   const oldSpaceLink = requestedTab === 'workspace-ai';
+  const platformEgressLink = requestedTab === 'egress';
   const route = useMemo(() => {
     try {
       const intent = parseAiIntent(search, userId);
@@ -87,23 +87,26 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   const scopeRead = useRef<AbortController | null>(null);
   const initializedIntent = useRef<typeof intent>(null);
   const [tab, setTab] = useState<ModelConfigurationTab>(initialTab === 'sharing' ? 'models' : initialTab);
-  const [capabilities, setCapabilities] = useState<ConfigurationCapabilities | null>(null);
-  const [capabilityError, setCapabilityError] = useState('');
-  const [capabilityRevision, setCapabilityRevision] = useState(0);
+  const [tenantSelection, setTenantSelection] = useState<string>();
+  const selectedScope = workspace?.scope ?? loadingScope;
+  const tenantId = selectedScope?.tenantId ?? tenantSelection;
+  const [tenantRead, setTenantRead] = useState<{tenantId: string; detail?: TenantDetail; error?: string}>();
+  const [tenantRevision, setTenantRevision] = useState(0);
+  const tenantDirectory = useConfigurationDirectory(readTenants, tenantKey);
+  const readTenantSpaces = useCallback(async (cursor: string | null, signal: AbortSignal) => tenantId && !closed
+    ? (await browseTenantWorkspaces(tenantId, cursor, '', {signal})).body.data
+    : {records: [], nextCursor: null, exhausted: true}, [tenantId, closed]);
+  const tenantSpaces = useConfigurationDirectory(readTenantSpaces, spaceKey);
   const [modelUnsafe, setModelUnsafe] = useState(false);
   const [connectionUnsafe, setConnectionUnsafe] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
   const [planRevision, setPlanRevision] = useState(0);
-  const [egressRevision, setEgressRevision] = useState(0);
   const [planUnsafe, setPlanUnsafe] = useState(false);
-  const [templateUnsafe, setTemplateUnsafe] = useState(false);
-  const [templateOpen, setTemplateOpen] = useState(false);
   const [targetModel, setTargetModel] = useState<{ model: ModelSelection; management: WorkspaceScope } | null>(null);
-  const unsafe = modelUnsafe || connectionUnsafe || planUnsafe || templateUnsafe;
+  const unsafe = modelUnsafe || connectionUnsafe || planUnsafe;
   useConfigurationFallback(modelUnsafe, 'models', '模型配置');
-  useConfigurationFallback(connectionUnsafe, 'connections', '平台连接');
+  useConfigurationFallback(connectionUnsafe, 'connections', '供应商连接');
   useConfigurationFallback(planUnsafe, 'plans', '模型方案与费率');
-  useConfigurationFallback(templateUnsafe, 'template', '平台默认模板');
 
   useEffect(() => {
     const logout = (event: Event) => {
@@ -120,22 +123,20 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   }, [userId]);
 
   useEffect(() => {
-    if (closed) return;
+    if (closed || !tenantId || oldSpaceLink || platformEgressLink) return;
     const read = new AbortController();
-    setCapabilityError('');
-    void getConfigurationCapabilities({signal: read.signal}).then(value => {
-      if (!read.signal.aborted) setCapabilities(value);
+    setTenantRead(undefined);
+    void getTenant(tenantId, {signal: read.signal}).then(({body}) => {
+      if (!read.signal.aborted) setTenantRead({tenantId, detail: body.data});
     }).catch(failure => {
       if (read.signal.aborted) return;
-      setCapabilities(null);
-      setCapabilityError(failure instanceof AiApiError && failure.httpStatus === 404
-        ? '当前部署未开放平台 AI 配置。' : '平台配置资格暂不可核验，请重试。');
+      setTenantRead({tenantId, error: configurationReadError(failure, '租户目录权限暂不可核验，请重试。')});
     });
     return () => read.abort();
-  }, [userId, capabilityRevision, closed]);
+  }, [tenantId, tenantRevision, closed, oldSpaceLink, platformEgressLink]);
 
   useEffect(() => {
-    if (requestedTab === 'connections' || requestedTab === 'plans' || requestedTab === 'models' || requestedTab === 'egress')
+    if (requestedTab === 'connections' || requestedTab === 'plans' || requestedTab === 'models')
       setTab(requestedTab);
     else if (requestedTab === 'sharing') setTab('models');
   }, [requestedTab]);
@@ -144,6 +145,10 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     if (oldSpaceLink && intent && !unsafe && hasWorkspaceMenu)
       history.replace(aiLocation('workspaces', userId, intent));
   }, [oldSpaceLink, intent, unsafe, hasWorkspaceMenu, userId]);
+
+  useEffect(() => {
+    if (platformEgressLink && intent && !unsafe) history.replace('/Environment/PlatformAi');
+  }, [platformEgressLink, intent, unsafe]);
 
   const readScopes = useCallback((candidates: WorkspaceScope[], model?: ModelSelection, execution?: WorkspaceScope) => {
     scopeRead.current?.abort();
@@ -182,15 +187,16 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   useEffect(() => () => {
     scopeRead.current?.abort();
     initializedIntent.current = null;
-  }, [intent, oldSpaceLink, closed]);
+  }, [intent, oldSpaceLink, platformEgressLink, closed]);
 
   useEffect(() => {
-    if (closed || oldSpaceLink || !intent || initializedIntent.current === intent) return;
+    if (closed || oldSpaceLink || platformEgressLink || !intent || initializedIntent.current === intent) return;
     if (!intent.scope && (!directory.loaded || (directory.loading && !directory.preference))) return;
     const scopes = intent.scope ? [intent.scope]
       : workspaceSelectionOrder([readWorkspaceSelection(userId, managementPurpose)], directory.preference);
     if (!scopes.length && directory.error) return;
     initializedIntent.current = intent;
+    setTenantSelection(undefined);
     setLocalIntent(true);
     setTargetModel(null);
     if (scopes.length) readScopes(scopes, intent.model, intent.execution);
@@ -200,48 +206,32 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
       setScopeError('');
       setLoadingScope(undefined);
     }
-  }, [intent, oldSpaceLink, closed, userId, directory.loaded, directory.loading, directory.preference, directory.error, readScopes]);
+  }, [intent, oldSpaceLink, platformEgressLink, closed, userId, directory.loaded, directory.loading, directory.preference, directory.error, readScopes]);
 
   const context = useMemo(() => workspace ? {userId, scope: workspace.scope} : null,
     [userId, workspace?.scope.tenantId, workspace?.scope.workspaceId]);
-  const choices = new Map(directory.records.map(item => [scopeKey(item.scope), item as WorkspaceView]));
+  const choices = new Map<string, WorkspaceView | WorkspaceSummary>(directory.records
+    .filter(item => !tenantId || item.scope.tenantId === tenantId).map(item => [scopeKey(item.scope), item]));
+  for (const item of tenantSpaces.records) {
+    if (item.scope.tenantId === tenantId) choices.set(scopeKey(item.scope), item);
+  }
   if (workspace) choices.set(scopeKey(workspace.scope), workspace);
+  const tenantResult = tenantRead?.tenantId === tenantId ? tenantRead : undefined;
+  const tenantChoices = new Map(tenantDirectory.records.map(item => [item.id, item.name]));
+  if (tenantResult?.detail) tenantChoices.set(tenantResult.detail.id, tenantResult.detail.name);
+  if (tenantId && !tenantChoices.has(tenantId)) tenantChoices.set(tenantId, '当前租户');
   const matchesIntent = localIntent && sameScope(workspace?.scope, intent?.scope);
   const exact = matchesIntent ? intent?.model : undefined;
   const execution = matchesIntent ? intent?.execution : undefined;
-  const selectedScope = workspace?.scope ?? loadingScope;
   const loadingText = loadingScope ? '正在核验管理空间，请稍候。'
-    : !intent?.scope && (!directory.loaded || directory.loading) ? '正在读取管理空间偏好…' : '';
-  const managementFilter = <Select aria-label="选择管理空间" placeholder="选择管理空间"
-                                   value={selectedScope && choices.has(scopeKey(selectedScope)) ? scopeKey(selectedScope) : undefined}
-                                   loading={!!loadingText}
-                                   showSearch optionFilterProp="label" style={{width: '100%'}}
-                                   options={[...choices].map(([value, item]) => ({
-                                     value,
-                                     label: `${item.name}（${item.scope.tenantId} / ${item.scope.workspaceId}）`
-                                   }))}
-                                   onChange={key => {
-                                     const next = choices.get(key);
-                                     if (!next || sameScope(selectedScope, next.scope)) return;
-                                     navigation.request(() => {
-                                       initializedIntent.current = intent;
-                                       setLocalIntent(false);
-                                       setTargetModel(null);
-                                       readScopes([next.scope]);
-                                     }, ['models']);
-                                   }}
-                                   popupRender={menu => <>{menu}{directory.nextCursor && !directory.cursorExpired &&
-                                     <Button onClick={() => void directory.loadMore()}>加载更多工作空间</Button>}
-                                     {(directory.cursorExpired || directory.error != null) &&
-                                       <Button onClick={() => void directory.load('')}>重新加载工作空间</Button>}</>}/>;
-
-  const canConnections = capabilities?.available === true && capabilities.manageConnections;
-  const canPlans = capabilities?.available === true && capabilities.managePlans;
-  const canEgress = capabilities?.available === true && (capabilities.manageEgress || capabilities.viewEgress);
-  const active = (tab === 'connections' && canConnections) || (tab === 'plans' && canPlans) || (tab === 'egress' && canEgress)
-    ? tab : 'models';
-  const requestedPlatform = tab === 'connections' || tab === 'plans' || tab === 'egress';
-  const canTemplate = capabilities?.available === true && capabilities.manageDefaultTemplate;
+    : !tenantId && !intent?.scope && (!directory.loaded || directory.loading) ? '正在读取管理空间偏好…' : '';
+  const spaces = tenantId ? tenantSpaces : {
+    nextCursor: directory.nextCursor, expired: directory.cursorExpired, error: directory.error,
+    more: directory.loadMore, reload: () => directory.load(''), loading: directory.loading,
+  };
+  const canManageCatalog = !!tenantId && tenantResult?.detail?.actions.includes('tenant:ai-catalog:manage') === true;
+  const catalogTab = tab === 'connections' || tab === 'plans';
+  const active = catalogTab && canManageCatalog ? tab : 'models';
 
   if (closed) return <Alert type="warning" title="账号会话已结束，请重新登录后打开模型配置。"/>;
   if (route.error) return <Alert type="warning" title={route.error}
@@ -249,6 +239,38 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
                                    onClick={() => history.replace('/Environment/Models')}>打开模型目录</Button>}/>;
   if (oldSpaceLink) return <Alert type="info" title={hasWorkspaceMenu
     ? '正在打开工作空间 AI 配置。' : '当前账号未分配工作空间配置菜单。'}/>;
+  if (platformEgressLink && !unsafe) return <Alert type="info" title="正在打开 AI 出口与策略。"/>;
+
+  function selectTenant(nextTenantId: string) {
+    if (nextTenantId === tenantId) return;
+    navigation.request(() => {
+      scopeRead.current?.abort();
+      initializedIntent.current = intent;
+      setLocalIntent(false);
+      setTargetModel(null);
+      setWorkspace(null);
+      setLoadingScope(undefined);
+      setScopeError('');
+      setTenantSelection(nextTenantId);
+    });
+  }
+
+  function selectWorkspace(key: string) {
+    const next = choices.get(key);
+    if (!next || sameScope(selectedScope, next.scope)) return;
+    navigation.request(() => {
+      initializedIntent.current = intent;
+      setLocalIntent(false);
+      setTargetModel(null);
+      setTenantSelection(next.scope.tenantId);
+      readScopes([next.scope]);
+    }, tenantId === next.scope.tenantId ? ['models'] : undefined);
+  }
+
+  function catalogChanged() {
+    setPlanRevision(value => value + 1);
+    if (tenantId) notifyAiConfiguration(userId, {tenantId}, true);
+  }
 
   function openExecutionSpace(scope: WorkspaceScope, model: ModelSelection, management: WorkspaceScope, focus?: 'budget') {
     navigation.request(() => {
@@ -259,15 +281,36 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     });
   }
 
-  return <ViewportPage className="personal-models-page model-configuration-page" label="空间模型管理页面">
+  return <ViewportPage className="personal-models-page model-configuration-page" label="模型配置">
     {messageContext}
     {chatReturn.changed && <Alert type="info" title="原聊天空间已变化，请重新确认当前使用空间。"/>}
     {chatReturn.error && <Alert type="warning" title={chatReturn.error}/>}
-    {capabilityError && <Alert type="warning" title={capabilityError}
-                               action={<Button
-                                 onClick={() => setCapabilityRevision(value => value + 1)}>重新核验平台资格</Button>}/>}
-    {requestedPlatform && active === 'models' && !capabilityError && <Alert type="info" title={capabilities
-      ? '当前账号没有该平台配置权限。' : '正在核验平台配置资格。'}/>}
+    <div className="model-configuration-scope" role="group" aria-label="模型配置范围">
+      <div className="model-configuration-scope-field">
+        <label htmlFor="model-configuration-tenant">当前租户</label>
+        <Select id="model-configuration-tenant" aria-label="选择租户" placeholder="选择租户" value={tenantId}
+                showSearch optionFilterProp="label" loading={tenantDirectory.loading}
+                options={[...tenantChoices].map(([value, label]) => ({value, label}))} onChange={selectTenant}
+                popupRender={menu => <>{menu}{tenantDirectory.nextCursor && !tenantDirectory.expired &&
+                  <Button loading={tenantDirectory.loading} onClick={tenantDirectory.more}>加载更多租户</Button>}
+                  {tenantDirectory.error && <Button onClick={tenantDirectory.reload}>重新加载租户</Button>}</>}/>
+      </div>
+      <div className="model-configuration-scope-field">
+        <label htmlFor="model-configuration-workspace">管理空间</label>
+        <Select id="model-configuration-workspace" aria-label="选择管理空间" placeholder="选择管理空间"
+                value={selectedScope && choices.has(scopeKey(selectedScope)) ? scopeKey(selectedScope) : undefined}
+                loading={!!loadingText || spaces.loading} showSearch optionFilterProp="label" onChange={selectWorkspace}
+                options={[...choices].map(([value, item]) => ({value, label: item.name}))}
+                popupRender={menu => <>{menu}{spaces.nextCursor && !spaces.expired &&
+                  <Button loading={spaces.loading} onClick={() => void spaces.more()}>加载更多工作空间</Button>}
+                  {spaces.error != null && spaces.error !== '' &&
+                    <Button onClick={() => void spaces.reload()}>重新加载工作空间</Button>}</>}/>
+      </div>
+    </div>
+    {tenantResult?.error && <Alert type="warning" title={tenantResult.error}
+      action={<Button onClick={() => setTenantRevision(value => value + 1)}>重新核验租户权限</Button>}/>}
+    {catalogTab && !canManageCatalog && !tenantResult?.error && <Alert type="info" title={!tenantId
+      ? '请选择要管理的租户。' : tenantResult?.detail ? '当前账号没有此租户的 AI 目录管理权限。' : '正在核验租户目录权限。'}/>}
     {unsafe && <Alert type="info" title="当前有未保存内容、临时密钥或待确认操作。切换页签保留内容，离开前请先处理。"/>}
     <Tabs tabBarExtraContent={<Button disabled={chatReturn.changed} loading={chatReturn.loading}
                                       onClick={chatReturn.back}>返回聊天</Button>}
@@ -275,8 +318,8 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
       {
         key: 'models', label: '模型管理', children: context ? <ModelManager context={context} onUpdated={modelUpdated}
                                                                             reviewedPlansRevision={planRevision}
-                                                                            onOpenPlans={canPlans ? () => setTab('plans') : undefined}
-                                                                            scopeFilter={managementFilter}
+                                                                            onOpenPlans={canManageCatalog ? () => setTab('plans') : undefined}
+                                                                            showListFilters
                                                                             managementName={workspace?.name}
                                                                             initialModel={exact}
                                                                             executionScope={execution}
@@ -296,38 +339,26 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
               key: 'model-management-scope', content: loadingText || '请先选择管理空间。'
             })
           }]} items={[]} onSelect={() => {
-          }} listHeader={<ModelListControls scopeFilter={managementFilter}/>}
+          }} listHeader={<ModelListControls/>}
                                 emptyText={loadingText || '请选择管理空间'}>
             <Alert type={scopeError ? 'warning' : 'info'}
-                   title={scopeError || '选择可访问的管理空间后，可以创建或维护个人与租户模型。'}/>
+                   title={scopeError || '请选择管理空间，以创建空间模型或维护已有模型。'}/>
           </MasterDetailLayout>,
       },
-      ...(canConnections ? [{
+      ...(canManageCatalog && tenantId ? [{
         key: 'connections',
         label: '供应商连接',
-        children: <ConnectionManager userId={userId} onUnsafeChange={setConnectionUnsafe}
-                                     egressRevision={egressRevision}
-                                     onCatalogChanged={() => setConnectionRevision(value => value + 1)}/>,
-      }] : []),
-      ...(canPlans ? [{
-        key: 'plans', label: '模型方案与费率', children: <ModelPlanManager userId={userId}
-                                                                           onUnsafeChange={setPlanUnsafe}
-                                                                           connectionRevision={connectionRevision}
-                                                                           onCatalogChanged={() => setPlanRevision(value => value + 1)}
-                                                                           onOpenTemplate={canTemplate ? () => setTemplateOpen(true) : undefined}/>,
-      }] : []),
-      ...(canEgress ? [{
-        key: 'egress', label: '平台出口策略', style: {height: '100%'},
-        children: <ModelEgressPolicyEditor userId={userId} canEdit={capabilities?.manageEgress === true}
-          onSaved={() => setEgressRevision(value => value + 1)}/>,
+        children: <ConnectionManager userId={userId} tenantId={tenantId} onUnsafeChange={setConnectionUnsafe}
+          onCatalogChanged={() => {
+            setConnectionRevision(value => value + 1);
+            catalogChanged();
+          }}/>,
+      }, {
+        key: 'plans', label: '模型方案与费率', children: <ModelPlanManager userId={userId} tenantId={tenantId}
+          workspaceId={workspace?.scope.workspaceId} onUnsafeChange={setPlanUnsafe}
+          connectionRevision={connectionRevision} onCatalogChanged={catalogChanged}/>,
       }] : []),
     ]}/>
-    {canTemplate && <Modal title="平台默认 AI 模板" open={templateOpen} footer={null} width={800}
-                           onCancel={() => navigation.request(() => setTemplateOpen(false), ['template'])}
-                           styles={{body: {maxHeight: '70dvh', overflowY: 'auto'}}}>
-      <DefaultAiTemplateEditor context={{userId, scope: {tenantId: 'control-admin', workspaceId: 'default-template'}}}
-                               onUpdated={modelUpdated} onUnsafeChange={setTemplateUnsafe}/>
-    </Modal>}
     {targetModel &&
       <ExecutionSpaceDialog userId={userId} preference={directory.preference} tenantId={targetModel.management.tenantId} onClose={() => setTargetModel(null)}
                             onSelect={scope => openExecutionSpace(scope, targetModel.model, targetModel.management)}/>}

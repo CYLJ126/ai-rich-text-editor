@@ -22,7 +22,6 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -31,8 +30,6 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
-import reactor.util.function.Tuple2;
-import reactor.util.function.Tuples;
 
 import java.net.URI;
 import java.time.Clock;
@@ -91,23 +88,16 @@ public final class R2dbcAiConfigurationService {
 
     public Mono<ConfigurationCapabilities> capabilities(Authentication auth) {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
-                operations.current(actor.accountName()).flatMap(allowed -> R2dbcLegacyModelRetirement.read(database, false).map(state -> {
-                    boolean catalog = CATALOG_OPERATIONS.stream().anyMatch(allowed::contains);
+                operations.current(actor.accountName()).map(allowed -> {
+                    boolean templates = CATALOG_OPERATIONS.stream().anyMatch(allowed::contains);
                     boolean egress = allowed.contains(MANAGE_EGRESS);
-                    boolean manageLegacy = catalog && !state.retired();
-                    return new ConfigurationCapabilities(true, manageLegacy, manageLegacy, catalog, egress, egress || allowed.contains(VIEW_EGRESS));
-                }))));
+                    return new ConfigurationCapabilities(true, false, false, templates, egress, egress || allowed.contains(VIEW_EGRESS));
+                })));
     }
 
     public Mono<CatalogView> catalog(Authentication auth) {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
                 requireCatalog(actor.accountName()).then(currentCatalog())));
-    }
-
-    public Mono<Tuple2<CatalogView, List<String>>> connections(Authentication auth) {
-        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
-                requireCatalog(actor.accountName()).then(currentCatalog()).flatMap(catalog ->
-                        connectionOrigins().map(origins -> Tuples.of(catalog, origins)))));
     }
 
     public List<ModelRouteKey> generationRoutes() {
@@ -118,24 +108,11 @@ public final class R2dbcAiConfigurationService {
         return changeCatalog(auth, meta, 0, "ai:catalog:initialize", "empty-v1", (old, subject) -> Mono.just(Catalog.empty()));
     }
 
-    public Mono<CommandReceipt<CatalogView>> publishConnection(Authentication auth, CommandMeta meta, long expected, ConnectionSettings settings) {
-        return changeCatalog(auth, meta, expected, "ai:connection:publish", settings.toString(), (old, subject) ->
-                requireConnectionOrigin(settings.endpoint()).then(Mono.fromSupplier(() -> {
-                    return appendConnection(old, settings.define(expected, generationRoutes()));
-                })));
-    }
-
     static Catalog appendConnection(Catalog old, ConnectionDefinition definition) {
         List<ConnectionDefinition> connections = new ArrayList<>(old.connections());
         connections.add(definition);
         return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
                 old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions());
-    }
-
-    public Mono<CommandReceipt<CatalogView>> setConnectionEnabled(Authentication auth, CommandMeta meta, long expected, String id, boolean enabled) {
-        PlatformChecks.id(id, "connectionId");
-        return changeCatalog(auth, meta, expected, "ai:connection:state", id + ":" + enabled, (old, subject) ->
-                Mono.fromSupplier(() -> changeConnectionState(old, id, enabled)));
     }
 
     static Catalog changeConnectionState(Catalog old, String id, boolean enabled) {
@@ -149,41 +126,19 @@ public final class R2dbcAiConfigurationService {
                 old.defaults(), disabled, old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions());
     }
 
-    public Mono<CommandReceipt<CatalogView>> setConnectionVersionEnabled(Authentication auth, CommandMeta meta, long expected,
-                                                                         DefinitionRef reference, boolean enabled) {
-        reference.requireType("connection");
-        return changeCatalog(auth, meta, expected, "ai:connection:version-state", reference + ":" + enabled,
-                (old, subject) -> Mono.fromSupplier(() -> AiCatalogRules.withConnectionVersionState(old, reference, enabled)));
-    }
-
-    public Mono<CommandReceipt<CatalogView>> publishModelPlan(Authentication auth, CommandMeta meta, long expected, ReviewedModelSettings settings) {
-        return publishModelPlan(auth, meta, expected, settings, false);
-    }
-
-    public Mono<CommandReceipt<CatalogView>> publishModelPlan(Authentication auth, CommandMeta meta, long expected,
-                                                              ReviewedModelSettings settings, boolean retireOtherVersions) {
-        var intent = AiCatalogRules.modelPlanPublishIntent(json, settings, retireOtherVersions);
-        return changeCatalog(auth, meta, expected, "ai:model-plan:publish", intent, (old, subject) -> {
-            var connection = AiCatalogRules.reviewedConnection(old, settings);
-            return requireConnectionOrigin(connection.endpoint()).then(Mono.fromSupplier(() ->
-                    AiCatalogRules.appendReviewedPlan(old, expected, settings, connection, subject,
-                            PlatformTimes.businessNow(clock), gateways.getIfAvailable(), retireOtherVersions)));
-        });
-    }
-
-    public Mono<CommandReceipt<CatalogView>> setModelPlanEnabled(Authentication auth, CommandMeta meta, long expected,
-                                                                 DefinitionRef planRef, boolean enabled) {
-        planRef.requireType("model-plan");
-        return changeCatalog(auth, meta, expected, "ai:model-plan:state", AiCatalogRules.modelPlanStateIntent(planRef, enabled),
-                (old, subject) -> Mono.fromSupplier(() -> AiCatalogRules.changeModelPlanState(old, planRef, enabled)));
-    }
-
     public Mono<CommandReceipt<CatalogView>> updateDefaultAiPolicy(Authentication auth, CommandMeta meta, long expected,
                                                                   boolean enabled, List<BudgetPreset> rateCaps) {
         var defaults = new Preset(enabled, List.of(), rateCaps);
-        return changeCatalog(auth, meta, expected, "ai:default-policy:update", AiCatalogRules.canonical(defaults), (old, subject) ->
-                Mono.just(new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                        defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions())));
+        return changeCatalog(auth, meta, expected, "ai:default-policy:update", AiCatalogRules.canonical(defaults), (old, subject) -> {
+            var allowed = new HashSet<DefinitionRef>();
+            old.rates().stream().filter(rate -> rate.toolPerCall() != null).forEach(rate -> allowed.add(rate.definition()));
+            old.defaults().budgets().forEach(cap -> allowed.add(cap.rate()));
+            if (rateCaps.stream().anyMatch(cap -> !allowed.contains(cap.rate()))) {
+                return Mono.error(catalogError(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+            }
+            return Mono.just(new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
+                    defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions()));
+        });
     }
 
     Mono<Void> requireConnectionOrigin(URI endpoint) {
@@ -205,7 +160,7 @@ public final class R2dbcAiConfigurationService {
             var identity = new CommandIdentity(actor.actor().principal().subjectId(), PLATFORM_SCOPE, action, meta.operationKey());
             return requireCatalog(actor.accountName()).then(database.sql("SELECT version FROM arte_ai_control_head WHERE id = 1 FOR UPDATE")
                             .mapValue(Long.class).one().switchIfEmpty(Mono.error(() -> catalogError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE))))
-                    .flatMap(locked -> requireLegacyCatalogWrite(action).then(receipts.findCurrent(identity)).flatMap(stored -> replayCatalog(stored, digest, meta))
+                    .flatMap(locked -> receipts.findCurrent(identity).flatMap(stored -> replayCatalog(stored, digest, meta))
                             .switchIfEmpty(Mono.defer(() -> {
                                 if (locked != expected) return Mono.error(catalogError(PlatformErrorCodeEnum.VERSION_CONFLICT));
                                 return currentCatalog().flatMap(view ->
@@ -213,12 +168,6 @@ public final class R2dbcAiConfigurationService {
                                         .flatMap(next -> appendCatalog(identity, digest, expected, next));
                             })));
         }));
-    }
-
-    private Mono<Void> requireLegacyCatalogWrite(String action) {
-        if (!action.startsWith("ai:connection:") && !action.startsWith("ai:model-plan:")) return Mono.empty();
-        return R2dbcLegacyModelRetirement.read(database, true).filter(state -> !state.retired())
-                .switchIfEmpty(Mono.error(() -> catalogError(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED))).then();
     }
 
     private static Mono<CommandReceipt<CatalogView>> replayCatalog(StoredCommandReceipt stored, String digest, CommandMeta meta) {

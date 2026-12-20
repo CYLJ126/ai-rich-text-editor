@@ -56,7 +56,7 @@ interface Props {
   onBrowse?: () => void;
   onUseInChat?: () => void;
   useInChatDisabled?: boolean;
-  scopeFilter?: React.ReactNode;
+  showListFilters?: boolean;
   managementName?: string;
   reviewedPlansRevision?: number;
   onOpenPlans?: () => void;
@@ -129,7 +129,7 @@ function ModelManager({
                         authorization,
                         onConfigureWorkspace,
                         disabled: blockedByOther = false,
-                        executionScope, scopeFilter, managementName, reviewedPlansRevision, onOpenPlans
+                        executionScope, showListFilters, managementName, reviewedPlansRevision, onOpenPlans
                       }: Props) {
   const usageContext = useMemo(() => ({
     userId: context.userId,
@@ -139,7 +139,7 @@ function ModelManager({
   const original = sharingRecovery.operation?.command;
   const sharingResource = original && original.kind !== 'create'
     ? ('target' in original.request ? original.request.target.resourceId : original.request.resourceId) : undefined;
-  const filterKey = scopeFilter ? storageKey(context, 'model-management-list-filter') : undefined;
+  const filterKey = showListFilters ? storageKey(context, 'model-management-list-filter') : undefined;
   const [initialFilter] = useState(() => filterKey
     ? modelListFilterSchema.safeParse(readValue(filterKey).value).data ?? {} : {});
   const vm = useModelManagement(context, onUpdated, sharingResource ?? initialModel?.resourceId ?? initialResourceId, initialModel, initialFilter);
@@ -489,9 +489,9 @@ function ModelManager({
                               onClick={() => goToSection(next === 'usage' && !version ? 'versions' : next)}>
           {nextAction}
         </Button> : <Typography.Text type="secondary">
-          {next === 'config' ? detail.actions.has('model:edit') ? '请联系平台配置管理员核对审核模型方案。' : '请联系模型维护者保存配置。' : next === 'key' ? '请联系密钥责任人维护密钥。'
+          {next === 'config' ? detail.actions.has('model:edit') ? '请联系租户目录管理员核对审核模型方案。' : '请联系模型维护者保存配置。' : next === 'key' ? '请联系密钥责任人维护密钥。'
             : next === 'release' ? validationPassed
-              ? detail.actions.has('model:publish') ? '请联系平台配置管理员核对审核发布方案。' : '验证已通过，请联系模型发布负责人。'
+              ? detail.actions.has('model:publish') ? '请联系租户目录管理员核对审核发布方案。' : '验证已通过，请联系模型发布负责人。'
               : '请联系模型维护者验证并发布。' : '当前没有可供检查的版本。'}
         </Typography.Text>}
         {next !== 'usage' && detail.model.state === 'PUBLISHED' && detail.versions.length > 0 &&
@@ -503,7 +503,7 @@ function ModelManager({
   return <MasterDetailLayout
     label="模型管理" style={onBrowse ? {height: '75dvh'} : undefined}
     actions={[
-      ...(!scopeFilter ? [{
+      ...(!showListFilters ? [{
         key: 'refresh',
         label: '重新读取模型',
         icon: 'ReloadOutlined',
@@ -533,7 +533,7 @@ function ModelManager({
       setOverviewAfterForm(false);
       void vm.open(key);
     })}
-    listHeader={scopeFilter && <ModelListControls scopeFilter={scopeFilter} onFilter={vm.setListFilter}
+    listHeader={showListFilters && <ModelListControls onFilter={vm.setListFilter}
                                                   initialFilter={initialFilter} filterKey={filterKey}/>}
     emptyText={vm.loading ? '正在读取模型列表…' : vm.cursor ? '本批没有匹配模型，可以继续加载。' : '没有匹配的可读模型。'}
     listFooter={vm.cursor && <Button loading={vm.loading} disabled={vm.loading}
@@ -796,7 +796,7 @@ function ModelManager({
                         options={selectPlanOptions}/>
 
                 {!planOptions.length && <Typography.Text
-                  type="secondary">暂无可采用方案，请联系平台配置管理员发布审核方案后重新读取。</Typography.Text>}
+                  type="secondary">暂无可采用方案，请联系租户目录管理员发布审核方案后重新读取。</Typography.Text>}
 
                 {detail.actions.has('model:publish') &&
                   <Button aria-label="发布新的固定版本" type={canPublish ? 'primary' : 'default'}
@@ -951,8 +951,7 @@ function ModelManager({
   </MasterDetailLayout>;
 }
 
-export function ModelListControls({scopeFilter, onFilter, initialFilter = {}, filterKey}: {
-  scopeFilter: React.ReactNode;
+export function ModelListControls({onFilter, initialFilter = {}, filterKey}: {
   onFilter?: (query: ModelListFilter) => void;
   initialFilter?: ModelListFilter;
   filterKey?: string;
@@ -981,7 +980,6 @@ export function ModelListControls({scopeFilter, onFilter, initialFilter = {}, fi
   }
 
   return <div className="model-list-filters">
-    {scopeFilter}
     <Input type="search" aria-label="搜索模型名称" placeholder="搜索模型名称" maxLength={100} allowClear
            disabled={!onFilter} value={search}
            onChange={event => {

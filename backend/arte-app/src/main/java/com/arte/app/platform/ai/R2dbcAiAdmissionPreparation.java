@@ -206,7 +206,7 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
                 if (settings == null || invoke && !settings.enabled()) return Mono.error(denied());
                 var authorization = new ExecutionAuthorization(executionPrincipal, scope.tenantId(), scope.workspaceId(),
                         actions, "workspace-ai:" + settings.version());
-                return configuration(authorization, scope, actions, state, false, true);
+                return configuration(authorization, scope, actions, state, false);
             });
         });
     }
@@ -278,11 +278,6 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
 
     private Mono<Preparation> configuration(ExecutionAuthorization authorization, Scope scope, Set<String> grantScopes,
                                             ConfigurationState state, boolean lock) {
-        return configuration(authorization, scope, grantScopes, state, lock, false);
-    }
-
-    private Mono<Preparation> configuration(ExecutionAuthorization authorization, Scope scope, Set<String> grantScopes,
-                                            ConfigurationState state, boolean lock, boolean preview) {
         var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), authorization.principal().subjectId());
         if (state.configuration() == null || !authorization.grantRef().equals("workspace-ai:" + state.configuration().version())) {
             return Mono.error(unavailable());
@@ -291,23 +286,23 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
                 R2dbcModelDispatchControl.catalog(database, json, lock).flatMap(current -> {
                     long revision = current.getT1();
                     if (revision == 0) return Mono.error(unavailable());
-                    return publications(scope, state.configuration().models(), authorization.scopes().contains(RECONCILIATION), lock, preview)
+                    return publications(scope, state.configuration().models(), authorization.scopes().contains(RECONCILIATION), lock)
                             .map(published -> new Preparation(authorization,
                                     configuration(authorization, grantScopes, current.getT2(), state, budgets, published), revision));
                 }));
     }
 
     private Mono<List<ModelPublication>> publications(Scope scope, List<ModelSelection> selections, boolean reconciliation,
-                                                      boolean lock, boolean preview) {
+                                                      boolean lock) {
         if (!publicationEnabled || reconciliation) return Mono.just(List.of());
         var operations = models.getIfAvailable();
         if (operations == null) return Mono.error(unavailable());
-        var releasesInScope = lock ? operations.lockedAdmissionPublications(scope)
-                : preview ? operations.previewPublications(scope) : operations.scopePublications(scope, false);
+        var releasesInScope = operations.scopePublications(scope, lock);
         return releasesInScope.flatMap(releases -> {
             if (releases.size() > 256) return Mono.error(unavailable());
             var selected = releases.stream()
-                    .filter(release -> selections.contains(new ModelSelection(release.resource().resourceId(), release.binding())))
+                    .filter(release -> TenantAiCatalog.tenantReference(release.planRef())
+                            && selections.contains(new ModelSelection(release.resource().resourceId(), release.binding())))
                     .toList();
             return operations.publicationDefinitions(selected, lock);
         });

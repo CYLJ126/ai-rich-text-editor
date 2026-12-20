@@ -4,6 +4,7 @@ import com.arte.ai.pojo.model.ReviewedModelPlan;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.utils.platform.PlatformChecks;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -120,7 +121,8 @@ public final class TenantAiCatalog {
         }
     }
 
-    public record View(String tenantId, long version, State state, boolean adoptionEnabled) {
+    @JsonIgnoreProperties("adoptionEnabled")
+    public record View(String tenantId, long version, State state) {
         public View {
             PlatformChecks.id(tenantId, "tenantId");
             Objects.requireNonNull(state);
@@ -133,10 +135,6 @@ public final class TenantAiCatalog {
 
     static String versionSuffix(String tenantId) {
         return "-t-" + DefaultCommandExecutor.digest(List.of("tenant-ai-catalog", tenantId));
-    }
-
-    static boolean tenantPlan(DefinitionRef planRef) {
-        return tenantReference(planRef);
     }
 
     static boolean tenantReference(DefinitionRef ref) {

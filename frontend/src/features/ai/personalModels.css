@@ -74,6 +74,10 @@
   min-width: 0;
 }
 
+.model-list-filters > :first-child {
+  grid-column: 1 / -1;
+}
+
 @container (min-width: 760px) {
   .personal-models-grid {
     grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
@@ -98,6 +102,31 @@
 
 .model-configuration-page > .ant-alert {
   margin-inline: 12px;
+}
+
+.model-configuration-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 10px 12px;
+}
+
+.model-configuration-scope-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 300px;
+  min-width: 0;
+}
+
+.model-configuration-scope-field > label {
+  white-space: nowrap;
+}
+
+.model-configuration-scope-field > .ant-select {
+  flex: 1;
+  min-width: 0;
 }
 
 .model-configuration-page > .ant-tabs {

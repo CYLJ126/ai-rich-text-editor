@@ -1,7 +1,6 @@
 package com.arte.app.web.controller.platform;
 
 import com.arte.app.platform.ai.R2dbcAiConfigurationService;
-import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.ai.R2dbcTenantAiCatalog;
 import com.arte.app.platform.ai.TenantAiCatalog;
 import com.arte.app.platform.ai.TenantAiCatalog.Audience;
@@ -14,11 +13,9 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -41,12 +38,10 @@ import static com.arte.app.web.controller.platform.WorkspaceAiConfigurationContr
 public class TenantAiCatalogController {
     private final R2dbcTenantAiCatalog catalog;
     private final R2dbcAiConfigurationService platform;
-    private final R2dbcModelAclOperations models;
 
-    public TenantAiCatalogController(R2dbcTenantAiCatalog catalog, R2dbcAiConfigurationService platform, R2dbcModelAclOperations models) {
+    public TenantAiCatalogController(R2dbcTenantAiCatalog catalog, R2dbcAiConfigurationService platform) {
         this.catalog = catalog;
         this.platform = platform;
-        this.models = models;
     }
 
     @PostMapping("/getConnections")
@@ -109,32 +104,11 @@ public class TenantAiCatalogController {
                               @NotNull @Valid Audience audience) implements StrictPlatformRequest {
     }
 
-    public record ActivateAdoption(@NotNull @Min(1) Long expectedVersion, @NotBlank String approvalReference) implements StrictPlatformRequest {
-    }
-
-    @PostMapping("/activateAdoption")
-    public Mono<ResultContext<CommandReceipt<PlanView>>> activateAdoption(Authentication auth, @PathVariable String tenantId,
-            @Valid @RequestBody ActivateAdoption request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
-        return planReceipt(catalog.activateAdoption(auth, tenantId, meta(key, http), request.expectedVersion(), request.approvalReference()), locale);
-    }
-
-    public record ImportLegacyPlan(@NotNull @Min(0) Long expectedVersion, @NotBlank String workspaceId,
-                                   @NotNull DefinitionRef sourceBinding, @NotBlank String connectionId, @NotBlank String planId,
-                                   @NotNull Boolean continueRate, @NotBlank String approvalReference) implements StrictPlatformRequest {
-    }
-
-    @PostMapping("/importLegacyPlan")
-    public Mono<ResultContext<CommandReceipt<PlanView>>> importLegacyPlan(Authentication auth, @PathVariable String tenantId,
-            @Valid @RequestBody ImportLegacyPlan request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
-        return planReceipt(catalog.importLegacyPlan(auth, meta(key, http), new Scope(tenantId, request.workspaceId()), request.expectedVersion(),
-                request.sourceBinding(), request.connectionId(), request.planId(), request.continueRate(), request.approvalReference(), models), locale);
-    }
-
-    public record PlanView(String tenantId, long version, boolean initialized, boolean adoptionEnabled, List<AiModelPlanPayload.Plan> plans,
+    public record PlanView(String tenantId, long version, boolean initialized, List<AiModelPlanPayload.Plan> plans,
                            List<PlanAudience> audiences) {
         static PlanView from(TenantAiCatalog.View view) {
             var definition = AiModelPlanPayload.View.from(view.catalogView());
-            return new PlanView(view.tenantId(), definition.version(), definition.initialized(), view.adoptionEnabled(),
+            return new PlanView(view.tenantId(), definition.version(), definition.initialized(),
                     definition.plans(), view.state().audiences());
         }
     }

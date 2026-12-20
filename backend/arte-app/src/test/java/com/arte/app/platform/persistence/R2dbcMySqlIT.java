@@ -8729,7 +8729,7 @@ class R2dbcMySqlIT {
         var control = new R2dbcModelDispatchControl(db, transactions, identities, json, Clock.systemUTC());
         var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         StaticListableBeanFactory gatewayBeans = new StaticListableBeanFactory(Map.of("gateway", gateway));
-        var store = new R2dbcModelDispatchEligibility(db, transactions, control, json, Clock.systemUTC(), true,
+        var store = new R2dbcModelDispatchEligibility(db, transactions, control, json, Clock.systemUTC(),
                 gatewayBeans.getBeanProvider(ModelGateway.class),
                 gatewayBeans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class));
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
@@ -8747,7 +8747,7 @@ class R2dbcMySqlIT {
         var rate = new RateDefinition(rateRef, new Money(BigDecimal.ONE, Currency.getInstance("CNY")),
                 new Money(BigDecimal.TWO, Currency.getInstance("CNY")), null);
         var at = Instant.parse("2026-01-01T00:00:00Z");
-        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-reviewed-plan", "1"), "Fixture",
+        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-reviewed-plan", tenantModelVersion(scope)), "Fixture",
                 template.definition(), "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
                 4096, rateRef, at, subject, 1);
         var secret = new DefinitionRef("secret", "model-resource-" + RUN, "v1");
@@ -8838,7 +8838,7 @@ class R2dbcMySqlIT {
         var revoke = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-workspace-model-revoke", RUN),
                 scope, ref, manage.id(), 3, 0);
         var revokeTenant = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-tenant-model-revoke", RUN),
-                scope, tenantRef, tenantManage.id(), 1, 0);
+                scope, tenantRef, tenantManage.id(), 0, 0);
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, subject, json)
                         .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
@@ -8857,7 +8857,7 @@ class R2dbcMySqlIT {
                                 VALUES (:account, 'user_to_operation', 'aiConfiguration:manage', NOW())
                                 """).bind("account", ACTOR).then())
                         .then(modelHttp.getModelCreationOptions(authentication, scopeRequest, locale).doOnNext(result ->
-                                assertEquals(List.of(com.arte.ai.pojo.model.ModelResourceCommands.ModelKind.values()), result.getData())))
+                                assertEquals(List.of(com.arte.ai.pojo.model.ModelResourceCommands.ModelKind.PERSONAL), result.getData())))
                         .then(modelHttp.getModelAclScope(authentication, scopeRequest, locale).doOnNext(result -> assertFalse(result.getData().migrated())))
                         .then(scopeSql(scope, """
                                 INSERT INTO arte_ai_model_acl_scope (scope_key, tenant_id, workspace_id, payload, version)
@@ -8879,6 +8879,7 @@ class R2dbcMySqlIT {
                                 VALUES (:tenant, :workspace, :payload, 0)
                                 """).bind("payload", json.write(approvedBudget)).then())
                         .then(seedDispatchCatalog(catalog, subject, json))
+                        .then(seedTenantModelCatalog(scope, catalog, subject, json))
                         .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
                                 .bind("payload", json.write(List.of("https://example.com"))).then())
                         .then(seedModelPublication(json, resource, version, release, credential))
@@ -8985,7 +8986,7 @@ class R2dbcMySqlIT {
                                 .bind("source", PlatformJson.resourceGrantSourceKey(tenantManage)).bind("payload", json.write(tenantManage)).then())
                         .then(managedQueries.get(authentication, scope, tenantRef).doOnNext(result -> assertEquals(tenantOwnership, result.ownership())))
                         .then(check.switchIfEmpty(Mono.error(new AssertionError("No qualified publication"))).doOnNext(value -> assertEquals(publication, value)))
-                        .then(seedDispatchCatalog(retiredCatalog, subject, json))
+                        .then(seedTenantModelCatalog(scope, retiredCatalog, subject, json))
                         .then(check.switchIfEmpty(Mono.error(new AssertionError("Retired plan must keep its published model usable")))
                                 .doOnNext(value -> assertEquals(publication, value)))
                         .then(db.sql("UPDATE arte_ai_model_credential SET payload = :payload, version = 2 WHERE resource_key = :key")
@@ -9025,12 +9026,9 @@ class R2dbcMySqlIT {
                         .then(scopeSql(scope, """
                                 INSERT INTO arte_ai_model_use_scope (resource_key, tenant_id, workspace_id) VALUES (:key, :tenant, :workspace)
                                 """).bind("key", PlatformJson.resourceKey(tenantRef)).then())
-                        .then(managedQueries.grant(authentication, grantTenant).flatMap(applied -> {
-                            assertEquals(1L, applied.resultVersion());
-                            return db.sql("SELECT payload FROM arte_platform_resource_grant WHERE id = :id")
-                                    .bind("id", applied.value().grants().getFirst().id()).mapValue(String.class).one()
-                                    .doOnNext(value -> assertEquals(tenantManage.target(), json.read(value, ResourceGrant.class).target()));
-                        }))
+                        .then(managedQueries.grant(authentication, grantTenant).materialize().doOnNext(result ->
+                                assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                                        assertInstanceOf(PlatformException.class, result.getThrowable()).getCode())).then())
                         .then(managedQueries.changeVisibility(authentication, duplicateMode).doOnNext(unexpected -> fail("Duplicate model share rule"))
                                 .onErrorResume(PlatformException.class, failure -> {
                                     assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, failure.getCode());
@@ -9059,9 +9057,9 @@ class R2dbcMySqlIT {
                         .then(db.sql("SELECT payload FROM arte_platform_resource_grant WHERE id = :id").bind("id", manage.id())
                                 .mapValue(String.class).one().doOnNext(payload -> assertEquals(GrantStateEnum.REVOKED, json.read(payload, ResourceGrant.class).state())))
                         .then(check.doOnNext(result -> assertEquals(publication, result)))
-                        .then(managedQueries.revoke(authentication, revokeTenant).doOnNext(applied -> assertEquals(2L, applied.resultVersion())))
+                        .then(managedQueries.revoke(authentication, revokeTenant).doOnNext(applied -> assertEquals(1L, applied.resultVersion())))
                         .then(db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
-                                .bind("key", PlatformJson.resourceKey(tenantRef)).mapValue(Long.class).one().doOnNext(saved -> assertEquals(2L, saved)))
+                                .bind("key", PlatformJson.resourceKey(tenantRef)).mapValue(Long.class).one().doOnNext(saved -> assertEquals(1L, saved)))
                         .then(Mono.error(new IllegalStateException("rollback model publication fixture")))).block(FIXTURE_DEADLINE));
         assertEquals("rollback model publication fixture", rollback.getMessage());
         assertFalse(transactions.required(() -> R2dbcLockedExecutionWorkspace.find(transactions, actor).hasElement())
@@ -9071,7 +9069,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void modelManagementCreatesPrivateAclAndTenantSharingAtomically() {
+    void modelManagementCreatesWorkspaceAclAndRejectsTenantModels() {
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
@@ -9080,10 +9078,9 @@ class R2dbcMySqlIT {
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-model-create-tenant", RUN + "-model-create-space");
-        var type = com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
         var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
         var types = new HashSet<>(defaults.allowedCreationTypes());
-        types.add(type);
+        types.add(com.arte.core.constant.platform.PlatformResourceTypes.MODEL);
         String allowed = json.write(new PolicyRules(types, defaults.extraCreationRoles(), defaults.guestAiAllowed(),
                 defaults.personalCredentialsAllowed(), defaults.allowedProtocols(), defaults.allowedProviders(), defaults.allowedDestinations(),
                 defaults.exportTypes(), defaults.egressTypes(), defaults.shareTargetKinds()));
@@ -9103,7 +9100,7 @@ class R2dbcMySqlIT {
                             .bind("rules", allowed).bind("tenant", scope.tenantId()).then())
                     .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
                             .bind("rules", allowed).then()).block(FIXTURE_DEADLINE);
-            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+            assertEquals(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, assertThrows(PlatformException.class, () ->
                     http.createModelResource(auth, tenant, tenantKey, exchange, locale).block(DEADLINE)).getCode());
             var personalReceipt = http.createModelResource(auth, personal, personalKey, exchange, locale).block(DEADLINE).getData();
             assertEquals("WORKSPACE", personalReceipt.value().ownershipType());
@@ -9126,60 +9123,17 @@ class R2dbcMySqlIT {
                     INSERT INTO arte_rbac_relation (source, binding_type, target, create_time)
                     VALUES (:account, 'user_to_operation', 'tenantModel:create', NOW())
                     """).bind("account", ACTOR).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, assertThrows(PlatformException.class, () ->
+                    http.createModelResource(auth, tenant, tenantKey, exchange, locale).block(DEADLINE)).getCode());
             assertEquals("model creation rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    http.createModelResource(auth, tenant, tenantKey, exchange, locale).then(Mono.error(new IllegalStateException("model creation rollback"))))
-                    .block(DEADLINE)).getMessage());
+                    http.createModelResource(auth, personal, RUN + "-rolled-back-model", exchange, locale)
+                            .then(Mono.error(new IllegalStateException("model creation rollback")))).block(DEADLINE)).getMessage());
+            var replayed = http.createModelResource(auth, personal, personalKey, exchange, locale).block(DEADLINE).getData();
+            assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+            assertEquals(personalReceipt.operationId(), replayed.operationId());
             assertEquals(1L, countOrganizationRows("arte_ai_model_resource", "tenant_id", scope.tenantId()));
             assertEquals(0L, countOrganizationRows("arte_ai_model_sharing", "tenant_id", scope.tenantId()));
             assertEquals(0L, countOrganizationRows("arte_ai_model_use_scope", "tenant_id", scope.tenantId()));
-            var tenantReceipt = http.createModelResource(auth, tenant, tenantKey, exchange, locale).block(DEADLINE).getData();
-            assertEquals("TENANT", tenantReceipt.value().ownershipType());
-            var tenantRef = new ResourceRef(scope.tenantId(), type, tenantReceipt.value().resourceId());
-            String modelKey = PlatformJson.resourceKey(tenantRef);
-            assertEquals(8L, countOrganizationRows("arte_platform_resource_grant", "resource_key", modelKey));
-            assertEquals(1L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
-            var sharingHttp = new com.arte.app.web.controller.platform.ModelSharingController(queries);
-            var target = new com.arte.app.web.controller.platform.ModelSharingController.Get(scope, tenantRef.resourceId());
-            var sharing = sharingHttp.get(auth, target, locale).block(DEADLINE).getData();
-            assertEquals(List.of(scope.workspaceId()), sharing.policy().workspaceIds());
-            assertTrue(sharing.mayManageScopes());
-            assertEquals("MISSING", sharing.credential().state());
-            var personalTarget = new com.arte.app.web.controller.platform.ModelSharingController.Get(scope, personalReceipt.value().resourceId());
-            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
-                    sharingHttp.get(auth, personalTarget, locale).block(DEADLINE)).getCode());
-            var list = new com.arte.app.web.controller.platform.ModelSharingController.Members(scope, 1L);
-            var candidates = sharingHttp.members(auth, list, locale).block(DEADLINE).getData();
-            assertEquals(1L, candidates.total());
-            assertEquals(subject, candidates.records().getFirst().subjectId());
-            assertEquals(ACTOR, candidates.records().getFirst().displayName());
-            assertEquals("OWNER", candidates.records().getFirst().role());
-            var credential = new ModelDrafts.Credential(tenantRef, scope, new DefinitionRef("secret", RUN + "-opaque-reference", "v1"),
-                    subject, "fixture-cipher-key", "fixture-ciphertext", false, 1, clock.instant(), ModelDrafts.CredentialKind.TENANT);
-            db.sql("INSERT INTO arte_ai_model_credential (resource_key, payload, version) VALUES (:key, :payload, 1)")
-                    .bind("key", modelKey).bind("payload", json.write(credential)).then().block(DEADLINE);
-            var displayed = sharingHttp.get(auth, target, locale).block(DEADLINE).getData().credential();
-            assertEquals(new ModelDrafts.CredentialView(tenantRef.resourceId(), "CONFIGURED", 1, true, "TENANT"), displayed);
-            var newScopes = new com.arte.app.web.controller.platform.ModelSharingController.UpdateScopes(scope, tenantRef.resourceId(), 0L, List.of());
-            var missing = new com.arte.app.web.controller.platform.ModelSharingController.UpdateScopes(scope, tenantRef.resourceId(), 0L, List.of("missing-space"));
-            String scopesKey = RUN + "-model-update-scopes";
-            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
-                    sharingHttp.scopes(auth, missing, scopesKey, exchange, locale).block(DEADLINE)).getCode());
-            assertEquals("sharing scopes rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    sharingHttp.scopes(auth, newScopes, scopesKey, exchange, locale).then(Mono.error(new IllegalStateException("sharing scopes rollback"))))
-                    .block(DEADLINE)).getMessage());
-            assertEquals(1L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
-            var replaced = sharingHttp.scopes(auth, newScopes, scopesKey, exchange, locale).block(DEADLINE).getData();
-            assertEquals(List.of(), replaced.value().workspaceIds());
-            assertEquals(1L, replaced.resultVersion());
-            assertEquals(0L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
-            assertEquals(CommandDeliveryEnum.REPLAYED, sharingHttp.scopes(auth, newScopes, scopesKey, exchange, locale).block(DEADLINE).getData().delivery());
-            var sameKeyChanged = new com.arte.app.web.controller.platform.ModelSharingController.UpdateScopes(scope, tenantRef.resourceId(), 0L, List.of(scope.workspaceId()));
-            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
-                    sharingHttp.scopes(auth, sameKeyChanged, scopesKey, exchange, locale).block(DEADLINE)).getCode());
-            var replayed = http.createModelResource(auth, tenant, tenantKey, exchange, locale).block(DEADLINE).getData();
-            assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
-            assertEquals(tenantReceipt.operationId(), replayed.operationId());
-            assertEquals(2L, countOrganizationRows("arte_ai_model_resource", "tenant_id", scope.tenantId()));
         } finally {
             var tenantId = scope.tenantId();
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
@@ -9211,8 +9165,16 @@ class R2dbcMySqlIT {
                 new ConnectionDefinition(new DefinitionRef("connection", RUN + "-" + host, "1"), "deepseek", protocol,
                         java.net.URI.create("https://" + host + "/v1"), null, ConnectionDefinition.State.ENABLED,
                         Duration.ofSeconds(2), Duration.ofSeconds(20), 4096)).toList();
-        var catalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(), List.of(), List.of(),
-                new AiControlData.Preset(false, List.of(), List.of()));
+        var rate = new DefinitionRef("rate", RUN + "-policy-rate", tenantModelVersion(scope));
+        var price = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
+        var plans = connections.stream().map(connection -> new ReviewedModelPlan(
+                new DefinitionRef("model-plan", connection.definition().id(), tenantModelVersion(scope)),
+                connection.definition().id(), connection.definition(), "fixture-model",
+                Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
+                4096, rate, Instant.EPOCH, subject, 1)).toList();
+        var catalog = new AiControlData.Catalog(List.of(), List.of(), connections,
+                List.of(new ControlConfiguration.Rate(rate, price, price, null)), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()), Set.of(), plans);
         var defaults = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
         String rules = json.write(new PolicyRules(defaults.allowedCreationTypes(), defaults.extraCreationRoles(), defaults.guestAiAllowed(), true,
                 Set.of(protocol.id()), Set.of("deepseek"), Set.of("example.com"), defaults.exportTypes(), defaults.egressTypes(), defaults.shareTargetKinds()));
@@ -9226,7 +9188,7 @@ class R2dbcMySqlIT {
                     .then(grant(ACTOR, "user_to_operation", "aiConfiguration:manage")).block(FIXTURE_DEADLINE);
             assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, assertThrows(PlatformException.class, () ->
                     http.policyConnectionOptions(auth, mismatch, locale).block(DEADLINE)).getCode());
-            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> seedDispatchCatalog(catalog, subject, json)
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> seedTenantModelCatalog(scope, catalog, subject, json)
                     .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
                             .bind("payload", json.write(List.of("https://example.com", "https://other.example"))).then())
                     .then(http.policyConnectionOptions(auth, scoped, locale).doOnNext(result -> {
@@ -9257,7 +9219,7 @@ class R2dbcMySqlIT {
         var currency = Currency.getInstance("CNY");
         var unit = new Money(BigDecimal.ONE, currency);
         var rates = java.util.stream.IntStream.range(0, 101).mapToObj(index ->
-                new ControlConfiguration.Rate(new DefinitionRef("rate", RUN + "-rules-rate-" + index, "1"), unit, unit, null)).toList();
+                new ControlConfiguration.Rate(new DefinitionRef("rate", RUN + "-rules-rate-" + index, "1"), null, null, unit)).toList();
         var rate = rates.getFirst().definition();
         var configured = new AiControlData.BudgetPreset(rate, new Money(new BigDecimal("100"), currency));
         var frozen = new AiControlData.BudgetPreset(rate, new Money(new BigDecimal("300"), currency));
@@ -9483,11 +9445,11 @@ class R2dbcMySqlIT {
         var use = new ResourceGrant(RUN + "-ai-view-use", ref, read.target(), PlatformActions.MODEL_USE,
                 GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var price = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
-        var rate = new RateDefinition(new DefinitionRef("rate", RUN + "-ai-view-rate", "v1"), price, price, null);
+        var rate = new RateDefinition(new DefinitionRef("rate", RUN + "-ai-view-rate", tenantModelVersion(scope)), price, price, null);
         var template = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-ai-view-template", "v1"), "deepseek",
                 ChatCompletionsSseProtocolAdapter.DEFINITION, java.net.URI.create("https://example.com/v1"), null,
                 ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(30), 4096);
-        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-ai-view-plan", "v1"), "Fixture",
+        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-ai-view-plan", tenantModelVersion(scope)), "Fixture",
                 template.definition(), "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
                 4096, rate.definition(), at, subject, 1);
         var secret = new DefinitionRef("secret", RUN + "-ai-view-secret", "v1");
@@ -9512,7 +9474,7 @@ class R2dbcMySqlIT {
         org.mockito.Mockito.when(gateway.supportsTextChat(binding, connection)).thenReturn(true);
         var gatewayBeans = new StaticListableBeanFactory(Map.of("gateway", gateway));
         var modelEligibility = new R2dbcModelDispatchEligibility(db, transactions,
-                new R2dbcModelDispatchControl(db, transactions, identities, json, clock), json, clock, false,
+                new R2dbcModelDispatchControl(db, transactions, identities, json, clock), json, clock,
                 gatewayBeans.getBeanProvider(ModelGateway.class), gatewayBeans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class));
         var entitlementAcl = org.mockito.Mockito.mock(com.arte.app.platform.ai.PlatformModelAclAccess.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         java.util.function.Supplier<R2dbcModelDispatchEligibility> modelAuthorization = () -> modelEligibility;
@@ -9546,6 +9508,7 @@ class R2dbcMySqlIT {
         });
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, subject, json).then(seedDispatchCatalog(catalog, subject, json))
+                        .then(seedTenantModelCatalog(scope, catalog, subject, json))
                         .then(seedModelPublication(json, model, new ModelResourceVersion(ref, publication, subject, at), release, credential))
                         .then(scopeSql(scope, """
                                 INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
@@ -9611,7 +9574,7 @@ class R2dbcMySqlIT {
                         })
                         .then(http.budgetRules(auth, scopeRequest, locale).doOnNext(result -> {
                             assertEquals(0L, result.getData().configuration().version());
-                            assertEquals(List.of(cap), result.getData().configuration().rules());
+                            assertTrue(result.getData().configuration().rules().isEmpty());
                         }))
                         .then(scopeSql(scope, """
                                 SELECT COUNT(*) FROM arte_ai_budget_definition WHERE tenant_id = :tenant AND workspace_id = :workspace
@@ -9626,6 +9589,14 @@ class R2dbcMySqlIT {
                                 .bind("rules", json.write(allowModel)).then())
                         .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
                                 .bind("payload", json.write(List.of("https://example.com"))).then())
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_workspace_rate_cap (tenant_id, workspace_id, payload, version)
+                                VALUES (:tenant, :workspace, :rules, 1)
+                                """).bind("rules", json.write(new AiControlData.BudgetRules(scope, List.of(cap), 1))).then())
+                        .then(scopeSql(scope, """
+                                UPDATE arte_ai_workspace_budget_rule SET payload = :rules
+                                WHERE tenant_id = :tenant AND workspace_id = :workspace
+                                """).bind("rules", json.write(new AiControlData.BudgetRules(scope, List.of(cap), 0))).then())
                         .then(status.doOnNext(current -> {
                             assertEquals("BUDGET_NOT_PREPARED", current.reason());
                             assertEquals(com.arte.ai.pojo.model.ModelUsagePreparation.State.PREPARABLE, current.state());
@@ -10080,153 +10051,9 @@ class R2dbcMySqlIT {
         assertEquals("model transport egress fixture rollback", rollback.getMessage());
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aiCatalogCommandsPublishImmutableRevisionsAndReplay(boolean qwen4Max) {
-        var json = new PlatformJson();
-        var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions);
-        ModelGateway gateway;
-        if (qwen4Max) {
-            var mapper = GenerationJson.mapper(65_536);
-            var provider = new QwenGenerationProviderAdapter(mapper);
-            var protocol = new ChatCompletionsSseProtocolAdapter<QwenWire.Request>(mapper, new ChatCompletionsSseOptions(65_536, 65_536, null));
-            var route = new GenerationRoute<>(provider, protocol, org.mockito.Mockito.mock(HttpConnectionRuntime.class));
-            gateway = new DefaultModelGateway(null, null, null, List.of(route), clock);
-        } else {
-            gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-            org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
-            org.mockito.Mockito.when(gateway.routes()).thenReturn(List.of(new com.arte.ai.pojo.control.ModelRouteKey("deepseek",
-                    ChatCompletionsSseProtocolAdapter.DEFINITION, CapabilityDescriptor.Kind.GENERATION)));
-        }
-        var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
-                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null),
-                new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(service, null);
-        var auth = authentication(actorCreatedAt, "user:list");
-        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
-                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
-        var locale = java.util.Locale.CHINA;
-        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
-        String id = RUN + "-published-connection";
-        var endpoint = qwen4Max ? QwenGenerationProviderAdapter.QWEN4_MAX_ENDPOINT : java.net.URI.create("https://example.com/v1");
-        var settings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionFields(
-                id, qwen4Max ? "qwen" : "deepseek", endpoint, 5, 60, 1_048_576, ChatCompletionsSseProtocolAdapter.DEFINITION);
-        try {
-            grant(ACTOR, "user_to_operation", "aiConfiguration:manage").block(DEADLINE);
-            var initial = http.catalog(auth, locale).block(DEADLINE).getData();
-            var initialized = initial.version() == 0
-                    ? http.initializeCatalog(auth, RUN + "-initialize-catalog", exchange, locale).map(result -> {
-                        var prepared = result.getData();
-                        assertEquals(1L, prepared.resultVersion());
-                        assertTrue(prepared.value().catalog().connections().isEmpty());
-                        return prepared.resultVersion();
-                    }) : Mono.just(initial.version());
-            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
-                            .bind("payload", json.write(List.of("https://" + endpoint.getHost()))).then().then(initialized)
-                            .flatMap(version -> {
-                                var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionRequest(version, settings);
-                                var publish = http.publishConnection(auth, request, RUN + "-publish-connection", exchange, locale)
-                                        .map(com.arte.core.pojo.ResultContext::getData);
-                                return publish.flatMap(first -> {
-                                    assertEquals(version + 1, first.resultVersion());
-                                    var connection = first.value().connections().stream().filter(value -> value.reference().id().equals(id)).findFirst().orElseThrow();
-                                    assertEquals(new DefinitionRef("connection", id, "db-v" + (version + 1)), connection.reference());
-                                    assertEquals("ENABLED", connection.state());
-                                    assertTrue(connection.connectionEnabled());
-                                    assertTrue(connection.versionEnabled());
-                                    assertEquals(ChatCompletionsSseProtocolAdapter.DEFINITION, connection.protocol());
-                                    assertEquals(gateway.routes(), first.value().routes().stream()
-                                            .filter(route -> route.kind() == CapabilityDescriptor.Kind.GENERATION).toList());
-                                    var planSettings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanFields(
-                                            RUN + "-reviewed-connection", connection.reference(),
-                                            qwen4Max ? QwenGenerationProviderAdapter.QWEN4_MAX : "fixture-model",
-                                            qwen4Max ? 1_000_000L : 4096L, "CNY", qwen4Max ? "10" : "0.01234",
-                                            qwen4Max ? "30" : "0.03", true, qwen4Max, qwen4Max);
-                                    com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest revision =
-                                            new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(first.resultVersion(), planSettings);
-                                    return http.publishModelPlan(auth, revision, RUN + "-review-plan", exchange, locale).flatMap(updated -> {
-                                        var firstPlan = updated.getData().value().plans().getLast();
-                                        assertEquals("v1", firstPlan.planRef().version());
-                                        assertEquals(planSettings.inputPerMillion(), firstPlan.inputPerMillion());
-                                        assertEquals(planSettings.remoteModel(), firstPlan.remoteModel());
-                                        assertEquals(planSettings.contextWindowTokens(), firstPlan.contextWindowTokens());
-                                        assertEquals(qwen4Max, firstPlan.toolCalls());
-                                        assertEquals(qwen4Max, firstPlan.thinking());
-                                        var revise = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(
-                                                updated.getData().resultVersion(), planSettings);
-                                        return http.publishModelPlan(auth, revise, RUN + "-revise-plan", exchange, locale).flatMap(changed -> {
-                                            var nextPlan = changed.getData().value().plans().getLast();
-                                            assertEquals("v2", nextPlan.planRef().version());
-                                            assertEquals(firstPlan.rate(), nextPlan.rate());
-                                            var cap = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultRateCap(nextPlan.rate(),
-                                                    new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultBudgetLimit("100", "CNY"));
-                                            var defaults = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultPolicyRequest(
-                                                    changed.getData().resultVersion(), true, List.of(cap));
-                                            return http.updateDefaultAiPolicy(auth, defaults, RUN + "-default-ai-policy", exchange, locale)
-                                                    .flatMap(saved -> {
-                                                        var stop = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanStateRequest(
-                                                                saved.getData().resultVersion(), firstPlan.planRef(), false);
-                                                        var retire = http.setModelPlanEnabled(auth, stop, RUN + "-retire-plan", exchange, locale)
-                                                                .map(com.arte.core.pojo.ResultContext::getData);
-                                                        return retire.flatMap(retired -> {
-                                                            var versions = retired.value().plans().stream()
-                                                                    .filter(item -> item.planRef().id().equals(firstPlan.planRef().id())).toList();
-                                                            assertFalse(versions.getFirst().enabled());
-                                                            assertEquals(nextPlan, versions.getLast());
-                                                            var resume = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanStateRequest(
-                                                                    retired.resultVersion(), firstPlan.planRef(), true);
-                                                            return http.setModelPlanEnabled(auth, resume, RUN + "-restore-plan", exchange, locale)
-                                                                    .doOnNext(restored -> assertEquals(firstPlan, restored.getData().value().plans().stream()
-                                                                            .filter(item -> item.planRef().equals(firstPlan.planRef())).findFirst().orElseThrow()))
-                                                                    .then(retire.doOnNext(replayed -> {
-                                                                        assertEquals(retired.operationId(), replayed.operationId());
-                                                                        assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
-                                                                        assertEquals(retired.value(), replayed.value());
-                                                                    })).then(http.catalog(auth, locale));
-                                                        });
-                                                    });
-                                        });
-                                    }).flatMap(defaults -> {
-                                        assertEquals(version + 6, defaults.getData().version());
-                                        assertTrue(defaults.getData().catalog().defaults().enabled());
-                                        assertEquals(1, defaults.getData().catalog().defaults().rateCaps().size());
-                                        var disable = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionStateRequest(
-                                                defaults.getData().version(), id, false);
-                                        return http.connectionState(auth, disable, RUN + "-disable-connection", exchange, locale);
-                                    }).flatMap(disabled -> {
-                                        assertEquals(version + 7, disabled.getData().resultVersion());
-                                        assertEquals("DISABLED", disabled.getData().value().connections().stream()
-                                                .filter(value -> value.reference().equals(connection.reference())).findFirst().orElseThrow().state());
-                                        return publish.doOnNext(replayed -> {
-                                            assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
-                                            assertEquals(first.operationId(), replayed.operationId());
-                                            assertEquals(first.value(), replayed.value());
-                                        }).then(db.sql("""
-                                                SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation
-                                                  AND action = 'ai:catalog:published' AND tenant_id IS NULL AND workspace_id IS NULL
-                                                """).bind("operation", first.operationId()).mapValue(Long.class).one()
-                                                .doOnNext(total -> assertEquals(1L, total)));
-                                    });
-                                });
-                            })
-                            .then(Mono.error(new IllegalStateException("catalog connection fixture rollback")))).block(FIXTURE_DEADLINE));
-            assertEquals("catalog connection fixture rollback", rollback.getMessage());
-            assertEquals(initial, http.catalog(auth, locale).block(DEADLINE).getData());
-        } finally {
-            db.sql("""
-                            DELETE FROM arte_rbac_relation WHERE source = :account AND binding_type = 'user_to_operation'
-                              AND target = 'aiConfiguration:manage'
-                            """).bind("account", ACTOR).then()
-                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
-                    .block(FIXTURE_DEADLINE);
-        }
-    }
 
     @Test
-    void aiCatalogAdministrationReadsCurrentRevisionAndRedactsCredentials() {
+    void platformTemplateReadsCurrentRevisionWithoutOldModelConfiguration() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions);
@@ -10239,8 +10066,6 @@ class R2dbcMySqlIT {
         var locale = java.util.Locale.CHINA;
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var catalog = http.catalog(auth, locale).map(com.arte.core.pojo.ResultContext::getData);
-        var connections = http.connections(auth, locale).map(com.arte.core.pojo.ResultContext::getData);
-        var plans = http.modelPlans(auth, locale).map(com.arte.core.pojo.ResultContext::getData);
         var templateRef = new DefinitionRef("connection", RUN + "-catalog-template", "1");
         var secret = new DefinitionRef("secret", RUN + "-catalog-credential", "1");
         var connection = new ConnectionDefinition(templateRef, "deepseek", ChatCompletionsSseProtocolAdapter.DEFINITION,
@@ -10268,20 +10093,12 @@ class R2dbcMySqlIT {
                             .then(seedDispatchCatalog(published, subject, json))
                             .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
                                     .bind("payload", json.write(List.of("https://example.com"))).then())
-                            .then(catalog.flatMap(current -> {
+                            .then(catalog.doOnNext(current -> {
                                 assertTrue(current.version() > 0);
-                                assertEquals(plan.planRef(), current.catalog().reviewedPlans().getFirst().planRef());
-                                return connections.doOnNext(connectionView -> {
-                                    assertEquals(current.version(), connectionView.version());
-                                    assertEquals(List.of("https://example.com"), connectionView.allowedOrigins());
-                                    assertEquals(templateRef, connectionView.connections().getFirst().reference());
-                                    assertEquals("DISABLED", connectionView.connections().getFirst().state());
-                                    assertFalse(json.write(connectionView).contains(secret.id()));
-                                }).then(plans.doOnNext(planView -> {
-                                    assertEquals(current.version(), planView.version());
-                                    assertEquals(rate, planView.plans().getFirst().rate());
-                                    assertEquals("1", planView.plans().getFirst().inputPerMillion());
-                                }));
+                                assertTrue(current.catalog().reviewedPlans().isEmpty());
+                                assertTrue(current.catalog().connections().isEmpty());
+                                assertTrue(current.catalog().rates().isEmpty());
+                                assertFalse(json.write(current).contains(secret.id()));
                             }))
                             .then(Mono.error(new IllegalStateException("catalog read fixture rollback")))).block(FIXTURE_DEADLINE));
             assertEquals("catalog read fixture rollback", rollback.getMessage());
@@ -10359,12 +10176,12 @@ class R2dbcMySqlIT {
             var applied = tenantCatalog.publishModelPlan(auth, a.tenantId(), planKey, 1, plan, false, audience).block(DEADLINE);
             assertEquals(applied.operationId(), tenantCatalog.publishModelPlan(auth, a.tenantId(), planKey, 1, plan, false, audience)
                     .block(DEADLINE).operationId());
+            var receiptJson = json.write(applied.value());
+            var previousShape = receiptJson.substring(0, receiptJson.length() - 1) + ",\"adoptionEnabled\":false}";
+            assertEquals(applied.value(), json.read(previousShape, TenantAiCatalog.View.class));
             var planRef = applied.value().state().catalog().reviewedPlans().getFirst().planRef();
             assertTrue(applied.value().state().allows(planRef, a.workspaceId()));
             assertFalse(applied.value().state().allows(planRef, unrelated.workspaceId()));
-            assertFalse(tenantCatalog.get(auth, a.tenantId()).block(DEADLINE).adoptionEnabled());
-            db.sql("UPDATE arte_ai_tenant_catalog_head SET adoption_enabled = TRUE WHERE tenant_id IN (:tenants)")
-                    .bind("tenants", List.of(a.tenantId(), b.tenantId())).then().block(DEADLINE);
             assertEquals(1, models.creationPlans(auth, a, kind, null, 10, cipher, gateway).block(DEADLINE).records().size());
             assertTrue(models.creationPlans(auth, unrelated, kind, null, 10, cipher, gateway).block(DEADLINE).records().isEmpty());
             assertTrue(models.creationPlans(auth, b, kind, null, 10, cipher, gateway).block(DEADLINE).records().isEmpty());
@@ -10469,7 +10286,7 @@ class R2dbcMySqlIT {
         var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         var beans = new StaticListableBeanFactory(Map.of("gateway", gateway));
-        var eligible = new R2dbcModelDispatchEligibility(db, transactions, control, json, clock, true,
+        var eligible = new R2dbcModelDispatchEligibility(db, transactions, control, json, clock,
                 beans.getBeanProvider(ModelGateway.class), beans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class));
         var modelCommands = new R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
@@ -10510,7 +10327,7 @@ class R2dbcMySqlIT {
                                     INSERT INTO arte_ai_tenant_catalog_revision (tenant_id, version, payload, published_by, published_at)
                                     VALUES (:tenant, 1, :payload, :subject, UTC_TIMESTAMP(6))
                                     """).bind("tenant", scope.tenantId()).bind("payload", json.write(directory)).bind("subject", subject).then())
-                            .then(db.sql("INSERT INTO arte_ai_tenant_catalog_head VALUES (:tenant, 1, TRUE)").bind("tenant", scope.tenantId()).then())
+                            .then(db.sql("INSERT INTO arte_ai_tenant_catalog_head (tenant_id, version) VALUES (:tenant, 1)").bind("tenant", scope.tenantId()).then())
                             .then(m03WorkspaceConfiguration(json, scope, choose, budgetRules))
                             .then(m03WorkspaceConfiguration(json, outside, choose, new AiControlData.BudgetRules(outside, List.of(), 0)))
                             .then(seedModelPublication(json, resource, version, release, credential))
@@ -10621,235 +10438,6 @@ class R2dbcMySqlIT {
                                     .bind("data", codec.encode(attempt)).then())
                             .then(service.reserve(command).doOnNext(result -> assertEquals(StoreOutcome.Code.INSUFFICIENT_BUDGET, result.code()))).then();
                 });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void workspaceModelCutoverImportsExactSourceAndResumesAfterDrain(boolean continueRate) {
-        var json = new PlatformJson();
-        var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions);
-        var auth = authentication(actorCreatedAt, "user:list");
-        var principal = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal();
-        var subject = principal.subjectId();
-        String marker = RUN + "-m04-" + continueRate;
-        var scope = new Scope(marker + "-t", marker + "-first");
-        var otherScope = new Scope(scope.tenantId(), marker + "-second");
-        var oldScope = continueRate ? otherScope : scope;
-        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
-        var outbox = context.getBean(PublicOutboxStore.class);
-        PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
-        var properties = new AiProperties(true, "fixture-release", null);
-        var protocol = ChatCompletionsSseProtocolAdapter.DEFINITION;
-        var currency = Currency.getInstance("CNY");
-        var at = Instant.parse("2026-01-01T00:00:00Z");
-        var rateRef = new DefinitionRef("rate", marker + "-rate", "v1");
-        var rate = new RateDefinition(rateRef, new Money(BigDecimal.ONE, currency), new Money(BigDecimal.TWO, currency), null);
-        var oldTemplate = new ConnectionDefinition(new DefinitionRef("connection", marker + "-template", "db-v1"), "deepseek",
-                protocol, java.net.URI.create("https://example.com/v1"), null, ConnectionDefinition.State.ENABLED,
-                Duration.ofSeconds(1), Duration.ofSeconds(90), 4096);
-        var oldPlan = new ReviewedModelPlan(new DefinitionRef("model-plan", marker + "-plan", "v1"), "Legacy fixture",
-                oldTemplate.definition(), "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
-                4096, rateRef, at, subject, 1);
-        var legacy = new AiControlData.Catalog(List.of(), List.of(), List.of(oldTemplate), List.of(new ControlConfiguration.Rate(rateRef,
-                rate.inputPerMillion(), rate.outputPerMillion(), null)), List.of(), List.of(),
-                new AiControlData.Preset(true, List.of(), List.of()), Set.of(), List.of(oldPlan));
-        var old = migrationPublication(oldScope, marker + "-old", oldPlan, oldTemplate, rate, subject, at,
-                continueRate ? ModelDrafts.CredentialKind.TENANT : ModelDrafts.CredentialKind.PERSONAL);
-        var initialLimit = new Money(new BigDecimal("100"), currency);
-        var legacyRule = new AiControlData.BudgetPreset(rateRef, initialLimit);
-        var oldRules = new AiControlData.BudgetRules(scope, List.of(legacyRule), 0);
-        var workspacePolicies = new PolicyRules(Set.of(PlatformResourceTypes.MODEL), Map.of(), false, true,
-                Set.of(protocol.id()), Set.of("deepseek"), Set.of("example.com"), Set.of(), Set.of(), Set.of(), true);
-        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-        org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
-        org.mockito.Mockito.when(gateway.routes()).thenReturn(List.of(new ModelRouteKey("deepseek", protocol, CapabilityDescriptor.Kind.GENERATION)));
-        var beans = new StaticListableBeanFactory(Map.of("gateway", gateway));
-        var gateways = beans.getBeanProvider(ModelGateway.class);
-        var models = new R2dbcModelAclOperations(db, transactions, identities, json, clock, receipts, outbox, ids, true);
-        var governance = workspaceAiGovernance(json, clock, identities, models);
-        var platform = new R2dbcAiConfigurationService(db, transactions, identities, receipts, outbox, ids, json, clock, properties, gateways);
-        var directory = new R2dbcTenantAiCatalog(db, transactions, identities, receipts, outbox, ids, json, clock, properties, gateways, platform);
-        var retirement = new R2dbcLegacyModelRetirement(db, transactions, identities, receipts, outbox, ids, json, clock);
-        var cutover = new R2dbcWorkspaceModelCutover(db, json, clock, transactions, identities, models, receipts, outbox, ids);
-        var dispatch = new R2dbcModelDispatchEligibility(db, transactions, new R2dbcModelDispatchControl(db, transactions, identities, json, clock),
-                json, clock, true, gateways, beans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class));
-        var execution = m03ExecutionContext(scope, ExecutionPrincipal.from(principal, ACTOR), marker + "-budget");
-        var secondExecution = m03ExecutionContext(otherScope, ExecutionPrincipal.from(principal, ACTOR), marker + "-other-budget");
-        var check = dispatch.requireUse(execution, old.version().publication().binding(), old.version().publication().connection());
-        var otherCheck = dispatch.requireUse(secondExecution, old.version().publication().binding(), old.version().publication().connection());
-        try {
-            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> seedRenameWorkspace(scope, subject, json)
-                    .then(seedDirectoryWorkspace(otherScope, subject, json, actorCreatedAt))
-                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
-                            .bind("rules", json.write(workspacePolicies)).bind("tenant", scope.tenantId()).then())
-                    .then(db.sql("UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant")
-                            .bind("rules", json.write(workspacePolicies)).bind("tenant", scope.tenantId()).then())
-                    .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = '[\"https://example.com\"]' WHERE id = 1").then())
-                    .then(seedDispatchCatalog(legacy, subject, json))
-                    .then(m03WorkspaceConfiguration(json, scope, List.of(old.selection()), oldRules))
-                    .then(m03WorkspaceConfiguration(json, otherScope, continueRate ? List.of(old.selection()) : List.of(),
-                            new AiControlData.BudgetRules(otherScope, List.of(legacyRule), 0)))
-                    .then(migrationSeedModel(json, old, subject, at))
-                    .then(continueRate ? migrationSeedSharing(json, old.resource(), Set.of(scope.workspaceId(), otherScope.workspaceId())) : Mono.empty())
-                    .then(check.doOnNext(found -> assertEquals(old.version().publication(), found)))
-                    .then(directory.importLegacyPlan(auth, new CommandMeta(marker + "-import", RUN), scope, 0, old.release().binding(),
-                            marker + "-copied-connection", marker + "-copied-plan", continueRate, marker + "-import-approval", models))
-                    .flatMap(imported -> {
-                        var catalog = imported.value().state().catalog();
-                        var plan = catalog.reviewedPlans().getFirst();
-                        assertEquals(continueRate, rateRef.equals(plan.rate()));
-                        assertEquals(List.of(scope.workspaceId()), imported.value().state().audiences().getFirst().audience().workspaceIds());
-                        var targetRate = catalog.rates().getFirst();
-                        var newRate = new RateDefinition(targetRate.definition(), targetRate.inputPerMillion(), targetRate.outputPerMillion(), null);
-                        var target = migrationPublication(scope, marker + "-target", plan, catalog.connections().getFirst(), newRate,
-                                subject, at, ModelDrafts.CredentialKind.WORKSPACE);
-                        var cap = new AiControlData.BudgetPreset(newRate.definition(), initialLimit);
-                        var mode = continueRate ? WorkspaceModelCutover.BudgetTreatment.CONTINUE_EXACT_RATE : WorkspaceModelCutover.BudgetTreatment.APPROVED_NEW_PERIOD;
-                        var swaps = List.of(new WorkspaceModelCutover.Replacement(old.selection(), target.selection(), mode));
-                        var planToApply = new WorkspaceModelCutover.Plan(scope, 0, 1, 0, 1, 1, marker + "-cutover-approval", swaps);
-                        var freeze = cutover.freeze(auth, new CommandMeta(marker + "-freeze", RUN), planToApply);
-                        var switchVersion = cutover.finish(auth, new CommandMeta(marker + "-switch", RUN), scope, 1, false);
-                        var fields = Map.of("body", Map.of("state", "QUEUED", "request", Map.of("binding", old.release().binding(),
-                                "context", Map.of("authorization", scope))));
-                        var active = db.sql("""
-                                INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
-                                    next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :payload, 0, 0, 0, 0, 0)
-                                """).bind("id", ContentDigests.key(marker + "-queued")).bind("owner", ContentDigests.key(subject))
-                                .bind("payload", json.write(fields)).then();
-                        return directory.activateAdoption(auth, scope.tenantId(), new CommandMeta(marker + "-activate", RUN), 1, marker + "-catalog-approval")
-                                .doOnNext(receipt -> assertTrue(receipt.value().adoptionEnabled()))
-                                .then(migrationSeedModel(json, target, subject, at))
-                                .then(governance.updateTenantBudgetCaps(auth, new CommandMeta(marker + "-cap", RUN), scope, 0, List.of(cap)))
-                                .then(governance.updateRules(auth, new CommandMeta(marker + "-rules", RUN), scope, 0, 0,
-                                        continueRate ? List.of(cap) : List.of(legacyRule, cap)))
-                                .then(active)
-                                .then(cutover.preview(auth, planToApply).doOnNext(preview -> {
-                                    assertTrue(preview.inFlight());
-                                    assertTrue(preview.accessChanges().stream().allMatch(change -> change.lostSubjects().isEmpty() && change.addedSubjects().isEmpty()));
-                                }))
-                                .then(freeze.materialize().doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT,
-                                        assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then())
-                                .then(db.sql("UPDATE arte_ai_invocation SET workspace_snapshot = JSON_SET(workspace_snapshot, '$.body.state', 'UNKNOWN') WHERE id_key = :id")
-                                        .bind("id", ContentDigests.key(marker + "-queued")).then())
-                                .then(freeze.doOnNext(receipt -> assertEquals(WorkspaceModelCutover.State.FROZEN, receipt.value().state())))
-                                .then(freeze.doOnNext(receipt -> assertEquals(CommandDeliveryEnum.REPLAYED, receipt.delivery())))
-                                .then(assertModelDispatchDenied(check))
-                                .then(continueRate ? otherCheck.doOnNext(found -> assertEquals(old.version().publication(), found)) : Mono.empty())
-                                .then(switchVersion.doOnNext(receipt -> assertEquals(List.of(target.selection()), receipt.value().after())))
-                                .then(switchVersion.doOnNext(receipt -> assertEquals(CommandDeliveryEnum.REPLAYED, receipt.delivery())))
-                                .then(assertModelDispatchDenied(check))
-                                .then(dispatch.requireUse(execution, target.version().publication().binding(), target.version().publication().connection())
-                                        .doOnNext(found -> assertEquals(target.version().publication(), found)))
-                                .then(cutover.finish(auth, new CommandMeta(marker + "-rollback", RUN), scope, 2, true)
-                                        .doOnNext(receipt -> assertEquals(WorkspaceModelCutover.State.ROLLED_BACK, receipt.value().state())))
-                                .then(check.doOnNext(found -> assertEquals(old.version().publication(), found)))
-                                .then(cutover.freeze(auth, new CommandMeta(marker + "-freeze-again", RUN),
-                                        new WorkspaceModelCutover.Plan(scope, 3, 3, 2, 1, 1, marker + "-approval-again", swaps)))
-                                .then(cutover.finish(auth, new CommandMeta(marker + "-switch-again", RUN), scope, 4, false))
-                                .then(cutover.retire(auth, new CommandMeta(marker + "-retire-scope", RUN), scope, 5)
-                                        .doOnNext(receipt -> assertEquals(WorkspaceModelCutover.State.RETIRED, receipt.value().state())))
-                                .then(cutover.finish(auth, new CommandMeta(marker + "-late-rollback", RUN), scope, 6, true).materialize()
-                                        .doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT,
-                                                assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then())
-                                .then(governance.updateConfiguration(auth, new CommandMeta(marker + "-reenable-retired", RUN), scope,
-                                                4, 3, true, List.of(old.selection())).materialize()
-                                        .doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
-                                                assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then())
-                                .then(grant(ACTOR, "user_to_operation", "aiConfiguration:manage"))
-                                .then(retirement.preview(auth).doOnNext(preview -> {
-                                    assertEquals(continueRate ? 1L : 0L, preview.legacySelections());
-                                    assertEquals(0L, preview.openCutovers());
-                                    assertEquals(0L, preview.legacyInFlight());
-                                }))
-                                .then(Mono.defer(() -> {
-                                    var retire = retirement.retire(auth, new CommandMeta(marker + "-retire-platform", RUN), 0, marker + "-platform-approval");
-                                    if (continueRate) return retire.materialize().doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.POLICY_DENIED,
-                                                    assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then(otherCheck).then();
-                                    return retire.doOnNext(receipt -> assertTrue(receipt.value().retired()))
-                                            .then(retire.doOnNext(receipt -> assertEquals(CommandDeliveryEnum.REPLAYED, receipt.delivery())))
-                                            .then(platform.capabilities(auth).doOnNext(view -> assertFalse(view.managePlans())))
-                                            .then(platform.publishConnection(auth, new CommandMeta(marker + "-blocked-global-write", RUN), 1,
-                                                    new AiControlData.ConnectionSettings("blocked", "deepseek", oldTemplate.endpoint(), 5, 90, 4096, protocol))
-                                                    .materialize().doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED,
-                                                            assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then());
-                                }))
-                                .then(assertModelDispatchDenied(check))
-                                .then(dispatch.requireUse(execution, target.version().publication().binding(), target.version().publication().connection())
-                                        .doOnNext(found -> assertEquals(target.version().publication(), found)))
-                                .then(models.managedVersions(auth, oldScope, old.resource().resource(), new PageQuery(1, 10))
-                                        .doOnNext(versions -> assertEquals(old.version(), versions.records().getFirst().version())));
-                    }).then(Mono.error(new IllegalStateException("M04 fixture rollback")))).block(FIXTURE_DEADLINE));
-            assertEquals("M04 fixture rollback", rollback.getMessage());
-        } finally {
-            db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then().block(FIXTURE_DEADLINE);
-        }
-    }
-
-    private record MigrationModel(ModelResource resource, ModelResourceVersion version, ModelPublications.Release release, ModelDrafts.Credential credential) {
-        ModelSelection selection() {
-            return new ModelSelection(resource.resource().resourceId(), release.binding());
-        }
-    }
-
-    private static MigrationModel migrationPublication(Scope scope, String name, ReviewedModelPlan plan, ConnectionDefinition template,
-            RateDefinition rate, String subject, Instant at, ModelDrafts.CredentialKind kind) {
-        var ref = new ResourceRef(scope.tenantId(), PlatformResourceTypes.MODEL, name);
-        boolean tenantModel = kind == ModelDrafts.CredentialKind.TENANT;
-        var ownership = new ResourceOwnership(tenantModel ? ResourceOwnershipTypeEnum.TENANT : ResourceOwnershipTypeEnum.WORKSPACE,
-                scope.tenantId(), tenantModel ? null : scope.workspaceId());
-        var secret = new DefinitionRef("secret", "model-resource-" + name, "v1");
-        var connection = new ConnectionDefinition(new DefinitionRef("connection", name + "-publication", "v1"), template.providerId(),
-                template.protocol(), template.endpoint(), secret, template.state(), template.connectTimeout(), template.responseTimeout(), template.maxResponseBytes());
-        String family = ModelPublicationRules.family(ref);
-        var binding = new ResolvedBinding(new DefinitionRef("binding", family, "v1"), ReviewedModelPlanChecks.metadata(plan).capability(),
-                connection.definition(), plan.remoteModel(), plan.contextWindowTokens(), rate.definition());
-        var publication = new ModelPublication(ModelPublication.Source.RESOURCE, plan.catalogRevision(), RUN, binding, connection, rate, plan.planRef(), kind);
-        var release = new ModelPublications.Release(ref, scope, binding.definition(), plan.planRef(), template.definition(),
-                ReviewedModelConnectionTemplates.templateDigest(template), ReviewedModelPlanChecks.digest(plan), kind,
-                plan.catalogRevision(), 1, 1, secret, name + "-validation", 128, subject, at);
-        var approval = kind == ModelDrafts.CredentialKind.WORKSPACE ? new ModelDrafts.WorkspaceUse(true, 1, 0, 0) : null;
-        var credential = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture", "fixture", false, 1, at, kind, approval);
-        return new MigrationModel(new ModelResource(ref, ownership, name, subject, ModelResource.State.PUBLISHED, family, 1, at, scope),
-                new ModelResourceVersion(ref, publication, subject, at), release, credential);
-    }
-
-    private static Mono<Void> migrationSeedModel(PlatformJson json, MigrationModel fixture, String subject, Instant at) {
-        var model = fixture.resource();
-        var ref = model.resource();
-        var scope = model.managementScope();
-        var key = PlatformJson.resourceKey(ref);
-        var ownership = model.ownership();
-        var access = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
-        var grantScope = new CommandScope(scope.tenantId(), ownership.workspaceId());
-        var insert = db.sql("""
-                INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
-                VALUES (:key, :tenant, :workspace, 'model', :id, :payload, 0)
-                """).bind("key", key).bind("tenant", scope.tenantId()).bind("id", ref.resourceId()).bind("payload", json.write(access));
-        insert = ownership.workspaceId() == null ? insert.bindNull("workspace", String.class) : insert.bind("workspace", ownership.workspaceId());
-        return seedModelPublication(json, model, fixture.version(), fixture.release(), fixture.credential()).then(insert.then())
-                .thenMany(Flux.fromIterable(List.of(PlatformActions.MODEL_READ, PlatformActions.MODEL_USE)).concatMap(action -> {
-                    var grant = new ResourceGrant(ref.resourceId() + "-" + action.value(), ref, new GrantTarget.Subject(subject, grantScope, 0),
-                            action, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
-                    return db.sql("""
-                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
-                            VALUES (:id, :key, :source, :payload, 0)
-                            """).bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
-                            .bind("payload", json.write(grant)).then();
-                }, 1)).then();
-    }
-
-    private static Mono<Void> migrationSeedSharing(PlatformJson json, ModelResource model, Set<String> spaces) {
-        var key = PlatformJson.resourceKey(model.resource());
-        var scope = model.managementScope();
-        var sharing = new ModelSharingPolicy(model.resource(), scope, spaces, 0, Map.of(), 0);
-        return db.sql("""
-                        INSERT INTO arte_ai_model_sharing (resource_key, tenant_id, payload, version)
-                        VALUES (:key, :tenant, :payload, 0)
-                        """).bind("key", key).bind("tenant", scope.tenantId()).bind("payload", json.write(sharing)).then()
-                .thenMany(Flux.fromIterable(spaces).concatMap(space -> db.sql("""
-                        INSERT INTO arte_ai_model_use_scope (resource_key, tenant_id, workspace_id) VALUES (:key, :tenant, :space)
-                        """).bind("key", key).bind("tenant", scope.tenantId()).bind("space", space).then(), 1)).then();
     }
 
     @Test
@@ -10994,7 +10582,7 @@ class R2dbcMySqlIT {
                 new Money(BigDecimal.TWO, Currency.getInstance("CNY")), null);
         var configuredRate = new ControlConfiguration.Rate(rate, tariff.inputPerMillion(), tariff.outputPerMillion(), null);
         String rateAuthority = DefaultCommandExecutor.digest(List.of(rate.type(), rate.id(), rate.version()));
-        var plans = IntStream.range(0, 3).mapToObj(index -> new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-reviewed-" + index, "1"),
+        var plans = IntStream.range(0, 3).mapToObj(index -> new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-reviewed-" + index, tenantModelVersion(scope)),
                 "Plan " + index, index == 0 ? disabledRef : templateRef, "fixture-model",
                 Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING), 4096, rate, at, subject, 1)).toList();
         var visiblePlans = Set.of(plans.get(1), plans.get(2));
@@ -11067,7 +10655,7 @@ class R2dbcMySqlIT {
                             .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
                                     .bind("payload", json.write(List.of("https://example.com"))).then())
                             .then(view.doOnNext(empty -> assertTrue(empty.isEmpty())))
-                            .then(seedDispatchCatalog(catalog, subject, json))
+                            .then(seedTenantModelCatalog(scope, catalog, subject, json))
                             .then(plansHttp.creationPlans(auth, createPlans, locale).doOnNext(available ->
                                     assertEquals(visiblePlans, Set.copyOf(available.getData().records()))))
                             .then(create.flatMap(applied -> {
@@ -11190,22 +10778,24 @@ class R2dbcMySqlIT {
                                                 }))
                                         .then(validations.status(auth, scope, request.id(), gateway)
                                                 .doOnNext(current -> assertEquals(ModelDrafts.ValidationState.SUCCEEDED, current.state())))
-                                        .then(seedDispatchCatalog(retiredCatalog, subject, json))
+                                        .then(seedTenantModelCatalog(scope, retiredCatalog, subject, json))
                                         .then(plansHttp.options(auth, firstPlans, locale).doOnNext(available ->
                                                 assertEquals(List.of(plans.get(2)), available.getData().records())))
                                         .then(expectRetiredPlanRejection(models.saveDraft(auth, new CommandMeta(RUN + "-save-retired", RUN),
                                                 scope, ref, 1L, "Retired model", new ModelDrafts.Settings(plans.get(1).planRef(), 4096, 128), gateway)))
                                         .then(expectRetiredPlanRejection(validations.request(auth, new CommandMeta(RUN + "-validate-retired", RUN),
                                                 scope, ref, 1L, 2L, gateway)))
-                                        .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one()
+                                        .then(db.sql("SELECT version FROM arte_ai_tenant_catalog_head WHERE tenant_id = :tenant")
+                                                .bind("tenant", scope.tenantId()).mapValue(Long.class).one()
                                                 .flatMap(revision -> expectRetiredPlanRejection(publicationHttp.publish(auth,
                                                         new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(scope, ref.resourceId(),
                                                                 0L, 1L, 2L, request.id(), plans.get(1).planRef(), revision),
                                                         RUN + "-publish-retired", exchange, locale))))
                                         .then(validations.status(auth, scope, request.id(), gateway)
                                                 .doOnNext(current -> assertEquals(ModelDrafts.ValidationState.SUCCEEDED, current.state())))
-                                        .then(seedDispatchCatalog(catalog, subject, json))
-                                        .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one()
+                                        .then(seedTenantModelCatalog(scope, catalog, subject, json))
+                                        .then(db.sql("SELECT version FROM arte_ai_tenant_catalog_head WHERE tenant_id = :tenant")
+                                                .bind("tenant", scope.tenantId()).mapValue(Long.class).one()
                                                 .flatMap(revision -> {
                                                     var command = new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(
                                                             scope, ref.resourceId(), 0L, 1L, 2L, request.id(), plans.get(1).planRef(), revision);
@@ -11275,7 +10865,7 @@ class R2dbcMySqlIT {
                                     assertEquals(1, second.records().size());
                                     assertTrue(visiblePlans.contains(second.records().getFirst()));
                                     assertNotEquals(first.records().getFirst(), second.records().getFirst());
-                                }).then(seedDispatchCatalog(catalog, subject, json))
+                                }).then(seedTenantModelCatalog(scope, catalog, subject, json))
                                         .then(plansHttp.options(auth, next, locale))
                                         .switchIfEmpty(Mono.error(new AssertionError("Expected a stale-cursor error")))
                                         .doOnNext(ignored -> fail("A prior catalog cursor must be rejected"))
@@ -11321,7 +10911,7 @@ class R2dbcMySqlIT {
                 "deepseek", protocol, java.net.URI.create("https://example.com/v1"),
                 new DefinitionRef("secret", RUN + "-pub-race-platform-secret", "1"), ConnectionDefinition.State.ENABLED,
                 Duration.ofSeconds(2), Duration.ofSeconds(20), 4096);
-        var planRef = new DefinitionRef("model-plan", RUN + "-pub-race-plan", "1");
+        var planRef = new DefinitionRef("model-plan", RUN + "-pub-race-plan", tenantModelVersion(scope));
         var rateRef = new DefinitionRef("rate", RUN + "-pub-race-rate", "1");
         var plan = new ReviewedModelPlan(planRef, "Fixture plan", template.definition(), "fixture-model",
                 Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING), 4096, rateRef, now, subject, 1);
@@ -11355,9 +10945,7 @@ class R2dbcMySqlIT {
         var failedIds = List.of(RUN + "-failed-publication", failedEvent, auditId).iterator();
         var failingPublisher = new R2dbcModelPublicationCommands(db, transactions, identities, models, validations, receipts, outbox,
                 failedIds::next, json, clock, props, gateways);
-        var head = db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one();
-        long previousRevision = head.block(DEADLINE);
-        long revision = db.sql("SELECT COALESCE(MAX(version), 0) + 1 FROM arte_ai_control_revision").mapValue(Long.class).one().block(DEADLINE);
+        long revision = 1;
         var egress = db.sql("SELECT payload FROM arte_ai_model_egress_policy WHERE id = 1").mapValue(String.class).one();
         String previousEgress = egress.block(DEADLINE);
         try {
@@ -11368,7 +10956,7 @@ class R2dbcMySqlIT {
                             .bind("rules", allowed).then())
                     .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
                             .bind("payload", json.write(List.of("https://example.com"))).then())
-                    .then(seedDispatchCatalog(catalog, subject, json))
+                    .then(seedTenantModelCatalog(scope, catalog, subject, json))
                     .then(scopeSql(scope, """
                             INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
                             VALUES (:key, :tenant, :id, :workspace, :payload, 0)
@@ -11407,12 +10995,14 @@ class R2dbcMySqlIT {
                     plan.features(), plan.contextWindowTokens(), rateRef, now, subject, plan.catalogRevision());
             var inconsistent = new AiControlData.Catalog(List.of(), List.of(), List.of(template), List.of(rate), List.of(), List.of(),
                     catalog.defaults(), Set.of(), List.of(changedPlan));
-            db.sql("UPDATE arte_ai_control_revision SET payload = :payload WHERE version = :version")
-                    .bind("version", revision).bind("payload", json.write(inconsistent)).then().block(DEADLINE);
+            db.sql("UPDATE arte_ai_tenant_catalog_revision SET payload = :payload WHERE tenant_id = :tenant AND version = :version")
+                    .bind("tenant", scope.tenantId())
+                    .bind("version", revision).bind("payload", json.write(tenantModelState(inconsistent))).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT,
                     assertThrows(PlatformException.class, () -> publisher.publish(auth, command.apply("plan-drift")).block(DEADLINE)).getCode());
-            db.sql("UPDATE arte_ai_control_revision SET payload = :payload WHERE version = :version")
-                    .bind("version", revision).bind("payload", json.write(catalog)).then().block(DEADLINE);
+            db.sql("UPDATE arte_ai_tenant_catalog_revision SET payload = :payload WHERE tenant_id = :tenant AND version = :version")
+                    .bind("tenant", scope.tenantId())
+                    .bind("version", revision).bind("payload", json.write(tenantModelState(catalog))).then().block(DEADLINE);
 
             var failure = assertThrows(org.springframework.dao.DuplicateKeyException.class,
                     () -> failingPublisher.publish(auth, command.apply("audit-fails")).block(FIXTURE_DEADLINE));
@@ -11473,9 +11063,9 @@ class R2dbcMySqlIT {
                     .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE resource_key = :key").bind("key", modelKey).then())
                     .then(db.sql("DELETE FROM arte_ai_model_definition_source WHERE definition_id IN (:family, :rate)")
                             .bind("family", ModelPublicationRules.family(ref)).bind("rate", rateRef.id()).then())
-                    .then(db.sql("UPDATE arte_ai_control_head SET version = :version WHERE id = 1").bind("version", previousRevision).then())
-                    .then(db.sql("DELETE FROM arte_ai_control_revision WHERE version = :version").bind("version", revision).then())
                     .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1").bind("payload", previousEgress).then())
+                    .then(db.sql("DELETE FROM arte_ai_tenant_catalog_head WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_ai_tenant_catalog_revision WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
     }
@@ -11640,7 +11230,7 @@ class R2dbcMySqlIT {
                 ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(30), 4096);
         var rate = new RateDefinition(new DefinitionRef("rate", RUN + "-draft-rate", "1"),
                 new Money(BigDecimal.ONE, Currency.getInstance("CNY")), new Money(BigDecimal.TWO, Currency.getInstance("CNY")), null);
-        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-draft-plan", "1"), "Fixture", connection.definition(),
+        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-draft-plan", tenantModelVersion(scope)), "Fixture", connection.definition(),
                 "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
                 4096, rate.definition(), at, subject, 1);
         var draft = new ModelDrafts.Draft(ref, scope, "Draft", new ModelDrafts.Settings(plan.planRef(), 4096, 128), plan, 1, at);
@@ -11691,9 +11281,9 @@ class R2dbcMySqlIT {
             assertFalse(json.write(matched).contains("fixture-ciphertext"));
             assertNull(queries.managedDraft(auth, scope, ref, false).block(DEADLINE).currentPublicationMatchesDraft());
             var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    seedDispatchCatalog(allowedCatalog, subject, json)
+                    seedTenantModelCatalog(scope, allowedCatalog, subject, json)
                             .then(status.doOnNext(active -> assertEquals(new ModelPublications.Status(bindingRef, true, "VALID", 128), active)))
-                            .then(seedDispatchCatalog(new AiControlData.Catalog(allowedCatalog.capabilities(), allowedCatalog.bindings(),
+                            .then(seedTenantModelCatalog(scope, new AiControlData.Catalog(allowedCatalog.capabilities(), allowedCatalog.bindings(),
                                     allowedCatalog.connections(), allowedCatalog.rates(), allowedCatalog.legacyGrants(), allowedCatalog.legacyBudgets(),
                                     allowedCatalog.defaults(), allowedCatalog.disabledConnections(), allowedCatalog.reviewedPlans(),
                                     Set.of(draft.settings().planRef())), subject, json))
@@ -11703,7 +11293,7 @@ class R2dbcMySqlIT {
                                 assertTrue(retired.currentPublicationMatchesDraft());
                             }))
                             .then(status.doOnNext(active -> assertEquals(new ModelPublications.Status(bindingRef, true, "VALID", 128), active)))
-                            .then(seedDispatchCatalog(disabledCatalog, subject, json))
+                            .then(seedTenantModelCatalog(scope, disabledCatalog, subject, json))
                             .then(status.doOnNext(disabled -> assertEquals(new ModelPublications.Status(
                                     bindingRef, false, "CONNECTION_DISABLED", 128), disabled)))
                             .then(Mono.error(new IllegalStateException("publication catalog fixture rollback")))).block(FIXTURE_DEADLINE));
@@ -11713,7 +11303,7 @@ class R2dbcMySqlIT {
             db.sql("UPDATE arte_ai_model_credential SET payload = :payload, version = 2 WHERE resource_key = :key")
                     .bind("payload", json.write(revoked)).bind("key", key).then().block(FIXTURE_DEADLINE);
             assertEquals(new ModelDrafts.DraftView(draft,
-                    new ModelDrafts.CredentialView(ref.resourceId(), "REVOKED", 2, true, "PERSONAL"), false), view.block(DEADLINE));
+                    new ModelDrafts.CredentialView(ref.resourceId(), "REVOKED", 2, true, "PERSONAL"), false, true), view.block(DEADLINE));
             assertEquals(new ModelPublications.Status(bindingRef, false, "CREDENTIAL_STALE", 128), status.block(DEADLINE));
         } finally {
             Flux.fromIterable(List.of("arte_platform_resource_grant", "arte_platform_resource_access", "arte_ai_model_publication",
@@ -11803,7 +11393,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void modelSharingConsumersUseCurrentCredentialAndMembershipGeneration() {
+    void retiredTenantModelAllowsCredentialConsumerReductionOnly() {
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
@@ -11826,7 +11416,9 @@ class R2dbcMySqlIT {
                 ModelDrafts.CredentialKind.TENANT);
         String key = PlatformJson.resourceKey(ref);
         var http = new com.arte.app.web.controller.platform.ModelSharingController(queries);
-        var accepted = new com.arte.app.web.controller.platform.ModelSharingController.UpdateConsumers(scope, ref.resourceId(), 0L, 1L, List.of(consumer));
+        var expand = new com.arte.app.web.controller.platform.ModelSharingController.UpdateConsumers(scope, ref.resourceId(), 0L, 1L, List.of(consumer, subject));
+        var accepted = new com.arte.app.web.controller.platform.ModelSharingController.UpdateConsumers(scope, ref.resourceId(), 0L, 1L, List.of());
+        var initial = new ModelSharingPolicy(ref, scope, Set.of(scope.workspaceId()), 1, Map.of(consumer, 7L), 0);
         var stale = new com.arte.app.web.controller.platform.ModelSharingController.UpdateConsumers(scope, ref.resourceId(), 0L, 2L, List.of(consumer));
         var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
                 org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
@@ -11853,20 +11445,14 @@ class R2dbcMySqlIT {
                             """).bind("id", grant.id()).bind("key", key).bind("grantKey", PlatformJson.resourceGrantSourceKey(grant))
                             .bind("payload", json.write(grant)).then())
                     .then(db.sql("INSERT INTO arte_ai_model_sharing (resource_key, tenant_id, payload, version) VALUES (:key, :tenant, :payload, 0)")
-                            .bind("key", key).bind("tenant", scope.tenantId()).bind("payload", json.write(ModelSharingPolicy.initial(model))).then())
+                            .bind("key", key).bind("tenant", scope.tenantId()).bind("payload", json.write(initial)).then())
                     .then(scopeSql(scope, "INSERT INTO arte_ai_model_use_scope (resource_key, tenant_id, workspace_id) VALUES (:key, :tenant, :workspace)")
                             .bind("key", key).then())
                     .then(db.sql("INSERT INTO arte_ai_model_credential (resource_key, payload, version) VALUES (:key, :payload, 1)")
                             .bind("key", key).bind("payload", json.write(credential)).then()).block(FIXTURE_DEADLINE);
             new com.arte.app.platform.ai.ModelSharingStartupSafety(db, true, true).afterSingletonsInstantiated();
-            Mono<List<ModelPublications.Release>> lockedPublications = Mono.defer(() ->
-                    ReflectionTestUtils.invokeMethod(queries, "lockedAdmissionPublications", scope));
-            assertTrue(transactions.required(() -> lockedPublications).block(DEADLINE).isEmpty());
-            var inconsistent = assertThrows(PlatformException.class, () -> transactions.required(() ->
-                    db.sql("DELETE FROM arte_ai_model_use_scope WHERE resource_key = :key")
-                            .bind("key", key).then().then(lockedPublications)).block(DEADLINE));
-            assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, inconsistent.getCode());
-            assertEquals(1L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", key));
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    http.consumers(auth, expand, operation, exchange, locale).block(DEADLINE)).getCode());
             var disabledSharing = new com.arte.app.platform.ai.ModelSharingStartupSafety(db, false, true);
             var disabledPublication = new com.arte.app.platform.ai.ModelSharingStartupSafety(db, true, false);
             assertEquals("Tenant models require DATABASE and enabled model publication",
@@ -11878,11 +11464,11 @@ class R2dbcMySqlIT {
             assertEquals("consumer rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     http.consumers(auth, accepted, operation, exchange, locale).then(Mono.error(new IllegalStateException("consumer rollback"))))
                     .block(DEADLINE)).getMessage());
-            assertEquals(ModelSharingPolicy.initial(model), saved.block(DEADLINE));
+            assertEquals(initial, saved.block(DEADLINE));
             var notice = http.consumers(auth, accepted, operation, exchange, locale).block(DEADLINE).getData();
-            assertEquals(List.of(consumer), notice.value().subjectIds());
+            assertEquals(List.of(), notice.value().subjectIds());
             assertEquals(1L, notice.resultVersion());
-            assertEquals(Map.of(consumer, 7L), saved.block(DEADLINE).consumers());
+            assertTrue(saved.block(DEADLINE).consumers().isEmpty());
             assertEquals(CommandDeliveryEnum.REPLAYED, http.consumers(auth, accepted, operation, exchange, locale).block(DEADLINE).getData().delivery());
             var revoked = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture-cipher-key", null, true, 2, at, ModelDrafts.CredentialKind.TENANT);
             db.sql("UPDATE arte_ai_model_credential SET payload = :payload, version = 2 WHERE resource_key = :key")
@@ -12099,6 +11685,30 @@ class R2dbcMySqlIT {
             var rejected = assertInstanceOf(PlatformException.class, result.getThrowable());
             assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, rejected.getCode());
         }).then();
+    }
+
+    private static String tenantModelVersion(Scope scope) {
+        return "v1-t-" + DefaultCommandExecutor.digest(List.of("tenant-ai-catalog", scope.tenantId()));
+    }
+
+    private static TenantAiCatalog.State tenantModelState(AiControlData.Catalog catalog) {
+        var audiences = catalog.reviewedPlans().stream().map(plan -> new TenantAiCatalog.PlanAudience(
+                plan.planRef(), new TenantAiCatalog.Audience(true, List.of()))).toList();
+        return new TenantAiCatalog.State(catalog, audiences);
+    }
+
+    private static Mono<Void> seedTenantModelCatalog(Scope scope, AiControlData.Catalog catalog, String subject, PlatformJson json) {
+        return db.sql("SELECT COALESCE(MAX(version), 0) + 1 FROM arte_ai_tenant_catalog_revision WHERE tenant_id = :tenant")
+                .bind("tenant", scope.tenantId()).mapValue(Long.class).one().flatMap(next ->
+                        db.sql("""
+                                INSERT INTO arte_ai_tenant_catalog_revision (tenant_id, version, payload, published_by, published_at)
+                                VALUES (:tenant, :version, :catalog, :subject, UTC_TIMESTAMP(6))
+                                """).bind("tenant", scope.tenantId()).bind("version", next)
+                                .bind("catalog", json.write(tenantModelState(catalog))).bind("subject", subject).then()
+                                .then(db.sql("""
+                                        INSERT INTO arte_ai_tenant_catalog_head (tenant_id, version) VALUES (:tenant, :version)
+                                        ON DUPLICATE KEY UPDATE version = :version
+                                        """).bind("tenant", scope.tenantId()).bind("version", next).then()));
     }
 
     private static Mono<Void> seedDispatchCatalog(AiControlData.Catalog catalog, String subject, PlatformJson json) {

@@ -12,8 +12,5 @@ INSERT INTO arte_platform_personal_policy_template_head(id, version)
 VALUES (1, 1);
 
 -- section: ai-control
-INSERT INTO arte_ai_legacy_model_retirement (id, version, retired)
-SELECT 1, 0, FALSE WHERE NOT EXISTS (SELECT 1 FROM arte_ai_legacy_model_retirement WHERE id = 1);
-
 INSERT INTO arte_ai_control_head(id, version)
 VALUES (1, 0);

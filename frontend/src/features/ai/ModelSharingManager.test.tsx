@@ -90,11 +90,11 @@ async function selectTarget() {
   fireEvent.click(await screen.findByText('Target'));
 }
 
-it('removes legacy expansion options when the tenant has started cutover', async () => {
+it('supports only reducing grants for a retired tenant model', async () => {
   view.mayExpand = false;
   render(<ModelSharingManager context={sharingContext}/>);
   await selectModel();
-  expect(screen.getByText('旧租户模型已冻结扩围，可以撤回已有授权。')).toBeInTheDocument();
+  expect(screen.getByText('旧租户模型仅支持撤回已有授权。')).toBeInTheDocument();
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '允许使用的空间'}));
   expect(screen.queryByText('Target')).not.toBeInTheDocument();
   expect(screen.getByRole('button', {name: '保存允许使用的空间'})).toBeDisabled();

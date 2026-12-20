@@ -245,49 +245,6 @@ public class WorkspaceAiConfigurationController {
                                                 @NotNull Boolean enabled) implements StrictPlatformRequest {
     }
 
-    @PostMapping("/getConnections")
-    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
-    public Mono<ResultContext<AiConnectionPayload.View>> connections(Authentication auth, Locale locale) {
-        return reactiveConfig.connections(auth)
-                .map(value -> AiConnectionPayload.View.from(value.getT1(), value.getT2(), reactiveConfig.generationRoutes()))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
-    }
-
-    @PostMapping("/publishConnection")
-    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
-    public Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> publishConnection(Authentication auth,
-                                                                                           @Valid @RequestBody ConnectionRequest request,
-                                                                                           @RequestHeader("Idempotency-Key") String key,
-                                                                                           ServerWebExchange http, Locale locale) {
-        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
-        var settings = request.settings().settings();
-        return connectionReceipt(reactiveConfig.publishConnection(auth, meta, request.expectedVersion(), settings), locale);
-    }
-
-    @PostMapping("/setConnectionEnabled")
-    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
-    public Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionState(Authentication auth,
-                                                                                         @Valid @RequestBody ConnectionStateRequest request,
-                                                                                         @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
-        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
-        return connectionReceipt(reactiveConfig.setConnectionEnabled(auth, meta, request.expectedVersion(), request.id(), request.enabled()), locale);
-    }
-
-    @PostMapping("/setConnectionVersionEnabled")
-    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
-    public Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionVersionState(Authentication auth,
-                                                                                                @Valid @RequestBody ConnectionVersionStateRequest request, @RequestHeader("Idempotency-Key") String key,
-                                                                                                ServerWebExchange http, Locale locale) {
-        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
-        return connectionReceipt(reactiveConfig.setConnectionVersionEnabled(auth, meta, request.expectedVersion(), request.reference(), request.enabled()), locale);
-    }
-
-    private Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionReceipt(Mono<CommandReceipt<CatalogView>> pending, Locale locale) {
-        return pending.flatMap(receipt -> reactiveConfig.connectionOrigins()
-                        .map(origins -> AiConnectionPayload.View.receipt(receipt, origins, reactiveConfig.generationRoutes())))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
-    }
-
     public record DefaultPolicyRequest(@NotNull @Min(0) Long expectedCatalogVersion, @NotNull Boolean enabled,
                                        @NotNull @Size(max = 100) List<@NotNull @Valid DefaultRateCap> rateCaps) implements StrictPlatformRequest {
     }
@@ -341,47 +298,9 @@ public class WorkspaceAiConfigurationController {
         }
     }
 
-    public record ModelPlanRequest(@NotNull @Min(0) Long expectedVersion,
-                                   @NotNull @Valid ModelPlanFields settings,
-                                   Boolean retireOtherVersions) implements StrictPlatformRequest {
-        public ModelPlanRequest(Long expectedVersion, ModelPlanFields settings) {
-            this(expectedVersion, settings, null);
-        }
-    }
-
-    @PostMapping("/getModelPlans")
-    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
-    public Mono<ResultContext<AiModelPlanPayload.View>> modelPlans(Authentication auth, Locale locale) {
-        return reactiveConfig.catalog(auth).map(AiModelPlanPayload.View::from)
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
-    }
-
-    @PostMapping("/publishModelPlan")
-    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
-    public Mono<ResultContext<CommandReceipt<AiModelPlanPayload.View>>> publishModelPlan(Authentication auth,
-                                                                                         @Valid @RequestBody ModelPlanRequest request,
-                                                                                         @RequestHeader("Idempotency-Key") String key,
-                                                                                         ServerWebExchange http,
-                                                                                         Locale locale) {
-        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
-        var settings = request.settings().settings();
-        boolean retireOtherVersions = Boolean.TRUE.equals(request.retireOtherVersions());
-        return reactiveConfig.publishModelPlan(auth, meta, request.expectedVersion(), settings, retireOtherVersions)
-                .map(AiModelPlanPayload.View::receipt).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
-    }
-
     public record ModelPlanStateRequest(@NotNull @Min(0) Long expectedVersion,
                                         @NotNull @Valid DefinitionRef planRef,
                                         @NotNull Boolean enabled) implements StrictPlatformRequest {
     }
 
-    @PostMapping("/setModelPlanEnabled")
-    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
-    public Mono<ResultContext<CommandReceipt<AiModelPlanPayload.View>>> setModelPlanEnabled(Authentication auth,
-                                                                                            @Valid @RequestBody ModelPlanStateRequest request, @RequestHeader("Idempotency-Key") String key,
-                                                                                            ServerWebExchange http, Locale locale) {
-        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
-        return reactiveConfig.setModelPlanEnabled(auth, meta, request.expectedVersion(), request.planRef(), request.enabled())
-                .map(AiModelPlanPayload.View::receipt).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
-    }
 }

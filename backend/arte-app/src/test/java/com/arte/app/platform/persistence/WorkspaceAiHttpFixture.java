@@ -14,7 +14,6 @@ import com.arte.core.pojo.platform.TrustedActor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
-import reactor.util.function.Tuples;
 
 import java.util.List;
 import java.util.function.Function;
@@ -44,27 +43,11 @@ final class WorkspaceAiHttpFixture {
                 actor.execute(call.getArgument(0), ignored -> service.catalog()));
         when(configuration.initializeCatalog(any(), any())).thenAnswer(call ->
                 actor.execute(call.getArgument(0), current -> service.initializeCatalog(current, call.getArgument(1))));
-        when(configuration.connections(any())).thenAnswer(call ->
-                actor.execute(call.getArgument(0), current -> Tuples.of(service.connectionCatalog(current), service.allowedConnectionOrigins())));
-        when(configuration.connectionOrigins()).thenAnswer(call -> executor.read(service::allowedConnectionOrigins));
-        when(configuration.generationRoutes()).thenAnswer(call -> service.generationRoutes());
-        when(configuration.publishConnection(any(), any(), anyLong(), any())).thenAnswer(call ->
-                actor.execute(call.getArgument(0), current -> service.publishConnection(current, call.getArgument(1),
-                        call.getArgument(2), call.getArgument(3))));
-        when(configuration.setConnectionVersionEnabled(any(), any(), anyLong(), any(), anyBoolean())).thenAnswer(call ->
-                actor.execute(call.getArgument(0), current -> service.setConnectionVersionEnabled(current, call.getArgument(1),
-                        call.getArgument(2), call.getArgument(3), call.getArgument(4))));
         when(configuration.egress(any())).thenAnswer(call ->
                 actor.execute(call.getArgument(0), service::getEgressPolicy));
         when(configuration.updateEgress(any(), any(), anyLong(), any())).thenAnswer(call ->
                 actor.execute(call.getArgument(0), current -> service.updateEgressPolicy(current, call.getArgument(1),
                         call.getArgument(2), call.getArgument(3))));
-        when(configuration.publishModelPlan(any(), any(), anyLong(), any(), anyBoolean())).thenAnswer(call ->
-                actor.execute(call.getArgument(0), current -> service.publishModelPlan(current, call.getArgument(1),
-                        call.getArgument(2), call.getArgument(3), call.getArgument(4))));
-        when(configuration.setModelPlanEnabled(any(), any(), anyLong(), any(), anyBoolean())).thenAnswer(call ->
-                actor.execute(call.getArgument(0), current -> service.setModelPlanEnabled(current, call.getArgument(1),
-                        call.getArgument(2), call.getArgument(3), call.getArgument(4))));
         when(configuration.updateDefaultAiPolicy(any(), any(), anyLong(), anyBoolean(), any())).thenAnswer(call ->
                 actor.execute(call.getArgument(0), current -> service.updateDefaultAiPolicy(current, call.getArgument(1),
                         call.getArgument(2), call.getArgument(3), call.getArgument(4))));

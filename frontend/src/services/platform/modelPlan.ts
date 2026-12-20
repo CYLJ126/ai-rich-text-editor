@@ -35,7 +35,7 @@ const audienceSchema = z.object({allWorkspaces: z.boolean(), workspaceIds: z.arr
   .refine(audience => (!audience.allWorkspaces || !audience.workspaceIds.length)
     && new Set(audience.workspaceIds).size === audience.workspaceIds.length);
 export const modelPlanCommandSchema = z.object({
-  expectedVersion: version, settings: modelPlanSettingsSchema, retireOtherVersions: z.boolean().optional(), audience: audienceSchema.optional(),
+  expectedVersion: version, settings: modelPlanSettingsSchema, retireOtherVersions: z.boolean().optional(), audience: audienceSchema,
 }).strict();
 export const modelPlanStateCommandSchema = z.object({
   expectedVersion: version, planRef: reference('model-plan'), enabled: z.boolean()
@@ -58,23 +58,22 @@ const planSchema = z.object({
   enabled: z.boolean(), publishedAt: id, publishedBy: id, catalogRevision: version.refine(value => value > 0)
 });
 const viewSchema = z.object({
-  version, initialized: z.boolean(), plans: z.array(planSchema).max(256), tenantId: id.optional(),
-  adoptionEnabled: z.boolean().optional(),
+  version, initialized: z.boolean(), plans: z.array(planSchema).max(256), tenantId: id,
   audiences: z.array(z.object({
     planRef: reference('model-plan'), audience: audienceSchema,
     legacySource: z.object({
       workspaceId: id, sourceBinding: reference('binding'), originalPlan: reference('model-plan'),
       originalConnection: reference('connection'), originalRate: reference('rate'), continuesRate: z.boolean(), approvalReference: id,
     }).optional(),
-  })).max(256).optional(),
+  })).max(256),
 })
   .refine(view => view.initialized === (view.version > 0))
   .refine(view => new Set(view.plans.map(plan => JSON.stringify(plan.planRef))).size === view.plans.length)
-  .refine(view => view.tenantId ? typeof view.adoptionEnabled === 'boolean' && view.audiences?.length === view.plans.length
-    && new Set(view.audiences?.map(entry => refKey(entry.planRef))).size === view.plans.length
-    && view.audiences?.every(entry => view.plans.some(plan => refKey(plan.planRef) === refKey(entry.planRef))) : !view.audiences)
+  .refine(view => view.audiences.length === view.plans.length
+    && new Set(view.audiences.map(entry => refKey(entry.planRef))).size === view.plans.length
+    && view.audiences.every(entry => view.plans.some(plan => refKey(plan.planRef) === refKey(entry.planRef))))
   .refine(view => view.plans.every(plan => {
-    const pattern = view.tenantId ? /^v([1-9][0-9]*)-t-([0-9a-f]{64})$/ : /^v([1-9][0-9]*)$/;
+    const pattern = /^v([1-9][0-9]*)-t-([0-9a-f]{64})$/;
     const planVersion = pattern.exec(plan.planRef.version);
     const rateVersion = pattern.exec(plan.rate.version);
     const legacy = view.audiences?.find(entry => refKey(entry.planRef) === refKey(plan.planRef))?.legacySource;
@@ -91,7 +90,7 @@ export type ModelPlanView = z.infer<typeof viewSchema>;
 export type ManagedModelPlan = z.infer<typeof planSchema>;
 const invalid = (status: number) => new AiApiError(status, {code: 'INVALID_MODEL_PLAN_RESPONSE'});
 
-export async function getModelPlans(options?: AiRequestOptions, tenantId?: string): Promise<ModelPlanView> {
+export async function getModelPlans(options: AiRequestOptions | undefined, tenantId: string): Promise<ModelPlanView> {
   const response = await postResult<unknown>('getModelPlans', {}, options, undefined, catalogApiBase(tenantId));
   const result = viewSchema.safeParse(response.body.data);
   if (!result.success || result.data.tenantId !== tenantId) throw invalid(response.httpStatus);
@@ -99,14 +98,14 @@ export async function getModelPlans(options?: AiRequestOptions, tenantId?: strin
 }
 
 /** 发布回执必须包含本次请求的完整固定版本；错误成功响应保留为待确认操作。 */
-export async function publishModelPlan(command: ModelPlanCommand, key: string, tenantId?: string): Promise<void> {
+export async function publishModelPlan(command: ModelPlanCommand, key: string, tenantId: string): Promise<void> {
   const request = modelPlanCommandSchema.parse(command);
   const {view, httpStatus} = await changeCatalog('publishModelPlan', request, key, tenantId);
   const settings = request.settings;
   const family = view.plans.filter(p => p.planRef.id === `reviewed-${settings.id}`);
   const plan = family.find(p => p.catalogRevision === view.version);
   const expectedVersion = `v${family.length}`;
-  if (!plan || !plan.enabled || !(tenantId ? scopedVersion(plan.planRef.version, expectedVersion) : plan.planRef.version === expectedVersion)
+  if (!plan || !plan.enabled || !scopedVersion(plan.planRef.version, expectedVersion)
     || (request.audience && !matchesAudience(view, plan.planRef, request.audience))
     || plan.remoteModel !== settings.remoteModel
     || (request.retireOtherVersions && family.some(p => p !== plan && p.enabled))
@@ -132,7 +131,7 @@ function matchesImageRate(a: z.infer<typeof imageRate> | undefined, b: z.infer<t
   });
 }
 
-export async function setModelPlanEnabled(command: ModelPlanStateCommand, key: string, tenantId?: string): Promise<void> {
+export async function setModelPlanEnabled(command: ModelPlanStateCommand, key: string, tenantId: string): Promise<void> {
   const request = modelPlanStateCommandSchema.parse(command);
   const {view, httpStatus} = await changeCatalog('setModelPlanEnabled', request, key, tenantId);
   const plan = view.plans.find(item => item.planRef.id === request.planRef.id && item.planRef.version === request.planRef.version);
@@ -161,7 +160,7 @@ function matchesAudience(view: ModelPlanView, planRef: ManagedModelPlan['planRef
 }
 
 async function changeCatalog(action: 'publishModelPlan' | 'setModelPlanEnabled' | 'setModelPlanAudience',
-                             request: ModelPlanCommand | ModelPlanStateCommand | ModelPlanAudienceCommand, key: string, tenantId?: string) {
+                             request: ModelPlanCommand | ModelPlanStateCommand | ModelPlanAudienceCommand, key: string, tenantId: string) {
   requireIdempotencyKey(key);
   const response = await postResult<unknown>(action, request, undefined, key, catalogApiBase(tenantId));
   const receipt = z.object({

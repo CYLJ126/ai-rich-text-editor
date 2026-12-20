@@ -12,8 +12,8 @@ import java.util.List;
  * <p>
  * 目录指按固定版本组织的审核方案、连接、费率和默认策略集合；不暴露 Grant、账户、SecretRef 或可注入的执行绑定。
  *
- * @param reviewedPlans 已发布的审核方案集合，作为实际模型的发布依据，不是聊天模型候选
- * @param connections   审核连接的安全视图集合，不包含凭据引用或密钥
+ * @param reviewedPlans 旧响应字段，平台模板视图返回空列表
+ * @param connections   旧响应字段，平台模板视图返回空列表
  * @param rates         已发布的固定版本费率集合，金额使用十进制字符串
  * @param defaults      首次准备空间 AI 时采用的默认开关和费率额度上限
  *
@@ -68,8 +68,10 @@ public record AiCatalogPayload(List<AiModelPlanPayload.Plan> reviewedPlans,
     }
 
     public static AiCatalogPayload from(AiControlData.CatalogView value) {
-        return new AiCatalogPayload(AiModelPlanPayload.View.from(value).plans(),
-                AiConnectionPayload.View.from(value, List.of()).connections(), value.catalog().rates().stream().map(rate -> new Rate(rate.definition(), Amount.from(rate.inputPerMillion()),
+        return new AiCatalogPayload(List.of(), List.of(), value.catalog().rates().stream()
+                .filter(rate -> rate.toolPerCall() != null || value.catalog().defaults().budgets().stream()
+                        .anyMatch(cap -> cap.rate().equals(rate.definition())))
+                .map(rate -> new Rate(rate.definition(), Amount.from(rate.inputPerMillion()),
                 Amount.from(rate.outputPerMillion()), Amount.from(rate.toolPerCall()))).toList(),
                 new DefaultPolicy(value.catalog().defaults().enabled(), value.catalog().defaults().budgets().stream()
                         .map(cap -> new BudgetCap(cap.rate(), Amount.from(cap.limit()))).toList()));

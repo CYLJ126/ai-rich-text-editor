@@ -154,7 +154,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       if (value.httpStatus === 403)
         return '当前无权执行此项治理；模型权限、租户资格和凭据责任分别核验。';
       if (value.httpStatus === 404)
-        return '目标不可访问或当前部署尚未启用租户模型共享；请核对范围、开关及迁移。';
+        return '目标模型不可访问，请核对模型归属和当前授权。';
       if (value.httpStatus === 409)
         return '版本已变化，草稿已保留。请重新读取并核对后再明确提交。';
       if (value.httpStatus === 400)
@@ -481,7 +481,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       displayName: member?.displayName?.trim() || value,
     };
   });
-  const legacyExpansionFrozen = sharing?.mayExpand === false;
+  const sharingReductionOnly = sharing?.mayExpand === false;
   return (
     <Flex vertical gap={16} aria-label="模型授权与使用范围">
       <Typography.Paragraph>
@@ -562,13 +562,13 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
             策略版本 {sharing.policy.version}
             。范围准入不授予模型动作，凭据用途只适用于当前指定代次。
           </Typography.Paragraph>
-          {legacyExpansionFrozen && <Alert type="info" title="旧租户模型已冻结扩围，可以撤回已有授权。"/>}
+          {sharingReductionOnly && <Alert type="info" title="旧租户模型仅支持撤回已有授权。"/>}
           <Flex vertical gap={10}>
             <Select
               aria-label="允许使用的空间"
               mode="multiple"
               value={workspaceIds}
-              options={legacyExpansionFrozen ? spaceOptions.filter(option => sharing.policy.workspaceIds.includes(option.value)) : spaceOptions}
+              options={sharingReductionOnly ? spaceOptions.filter(option => sharing.policy.workspaceIds.includes(option.value)) : spaceOptions}
               disabled={locked || !sharing.mayManageScopes}
               onChange={(values) => {
                 setWorkspaceIds(values);
@@ -606,7 +606,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
               aria-label="允许使用租户凭据的成员"
               mode="multiple"
               value={subjectIds}
-              options={legacyExpansionFrozen ? memberOptions.filter(option => sharing.policy.subjectIds.includes(option.value)) : memberOptions}
+              options={sharingReductionOnly ? memberOptions.filter(option => sharing.policy.subjectIds.includes(option.value)) : memberOptions}
               disabled={
                 locked ||
                 !sharing.credential.mayMaintain ||
@@ -625,7 +625,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
                 !dirtyConsumers ||
                 !sharing.credential.mayMaintain ||
                 sharing.credential.kind !== 'TENANT' ||
-                legacyExpansionFrozen && sharing.policy.credentialVersion !== sharing.credential.version && subjectIds.length > 0 ||
+                sharingReductionOnly && sharing.policy.credentialVersion !== sharing.credential.version && subjectIds.length > 0 ||
                 sharing.credential.state !== 'CONFIGURED'
               }
               onClick={() =>
@@ -643,7 +643,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
             >
               保存租户凭据用途
             </Button>
-            {!legacyExpansionFrozen && sharing.policy.credentialVersion !== sharing.credential.version &&
+            {!sharingReductionOnly && sharing.policy.credentialVersion !== sharing.credential.version &&
               sharing.credential.mayMaintain &&
               sharing.credential.kind === 'TENANT' &&
               sharing.credential.state === 'CONFIGURED' && (
@@ -677,7 +677,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       {selected && <ModelActionAuthorization key={`${selected}:${aclRevision}`}
         access={access?.resource.resourceId === selected ? access : undefined} target={target}
         tenantModel={model?.ownershipType === 'TENANT'}
-        mayAddUse={!legacyExpansionFrozen}
+        mayAddUse={!sharingReductionOnly}
         spaces={actionSpaces} members={memberOptions} grants={grants}
         page={grantPage} total={grantTotal} pageSize={grantPageSize} grantsUnavailable={grantsUnavailable}
         locked={locked} stale={stale} originalCommand={aclRevision === 0 && selected === initialId ? initial : undefined} onDirty={setDirtyAcl}

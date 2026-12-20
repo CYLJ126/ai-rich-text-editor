@@ -14,12 +14,10 @@ import com.arte.ai.spi.model.ModelAclAccess;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl.LockedControl;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
-import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceAccess;
-import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.AuthorizationVersions;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -27,7 +25,6 @@ import com.arte.core.serialize.CanonicalJson;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
@@ -41,7 +38,6 @@ import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.stream.Collectors;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
@@ -61,24 +57,19 @@ public final class R2dbcModelDispatchEligibility {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcModelDispatchControl control;
-    private final R2dbcWorkspaceAccessStore workspaces;
     private final PlatformJson json;
     private final R2dbcResourceAcl acl;
-    private final boolean sharingEnabled;
     private final ObjectProvider<ModelGateway> gateways;
     private final ObjectProvider<ChatMedia> media;
 
     public R2dbcModelDispatchEligibility(DatabaseClient database, PublicTransactionRunner transactions, R2dbcModelDispatchControl control,
                                          PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
-                                         @Value("${arte.ai.enabled:false}") boolean sharingEnabled,
                                          ObjectProvider<ModelGateway> gateways, ObjectProvider<ChatMedia> media) {
         this.database = database;
         this.transactions = transactions;
         this.control = control;
-        this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.json = json;
         this.acl = new R2dbcResourceAcl(database, json, clock);
-        this.sharingEnabled = sharingEnabled;
         this.gateways = gateways;
         this.media = media;
     }
@@ -101,32 +92,25 @@ public final class R2dbcModelDispatchEligibility {
         var protectedBindings = candidates.stream().map(candidate -> candidate.binding().definition()).filter(ModelPublications::isResourceBinding)
                 .collect(Collectors.toUnmodifiableSet());
         if (protectedBindings.isEmpty()) return Mono.just(new ModelAclAccess.Decision(true, Map.of(), protectedBindings));
-        return transactions.required(() -> control.lock(context).flatMap(facts -> {
-            var scope = facts.settings().scope();
-            return sharing(scope.tenantId()).flatMap(shares -> selectedPublications(facts, shares).flatMap(selected -> {
-                var selectedVersions = selected.values().stream().map(value -> value.version().publication()).toList();
-                // control.lock already holds the execution scope. Lock each other candidate management scope once.
-                var otherScopes = candidates.stream().map(candidate -> selected.get(candidate.binding().definition()))
-                        .filter(Objects::nonNull).map(value -> value.release().scope())
-                        .filter(management -> !scope.equals(management)).distinct().toList();
-                var checked = Flux.fromIterable(candidates).concatMap(candidate ->
-                        Mono.justOrEmpty(selected.get(candidate.binding().definition())).flatMap(publication ->
-                                candidateProof(facts, candidate, publication, shares, selectedVersions)), 1);
-                return workspaces.lockGovernanceScopes(facts.principal(), otherScopes).thenMany(checked)
-                        .collectMap(Tuple2::getT1, Tuple2::getT2)
-                        .map(allowed -> new ModelAclAccess.Decision(true, allowed, protectedBindings));
-            }));
-        }));
+        return transactions.required(() -> control.lock(context).flatMap(facts ->
+                selectedPublications(facts).flatMap(selected -> {
+                    var selectedVersions = selected.values().stream().map(value -> value.version().publication()).toList();
+                    return Flux.fromIterable(candidates).concatMap(candidate ->
+                            Mono.justOrEmpty(selected.get(candidate.binding().definition())).flatMap(publication ->
+                                    candidateProof(facts, candidate, publication, selectedVersions)), 1)
+                            .collectMap(Tuple2::getT1, Tuple2::getT2)
+                            .map(proofs -> new ModelAclAccess.Decision(true, proofs, protectedBindings));
+                })));
     }
 
     private Mono<Tuple2<DefinitionRef, ModelAccessProof>> candidateProof(LockedControl facts, ModelAccessCandidate candidate,
-            SelectedPublication selected, Map<ResourceRef, ModelSharingPolicy> sharing, List<ModelPublication> versions) {
+            SelectedPublication selected, List<ModelPublication> versions) {
         var release = selected.release();
         var publication = selected.version().publication();
-        var resource = selected.resource() == null ? model(release.resource()) : Mono.just(selected.resource());
-        return resource.flatMap(current -> {
-                    ModelAclRules.validate(facts.settings().scope(), candidate, selected.version(), current);
-                    return requireCurrent(facts, current, release, publication, sharing.get(current.resource()), versions);
+        var resource = selected.resource();
+        return Mono.defer(() -> {
+                    ModelAclRules.validate(facts.settings().scope(), candidate, selected.version(), resource);
+                    return requireCurrent(facts, resource, release, publication, versions);
                 }).map(allowed -> {
                     var model = allowed.resource();
                     var current = facts.workspace().verified().versions();
@@ -148,98 +132,45 @@ public final class R2dbcModelDispatchEligibility {
     }
 
     Mono<LockedModel> requireUse(LockedControl control, DefinitionRef binding) {
-        var scope = control.settings().scope();
         if (!ModelPublications.isResourceBinding(binding)) return Mono.error(rejected());
-        return sharing(scope.tenantId()).flatMap(shares -> selectedPublications(control, shares)
-                .flatMap(publications -> Mono.justOrEmpty(publications.get(binding))
-                        .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected)).flatMap(selected -> {
-                            var release = selected.release();
-                            var publication = selected.version().publication();
-                            if (publication.binding().capability().availability() != com.arte.ai.pojo.control.CapabilityDescriptor.Availability.EXECUTABLE
-                                    || publication.connection().state() != ConnectionDefinition.State.ENABLED) return Mono.error(rejected());
-                            var selectedVersions = publications.values().stream().map(value -> value.version().publication()).toList();
-                            var managementLock = scope.equals(release.scope()) ? Mono.<Void>empty()
-                                    : workspaces.lockGovernanceScope(control.principal(), release.scope());
-                            return managementLock
-                                    .then(Mono.defer(() -> selected.resource() == null ? model(release.resource()) : Mono.just(selected.resource())))
-                                    .flatMap(resource -> requireCurrent(control, resource, release, publication, shares.get(resource.resource()), selectedVersions));
-                        })));
+        return selectedPublications(control).flatMap(publications -> Mono.justOrEmpty(publications.get(binding))
+                .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
+                .flatMap(selected -> {
+                    var publication = selected.version().publication();
+                    if (publication.binding().capability().availability() != com.arte.ai.pojo.control.CapabilityDescriptor.Availability.EXECUTABLE
+                            || publication.connection().state() != ConnectionDefinition.State.ENABLED) return Mono.error(rejected());
+                    var selectedVersions = publications.values().stream().map(value -> value.version().publication()).toList();
+                    return requireCurrent(control, selected.resource(), selected.release(), publication, selectedVersions);
+                }));
     }
 
-    private Mono<Map<ResourceRef, ModelSharingPolicy>> sharing(String tenant) {
-        if (!sharingEnabled) return Mono.just(Map.of());
-        return database.sql("""
-                SELECT resource_key, tenant_id, payload, version FROM arte_ai_model_sharing
-                WHERE tenant_id = :tenant ORDER BY resource_key LIMIT 257 FOR UPDATE
-                """).bind("tenant", tenant).map((row, metadata) -> {
-            var policy = json.read(row.get("payload", String.class), ModelSharingPolicy.class);
-            if (!tenant.equals(policy.resource().tenantId()) || policy.version() != row.get("version", Long.class)
-                    || !resourceKey(policy.resource()).equals(row.get("resource_key", String.class))) throw unavailable();
-            return policy;
-        }).all().collectList().flatMap(rows -> {
-            if (rows.size() > MAX_PUBLICATIONS) return Mono.error(unavailable());
-            return Flux.fromIterable(rows).concatMap(policy -> database.sql("""
-                    SELECT tenant_id, workspace_id FROM arte_ai_model_use_scope
-                    WHERE resource_key = :key ORDER BY workspace_id FOR UPDATE
-                    """).bind("key", resourceKey(policy.resource())).map((row, metadata) ->
-                    new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class))).all().collectList().map(index -> {
-                        if (index.stream().anyMatch(scope -> !tenant.equals(scope.tenantId()))
-                                || !index.stream().map(Scope::workspaceId).collect(Collectors.toSet()).equals(policy.workspaceIds())) throw unavailable();
-                        return policy;
-                    })).collectMap(ModelSharingPolicy::resource);
-        });
-    }
-
-    private Mono<Map<DefinitionRef, SelectedPublication>> selectedPublications(LockedControl control, Map<ResourceRef, ModelSharingPolicy> sharing) {
+    private Mono<Map<DefinitionRef, SelectedPublication>> selectedPublications(LockedControl control) {
         var scope = control.settings().scope();
-        var local = database.sql("""
+        return database.sql("""
                 SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
                 WHERE scope_key = :scope ORDER BY binding_key LIMIT 257 FOR UPDATE
-                """).bind("scope", scopeKey(scope)).map((row, metadata) -> release(json, scope, row)).all();
-        var shared = sharingEnabled ? database.sql("""
-                SELECT p.binding_key, p.resource_key, p.scope_key, p.digest, p.payload FROM arte_ai_model_publication p
-                JOIN arte_ai_model_use_scope s ON s.resource_key = p.resource_key
-                WHERE s.tenant_id = :tenant AND s.workspace_id = :workspace ORDER BY p.binding_key LIMIT 257 FOR UPDATE
-                """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).map((row, metadata) -> release(json, scope, row)).all()
-                : Flux.<ModelPublications.Release>empty();
-        return Flux.concat(local, shared).collect(LinkedHashMap<DefinitionRef, ModelPublications.Release>::new, (unique, release) -> {
-            var previous = unique.putIfAbsent(release.binding(), release);
-            if (previous != null && !previous.equals(release) || unique.size() > MAX_PUBLICATIONS) throw unavailable();
-        }).flatMap(releases -> {
-            Mono<Map<ResourceRef, ModelResource>> resources = sharingEnabled
-                    ? R2dbcModelAclOperations.lockModels(database, json, releases.values().stream()
-                            .map(ModelPublications.Release::resource).toList())
-                            .onErrorMap(PlatformException.class, failure -> unavailable())
-                    : Mono.just(Map.of());
-            return resources.flatMap(locked -> {
-                var enabled = releases.values().stream().filter(release -> {
-                    requirePublicationScope(scope, release, locked.get(release.resource()), sharing);
-                    return control.settings().models().stream().anyMatch(model ->
-                            model.resourceId().equals(release.resource().resourceId()) && model.binding().equals(release.binding()));
-                }).toList();
-                return R2dbcModelAclOperations.publicationVersions(database, json, enabled, true)
-                        .onErrorMap(PlatformException.class, failure -> unavailable())
-                        .map(versions -> {
-                            Map<DefinitionRef, SelectedPublication> selected = new LinkedHashMap<>();
-                            for (var version : versions) {
-                                var binding = version.publication().binding().definition();
-                                selected.put(binding, new SelectedPublication(releases.get(binding), version, locked.get(version.resource())));
-                            }
-                            return selected;
-                        });
-            });
-        });
-    }
-
-    private static void requirePublicationScope(Scope scope, ModelPublications.Release release, ModelResource resource,
-                                                Map<ResourceRef, ModelSharingPolicy> sharing) {
-        if (resource == null || resource.ownership().workspaceId() != null) {
-            if (!scope.equals(release.scope())) throw unavailable();
-            return;
-        }
-        var policy = sharing.get(resource.resource());
-        if (policy == null || !resource.managementScope().equals(release.scope()) || !policy.managementScope().equals(release.scope())
-                || !scope.equals(release.scope()) && !policy.workspaceIds().contains(scope.workspaceId())) throw unavailable();
+                """).bind("scope", scopeKey(scope)).map((row, metadata) -> release(json, scope, row))
+                .all().collectList().flatMap(releases -> {
+                    if (releases.size() > MAX_PUBLICATIONS) return Mono.error(unavailable());
+                    var selected = releases.stream().filter(release -> {
+                        if (!scope.equals(release.scope())) throw unavailable();
+                        return TenantAiCatalog.tenantReference(release.planRef()) && control.settings().models().stream().anyMatch(model ->
+                                model.resourceId().equals(release.resource().resourceId()) && model.binding().equals(release.binding()));
+                    }).toList();
+                    return R2dbcModelAclOperations.lockModels(database, json, selected.stream().map(ModelPublications.Release::resource).toList())
+                            .flatMap(models -> R2dbcModelAclOperations.publicationVersions(database, json, selected, true).map(versions -> {
+                                Map<DefinitionRef, SelectedPublication> result = new LinkedHashMap<>();
+                                var releasesByBinding = selected.stream().collect(Collectors.toMap(ModelPublications.Release::binding, release -> release));
+                                for (var version : versions) {
+                                    var release = releasesByBinding.get(version.publication().binding().definition());
+                                    if (release == null) throw unavailable();
+                                    var model = models.get(release.resource());
+                                    if (model == null || !scope.workspaceId().equals(model.ownership().workspaceId())) continue;
+                                    result.put(release.binding(), new SelectedPublication(release, version, model));
+                                }
+                                return result;
+                            })).onErrorMap(PlatformException.class, failure -> unavailable());
+                });
     }
 
     static ModelPublications.Release release(PlatformJson json, Scope scope, io.r2dbc.spi.Row row) {
@@ -252,25 +183,16 @@ public final class R2dbcModelDispatchEligibility {
         return release;
     }
 
-    private Mono<ModelResource> model(ResourceRef ref) {
-        return R2dbcModelAclOperations.currentModel(database, json, ref)
-                .onErrorMap(PlatformException.class, failure -> unavailable())
-                .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable));
-    }
-
     private Mono<LockedModel> requireCurrent(LockedControl control, ModelResource model, ModelPublications.Release release,
-                                             ModelPublication publication, ModelSharingPolicy sharing, List<ModelPublication> selectedVersions) {
+                                             ModelPublication publication, List<ModelPublication> selectedVersions) {
         var scope = control.settings().scope();
-        var catalog = TenantAiCatalog.tenantPlan(release.planRef())
-                ? R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef())
-                : R2dbcLegacyModelRetirement.allowsUse(database, json, scope, release.binding())
-                        .filter(Boolean::booleanValue).map(allowed -> control.catalog());
-        return catalog.switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
-                .flatMap(current -> requireCurrent(control, model, release, publication, sharing, selectedVersions, current));
+        return R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef())
+                .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
+                .flatMap(current -> requireCurrent(control, model, release, publication, selectedVersions, current));
     }
 
     private Mono<LockedModel> requireCurrent(LockedControl control, ModelResource model, ModelPublications.Release release,
-                                             ModelPublication publication, ModelSharingPolicy sharing, List<ModelPublication> selectedVersions,
+                                             ModelPublication publication, List<ModelPublication> selectedVersions,
                                              AiControlData.Catalog catalog) {
         var scope = control.settings().scope();
         var snapshot = control.workspace();
@@ -282,8 +204,7 @@ public final class R2dbcModelDispatchEligibility {
         if (!model.versionEnabled(release.binding()) || !release.scope().equals(model.managementScope())
                 || !scope.tenantId().equals(model.ownership().tenantId())
                 || !publication.binding().definition().id().equals(model.bindingId())
-                || model.ownership().workspaceId() != null && !scope.workspaceId().equals(model.ownership().workspaceId())
-                || model.ownership().workspaceId() == null && (sharing == null || !sharing.workspaceIds().contains(scope.workspaceId()))
+                || !scope.workspaceId().equals(model.ownership().workspaceId())
                 || catalog.connectionDisabled(template)
                 || !ReviewedModelConnectionTemplates.templateDigest(catalog.effectiveConnection(template)).equals(release.templateDigest())
                 || !template.protocol().equals(publication.connection().protocol())
@@ -294,14 +215,14 @@ public final class R2dbcModelDispatchEligibility {
         }
         return acl.allowedAccess(model.descriptor(), snapshot, List.of(MODEL_USE))
                 .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
-                .flatMap(root -> requireCredential(model, release, control, sharing)
+                .flatMap(root -> requireCredential(model, release, control)
                         .flatMap(credential -> currentEgress(database, json).filter(policy -> HttpEgressPolicy.allows(
                                         policy.origins().stream().map(URI::create).toList(), template.endpoint()))
                                 .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
                                 .map(policy -> new LockedModel(model, release, publication, policy, selectedVersions, credential, root))));
     }
 
-    private Mono<ModelDrafts.Credential> requireCredential(ModelResource model, ModelPublications.Release release, LockedControl control, ModelSharingPolicy sharing) {
+    private Mono<ModelDrafts.Credential> requireCredential(ModelResource model, ModelPublications.Release release, LockedControl control) {
         var ref = release.resource();
         return database.sql("SELECT payload, version FROM arte_ai_model_credential WHERE resource_key = :key FOR UPDATE")
                 .bind("key", resourceKey(ref)).map((row, metadata) -> {
@@ -314,9 +235,7 @@ public final class R2dbcModelDispatchEligibility {
                             || !WorkspaceModelCredentials.matches(model, credential.kind())
                             || !new DefinitionRef("secret", credential.secret().id(), "v" + credential.version()).equals(release.secret())) return false;
                     String subject = control.principal().subjectId();
-                    return credential.kind() == ModelDrafts.CredentialKind.WORKSPACE || credential.responsibleSubjectId().equals(subject)
-                            || sharing != null && model.ownership().workspaceId() == null && sharing.credentialVersion() == credential.version()
-                            && Objects.equals(sharing.consumers().get(subject), control.workspace().tenant().member().generation());
+                    return credential.kind() == ModelDrafts.CredentialKind.WORKSPACE || credential.responsibleSubjectId().equals(subject);
                 }).filterWhen(credential -> credential.kind() == ModelDrafts.CredentialKind.WORKSPACE
                         ? WorkspaceModelCredentials.mayUse(database, control.workspace(), credential) : Mono.just(true))
                 .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected));
