@@ -13,8 +13,9 @@ import {
 type Attachment = {
   key: string;
   label: string;
-  details: ReactNode;
+  details?: ReactNode;
   thumbnail?: string;
+  onPreview?: () => void;
   state?: ReturnType<typeof chatFileState>;
   openSources?: () => void;
   remove?: () => void;
@@ -67,7 +68,7 @@ export function ChatComposerAttachments({
   images?: ReturnType<typeof useChatImages>;
   materialsDisabled?: boolean;
   filesDisabled?: boolean;
-  generated?: { id: string; version: number; remove: () => void };
+  generated?: { id: string; version: number; thumbnail?: string; onPreview: () => void; remove: () => void };
   reviewFile?: { clientId: string };
   onOpenDraftSources?: () => void;
 }) {
@@ -119,7 +120,7 @@ export function ChatComposerAttachments({
 
   if (generated) attachments.push({
     key: `generated:${generated.id}:${generated.version}`, label: '图片 · 本会话生成图片',
-    details: <div>版本 {generated.version}</div>, remove: generated.remove
+    thumbnail: generated.thumbnail, onPreview: generated.onPreview, remove: generated.remove
   });
 
   const byKey = new Map(attachments.map(attachment => [attachment.key, attachment]));
@@ -143,19 +144,20 @@ export function ChatComposerAttachments({
     {nextOrder.length > 0 && <ul ref={row} className="ai-composer-attachments tiny-scrollbar" aria-label="本轮添加内容">
       {nextOrder.map(key => {
         const attachment = byKey.get(key)!;
+        const name = <Button type="text" size="small" className="ai-attachment-name" title={attachment.label}
+                             aria-label={`查看${attachment.label}`}
+                             aria-expanded={attachment.onPreview ? undefined : openKey === key}
+                             onClick={attachment.onPreview}>
+          {attachment.thumbnail && <img className="ai-attachment-thumbnail" src={attachment.thumbnail} alt=""/>}
+          <span className="ai-attachment-label">{attachment.label}</span>
+        </Button>;
         return <li key={key} data-attachment-key={key} className="ai-attachment-chip">
-          <Popover trigger="click" placement="topLeft" open={openKey === key} destroyOnHidden
-                   onOpenChange={open => setOpenKey(current => open ? key : current === key ? undefined : current)}
-                   content={<div className="ai-attachment-detail">
-                     <Typography.Text strong>{attachment.label}</Typography.Text>
-                     {attachment.details}
-                   </div>}>
-            <Button type="text" size="small" className="ai-attachment-name" title={attachment.label}
-                    aria-label={`查看${attachment.label}`} aria-expanded={openKey === key}>
-              {attachment.thumbnail && <img className="ai-attachment-thumbnail" src={attachment.thumbnail} alt=""/>}
-              <span className="ai-attachment-label">{attachment.label}</span>
-            </Button>
-          </Popover>
+          {attachment.onPreview ? name : <Popover trigger="click" placement="topLeft" open={openKey === key} destroyOnHidden
+            onOpenChange={open => setOpenKey(current => open ? key : current === key ? undefined : current)}
+            content={<div className="ai-attachment-detail">
+              <Typography.Text strong>{attachment.label}</Typography.Text>
+              {attachment.details}
+            </div>}>{name}</Popover>}
           {attachment.state && <span className="ai-attachment-state" data-tone={attachment.state.tone} role="status">
             {attachment.state.tone === 'busy' && <LoadingOutlined aria-hidden/>}{attachment.state.label}
           </span>}

@@ -53,24 +53,121 @@
 
 .ai-chat-image-preview {
   display: grid;
-  gap: 12px;
+  gap: 6px;
   outline: none;
 }
 
+.ai-image-viewer-modal .ant-modal-container {
+  padding: 12px;
+}
+
+.ai-image-viewer-modal .ant-modal-body {
+  max-block-size: 86dvh;
+  overflow: auto;
+}
+
 .ai-chat-image-preview-stage {
-  display: grid;
-  justify-items: center;
-  align-items: center;
-  min-height: 7rem;
+  position: relative;
+  height: clamp(8rem, calc(86dvh - 6rem), 68rem);
+  min-width: 0;
+  color: #fff;
+  background: #191a1d;
+  border-radius: 6px;
+}
+
+.ai-image-viewer-viewport {
+  height: 100%;
+  overflow: auto;
   touch-action: pan-y pinch-zoom;
 }
 
-.ai-chat-image-preview-count { min-inline-size: 10rem; }
-.ai-chat-image-preview-count .ant-tag { margin-inline-end: 0; }
+.ai-image-viewer-viewport[data-zoomed] {
+  cursor: grab;
+  touch-action: pan-x pan-y pinch-zoom;
+}
 
-.ai-enlarged-chat-image {
+.ai-image-viewer-viewport[data-zoomed]:active {
+  cursor: grabbing;
+}
+
+.ai-image-viewer-canvas {
+  display: grid;
+  place-items: center;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  padding: 8px;
+  box-sizing: border-box;
+}
+
+.ai-image-viewer-canvas img {
   display: block;
-  max-width: 100%;
-  max-height: 65dvh;
   object-fit: contain;
+  user-select: none;
+}
+
+.ai-image-viewer-feedback {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-end: 12px;
+  transform: translateX(-50%);
+  max-width: 90%;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: #191a1de8;
+  text-align: center;
+}
+
+.ai-image-viewer-toolbar,
+.ai-image-viewer-versions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+}
+
+.ai-image-viewer-position {
+  color: var(--ant-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-image-viewer-dock {
+  flex: 0 1 auto;
+  max-block-size: 60%;
+  overflow: auto;
+  z-index: 1;
+  margin-inline: var(--ai-message-padding, 12px);
+  padding: 4px 8px 6px;
+  border: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  border-radius: 8px;
+  background: var(--ant-color-bg-container, #fff);
+}
+
+.ai-image-viewer-dock .ai-chat-image-preview-stage {
+  height: min(25dvh, 15rem);
+}
+
+.ai-image-viewer-dock[data-expanded] .ai-chat-image-preview-stage {
+  height: min(48dvh, 32rem);
+}
+
+.ai-image-viewer-dock-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.ai-image-viewer-dock-header > span:first-of-type {
+  flex: 1;
+  margin-inline: 4px;
+}
+
+.ai-image-viewer-dock-header img {
+  width: 36px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 4px;
 }

@@ -178,6 +178,7 @@ export function useChatSelectionDirectory(context: BrowserContext, enabled: bool
 
 export function ChatComposer({
                                inputRef,
+                               focusRevision,
                                value,
                                onChange,
                                blocked,
@@ -208,6 +209,7 @@ export function ChatComposer({
                                initiallyCompact = false,
                              }: {
   inputRef: React.Ref<React.ComponentRef<typeof Input.TextArea>>;
+  focusRevision?: number;
   value: string;
   onChange: (value: string) => void;
   blocked: boolean;
@@ -253,6 +255,12 @@ export function ChatComposer({
   useEffect(() => {
     if (collapsed) expandButton.current?.focus();
   }, [collapsed]);
+  useEffect(() => {
+    if (!focusRevision) return;
+    setCollapsed(false);
+    const frame = requestAnimationFrame(() => textAreaContainer.current?.querySelector('textarea')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [focusRevision]);
   useEffect(() => {
     const node = container.current;
     if (!node || typeof ResizeObserver === 'undefined') return;

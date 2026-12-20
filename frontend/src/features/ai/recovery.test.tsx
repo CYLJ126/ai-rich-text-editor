@@ -1054,28 +1054,53 @@ it('keeps the latest successful image in the chat and preserves the open gallery
     const title = await screen.findByText('图片预览');
     const dialog = within(title.closest<HTMLElement>('[role="dialog"]')!);
     await waitFor(() => expect(dialog.getByText('第 2 版 / 共 2 版')).toBeVisible());
-    const previous = dialog.getByRole('button', {name: '上一版本'});
-    fireEvent.keyDown(previous, {key: 'ArrowLeft'});
-    fireEvent.keyDown(dialog.getByRole('button', {name: '下一张图片'}), {key: 'ArrowDown'});
-    expect(await dialog.findByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra');
+    expect(vi.mocked(readImageContent).mock.calls.filter(([, artifactId]) => artifactId === 'second')).toHaveLength(1);
+    async function chooseVersion(version: string) {
+      fireEvent.mouseDown(dialog.getByRole('combobox', {name: '图片版本'}));
+      fireEvent.click(await screen.findByText(version));
+    }
+    await chooseVersion('第 1 版 / 共 2 版');
+    expect(await dialog.findByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original');
+    fireEvent.keyDown(dialog.getByRole('button', {name: '下一张图片'}), {key: 'ArrowRight'});
+    await waitFor(() => expect(dialog.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra'));
 
     latestReady = true;
     const newVersion = await dialog.findByRole('button', {name: '新版本已生成，查看'}, {timeout: 7000});
-    expect(dialog.getByText('第 1 版 / 共 3 版')).toBeVisible();
+    expect(dialog.getByTitle('第 1 版 / 共 3 版')).toBeVisible();
     expect(dialog.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra');
     fireEvent.click(newVersion);
-    expect(dialog.getByText('第 3 版 / 共 3 版')).toBeVisible();
     expect(await dialog.findByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:latest');
+    expect(dialog.getByTitle('第 3 版 / 共 3 版')).toBeVisible();
 
-    const stage = dialog.getByRole('img', {name: '聊天图片'}).parentElement!;
-    fireEvent.touchStart(stage, {touches: [{clientX: 30, clientY: 30}]});
-    fireEvent.touchEnd(stage, {touches: [], changedTouches: [{clientX: 100, clientY: 31}]});
-    expect(dialog.getByText('第 2 版 / 共 3 版')).toBeVisible();
-    fireEvent.click(dialog.getByRole('button', {name: '上一版本'}));
-    fireEvent.click(dialog.getByRole('button', {name: '下一张图片'}));
+    await chooseVersion('第 1 版 / 共 3 版');
+    const stage = dialog.getByRole('img', {name: '聊天图片'}).closest('.ai-image-viewer-viewport')!;
+    fireEvent.touchStart(stage, {touches: [{clientX: 100, clientY: 30}]});
+    fireEvent.touchEnd(stage, {touches: [], changedTouches: [{clientX: 30, clientY: 31}]});
+    await waitFor(() => expect(dialog.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra'));
+    fireEvent.click(dialog.getByRole('button', {name: '用于下一轮提问'}));
+    fireEvent.click(await screen.findByRole('button', {name: /取\s*消/}));
+    expect(dialog.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra');
     fireEvent.click(dialog.getByRole('button', {name: '用于下一轮提问'}));
     fireEvent.click(await screen.findByRole('button', {name: '使用规范化图片'}));
-    expect(await screen.findByRole('button', {name: '查看图片 · 本会话生成图片'})).toBeVisible();
+    const dock = within(await screen.findByRole('region', {name: '提问参考图片'}));
+    const attachment = await screen.findByRole('button', {name: '查看图片 · 本会话生成图片'});
+    expect(attachment.querySelector('img')).toHaveAttribute('src', 'blob:original-extra');
+    expect(dock.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra');
+    expect(dock.getByRole('button', {name: '已加入本轮'})).toBeDisabled();
+    const input = screen.getByRole('textbox', {name: '输入问题'});
+    await waitFor(() => expect(input).toHaveFocus());
+    fireEvent.change(input, {target: {value: '保留灯塔，换成白天'}});
+    fireEvent.click(dock.getByRole('button', {name: '展开大图'}));
+    expect(input).toBeVisible();
+    fireEvent.click(dock.getByRole('button', {name: '上一张图片'}));
+    expect(dock.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original');
+    expect(attachment.querySelector('img')).toHaveAttribute('src', 'blob:original-extra');
+    fireEvent.click(dock.getByRole('button', {name: '替换本轮图片'}));
+    expect(within(screen.getByRole('region', {name: '提问参考图片'})).getByRole('button', {name: '已加入本轮'})).toBeDisabled();
+    expect(input).toHaveValue('保留灯塔，换成白天');
+    fireEvent.click(screen.getByRole('button', {name: '关闭参考图预览'}));
+    expect(screen.getByRole('button', {name: '查看图片 · 本会话生成图片'})).toBeVisible();
+    expect(input).toHaveValue('保留灯塔，换成白天');
 
     mounted.unmount();
     failedRerun = true;

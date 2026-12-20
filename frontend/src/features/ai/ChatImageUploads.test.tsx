@@ -6,6 +6,7 @@ import {AiApiError} from '@/services/arte-ai/request';
 import * as api from '@/services/arte-ai/images';
 import {ChatAttachmentMenu, filterChatImageFiles, HistoricalChatImage, useChatImages} from './ChatImageUploads';
 import {ChatComposerAttachments} from './ChatComposerAttachments';
+import {createChatImageCache} from './chatImageCache';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/images', async original => ({
@@ -93,6 +94,35 @@ it('reopens a bound image by its fixed version and asks the server again after r
   expect(await screen.findByRole('button', {name: '图片不可用，重试'})).toBeVisible();
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
   expect(api.readImageContent).toHaveBeenNthCalledWith(2, target, 'original', 1, 'image/png', expect.any(AbortSignal));
+});
+
+it('shares pending reads and cached bytes within a conversation and isolates the next conversation', async () => {
+  const target = {scope: context.scope, conversationId: 'first'};
+  const picture = {artifactId: 'same-artifact', version: '1', mediaType: 'image/png'};
+  const blob = new Blob([], {type: 'image/png'});
+  vi.mocked(api.readImageContent).mockResolvedValue(blob);
+  const first = createChatImageCache(target);
+  const thumbnail = first.acquire(picture);
+  const preview = first.acquire(picture);
+  await expect(preview.promise).resolves.toBe(await thumbnail.promise);
+  expect(api.readImageContent).toHaveBeenCalledOnce();
+  thumbnail.release();
+  preview.release();
+  const reopened = first.acquire(picture);
+  expect((await reopened.promise).blob).toBe(blob);
+  expect(api.readImageContent).toHaveBeenCalledOnce();
+  reopened.release();
+  first.clear();
+  expect(URL.revokeObjectURL).toHaveBeenCalledOnce();
+  expect(first.peek(picture)).toBeUndefined();
+
+  const next = createChatImageCache({...target, conversationId: 'second'});
+  const nextImage = next.acquire(picture);
+  await nextImage.promise;
+  expect(api.readImageContent).toHaveBeenNthCalledWith(2, {...target, conversationId: 'second'},
+    'same-artifact', 1, 'image/png', expect.any(AbortSignal));
+  nextImage.release();
+  next.clear();
 });
 
 it('reconciles a lost content reply under the same draft and reloads its authorized preview', async () => {

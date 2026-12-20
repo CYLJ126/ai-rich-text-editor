@@ -2,10 +2,14 @@ import {App} from 'antd';
 import {useState} from 'react';
 import {i18nText} from '@/utils/i18n';
 
-async function getClipboardPng(src: string): Promise<Blob> {
+async function readImageBlob(src: string) {
   const response = await fetch(src);
   if (!response.ok) throw new Error('Could not load image');
-  const source = await response.blob();
+  return response.blob();
+}
+
+async function getClipboardPng(src: string | Blob): Promise<Blob> {
+  const source = typeof src === 'string' ? await readImageBlob(src) : src;
   if (source.type === 'image/png') return source;
 
   const url = URL.createObjectURL(source);
@@ -35,7 +39,7 @@ export function useImageClipboard() {
   const {message} = App.useApp();
   const [copying, setCopying] = useState(false);
 
-  const copyImage = async (src: string) => {
+  const copyImage = async (src: string | Blob) => {
     setCopying(true);
     try {
       const blob = await getClipboardPng(src);

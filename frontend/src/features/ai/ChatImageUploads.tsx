@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useId, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {FileOutlined, LeftOutlined, LinkOutlined, PictureOutlined, PlusOutlined} from '@ant-design/icons';
 import {Button, ConfigProvider, Flex, Popover, theme, Typography} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
@@ -14,12 +14,12 @@ import {
   previewChatImage,
   readChatDocuments,
   readChatImage,
-  readImageContent,
   registerChatImage,
   removeChatImage,
   uploadChatImage,
 } from '@/services/arte-ai/images';
 import {type BrowserContext, readValue, storageKey, writeValue} from './storage';
+import {type ChatImageCache, createChatImageCache, useChatImageContent} from './chatImageCache';
 import './chatImageUploads.css';
 
 const MIME_BY_EXTENSION: Record<string, string> = {
@@ -335,7 +335,7 @@ function recoverable(error: unknown) {
   return !(error instanceof AiApiError) || error.httpStatus >= 500 || error.httpStatus === 409 || error.httpStatus === 429;
 }
 
-export function useChatImages(context: BrowserContext, conversationId: string) {
+export function useChatImages(context: BrowserContext, conversationId: string, reservedSlots = 0) {
   const key = storageKey(context, 'image-uploads-v1', conversationId);
   const [items, setItems] = useState<Item[]>(() => restore(key));
   const itemsRef = useRef(items);
@@ -477,7 +477,7 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
 
   function add(files: File[], unavailable: AttachmentRestrictions = {}, expectedKind?: AttachmentKind) {
     const {accepted, rejected} = filterChatImageFiles(files);
-    const remaining = MAX_FILES - itemsRef.current.length;
+    const remaining = MAX_FILES - itemsRef.current.length - reservedSlots;
     let documentSlots = MAX_DOCUMENTS - itemsRef.current.filter(item => isChatDocument(item.mediaType)).length;
     const messages = new Set<string>();
     if (rejected) {
@@ -575,7 +575,7 @@ export function useChatImages(context: BrowserContext, conversationId: string) {
   }
 
   return {items, add, remove, retry: drive, resumeFile, refreshSent, notice, clearNotice,
-    full: items.length >= MAX_FILES, documentsFull: items.filter(item => isChatDocument(item.mediaType)).length >= MAX_DOCUMENTS};
+    full: items.length + reservedSlots >= MAX_FILES, documentsFull: items.filter(item => isChatDocument(item.mediaType)).length >= MAX_DOCUMENTS};
 }
 
 export function chatFileState(item: Item) {
@@ -675,20 +675,21 @@ export function DocumentDownload({context, conversationId, link}: {
   </span>;
 }
 
-export function HistoricalChatImage({target, id, version, mediaType, onPreview, enlarged = false}: {
+export function HistoricalChatImage({target, id, version, mediaType, onPreview, cache}: {
   target: ChatImageTarget; id: string; version: string; mediaType: string;
   onPreview?: () => void;
-  enlarged?: boolean;
+  cache?: ChatImageCache;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
-  const [visible, setVisible] = useState(enlarged);
-  const [retry, setRetry] = useState(0);
-  const [preview, setPreview] = useState<string>();
-  const [failed, setFailed] = useState(false);
+  const [visible, setVisible] = useState(false);
   const {tenantId, workspaceId} = target.scope;
   const {conversationId} = target;
+  const reader = useMemo(() => cache ?? createChatImageCache({scope: {tenantId, workspaceId}, conversationId}),
+    [cache, tenantId, workspaceId, conversationId]);
+  useEffect(() => cache ? undefined : () => reader.clear(), [cache, reader]);
+  const {content, failed, retry} = useChatImageContent(reader, visible ? {artifactId: id, version, mediaType} : undefined);
   useEffect(() => {
-    if (enlarged || !anchor.current || typeof IntersectionObserver === 'undefined') {
+    if (!anchor.current || typeof IntersectionObserver === 'undefined') {
       setVisible(true);
       return;
     }
@@ -700,48 +701,15 @@ export function HistoricalChatImage({target, id, version, mediaType, onPreview, 
     });
     observer.observe(anchor.current);
     return () => observer.disconnect();
-  }, [enlarged]);
-  useEffect(() => {
-    if (!visible) {
-      return;
-    }
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    setPreview(undefined);
-    setFailed(false);
-    void readImageContent({
-      scope: {tenantId, workspaceId},
-      conversationId
-    }, id, Number(version), mediaType, controller.signal)
-      .then(blob => {
-        if (!controller.signal.aborted) {
-          objectUrl = URL.createObjectURL(blob);
-          setPreview(objectUrl);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setFailed(true);
-        }
-      });
-    return () => {
-      controller.abort();
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-  }, [tenantId, workspaceId, conversationId, id, version, mediaType, visible, retry]);
-  if (preview) {
-    const image = <img className={enlarged ? 'ai-enlarged-chat-image' : 'ai-history-image'} src={preview} alt="聊天图片"/>;
-    if (enlarged) {
-      return image;
-    }
+  }, []);
+  if (content) {
+    const image = <img className="ai-history-image" src={content.url} alt="聊天图片"/>;
     return onPreview ? <button type="button" className="ai-history-image-trigger" aria-label="查看聊天图片大图"
                               onClick={onPreview}>{image}</button>
-      : <a href={preview} target="_blank" rel="noopener noreferrer" aria-label="查看聊天图片">{image}</a>;
+      : <a href={content.url} target="_blank" rel="noopener noreferrer" aria-label="查看聊天图片">{image}</a>;
   }
   return <span ref={anchor}>
-    {failed ? <button type="button" onClick={() => setRetry(value => value + 1)}>图片不可用，重试</button>
+    {failed ? <button type="button" onClick={retry}>图片不可用，重试</button>
       : <span role="status">{visible ? '正在读取图片…' : '聊天图片'}</span>}
   </span>;
 }
