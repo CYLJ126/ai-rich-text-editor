@@ -65,7 +65,7 @@ public class ModelSharingController {
         }
     }
 
-    public record View(Policy policy, ModelDrafts.CredentialView credential, boolean mayManageScopes) {
+    public record View(Policy policy, ModelDrafts.CredentialView credential, boolean mayManageScopes, boolean mayExpand) {
     }
 
     public record Members(@NotNull Scope scope, @Min(1) Long current) implements StrictPlatformRequest {
@@ -103,7 +103,7 @@ public class ModelSharingController {
     public Mono<ResultContext<View>> get(Authentication auth, @Valid @RequestBody Get request, Locale locale) {
         var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
         return queries.managedSharing(auth, request.scope(), ref)
-                .map(value -> ok(new View(Policy.from(value.policy()), value.credential(), value.mayManageScopes()), locale));
+                .map(value -> ok(new View(Policy.from(value.policy()), value.credential(), value.mayManageScopes(), value.mayExpand()), locale));
     }
 
     @PostMapping("/updateModelUseScopes")

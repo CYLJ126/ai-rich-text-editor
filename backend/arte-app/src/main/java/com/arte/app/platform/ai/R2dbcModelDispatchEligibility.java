@@ -263,8 +263,8 @@ public final class R2dbcModelDispatchEligibility {
         var scope = control.settings().scope();
         var catalog = TenantAiCatalog.tenantPlan(release.planRef())
                 ? R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef())
-                : R2dbcWorkspaceModelCutover.current(database, json, scope).map(cutover -> !cutover.denies(release.binding()))
-                        .defaultIfEmpty(true).filter(Boolean::booleanValue).map(allowed -> control.catalog());
+                : R2dbcLegacyModelRetirement.allowsUse(database, json, scope, release.binding())
+                        .filter(Boolean::booleanValue).map(allowed -> control.catalog());
         return catalog.switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected))
                 .flatMap(current -> requireCurrent(control, model, release, publication, sharing, selectedVersions, current));
     }

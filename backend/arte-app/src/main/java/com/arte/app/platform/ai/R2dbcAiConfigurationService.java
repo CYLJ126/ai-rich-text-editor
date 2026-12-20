@@ -91,11 +91,12 @@ public final class R2dbcAiConfigurationService {
 
     public Mono<ConfigurationCapabilities> capabilities(Authentication auth) {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
-                operations.current(actor.accountName()).map(allowed -> {
+                operations.current(actor.accountName()).flatMap(allowed -> R2dbcLegacyModelRetirement.read(database, false).map(state -> {
                     boolean catalog = CATALOG_OPERATIONS.stream().anyMatch(allowed::contains);
                     boolean egress = allowed.contains(MANAGE_EGRESS);
-                    return new ConfigurationCapabilities(true, catalog, catalog, catalog, egress, egress || allowed.contains(VIEW_EGRESS));
-                })));
+                    boolean manageLegacy = catalog && !state.retired();
+                    return new ConfigurationCapabilities(true, manageLegacy, manageLegacy, catalog, egress, egress || allowed.contains(VIEW_EGRESS));
+                }))));
     }
 
     public Mono<CatalogView> catalog(Authentication auth) {
@@ -204,7 +205,7 @@ public final class R2dbcAiConfigurationService {
             var identity = new CommandIdentity(actor.actor().principal().subjectId(), PLATFORM_SCOPE, action, meta.operationKey());
             return requireCatalog(actor.accountName()).then(database.sql("SELECT version FROM arte_ai_control_head WHERE id = 1 FOR UPDATE")
                             .mapValue(Long.class).one().switchIfEmpty(Mono.error(() -> catalogError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE))))
-                    .flatMap(locked -> receipts.findCurrent(identity).flatMap(stored -> replayCatalog(stored, digest, meta))
+                    .flatMap(locked -> requireLegacyCatalogWrite(action).then(receipts.findCurrent(identity)).flatMap(stored -> replayCatalog(stored, digest, meta))
                             .switchIfEmpty(Mono.defer(() -> {
                                 if (locked != expected) return Mono.error(catalogError(PlatformErrorCodeEnum.VERSION_CONFLICT));
                                 return currentCatalog().flatMap(view ->
@@ -212,6 +213,12 @@ public final class R2dbcAiConfigurationService {
                                         .flatMap(next -> appendCatalog(identity, digest, expected, next));
                             })));
         }));
+    }
+
+    private Mono<Void> requireLegacyCatalogWrite(String action) {
+        if (!action.startsWith("ai:connection:") && !action.startsWith("ai:model-plan:")) return Mono.empty();
+        return R2dbcLegacyModelRetirement.read(database, true).filter(state -> !state.retired())
+                .switchIfEmpty(Mono.error(() -> catalogError(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED))).then();
     }
 
     private static Mono<CommandReceipt<CatalogView>> replayCatalog(StoredCommandReceipt stored, String digest, CommandMeta meta) {

@@ -14,7 +14,7 @@ public final class WorkspaceModelCutover {
     private WorkspaceModelCutover() {
     }
 
-    public enum State { FROZEN, SWITCHED, ROLLED_BACK }
+    public enum State { FROZEN, SWITCHED, ROLLED_BACK, RETIRED }
 
     public enum BudgetTreatment {
         CONTINUE_EXACT_RATE,
@@ -77,6 +77,10 @@ public final class WorkspaceModelCutover {
 
         public boolean denies(DefinitionRef binding) {
             return state != State.ROLLED_BACK && plan.sources().contains(binding);
+        }
+
+        public boolean deniesLegacy(DefinitionRef binding) {
+            return state == State.RETIRED || denies(binding);
         }
     }
 

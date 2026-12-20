@@ -130,18 +130,22 @@ public final class R2dbcModelUsagePreparation {
             });
         }
         return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(governance::withEffectiveRules).flatMap(state ->
-                R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).singleOptional().flatMap(catalog -> {
-                    var rate = publication.rate().definition();
-                    String selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
-                    if (catalog.isEmpty()) return Mono.just(checkView(snapshot, ref, binding, true, spaceUse, modelUse, false,
-                            missingCatalogReason(release), null, null, selection, null, null, null));
-                    var current = catalog.orElseThrow();
-                    String rule = budgetRuleBlocker(approvedRule(state.rules(), rate, current));
-                    return publicationFacts(model, release, current).flatMap(facts -> {
-                        boolean canConfigure = read && canManage(snapshot) && state.rules() != null && model.versionEnabled(binding);
-                        if (facts.blocker() != null) return Mono.just(checkView(snapshot, ref, binding, true, spaceUse, modelUse, canConfigure,
-                                facts.blocker(), null, null, selection, rule, null, null));
-                        return currentConditions(snapshot, publication, facts, state, current, canConfigure, spaceUse, modelUse, selection, rule);
+                legacyUseAllowed(scope, release).flatMap(allowed -> {
+                    if (!allowed) return Mono.just(checkView(snapshot, ref, binding, true, spaceUse, modelUse, false,
+                            "MODEL_MIGRATION_BLOCKED", null, null, null, null, null, null));
+                    return R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).singleOptional().flatMap(catalog -> {
+                        var rate = publication.rate().definition();
+                        String selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
+                        if (catalog.isEmpty()) return Mono.just(checkView(snapshot, ref, binding, true, spaceUse, modelUse, false,
+                                missingCatalogReason(release), null, null, selection, null, null, null));
+                        var current = catalog.orElseThrow();
+                        String rule = budgetRuleBlocker(approvedRule(state.rules(), rate, current));
+                        return publicationFacts(model, release, current).flatMap(facts -> {
+                            boolean canConfigure = read && canManage(snapshot) && state.rules() != null && model.versionEnabled(binding);
+                            if (facts.blocker() != null) return Mono.just(checkView(snapshot, ref, binding, true, spaceUse, modelUse, canConfigure,
+                                    facts.blocker(), null, null, selection, rule, null, null));
+                            return currentConditions(snapshot, publication, facts, state, current, canConfigure, spaceUse, modelUse, selection, rule);
+                        });
                     });
                 })));
     }
@@ -266,9 +270,8 @@ public final class R2dbcModelUsagePreparation {
             return lockRelease(snapshot, model, version).flatMap(release -> governance.configurationState(scope).flatMap(governance::withEffectiveRules).flatMap(state -> {
                 var selection = WorkspaceAiGovernanceRules.selectionBlocker(state.configuration(), ref.resourceId(), binding);
                 if (selection != null) return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED, selection, List.of(), null));
-                return R2dbcWorkspaceModelCutover.current(database, json, scope).map(cutover -> cutover.denies(binding)).defaultIfEmpty(false)
-                        .flatMap(blocked -> {
-                    if (blocked) return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED,
+                return legacyUseAllowed(scope, release).flatMap(allowed -> {
+                    if (!allowed) return Mono.just(view(snapshot, ref, binding, rate, ModelUsagePreparation.State.BLOCKED,
                             "MODEL_MIGRATION_BLOCKED", List.of(), null));
                     return R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).flatMap(catalog ->
                         readiness(snapshot, model, release, publication, catalog).map(reason ->
@@ -279,6 +282,11 @@ public final class R2dbcModelUsagePreparation {
                 });
             }));
         });
+    }
+
+    private Mono<Boolean> legacyUseAllowed(Scope scope, ModelPublications.Release release) {
+        return TenantAiCatalog.tenantPlan(release.planRef()) ? Mono.just(true)
+                : R2dbcLegacyModelRetirement.allowsUse(database, json, scope, release.binding());
     }
 
     private static String missingCatalogReason(ModelPublications.Release release) {

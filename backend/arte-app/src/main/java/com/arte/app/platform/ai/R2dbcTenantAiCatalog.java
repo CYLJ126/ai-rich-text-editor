@@ -315,8 +315,10 @@ public final class R2dbcTenantAiCatalog {
     static Mono<Adoption> forAdoption(DatabaseClient database, PlatformJson json, Scope scope) {
         return current(database, json, scope.tenantId()).filter(View::adoptionEnabled)
                 .map(view -> new Adoption(view.version(), view.state().forWorkspace(scope.workspaceId()), true))
-                .switchIfEmpty(Mono.defer(() -> R2dbcModelDispatchControl.currentCatalog(database, json)
-                        .map(legacy -> new Adoption(legacy.getT1(), legacy.getT2(), false))));
+                .switchIfEmpty(Mono.defer(() -> R2dbcLegacyModelRetirement.read(database, true).flatMap(state -> state.retired()
+                        ? Mono.just(new Adoption(0, Catalog.empty(), true))
+                        : R2dbcModelDispatchControl.currentCatalog(database, json)
+                                .map(legacy -> new Adoption(legacy.getT1(), legacy.getT2(), false)))));
     }
 
     static Mono<AiControlData.Catalog> forRelease(DatabaseClient database, PlatformJson json, Scope scope, DefinitionRef planRef) {

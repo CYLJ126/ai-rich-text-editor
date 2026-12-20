@@ -90,6 +90,16 @@ async function selectTarget() {
   fireEvent.click(await screen.findByText('Target'));
 }
 
+it('removes legacy expansion options when the tenant has started cutover', async () => {
+  view.mayExpand = false;
+  render(<ModelSharingManager context={sharingContext}/>);
+  await selectModel();
+  expect(screen.getByText('旧租户模型已冻结扩围，可以撤回已有授权。')).toBeInTheDocument();
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '允许使用的空间'}));
+  expect(screen.queryByText('Target')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '保存允许使用的空间'})).toBeDisabled();
+});
+
 it('keeps creation in the unified manager and recovers an old create with its original key', async () => {
   saveSharingOperation(sharingContext, {
     key: 'original-create', scope: sharingContext.scope, command: {

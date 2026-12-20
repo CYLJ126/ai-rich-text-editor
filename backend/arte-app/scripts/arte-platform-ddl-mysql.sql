@@ -457,6 +457,15 @@ CREATE TABLE arte_ai_workspace_configuration
     CHECK (version >= 0)
 ) ENGINE=InnoDB COMMENT='空间独立 AI 设置；模板发布不覆盖已有配置';
 
+CREATE TABLE arte_ai_legacy_model_retirement
+(
+    id int NOT NULL COMMENT '平台唯一行，固定为 1',
+    version bigint NOT NULL COMMENT '平台退役 CAS 版本',
+    retired boolean NOT NULL COMMENT '是否永久关闭旧模型目录的新采用和执行',
+    PRIMARY KEY (id),
+    CHECK (id = 1 AND version >= 0)
+) ENGINE=InnoDB COMMENT='平台旧模型目录退役开关';
+
 CREATE TABLE arte_ai_workspace_model_cutover
 (
     tenant_id varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT '切换所属租户',

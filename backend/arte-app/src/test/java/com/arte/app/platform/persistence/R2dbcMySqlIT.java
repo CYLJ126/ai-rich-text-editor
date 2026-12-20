@@ -10670,6 +10670,7 @@ class R2dbcMySqlIT {
         var governance = workspaceAiGovernance(json, clock, identities, models);
         var platform = new R2dbcAiConfigurationService(db, transactions, identities, receipts, outbox, ids, json, clock, properties, gateways);
         var directory = new R2dbcTenantAiCatalog(db, transactions, identities, receipts, outbox, ids, json, clock, properties, gateways, platform);
+        var retirement = new R2dbcLegacyModelRetirement(db, transactions, identities, receipts, outbox, ids, json, clock);
         var cutover = new R2dbcWorkspaceModelCutover(db, json, clock, transactions, identities, models, receipts, outbox, ids);
         var dispatch = new R2dbcModelDispatchEligibility(db, transactions, new R2dbcModelDispatchControl(db, transactions, identities, json, clock),
                 json, clock, true, gateways, beans.getBeanProvider(com.arte.ai.spi.gateway.ChatMedia.class));
@@ -10742,7 +10743,42 @@ class R2dbcMySqlIT {
                                         .doOnNext(found -> assertEquals(target.version().publication(), found)))
                                 .then(cutover.finish(auth, new CommandMeta(marker + "-rollback", RUN), scope, 2, true)
                                         .doOnNext(receipt -> assertEquals(WorkspaceModelCutover.State.ROLLED_BACK, receipt.value().state())))
-                                .then(check.doOnNext(found -> assertEquals(old.version().publication(), found)));
+                                .then(check.doOnNext(found -> assertEquals(old.version().publication(), found)))
+                                .then(cutover.freeze(auth, new CommandMeta(marker + "-freeze-again", RUN),
+                                        new WorkspaceModelCutover.Plan(scope, 3, 3, 2, 1, 1, marker + "-approval-again", swaps)))
+                                .then(cutover.finish(auth, new CommandMeta(marker + "-switch-again", RUN), scope, 4, false))
+                                .then(cutover.retire(auth, new CommandMeta(marker + "-retire-scope", RUN), scope, 5)
+                                        .doOnNext(receipt -> assertEquals(WorkspaceModelCutover.State.RETIRED, receipt.value().state())))
+                                .then(cutover.finish(auth, new CommandMeta(marker + "-late-rollback", RUN), scope, 6, true).materialize()
+                                        .doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT,
+                                                assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then())
+                                .then(governance.updateConfiguration(auth, new CommandMeta(marker + "-reenable-retired", RUN), scope,
+                                                4, 3, true, List.of(old.selection())).materialize()
+                                        .doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                                                assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then())
+                                .then(grant(ACTOR, "user_to_operation", "aiConfiguration:manage"))
+                                .then(retirement.preview(auth).doOnNext(preview -> {
+                                    assertEquals(continueRate ? 1L : 0L, preview.legacySelections());
+                                    assertEquals(0L, preview.openCutovers());
+                                    assertEquals(0L, preview.legacyInFlight());
+                                }))
+                                .then(Mono.defer(() -> {
+                                    var retire = retirement.retire(auth, new CommandMeta(marker + "-retire-platform", RUN), 0, marker + "-platform-approval");
+                                    if (continueRate) return retire.materialize().doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.POLICY_DENIED,
+                                                    assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then(otherCheck).then();
+                                    return retire.doOnNext(receipt -> assertTrue(receipt.value().retired()))
+                                            .then(retire.doOnNext(receipt -> assertEquals(CommandDeliveryEnum.REPLAYED, receipt.delivery())))
+                                            .then(platform.capabilities(auth).doOnNext(view -> assertFalse(view.managePlans())))
+                                            .then(platform.publishConnection(auth, new CommandMeta(marker + "-blocked-global-write", RUN), 1,
+                                                    new AiControlData.ConnectionSettings("blocked", "deepseek", oldTemplate.endpoint(), 5, 90, 4096, protocol))
+                                                    .materialize().doOnNext(signal -> assertEquals(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED,
+                                                            assertInstanceOf(PlatformException.class, signal.getThrowable()).getCode())).then());
+                                }))
+                                .then(assertModelDispatchDenied(check))
+                                .then(dispatch.requireUse(execution, target.version().publication().binding(), target.version().publication().connection())
+                                        .doOnNext(found -> assertEquals(target.version().publication(), found)))
+                                .then(models.managedVersions(auth, oldScope, old.resource().resource(), new PageQuery(1, 10))
+                                        .doOnNext(versions -> assertEquals(old.version(), versions.records().getFirst().version())));
                     }).then(Mono.error(new IllegalStateException("M04 fixture rollback")))).block(FIXTURE_DEADLINE));
             assertEquals("M04 fixture rollback", rollback.getMessage());
         } finally {

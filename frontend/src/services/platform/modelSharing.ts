@@ -59,7 +59,7 @@ export const sharingPolicySchema = z.object({
   version
 });
 const viewSchema = z.object({
-  policy: sharingPolicySchema, mayManageScopes: z.boolean(), credential: z.object({
+  policy: sharingPolicySchema, mayManageScopes: z.boolean(), mayExpand: z.boolean().optional(), credential: z.object({
     resourceId: id, state: z.enum(['MISSING', 'CONFIGURED', 'REVOKED']),
     version, mayMaintain: z.boolean(), kind: z.enum(['PERSONAL', 'TENANT'])
   })

@@ -111,6 +111,32 @@ public final class R2dbcWorkspaceModelCutover {
                         .flatMap(view -> finish(snapshot, view, expected, rollback)));
     }
 
+    public Mono<CommandReceipt<View>> retire(Authentication auth, CommandMeta meta, Scope scope, long expected) {
+        return command(auth, meta, scope, "retire", Long.toString(expected), snapshot ->
+                current(database, json, scope).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
+                        .flatMap(view -> retire(snapshot, view, expected)));
+    }
+
+    private Mono<View> retire(WorkspaceSnapshot snapshot, View view, long expected) {
+        if (view.version() != expected || view.state() != State.SWITCHED) {
+            return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+        }
+        var scope = view.plan().scope();
+        return settings.read(scope, true).flatMap(current -> {
+            if (current.configuration() == null) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+            return models.scopePublications(scope).flatMap(releases -> {
+                if (current.configuration().models().stream().map(selection -> selected(releases, selection))
+                        .anyMatch(release -> !TenantAiCatalog.tenantPlan(release.planRef()))) {
+                    return Mono.error(error(PlatformErrorCodeEnum.POLICY_DENIED));
+                }
+                return hasInFlight(scope, view.plan().sources()).flatMap(busy -> busy
+                        ? Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT))
+                        : Mono.just(new View(view.plan(), State.RETIRED, Math.incrementExact(expected), view.before(), view.after(),
+                                snapshot.workspace().version(), current.configuration().version())));
+            });
+        });
+    }
+
     private Mono<Preview> inspect(WorkspaceSnapshot snapshot, Plan plan) {
         return settings.read(plan.scope(), true).flatMap(current -> settings.tenantCaps(plan.scope()).flatMap(caps -> {
             requireVersions(snapshot, current, plan.workspaceVersion(), plan.configurationVersion(), plan.ruleVersion(), plan.capVersion(), caps.version());
@@ -129,14 +155,17 @@ public final class R2dbcWorkspaceModelCutover {
     private Mono<View> finish(WorkspaceSnapshot snapshot, View view, long expected, boolean rollback) {
         var plan = view.plan();
         var scope = plan.scope();
-        if (view.version() != expected || view.state() == State.ROLLED_BACK || !rollback && view.state() != State.FROZEN) {
+        if (view.version() != expected || view.state() == State.ROLLED_BACK || view.state() == State.RETIRED
+                || !rollback && view.state() != State.FROZEN) {
             return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
         }
         if (rollback && view.state() == State.FROZEN) {
             return Mono.just(new View(plan, State.ROLLED_BACK, Math.incrementExact(expected), view.before(), view.after(),
                     view.workspaceVersion(), view.configurationVersion()));
         }
-        return settings.read(scope, true).flatMap(current -> settings.tenantCaps(scope).flatMap(caps -> {
+        return R2dbcLegacyModelRetirement.read(database, true).filter(state -> !state.retired())
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)))
+                .then(settings.read(scope, true)).flatMap(current -> settings.tenantCaps(scope).flatMap(caps -> {
             requireVersions(snapshot, current, view.workspaceVersion(), view.configurationVersion(), plan.ruleVersion(), plan.capVersion(), caps.version());
             if (!current.configuration().models().equals(rollback ? view.after() : view.before())) {
                 return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));

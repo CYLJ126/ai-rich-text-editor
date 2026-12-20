@@ -51,7 +51,7 @@ class ModelSharingTestConfiguration {
         when(modelAcl.managedSharing(nullable(Authentication.class), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0),
                 actor -> new R2dbcModelAclOperations.ManagedSharing(service.get(actor, call.getArgument(1), call.getArgument(2)),
                         service.credential(actor, call.getArgument(1), call.getArgument(2)),
-                        service.mayManageScopes(actor, call.getArgument(1), call.getArgument(2)))));
+                        service.mayManageScopes(actor, call.getArgument(1), call.getArgument(2)), true)));
         when(modelAcl.updateUseScopes(nullable(Authentication.class), any(), any(), any(), anyLong(), any())).thenAnswer(call ->
                 executor.call(call.getArgument(0), actor -> service.scopes(actor, call.getArgument(1), call.getArgument(2),
                         call.getArgument(3), call.getArgument(4), call.getArgument(5))));

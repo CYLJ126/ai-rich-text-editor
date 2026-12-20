@@ -601,7 +601,8 @@ public final class R2dbcModelAclOperations {
                             .thenReturn(true).onErrorResume(PlatformException.class, failure -> Set.of(PlatformErrorCodeEnum.ACCESS_DENIED,
                                     PlatformErrorCodeEnum.POLICY_DENIED, PlatformErrorCodeEnum.NOT_FOUND).contains(failure.getCode())
                                     ? Mono.just(false) : Mono.error(failure))
-                            .map(manage -> new ManagedSharing(policy, credential, manage))));
+                            .flatMap(manage -> legacyExpansionFrozen(scope.tenantId())
+                                    .map(frozen -> new ManagedSharing(policy, credential, manage, !frozen)))));
         }));
     }
 
@@ -667,8 +668,13 @@ public final class R2dbcModelAclOperations {
 
     private Mono<Void> forbidLegacyExpansion(String tenantId, boolean reduction) {
         if (reduction) return Mono.empty();
-        return R2dbcTenantAiCatalog.current(database, json, tenantId).filter(TenantAiCatalog.View::adoptionEnabled)
-                .flatMap(view -> Mono.error(modelSharingError(PlatformErrorCodeEnum.ACCESS_DENIED)));
+        return legacyExpansionFrozen(tenantId)
+                .flatMap(frozen -> frozen ? Mono.error(modelSharingError(PlatformErrorCodeEnum.ACCESS_DENIED)) : Mono.empty());
+    }
+
+    private Mono<Boolean> legacyExpansionFrozen(String tenantId) {
+        return R2dbcLegacyModelRetirement.read(database, true).flatMap(state -> state.retired() ? Mono.just(true)
+                : R2dbcTenantAiCatalog.current(database, json, tenantId).map(TenantAiCatalog.View::adoptionEnabled).defaultIfEmpty(false));
     }
 
     private Mono<Map<String, Long>> consumerGenerations(String tenant, List<String> subjects) {
@@ -1003,10 +1009,8 @@ public final class R2dbcModelAclOperations {
         if (!tenantOwned) return Mono.empty();
         var tenantPolicy = DefaultRolePermissions.tenant(TENANT_POLICY_WRITE, snapshot.tenant());
         if (tenantPolicy != AccessReasonEnum.ALLOWED) return Mono.error(actionDenied(tenantPolicy));
-        return R2dbcTenantAiCatalog.current(database, json, snapshot.workspace().scope().tenantId())
-                .filter(TenantAiCatalog.View::adoptionEnabled).hasElement()
-                .flatMap(scoped -> scoped ? Mono.just(false)
-                        : operations.permitted(accountName, List.of("tenantModel:create", "aiConfiguration:manage", "admin")))
+        return forbidLegacyExpansion(snapshot.workspace().scope().tenantId(), false)
+                .then(operations.permitted(accountName, List.of("tenantModel:create", "aiConfiguration:manage", "admin")))
                 .filter(Boolean::booleanValue).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED))).then();
     }
 
@@ -1478,7 +1482,7 @@ public final class R2dbcModelAclOperations {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/20 21:57 ✾
      */
-    public record ManagedSharing(ModelSharingPolicy policy, ModelDrafts.CredentialView credential, boolean mayManageScopes) {
+    public record ManagedSharing(ModelSharingPolicy policy, ModelDrafts.CredentialView credential, boolean mayManageScopes, boolean mayExpand) {
     }
 
     /**
@@ -1637,8 +1641,9 @@ public final class R2dbcModelAclOperations {
                                         if (root.aclVersion() != command.expectedAclVersion()) {
                                             return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
                                         }
-                                        return acl.resolveRecipient(snapshot, root.ownership().workspaceId() == null, command.recipient(),
-                                                        actors.principals(), command.expiresAt())
+                                        boolean expands = model.ownership().workspaceId() == null && requested.contains(MODEL_USE);
+                                        return forbidLegacyExpansion(scope.tenantId(), !expands).then(acl.resolveRecipient(snapshot,
+                                                        root.ownership().workspaceId() == null, command.recipient(), actors.principals(), command.expiresAt()))
                                                 .flatMap(target -> applyGrant(command, root, snapshot, identity, digest, requested, target,
                                                         manager ? GrantSourceEnum.MANAGEMENT : GrantSourceEnum.SHARE));
                                     })))))));
@@ -1761,10 +1766,16 @@ public final class R2dbcModelAclOperations {
                                                 identity.actorSubjectId(), PlatformTimes.businessNow(clock), 0);
                                     }));
                                 }, 1)), 1).collectList()
-                .flatMap(pending -> Flux.fromIterable(grants)
-                        .filter(grant -> grant.state() == GrantStateEnum.ACTIVE && grant.source() == GrantSourceEnum.SHARE
-                                && grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE))
-                        .concatMap(acl::revokeGrant, 1).thenMany(Flux.fromIterable(pending).concatMap(acl::insertGrant, 1)).then())
+                .flatMap(pending -> {
+                    var visibilityGrants = grants.stream().filter(grant -> grant.state() == GrantStateEnum.ACTIVE
+                            && grant.source() == GrantSourceEnum.SHARE && grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE)).toList();
+                    boolean expands = model.ownership().workspaceId() == null && pending.stream().filter(grant -> grant.action().equals(MODEL_USE))
+                            .anyMatch(next -> visibilityGrants.stream().noneMatch(old -> old.action().equals(next.action())
+                                    && old.target().equals(next.target()) && (old.expiresAt() == null
+                                    || next.expiresAt() != null && !next.expiresAt().isAfter(old.expiresAt()))));
+                    return forbidLegacyExpansion(ref.tenantId(), !expands).thenMany(Flux.fromIterable(visibilityGrants))
+                            .concatMap(acl::revokeGrant, 1).thenMany(Flux.fromIterable(pending).concatMap(acl::insertGrant, 1)).then();
+                })
                 .then(Mono.defer(() -> acl.advance(root, command.visibility())))
                 .flatMap(version -> publishChange(root, snapshot, identity, "resource:visibility:changed", operation, at, version)
                         .then(Mono.defer(() -> saveReceipt(identity, "resource:access:v1", digest, operation, at,

@@ -17,6 +17,7 @@ type Props = {
   access?: ModelAccess;
   target: Target;
   tenantModel: boolean;
+  mayAddUse?: boolean;
   spaces: {value: string; label: string}[];
   members: {value: string; label: string; displayName: string}[];
   grants: ModelGrant[];
@@ -102,7 +103,7 @@ function Deadline({label, value, disabled, onChange}: {
   </Flex>;
 }
 
-export default function ModelActionAuthorization({access, target, tenantModel, spaces, members, grants, page, total, pageSize,
+export default function ModelActionAuthorization({access, target, tenantModel, mayAddUse = true, spaces, members, grants, page, total, pageSize,
                                                    grantsUnavailable, locked, stale, originalCommand,
                                                    onDirty, onReadSpace, onPage, onSubmit}: Props) {
   const [editor, setEditor] = useState(() => restoreEditor(originalCommand));
@@ -237,7 +238,8 @@ export default function ModelActionAuthorization({access, target, tenantModel, s
               onChange={expiresAt => reviseRule(rule.key, {expiresAt})}/></div>
           </Flex>
           <Checkbox.Group aria-label={`共享规则 ${index + 1} 的动作`} disabled={locked} value={rule.actions}
-              options={actionOptions([...new Set([...sharedActions, ...rule.actions])])}
+              options={actionOptions([...new Set([...sharedActions, ...rule.actions])]
+                .filter(action => mayAddUse || action !== 'model:use' || rule.actions.includes(action)))}
               onChange={actions => reviseRule(rule.key, {actions})}/>
         </Flex>
       </Card>)}
@@ -248,7 +250,9 @@ export default function ModelActionAuthorization({access, target, tenantModel, s
         <Flex gap={8} wrap style={{marginInlineStart: 'auto'}}>
           <Button disabled={locked} onClick={cancel}>取消</Button>
           <Button type="primary" disabled={disabled || !knowsSharing || !draft.length || !!draftError || !draftChanges.length
-            || draft.some(rule => !rule.actions.length)} onClick={() => openSharingPreview()}>核对变更</Button>
+            || draft.some(rule => !rule.actions.length)
+            || !mayAddUse && draftChanges.some(change => change.change === '新增' && change.actions.includes('model:use'))}
+            onClick={() => openSharingPreview()}>核对变更</Button>
         </Flex>
       </Flex>
     </Flex> : editor?.kind === 'member' ? <Flex vertical gap={12}>
@@ -268,13 +272,15 @@ export default function ModelActionAuthorization({access, target, tenantModel, s
         <Input aria-label="接收成员稳定主体 ID" value={editor.subjectId} disabled={locked}
           onChange={event => updateEditor({...editor, subjectId: event.target.value})}/>
       </Flex>
-      <Checkbox.Group aria-label="授予的模型动作" value={editor.actions} options={actionOptions(modelGrantActions)} disabled={locked}
+      <Checkbox.Group aria-label="授予的模型动作" value={editor.actions}
+        options={actionOptions(modelGrantActions.filter(action => mayAddUse || action !== 'model:use'))} disabled={locked}
         onChange={actions => updateEditor({...editor, actions})}/>
       <Deadline label="授权到期时间" value={editor.expiresAt} disabled={locked} onChange={expiresAt => updateEditor({...editor, expiresAt})}/>
       {expired(editor.expiresAt) && <Alert type="warning" title="请选择未来的到期时间。"/>}
       <Flex justify="end" gap={8} wrap>
         <Button disabled={locked} onClick={cancel}>取消</Button>
-        <Button type="primary" disabled={disabled || !editor.subjectId.trim() || !editor.actions.length || expired(editor.expiresAt)} onClick={() => {
+        <Button type="primary" disabled={disabled || !editor.subjectId.trim() || !editor.actions.length || expired(editor.expiresAt)
+          || !mayAddUse && editor.actions.includes('model:use')} onClick={() => {
           setPreview({kind: 'grant', request: {...baseRequest, target: {...target, scope: {...target.scope, workspaceId: editor.workspaceId}},
             recipient: {kind: 'SUBJECT', subjectId: editor.subjectId.trim()},
             actions: editor.actions, expiresAt: editor.expiresAt}});
@@ -299,7 +305,7 @@ export default function ModelActionAuthorization({access, target, tenantModel, s
         <Flex align="center" justify="space-between" wrap gap={8}>
           <Typography.Text strong>指定成员</Typography.Text>
           <Button disabled={disabled} onClick={() => setEditor({kind: 'member', workspaceId: target.scope.workspaceId,
-            subjectId: '', actions: ['model:read', 'model:use']})}>授权指定成员</Button>
+            subjectId: '', actions: mayAddUse ? ['model:read', 'model:use'] : ['model:read']})}>授权指定成员</Button>
         </Flex>
         {grantsUnavailable ? <Alert type="warning" title="授权记录读取失败，请重新读取。"/>
           : <Table size="small" rowKey="key" pagination={false} scroll={{x: 400}} dataSource={[...groupMemberGrants.values()]}

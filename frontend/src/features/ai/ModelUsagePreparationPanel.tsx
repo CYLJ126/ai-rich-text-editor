@@ -34,6 +34,7 @@ export const usageReasonText: Record<string, string> = {
   MODEL_VERSION_NOT_ENABLED: '当前空间启用的是此模型的其他固定版本，请检查所选版本。',
   WORKSPACE_CREDENTIAL_USE_REQUIRED: '当前密钥代次需要凭据责任人批准共用。',
   PLAN_WORKSPACE_REVOKED: '该方案已撤回本空间的使用资格，请联系租户目录管理员。',
+  MODEL_MIGRATION_BLOCKED: '此版本的迁移已开始或已退役。请在当前空间重新选择模型。',
   CONNECTION_DISABLED: '审核连接已停用，请联系平台配置管理员。',
   CONNECTION_VERSION_DISABLED: '此模型引用的连接版本已停用，请联系平台配置管理员。',
   WORKSPACE_AI_ACCESS_DENIED: '请联系执行空间负责人核对您的空间 AI 使用资格。',

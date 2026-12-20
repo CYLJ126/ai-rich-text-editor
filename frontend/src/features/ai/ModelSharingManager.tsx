@@ -481,6 +481,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       displayName: member?.displayName?.trim() || value,
     };
   });
+  const legacyExpansionFrozen = sharing?.mayExpand === false;
   return (
     <Flex vertical gap={16} aria-label="模型授权与使用范围">
       <Typography.Paragraph>
@@ -561,12 +562,13 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
             策略版本 {sharing.policy.version}
             。范围准入不授予模型动作，凭据用途只适用于当前指定代次。
           </Typography.Paragraph>
+          {legacyExpansionFrozen && <Alert type="info" title="旧租户模型已冻结扩围，可以撤回已有授权。"/>}
           <Flex vertical gap={10}>
             <Select
               aria-label="允许使用的空间"
               mode="multiple"
               value={workspaceIds}
-              options={spaceOptions}
+              options={legacyExpansionFrozen ? spaceOptions.filter(option => sharing.policy.workspaceIds.includes(option.value)) : spaceOptions}
               disabled={locked || !sharing.mayManageScopes}
               onChange={(values) => {
                 setWorkspaceIds(values);
@@ -604,7 +606,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
               aria-label="允许使用租户凭据的成员"
               mode="multiple"
               value={subjectIds}
-              options={memberOptions}
+              options={legacyExpansionFrozen ? memberOptions.filter(option => sharing.policy.subjectIds.includes(option.value)) : memberOptions}
               disabled={
                 locked ||
                 !sharing.credential.mayMaintain ||
@@ -623,6 +625,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
                 !dirtyConsumers ||
                 !sharing.credential.mayMaintain ||
                 sharing.credential.kind !== 'TENANT' ||
+                legacyExpansionFrozen && sharing.policy.credentialVersion !== sharing.credential.version && subjectIds.length > 0 ||
                 sharing.credential.state !== 'CONFIGURED'
               }
               onClick={() =>
@@ -640,7 +643,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
             >
               保存租户凭据用途
             </Button>
-            {sharing.policy.credentialVersion !== sharing.credential.version &&
+            {!legacyExpansionFrozen && sharing.policy.credentialVersion !== sharing.credential.version &&
               sharing.credential.mayMaintain &&
               sharing.credential.kind === 'TENANT' &&
               sharing.credential.state === 'CONFIGURED' && (
@@ -674,6 +677,7 @@ function Manager({context, onUnsafeChange, model: suppliedModel, embedded, disab
       {selected && <ModelActionAuthorization key={`${selected}:${aclRevision}`}
         access={access?.resource.resourceId === selected ? access : undefined} target={target}
         tenantModel={model?.ownershipType === 'TENANT'}
+        mayAddUse={!legacyExpansionFrozen}
         spaces={actionSpaces} members={memberOptions} grants={grants}
         page={grantPage} total={grantTotal} pageSize={grantPageSize} grantsUnavailable={grantsUnavailable}
         locked={locked} stale={stale} originalCommand={aclRevision === 0 && selected === initialId ? initial : undefined} onDirty={setDirtyAcl}

@@ -70,6 +70,12 @@ public class WorkspaceModelCutoverController {
         return cutover.finish(auth, meta(key, http), request.scope(), request.expectedVersion(), true).map(value -> success(value, locale));
     }
 
+    @PostMapping("/retire")
+    public Mono<ResultContext<CommandReceipt<View>>> retire(Authentication auth, @RequestBody @Valid FinishRequest request,
+            @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
+        return cutover.retire(auth, meta(key, http), request.scope(), request.expectedVersion()).map(value -> success(value, locale));
+    }
+
     private static CommandMeta meta(String key, ServerWebExchange http) {
         return new CommandMeta(key, PlatformHttpContext.traceId(http));
     }

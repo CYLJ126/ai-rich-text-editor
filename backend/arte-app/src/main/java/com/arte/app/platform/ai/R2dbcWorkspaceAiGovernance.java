@@ -130,9 +130,10 @@ public final class R2dbcWorkspaceAiGovernance {
                     return R2dbcTenantAiCatalog.current(database, json, tenantId)
                             .flatMap(current -> connectionOptions(tenantId, scope, ceiling,
                                     scope == null ? current.state().catalog() : current.state().forWorkspace(scope.workspaceId()), scope == null))
-                            .switchIfEmpty(Mono.defer(() -> platform.flatMap(canUseCatalog ->
-                                    R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
-                                            connectionOptions(tenantId, scope, ceiling, current.getT2(), canUseCatalog)))));
+                            .switchIfEmpty(Mono.defer(() -> R2dbcLegacyModelRetirement.read(database, true).flatMap(retirement ->
+                                    retirement.retired() ? Mono.just(WorkspaceAiGovernanceRules.connectionOptions(tenantId, scope, ceiling, null, List.of(), false))
+                                            : platform.flatMap(canUseCatalog -> R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
+                                                    connectionOptions(tenantId, scope, ceiling, current.getT2(), canUseCatalog))))));
                 })));
     }
 
@@ -261,15 +262,11 @@ public final class R2dbcWorkspaceAiGovernance {
                         return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
                     }
                     var configuration = new WorkspaceConfiguration(scope, enabled, proposed.models(), old.templateVersion(), Math.incrementExact(old.version()));
-                    return R2dbcWorkspaceModelCutover.current(database, json, scope).map(cutover ->
-                                    configuration.models().stream().filter(model -> !old.models().contains(model))
-                                            .noneMatch(model -> cutover.denies(model.binding())))
-                            .defaultIfEmpty(true).filter(Boolean::booleanValue)
-                            .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)))
-                            .then(R2dbcModelDispatchControl.currentCatalog(database, json)).flatMap(current ->
+                    return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
                             modelCandidates(snapshot, configuration).flatMap(candidates -> {
                                 var available = candidates.stream()
-                                        .filter(model -> !model.versionDisabled() || old.models().contains(new ModelSelection(model.resourceId(), model.binding())))
+                                        .filter(model -> !model.versionDisabled() || (!enabled || old.enabled())
+                                                && old.models().contains(new ModelSelection(model.resourceId(), model.binding())))
                                         .map(model -> new ModelSelection(model.resourceId(), model.binding())).collect(Collectors.toSet());
                                 if (!available.containsAll(configuration.models())) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
                                 Mono<Void> persist = settings.update(scope, configuration, expectedVersion);
@@ -356,13 +353,20 @@ public final class R2dbcWorkspaceAiGovernance {
                         .flatMap(allowed -> operations.lockedPublicationVersion(release).flatMap(version -> {
                             var candidate = WorkspaceAiGovernanceRules.modelCandidate(model, release, ModelPublicationRules.requireVersion(release, version),
                                     snapshot.tenant().policy().rules(), snapshot.policy().rules(), selections);
-                            if (!TenantAiCatalog.tenantPlan(release.planRef())) return Mono.just(candidate);
+                            if (!TenantAiCatalog.tenantPlan(release.planRef())) {
+                                return R2dbcLegacyModelRetirement.allowsUse(database, json, scope, release.binding())
+                                        .map(allowedLegacy -> allowedLegacy ? candidate : blocked(candidate, "MODEL_MIGRATION_BLOCKED"));
+                            }
                             return R2dbcTenantAiCatalog.forRelease(database, json, scope, release.planRef()).map(ignored -> candidate)
-                                    .defaultIfEmpty(new Model(candidate.resourceId(), candidate.binding(), candidate.name(), candidate.kind(),
-                                            candidate.connection(), candidate.rate(), candidate.enabled(), List.of("PLAN_WORKSPACE_REVOKED"), true));
+                                    .defaultIfEmpty(blocked(candidate, "PLAN_WORKSPACE_REVOKED"));
                         }))), 1)
                 .filter(model -> !model.versionDisabled() || model.enabled())
                 .sort(Comparator.comparing(Model::resourceId).thenComparing(model -> model.binding().version())).collectList().map(List::copyOf);
+    }
+
+    private static Model blocked(Model model, String reason) {
+        return new Model(model.resourceId(), model.binding(), model.name(), model.kind(), model.connection(), model.rate(),
+                model.enabled(), List.of(reason), true);
     }
 
     private Mono<BudgetRulesView> budgetRulesView(Scope scope, WorkspaceSnapshot workspace, boolean canRaise) {
@@ -408,7 +412,7 @@ public final class R2dbcWorkspaceAiGovernance {
                 return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
             }
             return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
-                    workspaceBudgetCatalog(scope, current.getT2()).flatMap(catalog ->
+                    workspaceBudgetCatalog(scope, current.getT2(), state.rules()).flatMap(catalog ->
                             templateCaps(state.configuration()).flatMap(template -> settings.tenantCaps(scope).flatMap(tenantCaps -> {
                                 AiCatalogRules.validateCatalog(catalog, new Preset(false, List.of(), proposed.rules()), infrastructure);
                                 var caps = combinedCaps(template, catalog, state.rules(), tenantCaps);
@@ -423,15 +427,16 @@ public final class R2dbcWorkspaceAiGovernance {
         });
     }
 
-    private Mono<Catalog> workspaceBudgetCatalog(Scope scope, Catalog legacy) {
-        return tenantBudgetCatalog(scope).map(tenant -> {
-            var rates = new ArrayList<>(legacy.rates());
-            tenant.rates().stream().filter(rate -> legacy.rates().stream().noneMatch(prior -> prior.definition().equals(rate.definition())))
+    private Mono<Catalog> workspaceBudgetCatalog(Scope scope, Catalog legacy, BudgetRules existing) {
+        return R2dbcLegacyModelRetirement.read(database, true).flatMap(retirement -> tenantBudgetCatalog(scope).map(tenant -> {
+            var formerRates = existing == null ? java.util.Set.<com.arte.core.pojo.reference.DefinitionRef>of()
+                    : existing.rules().stream().map(BudgetPreset::rate).collect(Collectors.toSet());
+            var rates = new ArrayList<>(legacy.rates().stream().filter(rate -> !retirement.retired() || rate.toolPerCall() != null
+                    || formerRates.contains(rate.definition())).toList());
+            tenant.rates().stream().filter(rate -> rates.stream().noneMatch(prior -> prior.definition().equals(rate.definition())))
                     .forEach(rates::add);
-            return new Catalog(legacy.capabilities(), legacy.bindings(), legacy.connections(), rates, legacy.legacyGrants(),
-                    legacy.legacyBudgets(), legacy.defaults(), legacy.disabledConnections(), legacy.reviewedPlans(),
-                    legacy.disabledModelPlans(), legacy.disabledConnectionVersions(), legacy.enabledConnectionVersions());
-        });
+            return new Catalog(List.of(), List.of(), List.of(), rates, List.of(), List.of(), legacy.defaults(), java.util.Set.of(), List.of());
+        }));
     }
 
     private static List<BudgetPreset> combinedCaps(List<BudgetPreset> template, Catalog legacy, BudgetRules rules, BudgetRules tenantCaps) {
@@ -548,7 +553,7 @@ public final class R2dbcWorkspaceAiGovernance {
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
                 requireWorkspacePolicy(actor.actor().principal(), scope).flatMap(workspace -> configurationState(scope)
                         .flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
-                                workspaceBudgetCatalog(scope, current.getT2()).map(catalog -> {
+                                workspaceBudgetCatalog(scope, current.getT2(), state.rules()).map(catalog -> {
                             String subject = actor.actor().principal().subjectId();
                             long revision = current.getT1();
                             var values = WorkspaceAiGovernanceRules.rateValues(json, catalog, state.rules());
