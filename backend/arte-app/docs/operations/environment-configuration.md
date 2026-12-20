@@ -28,7 +28,7 @@
    `tenantModel:create`，该操作仍须满足租户治理和管理空间的模型创建资格。组织租户的创建还要满足部署开关及版本化初始政策模板。
 4. 向其他账号委派目录管理或出口策略时，分别授予 `aiConfiguration:manage` 或 `aiSecurity:manageEgress`。在「环境配置 → 模型配置 → 平台出口策略」保存允许的供应商
    origin。全新数据库预置常见模型平台的 API
-   origin，已有库继续使用已保存的名单。默认来源、填写规则及生效范围见 [平台模型出口策略](../platform/platform-ai-control.md#平台模型出口策略)。
+   origin，已有库继续使用已保存的名单。DashScope 图片结果下载需另行批准来源。已有库先执行[下载策略升级脚本](../../scripts/arte-ai-result-egress-upgrade-mysql.sql)。默认来源、填写规则及生效范围见 [平台模型出口策略](../platform/platform-ai-control.md#平台模型出口策略)。
 
 ## 租户与空间政策的选择方式
 

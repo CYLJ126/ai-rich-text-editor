@@ -276,6 +276,8 @@ fallback 到第一页。 置顶迁走当前锚点时，客户端应优先传下�
 }
 ```
 
+- `activeMediaInvocationId` 与文字执行占用分开。`activeMediaStage` 可能为 `QUEUED`、`GENERATING`、`REMOTE_PENDING`、`REMOTE_RUNNING`、`REMOTE_RECONCILING`、`SAVING`、`WAITING_DOWNLOAD_POLICY` 或 `RETRYING_DOWNLOAD`。空闲时清空当前媒体状态。
+- 活动媒体的 `mediaProgress` 包含受理时间 `acceptedAt`、可空的保存截止 `saveUntil`（均为 UTC Unix 毫秒）与仅等待授权时提供的 `blockedOrigin`。不得传输完整下载链接。使用 `observedAt` 计算排队时长。等待放行时提示联系平台管理员，禁用重复提交，允许刷新原任务。
 - 数据位于 ResultContext.data；activeExecution 必填，空闲为 null，非空为 INVOCATION 或 RUN 的类型化引用。缺字段不是空闲。
 - version 使用会话行的 version_no，对应提交的 expectedVersion，不是 metadataVersion 或 Invocation.version；占用释放可能不推进该版本。
 - observedAt 仅标记观察时间，不是可比较的事务版本、持续有效的授权或占用租约；前端单飞并按本地请求序号忽略旧响应，允许同版本占用变化更新。
