@@ -158,7 +158,7 @@ export function MembershipPanel({target, targetName, version, caps, disabled}: {
                                        return <Flex gap={6} wrap>
                                          {!caps.readOnly && (space || member.role !== 3) && <>
                                            <Select aria-label={`调整 ${name(member)} 的角色`} size="small"
-                                                   value={selected}
+                                                   style={{width: 96}} value={selected}
                                                    disabled={locked} options={options}
                                                    onChange={role => setEdit(role === member.role ? undefined :
                                                      {memberId: member.memberId, version: member.version, role})}/>

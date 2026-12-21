@@ -1,3 +1,4 @@
+import {normalizeTabPath} from '@/utils/tabPath';
 import { useLocation } from '@umijs/max';
 import React from 'react';
 import KeepAlive from 'react-activation';
@@ -8,7 +9,7 @@ interface PageWrapperProps {
 
 const PageWrapper: React.FC<PageWrapperProps> = ({ children }) => {
   const location = useLocation();
-  const cacheKey = `${location.pathname}${location.search || ''}`;
+  const cacheKey = `${normalizeTabPath(location.pathname)}${location.search || ''}`;
 
   console.log('PageWrapper render:', {
     pathname: location.pathname,

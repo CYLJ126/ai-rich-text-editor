@@ -1,5 +1,6 @@
 import {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
 import {i18nText} from '@/utils/i18n';
+import {normalizeTabPath} from '@/utils/tabPath';
 import {CloseOutlined} from '@ant-design/icons';
 import {history, useIntl, useLocation} from '@umijs/max';
 import {Button, Tabs} from 'antd';
@@ -213,12 +214,13 @@ const TabsLayout: React.FC = () => {
 
   // 根据路径生成标签页信息
   const generateTabInfo = (pathname: string, search?: string): TabItem => {
-    const identityPath = getTabIdentityPath(pathname, search);
-    const reusesManagementTab = identityPath !== pathname
-      || (pathname === '/Environment/Models' && new URLSearchParams(search).get('tab') === 'egress');
+    const tabPath = normalizeTabPath(pathname);
+    const identityPath = getTabIdentityPath(tabPath, search);
+    const reusesManagementTab = identityPath !== tabPath
+      || (tabPath === '/Environment/Models' && new URLSearchParams(search).get('tab') === 'egress');
     const key = reusesManagementTab
       ? identityPath
-      : `${pathname}${search || ''}`;
+      : `${tabPath}${search || ''}`;
     const menuIntlInfo = getMenuIntlInfo(identityPath);
     let label = intl.formatMessage(menuIntlInfo) || 'tempPage';
     // 如果有查询参数，可以在这里处理标签显示
