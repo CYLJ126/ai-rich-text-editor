@@ -142,8 +142,22 @@ body,
   }
 }
 
-.ant-pro-sider-collapsed .ant-pro-sider-link span:not([role='img']) {
-  display: none;
+// ProLayout 默认先渲染用户操作区，让它排在备案号下方。
+#root .ant-pro-sider-actions {
+  order: 1;
+}
+
+#root .ant-pro-sider-footer {
+  padding-block: 11px 1px;
+  overflow: hidden;
+
+  > a {
+    line-height: 20px;
+  }
+
+  &:empty {
+    display: none;
+  }
 }
 
 canvas {

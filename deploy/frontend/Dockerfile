@@ -29,7 +29,8 @@ LABEL org.opencontainers.image.source="https://github.com/CYLJ126/ai-rich-text-e
 
 COPY deploy/frontend/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY deploy/frontend/15-backend-upstream.envsh /docker-entrypoint.d/15-backend-upstream.envsh
-RUN chmod +x /docker-entrypoint.d/15-backend-upstream.envsh
+COPY deploy/frontend/25-icp-config.sh /docker-entrypoint.d/25-icp-config.sh
+RUN chmod +x /docker-entrypoint.d/15-backend-upstream.envsh /docker-entrypoint.d/25-icp-config.sh
 COPY --from=build /workspace/frontend/dist/ /usr/share/nginx/html/
 
 EXPOSE 8080 8443

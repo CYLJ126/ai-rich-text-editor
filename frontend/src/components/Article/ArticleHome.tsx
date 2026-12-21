@@ -4,6 +4,7 @@ import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {Alert, Button, Empty, Input, Row, Segmented, Spin, Typography} from 'antd';
 import {type Ref, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {toast} from 'sonner';
+import {IcpFiling} from '@/components/Footer';
 import {WorkspaceDropdown, type WorkspaceSelection} from '@/components/Workspace';
 import {readValue, removeValue, sameScope, storageKey, writeValue} from '@/features/ai/storage';
 import ArticleTemplatePicker from '@/features/article/governance/ArticleTemplatePicker';
@@ -406,7 +407,7 @@ export default function ArticleHome({
   ];
 
   return (
-    <div className="h-full w-full flex flex-col p-5 overflow-hidden">
+    <div className="h-full w-full flex flex-col px-5 pt-5 pb-2 overflow-hidden">
       <div className="mt-2.5 mb-5 text-center">
         <Title level={2}>
           <ReadOutlined className="mr-2"/>
@@ -682,6 +683,7 @@ export default function ArticleHome({
           </div>}
         </>}
       </div>
+      <IcpFiling/>
     </div>
   );
 }

@@ -252,6 +252,33 @@ After editing `.env`, rerun the startup script for your deployment mode to apply
 | `HTTP_PROXY_HOST` | Blank | HTTP proxy host for the backend news fetcher. Set a host reachable from the container and a matching port for news sources that require a proxy. |
 | `HTTP_PROXY_PORT` | `0` | HTTP proxy port for the backend news fetcher. Use a port from `1` through `65535` when configuring a proxy. |
 
+### ICP filing
+
+Both deployment modes read these optional settings from `deploy/.env`. Leave the entries in `.env.example` blank.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ARTE_ICP_NUMBER` | Blank | Full ICP filing number, including the website suffix. |
+| `ARTE_ICP_DOMAINS` | Blank | Comma-separated hostnames such as `example.com,www.example.com`. Omit schemes, ports and paths. |
+
+The link appears on the login page, home page, article list and expanded sidebar only when both values are present
+and the hostname matches a listed entry exactly. Matching ignores case and surrounding whitespace. List subdomains separately.
+The frontend container writes only these two public values to `/scripts/arte-icp.js` on startup. Bypass caching for this path in any
+outer proxy or CDN. For local development, see the [frontend guide](../frontend/README.zh-CN.md#本地预览-icp-备案号).
+
+Upgrade to a frontend image with this feature once. For later edits, recreate the frontend container from `deploy/` and
+refresh the page. No rebuild is needed. A plain restart leaves the container's environment unchanged.
+
+```sh
+# Bundled services with a published image
+docker compose -f docker-compose.yml -f docker-compose.logging.yml up -d --no-deps --no-build --force-recreate frontend
+# External services with a published image
+docker compose -f docker-compose.external.yml -f docker-compose.logging.yml up -d --no-deps --no-build --force-recreate frontend
+```
+
+Keep the original project name and overlays. For local images, include `-f docker-compose.build.yml` or
+`-f docker-compose.external.build.yml` after the base file. Keep `-f docker-compose.https.yml` when using HTTPS.
+
 ## Upgrade and operate
 
 ### Fresh database with historical data

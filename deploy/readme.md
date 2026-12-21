@@ -286,6 +286,33 @@ Linux 或 macOS 用 `./compose-up.sh --embedding-models`，Windows 用 `.\compos
 | `HTTP_PROXY_HOST` | 留空 | 后端资讯抓取使用的 HTTP 代理主机。需要代理的资讯站点应填写容器可访问的主机并配套设置端口。 |
 | `HTTP_PROXY_PORT` | `0` | 后端资讯抓取使用的 HTTP 代理端口。配置代理时设为 `1` 至 `65535`。 |
 
+### ICP 备案信息
+
+按需在 `deploy/.env` 中设置以下两项，标准版和外部依赖版使用相同配置。
+
+| 配置 | 默认值 | 用途 |
+| --- | --- | --- |
+| `ARTE_ICP_NUMBER` | 留空 | 本站完整的 ICP 备案号，包含网站序号。 |
+| `ARTE_ICP_DOMAINS` | 留空 | 允许展示的主机名，用英文逗号分隔，例如 `example.com,www.example.com`。不含协议、端口或路径。 |
+
+两项均有值且访问主机名精确匹配时，登录页、首页、文章列表底部和展开的侧栏显示备案链接。
+匹配忽略大小写及列表项两端的空格。根域名不会自动匹配子域名。
+前端容器启动时生成公开的 `/scripts/arte-icp.js`，只写入上述两项。外层代理或 CDN 应对该路径禁用缓存。
+真实值保存在 Git 忽略的 `.env` 中，`.env.example` 保持留空。本地开发见[前端说明](../frontend/README.zh-CN.md#本地预览-icp-备案号)。
+
+首次使用需更新到包含此功能的前端镜像。以后修改配置，在 `deploy/` 下沿用部署时的项目名和 Compose 文件组合，
+重新创建前端容器并刷新页面即可，无需重新构建镜像。单独执行 `restart` 不会重新读取 `.env`。
+
+```sh
+# 标准版预构建镜像
+docker compose -f docker-compose.yml -f docker-compose.logging.yml up -d --no-deps --no-build --force-recreate frontend
+# 外部依赖版预构建镜像
+docker compose -f docker-compose.external.yml -f docker-compose.logging.yml up -d --no-deps --no-build --force-recreate frontend
+```
+
+使用本地构建镜像时，在基础文件后保留对应的 `-f docker-compose.build.yml` 或 `-f docker-compose.external.build.yml`。
+启用 HTTPS 时也保留 `-f docker-compose.https.yml`。
+
 ## 更新和运维
 
 更新已发布镜像：

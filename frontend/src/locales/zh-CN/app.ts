@@ -116,7 +116,6 @@ export default {
   'app.sticky.delete.failed': '删除便笺失败：{value0}',
   'app.sticky.delete.failedWithId': 'ID {value0} 删除失败',
   // app.tsx
-  'app.common.app.223c3ddf': 'OpenAPI 文档',
 
   // components/Article/ArticleHome.tsx
   'app.article.article.articlehome.importChooseFile': '选择文件',

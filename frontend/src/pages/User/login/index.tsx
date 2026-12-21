@@ -54,18 +54,20 @@ const useStyles = createStyles(({ token }) => {
       width: 42,
       height: 42,
       lineHeight: '42px',
-      position: 'fixed',
-      right: 16,
+      position: 'absolute',
+      top: 0,
+      right: 8,
+      zIndex: 1,
       borderRadius: token.borderRadius,
       ':hover': {
         backgroundColor: token.colorBgTextHover,
       },
     },
     container: {
+      position: 'relative',
       display: 'flex',
       flexDirection: 'column',
-      height: '100vh',
-      overflow: 'auto',
+      height: '100dvh',
       backgroundImage:
         "url('https://mdn.alipayobjects.com/yuyan_qk0oxh/afts/img/V-_oS6r-i7wAAAAAAAAAAAAAFl94AQBr')",
       backgroundSize: '100% 100%',
@@ -76,6 +78,37 @@ const useStyles = createStyles(({ token }) => {
           caretColor: token.colorText,
           transition: 'background-color 9999s ease-out 0s',
         },
+    },
+    main: {
+      flex: 1,
+      minHeight: 0,
+      overflowY: 'auto',
+      scrollbarWidth: 'none',
+      padding: 'clamp(44px, calc(32dvh - 148px), 180px) 16px 8px',
+      '& .ant-pro-form-login-title': {
+        fontSize: 'clamp(20px, 7vw, 33px)',
+        whiteSpace: 'nowrap',
+      },
+      '@media (max-height: 600px)': {
+        paddingTop: 36,
+        '& .ant-pro-form-login-desc': {marginBlock: '6px 12px'},
+      },
+      '@media (max-height: 480px)': {
+        paddingBlock: 6,
+        '& .ant-pro-form-login-desc, & .ant-tabs': {display: 'none'},
+        '& .ant-pro-form-login-header': {marginBottom: 8},
+      },
+      '@media (max-width: 460px) and (max-height: 480px)': {
+        '& .ant-pro-form-login-title': {fontSize: '5.5vw'},
+        '& .ant-pro-form-login-logo': {width: 32, height: 32, marginInlineEnd: 8},
+      },
+    },
+    options: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 16,
+      '@media (max-height: 360px)': {marginBottom: 4},
     },
   };
 });
@@ -211,16 +244,12 @@ const Login: React.FC = () => {
         </title>
       </Helmet>
       <Lang />
-      <div
-        style={{
-          flex: '1',
-          padding: '32px 0',
-        }}
-      >
+      <div className={styles.main}>
         <LoginForm
+          containerStyle={{height: 'auto', padding: 0, overflow: 'visible'}}
           contentStyle={{
-            minWidth: 280,
-            maxWidth: '75vw',
+            minWidth: 0,
+            maxWidth: '100%',
           }}
           logo={
             <img
@@ -400,11 +429,7 @@ const Login: React.FC = () => {
               />
             </>
           )}
-          <div
-            style={{
-              marginBottom: 24,
-            }}
-          >
+          <div className={styles.options}>
             <ProFormCheckbox noStyle name="autoLogin">
               <FormattedMessage
                 id="pages.login.rememberMe"
@@ -414,7 +439,6 @@ const Login: React.FC = () => {
             <Button
               type="link"
               style={{
-                float: 'right',
                 padding: 0,
               }}
             >

@@ -1,8 +1,6 @@
-import {i18nText} from '@/utils/i18n';
-import {LinkOutlined} from '@ant-design/icons';
 import type {Settings as LayoutSettings} from '@ant-design/pro-components';
 import type {RequestConfig, RunTimeLayoutConfig} from '@umijs/max';
-import {history, Link} from '@umijs/max';
+import {history} from '@umijs/max';
 import {ThemeProvider} from 'antd-style';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -10,6 +8,7 @@ import React from 'react';
 import {AliveScope} from 'react-activation';
 import {AvatarDropdown, ErrorBoundary, LangDropdown, OfflineBanner, ThemeSwitch,} from '@/components';
 import MyDynamicIcon from '@/components/DynamicIcon/MyDynamicIcon';
+import {IcpFiling} from '@/components/Footer';
 import TabsLayout from '@/components/TabsLayout';
 import WorkspaceSession from '@/features/workspace/WorkspaceSession';
 import ConfigurationBoundary from '@/features/configuration/ConfigurationBoundary';
@@ -264,14 +263,7 @@ export const layout: RunTimeLayoutConfig = ({
       }
     },
     bgLayoutImgList: [],
-    links: isDev
-      ? [
-          <Link key="openapi" to="/umi/plugin/openapi" target="_blank">
-            <LinkOutlined />
-            <span>{i18nText("app.common.app.223c3ddf")}</span>
-          </Link>,
-        ]
-      : [],
+    menuFooterRender: (props) => props?.collapsed ? null : <IcpFiling/>,
     // Replace ProLayout's default ErrorBoundary with our offline-aware version,
     // so chunk load errors show friendly messages instead of "Something went wrong."
     ErrorBoundary,

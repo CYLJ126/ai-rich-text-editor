@@ -1,31 +1,32 @@
 import { GithubOutlined } from '@ant-design/icons';
-import packageJson from '@root/package.json';
 import { Divider } from 'antd';
 import { createStyles } from 'antd-style';
 import React from 'react';
 
 const REPO_URL = "https://github.com/CYLJ126/ai-rich-text-editor";
-const COMMIT_HASH = process.env.COMMIT_HASH || '';
 
 const useStyles = createStyles(({ token, css }) => ({
   footer: css`
-    padding: 16px 24px;
+    flex: none;
+    padding: 8px 12px max(12px, env(safe-area-inset-bottom));
     text-align: center;
     color: ${token.colorTextDescription};
     font-size: ${token.fontSizeSM}px;
     line-height: ${token.lineHeight};
     background: transparent;
-  `,
-  copyright: css`
-    //margin-bottom: 6px;
+
+    @media (max-height: 480px) {
+      padding-block: 2px max(4px, env(safe-area-inset-bottom));
+    }
   `,
   link: css`
     color: ${token.colorTextDescription};
     text-decoration: none;
     transition: color ${token.motionDurationMid};
 
-    &:hover {
+    &:hover, &:focus-visible {
       color: ${token.colorText};
+      text-decoration: underline;
     }
   `,
   meta: css`
@@ -33,33 +34,45 @@ const useStyles = createStyles(({ token, css }) => ({
     align-items: center;
     justify-content: center;
     flex-wrap: wrap;
-    gap: 6px 12px;
-    font-family: ${token.fontFamilyCode};
-    font-size: ${token.fontSizeSM - 1}px;
+    gap: 0 4px;
   `,
-  group: css`
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  `,
-  label: css`
-    color: ${token.colorTextQuaternary};
-  `,
-  divider: css`
-    display: inline-block;
-    vertical-align: middle;
+  filing: css`
+    display: block;
+    width: fit-content;
+    margin-inline: auto;
+    font-size: ${token.fontSizeSM}px;
+    line-height: 24px;
+    color: ${token.colorTextSecondary};
+    white-space: nowrap;
   `,
 }));
+
+export function IcpFiling() {
+  const { styles, cx } = useStyles();
+  const config = window.__ARTE_ICP__;
+  const number = config?.number?.trim();
+  const hostname = window.location.hostname.toLowerCase();
+  if (!number || !hostname || !config?.domains?.split(',').some(domain => domain.trim().toLowerCase() === hostname)) {
+    return null;
+  }
+
+  return (
+    <a className={cx(styles.link, styles.filing)} href="https://beian.miit.gov.cn/"
+       target="_blank" rel="noopener noreferrer">
+      {number}
+    </a>
+  );
+}
 
 const Footer: React.FC = () => {
   const { styles } = useStyles();
   const year = new Date().getFullYear();
 
   return (
-    <div className={styles.footer}>
+    <footer className={styles.footer}>
       <div className={styles.meta}>
-        <div className={styles.copyright}>AI Rich Text Editor &copy; {year}</div>
-        <Divider orientation="vertical" className={styles.divider} />
+        <span>AI Rich Text Editor &copy; {year}</span>
+        <Divider orientation="vertical" />
         <a
           className={styles.link}
           href={REPO_URL}
@@ -70,7 +83,8 @@ const Footer: React.FC = () => {
           GitHub
         </a>
       </div>
-    </div>
+      <IcpFiling />
+    </footer>
   );
 };
 

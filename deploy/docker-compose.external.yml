@@ -107,6 +107,8 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:-_}
+      ARTE_ICP_NUMBER: ${ARTE_ICP_NUMBER:-}
+      ARTE_ICP_DOMAINS: ${ARTE_ICP_DOMAINS:-}
       NGINX_CLIENT_MAX_BODY_SIZE: ${NGINX_CLIENT_MAX_BODY_SIZE:-50m}
       NGINX_BACKEND_UPSTREAM: http://backend:12636
       NGINX_DRAWIO_UPSTREAM: http://drawio:8080

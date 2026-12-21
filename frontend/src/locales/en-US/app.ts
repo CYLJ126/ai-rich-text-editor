@@ -119,7 +119,6 @@ export default {
   'app.sticky.delete.failed': 'Failed to delete sticky note: {value0}',
   'app.sticky.delete.failedWithId': 'Failed to delete ID {value0}',
   // app.tsx
-  'app.common.app.223c3ddf': 'OpenAPI Documentation',
 
   // components/Article/ArticleHome.tsx
   'app.article.article.articlehome.importChooseFile': 'Choose file',

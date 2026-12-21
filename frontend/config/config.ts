@@ -241,6 +241,13 @@ export default defineConfig({
   headScripts: [
     // 解决首次加载时白屏的问题
     { src: join(PUBLIC_PATH, 'scripts/loading.js'), async: true },
+    // 开发服务使用本地环境变量，生产构建只引用容器启动时写入的公开配置。
+    process.env.NODE_ENV === 'development'
+      ? { content: `window.__ARTE_ICP__ = ${JSON.stringify({
+          number: process.env.ARTE_ICP_NUMBER,
+          domains: process.env.ARTE_ICP_DOMAINS,
+        }).replace(/</g, '\\u003c')};` }
+      : { src: '/scripts/arte-icp.js' },
   ],
 
   //================ pro 插件配置 =================
