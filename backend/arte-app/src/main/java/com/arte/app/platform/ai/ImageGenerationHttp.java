@@ -1,6 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.infrastructure.http.GenerationException;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.app.platform.persistence.PlatformJson;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -63,13 +64,21 @@ final class ImageGenerationHttp {
     }
 
     Mono<Boolean> authorized(ConnectionDefinition connection, long expected) {
+        return allowedRevision(connection).map(revision -> revision == expected);
+    }
+
+    /** 已受理的原任务只允许查询，仍须按当前名单检查固定的 API 来源。 */
+    Mono<Boolean> authorizedForPoll(ConnectionDefinition connection) {
+        return allowedRevision(connection).hasElement();
+    }
+
+    private Mono<Long> allowedRevision(ConnectionDefinition connection) {
         HttpEgressPolicy policy = controlled.getIfAvailable();
         if (policy == null) {
             return Mono.error(new Rejected("MEDIA_EGRESS_NOT_ALLOWED", false));
         }
         return policy.requireAllowedRevision(connection.endpoint(), Schedulers.boundedElastic(),
-                        () -> new Rejected("MEDIA_EGRESS_NOT_ALLOWED", false), () -> new Rejected("MEDIA_EGRESS_CHANGED", false))
-                .map(revision -> revision == expected);
+                        () -> new Rejected("MEDIA_EGRESS_NOT_ALLOWED", false), () -> new Rejected("MEDIA_EGRESS_CHANGED", false));
     }
 
     Mono<Reply> start(ConnectionDefinition connection, String model, MediaRequest request, ExecutionContext context) {
@@ -96,6 +105,8 @@ final class ImageGenerationHttp {
         }
         URI uri = URI.create(connection.endpoint() + "/tasks/" + taskId);
         return credentials.resolve(connection.credential(), context)
+                .onErrorMap(error -> error instanceof GenerationException && "CREDENTIAL_NOT_AVAILABLE".equals(error.getMessage()),
+                        error -> new Rejected("MEDIA_CREDENTIAL_UNAVAILABLE", false))
                 .switchIfEmpty(Mono.error(new Rejected("MEDIA_CREDENTIAL_UNAVAILABLE", false)))
                 .flatMap(secret -> exchange(controlled.getIfAvailable(), uri, HttpMethod.GET, null, secret.token(), false, 64 * 1024,
                         connection.connectTimeout(), Duration.ofSeconds(15)))

@@ -10,8 +10,13 @@ import java.net.URI;
 import java.util.List;
 import java.util.Locale;
 
-/** 仅供 DashScope 结果下载。策略快照和所有可持久化的错误均不含签名地址。 */
+/** DashScope 原任务查询状态和结果下载策略。策略快照和所有可持久化的错误均不含签名地址。 */
 final class ResultEgress {
+    static final String QUERY_AUTHORIZATION = "WAITING_QUERY_AUTHORIZATION";
+    static final String QUERY_CREDENTIAL = "WAITING_QUERY_CREDENTIAL";
+    static final String QUERY_RETRY = "RETRYING_QUERY";
+    static final List<String> QUERY_STATES = List.of(QUERY_AUTHORIZATION, QUERY_CREDENTIAL, QUERY_RETRY);
+
     private ResultEgress() {}
 
     static Mono<EgressPolicyView> policy(DatabaseClient db, PlatformJson json) {

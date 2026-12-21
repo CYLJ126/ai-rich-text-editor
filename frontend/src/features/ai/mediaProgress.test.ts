@@ -13,9 +13,11 @@ it('explains queue time, policy review and download retries separately', () => {
   expect(waiting).toContain('保存截止时间');
   expect(waiting).toContain('无需重新生成');
   expect(mediaProgressText({...state, activeMediaStage: 'RETRYING_DOWNLOAD'})).toContain('重试下载');
+  expect(mediaProgressText({...state, activeMediaStage: 'RETRYING_QUERY'})).toContain('重试查询');
 });
 
-it.each(['SAVING', 'WAITING_DOWNLOAD_POLICY', 'RETRYING_DOWNLOAD'])('uses the server deadline for %s in both views', activeMediaStage => {
+it.each(['SAVING', 'WAITING_DOWNLOAD_POLICY', 'RETRYING_DOWNLOAD', 'WAITING_QUERY_AUTHORIZATION',
+  'WAITING_QUERY_CREDENTIAL', 'RETRYING_QUERY'])('uses the server deadline for %s in both views', activeMediaStage => {
   const progress = {...state, activeMediaStage};
   const deadline = state.mediaProgress.saveUntil;
   const expired = '图片保存已超时，正在处理任务及费用';
@@ -32,6 +34,7 @@ it('keeps non-saving stages independent of the save deadline', () => {
 });
 
 it('distinguishes a never-sent request from a generated but unavailable image', () => {
+  expect(mediaFailureText('MEDIA_AUTHORIZATION_CHANGED')).toContain('未发送');
   expect(mediaFailureText('MEDIA_QUEUE_TIMED_OUT')).toContain('未发送');
   expect(mediaFailureText('MEDIA_RESULT_UNAVAILABLE')).toContain('可能已计费');
   expect(mediaFailureText('MEDIA_DOWNLOAD_TARGET_REJECTED')).toContain('安全校验');

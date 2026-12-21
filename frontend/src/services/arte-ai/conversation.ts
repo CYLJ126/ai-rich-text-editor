@@ -121,7 +121,8 @@ const executionStateSchema: z.ZodType<ConversationExecutionState> = z.object({
   observedAt: z.iso.datetime({offset: true}),
   activeMediaInvocationId: z.string().trim().min(1).max(256).nullish(),
   activeMediaStage: z.enum(['QUEUED', 'GENERATING', 'REMOTE_PENDING', 'REMOTE_RUNNING', 'SAVING', 'REMOTE_RECONCILING',
-    'WAITING_DOWNLOAD_POLICY', 'RETRYING_DOWNLOAD']).nullish(),
+    'WAITING_DOWNLOAD_POLICY', 'RETRYING_DOWNLOAD', 'WAITING_QUERY_AUTHORIZATION', 'WAITING_QUERY_CREDENTIAL',
+    'RETRYING_QUERY']).nullish(),
   mediaProgress: z.object({
     blockedOrigin: z.string().regex(/^https:\/\/[a-z0-9.-]+$/).nullish(),
     saveUntil: z.number().int().nonnegative().nullish(), acceptedAt: z.number().int().nonnegative(),

@@ -33,6 +33,12 @@ it('preserves the distinct image invocation and stage until the server clears th
   expect((await getConversationExecutionState(query)).body.data).toEqual(complete);
 });
 
+it.each(['WAITING_QUERY_AUTHORIZATION', 'WAITING_QUERY_CREDENTIAL', 'RETRYING_QUERY'])('accepts original task stage %s', async activeMediaStage => {
+  const waiting = {...state, activeMediaInvocationId: 'image', activeMediaStage};
+  vi.mocked(request).mockResolvedValue(response(waiting));
+  expect((await getConversationExecutionState(query)).body.data).toEqual(waiting);
+});
+
 it('keeps download progress and rejects signed addresses in the state projection', async () => {
   const blocked = {...state, activeMediaInvocationId: 'image', activeMediaStage: 'WAITING_DOWNLOAD_POLICY',
     mediaProgress: {acceptedAt: 100, saveUntil: 500, blockedOrigin: 'https://dashscope-result.oss-cn.aliyuncs.com'}};

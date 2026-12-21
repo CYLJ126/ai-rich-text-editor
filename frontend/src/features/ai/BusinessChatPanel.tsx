@@ -1,4 +1,4 @@
-import {mediaFailureText, mediaProgressText} from './mediaProgress';
+import {mediaFailureText, mediaProgressText, mediaWaitingForAccess} from './mediaProgress';
 import './chatPanels.css';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -1303,7 +1303,7 @@ export default function BusinessChatPanel({
                 </div>)
                 : invocation?.status?.kind === 'MEDIA' ?
                   <Flex align="center" gap={8} className="ai-reply-placeholder" role="status">
-                    {!mediaTerminal && !(id === mediaId && chat.mediaDisplay?.activeMediaStage === 'WAITING_DOWNLOAD_POLICY') && <Spin size="small" aria-hidden="true"/>}
+                    {!mediaTerminal && !(id === mediaId && mediaWaitingForAccess(chat.mediaDisplay?.activeMediaStage)) && <Spin size="small" aria-hidden="true"/>}
                     <Typography.Text>{invocation.status.state === 'UNKNOWN'
                       ? '生成结果和费用待核对' : mediaFailureText(invocation.status.error?.code)
                         ?? (invocation.status.state === 'TIMED_OUT' ? '排队超时，未发送至供应商'
@@ -1552,7 +1552,7 @@ export default function BusinessChatPanel({
                                 options={selectedMedia.budgetRefs.map(value => ({value, label: value}))}/>}
                       {mediaId && <Flex align="center" gap={8} role="status">
                         {chat.mediaDisplay?.activeMediaStage !== 'REMOTE_RECONCILING'
-                          && chat.mediaDisplay?.activeMediaStage !== 'WAITING_DOWNLOAD_POLICY' && <Spin size="small" aria-hidden="true"/>}
+                          && !mediaWaitingForAccess(chat.mediaDisplay?.activeMediaStage) && <Spin size="small" aria-hidden="true"/>}
                         <Typography.Text type="secondary">{mediaProgressText(chat.mediaDisplay, true)}</Typography.Text>
                       </Flex>}
                       {mediaId && writable && chat.executionState?.activeMediaStage === 'QUEUED' &&

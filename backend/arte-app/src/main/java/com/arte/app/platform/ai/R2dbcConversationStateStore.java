@@ -538,6 +538,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     private record MediaDisplay(String id, Invocation.State state, String phase, Long observeUntil, String delivery,
                                 ConversationExecutionState.MediaProgress progress) {
         private String label(Instant now) {
+            if (delivery != null && ResultEgress.QUERY_STATES.contains(delivery)) return delivery;
             if ("SUCCEEDED".equals(phase)) {
                 if ("WAITING_POLICY".equals(delivery)) return "WAITING_DOWNLOAD_POLICY";
                 if ("RETRYING".equals(delivery)) return "RETRYING_DOWNLOAD";

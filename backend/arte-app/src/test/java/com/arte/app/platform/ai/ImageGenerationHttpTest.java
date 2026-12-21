@@ -1,14 +1,19 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ai.infrastructure.http.GenerationException;
 import com.arte.ai.infrastructure.http.GenerationJson;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.ai.infrastructure.provider.ImageGenerationRoute;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.execution.Usage;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import reactor.core.publisher.Mono;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -19,6 +24,37 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/12/3 13:25 ✾
  */
 class ImageGenerationHttpTest {
+    @Test
+    void pollDistinguishesDeniedCredentialsFromTemporaryAuthorityFailure() {
+        var connection = new ConnectionDefinition(new DefinitionRef("connection", "qwen-ai", "1"),
+                "qwen", ImageGenerationRoute.QWEN_PROTOCOL, URI.create("https://dashscope.aliyuncs.com/api/v1"),
+                null, ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(10), 65536);
+        var denied = new ImageGenerationHttp((ref, context) -> Mono.error(GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE")),
+                null, null, null);
+        assertEquals("MEDIA_CREDENTIAL_UNAVAILABLE", assertThrows(ImageGenerationHttp.Rejected.class,
+                () -> denied.poll(connection, "original", null).block()).getMessage());
+        var unavailable = GenerationException.transientBeforeSend("CREDENTIAL_AUTHORITY_UNAVAILABLE");
+        var retry = new ImageGenerationHttp((ref, context) -> Mono.error(unavailable), null, null, null);
+        assertSame(unavailable, assertThrows(GenerationException.class, () -> retry.poll(connection, "original", null).block()));
+    }
+
+    @Test
+    void onlyAnOriginalTaskCanUseANewerPolicyThatStillAllowsItsApi() {
+        var connection = new ConnectionDefinition(new DefinitionRef("connection", "qwen-ai", "1"),
+                "qwen", ImageGenerationRoute.QWEN_PROTOCOL, URI.create("https://dashscope.aliyuncs.com/api/v1"),
+                null, ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(10), 65536);
+        var origins = new java.util.ArrayList<>(List.of(URI.create("https://dashscope.aliyuncs.com")));
+        var factory = new DefaultListableBeanFactory();
+        factory.registerSingleton("policy", new HttpEgressPolicy(() -> origins, () -> 3L));
+        var http = new ImageGenerationHttp(null, null, null, factory.getBeanProvider(HttpEgressPolicy.class));
+        assertFalse(http.authorized(connection, 2).block());
+        assertTrue(http.authorized(connection, 3).block());
+        assertTrue(http.authorizedForPoll(connection).block());
+        origins.clear();
+        assertThrows(ImageGenerationHttp.Rejected.class, () -> http.authorizedForPoll(connection).block());
+        assertThrows(ImageGenerationHttp.Rejected.class, () -> http.authorized(connection, 3).block());
+    }
+
     @Test
     void onlyAnExplicitDownloadOriginAllowsTheSignedResult() {
         String origin = "https://dashscope-a717.oss-accelerate.aliyuncs.com";

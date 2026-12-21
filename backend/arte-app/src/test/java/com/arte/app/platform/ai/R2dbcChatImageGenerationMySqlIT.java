@@ -71,7 +71,7 @@ import static org.mockito.Mockito.*;
 class R2dbcChatImageGenerationMySqlIT {
     private static final Duration WAIT = Duration.ofSeconds(15);
 
-    private enum Scenario { SUCCESS, EXPIRED, MISSING_PRICE, BLOCKED, UNSAFE, QUEUE_TIMEOUT, TRANSIENT }
+    private enum Scenario { SUCCESS, EXPIRED, MISSING_PRICE, BLOCKED, UNSAFE, QUEUE_TIMEOUT, TRANSIENT, REVOKED, CREDENTIAL, QUERY_ERROR, STALE_SEND }
 
     @ParameterizedTest
     @EnumSource(Scenario.class)
@@ -133,6 +133,7 @@ class R2dbcChatImageGenerationMySqlIT {
                         Set.of(com.arte.core.constant.platform.PlatformActions.MODEL_USE))));
         when(catalog.rate(eq(rate), any())).thenReturn(Mono.just(new RateDefinition(rate, null, null, null, tariff)));
         when(remote.authorized(connection, 1)).thenReturn(Mono.just(true));
+        when(remote.authorizedForPoll(connection)).thenReturn(Mono.just(true));
         when(remote.start(eq(connection), eq(binding.remoteOperation()), any(), any()))
                 .thenReturn(Mono.just(new ImageGenerationHttp.Reply("original-task", "PENDING", null, null, Usage.unknown(), null)));
         ArtifactRef artifact = new ArtifactRef(UUID.randomUUID().toString(), "1", "image/png", "b".repeat(64), 4);
@@ -174,6 +175,15 @@ class R2dbcChatImageGenerationMySqlIT {
             verify(remote, never()).start(any(), anyString(), any(), any());
             return;
         }
+        if (scenario == Scenario.STALE_SEND) {
+            when(remote.authorized(connection, 1)).thenReturn(Mono.just(false));
+            service.dispatch(send, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT);
+            assertEquals("MEDIA_AUTHORIZATION_CHANGED", lookups.find(owner, execution).block(WAIT).error().code());
+            verify(remote, never()).start(any(), anyString(), any(), any());
+            verify(remote, never()).authorizedForPoll(any());
+            assertTrue(outbox.acknowledge(send).block(WAIT).successful());
+            return;
+        }
         assertThrows(DispatchDeferredException.class, () -> service.dispatch(send, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT));
         outbox.defer(send, Duration.ZERO).block(WAIT);
         assertEquals("REMOTE_PENDING", conversations.conversationExecutionState(owner, chat).block(WAIT).activeMediaStage());
@@ -183,7 +193,13 @@ class R2dbcChatImageGenerationMySqlIT {
         assertEquals(1, conversations.recentChatTurns(owner, chat, 2, 10).block(WAIT).size());
         OutboxMessage poll = outbox.claim(OutboxMessage.Kind.DISPATCH, "worker-two", Duration.ofMinutes(1), 32).block(WAIT)
                 .stream().filter(found -> execution.equals(found.invocationId())).findFirst().orElseThrow();
-        if (scenario == Scenario.BLOCKED || scenario == Scenario.UNSAFE || scenario == Scenario.TRANSIENT) {
+        String queryStage = switch (scenario) {
+            case REVOKED -> "WAITING_QUERY_AUTHORIZATION";
+            case CREDENTIAL -> "WAITING_QUERY_CREDENTIAL";
+            case QUERY_ERROR -> "RETRYING_QUERY";
+            default -> null;
+        };
+        if (scenario == Scenario.BLOCKED || scenario == Scenario.UNSAFE || scenario == Scenario.TRANSIENT || queryStage != null) {
             String origin = "https://dashscope-a717.oss-accelerate.aliyuncs.com";
             var url = URI.create(origin + "/image.png?signature=secret");
             when(remote.poll(eq(connection), eq("original-task"), any())).thenReturn(Mono.just(
@@ -198,7 +214,7 @@ class R2dbcChatImageGenerationMySqlIT {
                 return;
             }
             long revision = ResultEgress.policy(database, new PlatformJson()).block(WAIT).version();
-            boolean blocked = scenario == Scenario.BLOCKED;
+            boolean blocked = scenario != Scenario.TRANSIENT;
             when(remote.download(url)).thenReturn(Mono.error(blocked ? new ResultEgress.Blocked(origin, revision)
                     : new ImageGenerationHttp.Rejected("MEDIA_PROVIDER_TRANSPORT", true)), Mono.just(new byte[4]));
             assertThrows(DispatchDeferredException.Persisted.class, () ->
@@ -212,9 +228,36 @@ class R2dbcChatImageGenerationMySqlIT {
             assertTrue(outbox.claim(OutboxMessage.Kind.DISPATCH, "other", Duration.ofMinutes(1), 32).block(WAIT)
                     .stream().noneMatch(found -> execution.equals(found.invocationId())));
             ResultEgress.wake(database, List.of(origin)).block(WAIT);
+            // 放行前修改过 API 名单，旧版本不能再用于生成，但仍可按当前策略查原任务。
+            when(remote.authorized(connection, 1)).thenReturn(Mono.just(false));
             if (!blocked) {
                 assertEquals(1L, database.sql("UPDATE arte_ai_outbox SET lease_until = 0 WHERE message_key=:id AND lease_until > 0")
                         .bind("id", poll.messageId()).fetch().rowsUpdated().block(WAIT));
+            }
+            if (queryStage != null) {
+                boolean revoked = scenario == Scenario.REVOKED;
+                if (revoked) {
+                    when(remote.authorizedForPoll(connection)).thenReturn(Mono.error(
+                            new ImageGenerationHttp.Rejected("MEDIA_EGRESS_NOT_ALLOWED", false)), Mono.just(true));
+                } else {
+                    String code = scenario == Scenario.CREDENTIAL ? "MEDIA_PROVIDER_HTTP_403" : "MEDIA_PROVIDER_TRANSPORT";
+                    when(remote.poll(eq(connection), eq("original-task"), any())).thenReturn(
+                            Mono.error(new ImageGenerationHttp.Rejected(code, false)),
+                            Mono.just(new ImageGenerationHttp.Reply("original-task", "SUCCEEDED", null, url, Usage.unknown(), 1)));
+                }
+                var denied = outbox.claim(OutboxMessage.Kind.DISPATCH, "worker-denied", Duration.ofMinutes(1), 32).block(WAIT)
+                        .stream().filter(found -> execution.equals(found.invocationId())).findFirst().orElseThrow();
+                assertThrows(DispatchDeferredException.Persisted.class, () ->
+                        service.dispatch(denied, ExecutionRuntimeContext.start(admitted.request().context())).block(WAIT));
+                var state = conversations.conversationExecutionState(owner, chat).block(WAIT);
+                assertEquals(queryStage, state.activeMediaStage());
+                assertEquals(waiting.mediaProgress().saveUntil(), state.mediaProgress().saveUntil());
+                assertNull(state.mediaProgress().blockedOrigin());
+                verify(remote, times(revoked ? 1 : 2)).poll(any(), eq("original-task"), any());
+                verify(remote, times(1)).download(url);
+                assertEquals(zero, budgets.account(owner, account).block(WAIT).charged());
+                assertEquals(1L, database.sql("UPDATE arte_ai_outbox SET lease_until=0 WHERE message_key=:id AND lease_until>0")
+                        .bind("id", denied.messageId()).fetch().rowsUpdated().block(WAIT));
             }
             var retried = outbox.claim(OutboxMessage.Kind.DISPATCH, "worker-three", Duration.ofMinutes(1), 32).block(WAIT)
                     .stream().filter(found -> execution.equals(found.invocationId())).findFirst().orElseThrow();
@@ -223,7 +266,9 @@ class R2dbcChatImageGenerationMySqlIT {
             assertNull(conversations.conversationExecutionState(owner, chat).block(WAIT).activeMediaInvocationId());
             assertTrue(outbox.acknowledge(retried).block(WAIT).successful());
             verify(remote, times(1)).start(any(), anyString(), any(), any());
-            verify(remote, times(2)).poll(any(), eq("original-task"), any());
+            verify(remote, times(queryStage == null || scenario == Scenario.REVOKED ? 2 : 3)).poll(any(), eq("original-task"), any());
+            assertEquals(1L, database.sql("SELECT COUNT(*) FROM arte_ai_settlement s JOIN arte_ai_reservation r ON r.id_key=s.reservation_key WHERE r.invocation_key=:id")
+                    .bind("id", key(execution)).mapValue(Long.class).one().block(WAIT));
             assertEquals(price, budgets.account(owner, account).block(WAIT).charged());
             return;
         }

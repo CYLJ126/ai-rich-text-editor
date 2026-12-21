@@ -976,6 +976,21 @@ function renderImageTurn(state: 'RUNNING' | 'UNKNOWN' | 'SUCCEEDED') {
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>);
 }
 
+it.each([
+  ['WAITING_QUERY_AUTHORIZATION', '原任务查询授权未通过'],
+  ['WAITING_QUERY_CREDENTIAL', '原任务查询凭据或权限异常'],
+])('explains %s without showing a download in progress', async (activeMediaStage, message) => {
+  vi.mocked(api.getConversationExecutionState).mockResolvedValue(result({
+    conversationId: conversation.conversationId, version: conversation.version, activeExecution: null,
+    activeMediaInvocationId: 'image-invocation', activeMediaStage, observedAt: '2026-01-01T00:00:30Z',
+  }));
+  renderImageTurn('RUNNING');
+  await waitFor(() => expect(screen.getAllByText(new RegExp(message))).toHaveLength(2));
+  expect(screen.getByText(/无需重新生成/)).toBeVisible();
+  expect(screen.queryByText(/重试下载/)).not.toBeInTheDocument();
+  expect(document.querySelector('.ai-reply-placeholder .ant-spin')).toBeNull();
+});
+
 it('keeps the image stage during history refresh and reports an overdue save in both places', async () => {
   const saving = {
     conversationId: conversation.conversationId, version: conversation.version, activeExecution: null,

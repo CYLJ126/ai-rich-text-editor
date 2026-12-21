@@ -280,22 +280,26 @@ final class R2dbcChatImageGeneration implements ChatMedia {
         ExecutionContext read = new ExecutionContext(actor.executionId(), actor.traceId(), actor.authorization(), deadline,
                 null, actor.budgetRef(), actor.releaseRef(), actor.idempotencyKey());
         Duration interval = now.isBefore(task.observeUntil()) ? POLL_INTERVAL : RECONCILE_INTERVAL;
-        return verify(invocation, read).singleOptional().flatMap(target -> {
+        return verify(invocation, read, task).singleOptional().flatMap(target -> {
             if (target.isEmpty()) {
-                return delay(interval);
+                return deferQuery(work, task, ResultEgress.QUERY_AUTHORIZATION, RECONCILE_INTERVAL);
             }
             return remote.poll(target.get().connection(), task.id(), target.get().context()).materialize().flatMap(signal -> {
                 if (!signal.isOnNext()) {
-                    if (task.saveUntil() == null && signal.getThrowable() instanceof ImageGenerationHttp.Rejected rejected
-                            && "MEDIA_PROVIDER_HTTP_404".equals(rejected.getMessage())) {
+                    String code = signal.getThrowable() instanceof ImageGenerationHttp.Rejected rejected ? rejected.getMessage() : "";
+                    if (task.saveUntil() == null && "MEDIA_PROVIDER_HTTP_404".equals(code)) {
                         return complete(work, invocation, attempt, Invocation.State.UNKNOWN, "MEDIA_RESULT_UNKNOWN", Usage.unknown(), null, null);
                     }
-                    return delay(interval);
+                    return switch (code) {
+                        case "MEDIA_CREDENTIAL_UNAVAILABLE", "MEDIA_PROVIDER_HTTP_401", "MEDIA_PROVIDER_HTTP_403" ->
+                                deferQuery(work, task, ResultEgress.QUERY_CREDENTIAL, RECONCILE_INTERVAL);
+                        default -> deferQuery(work, task, ResultEgress.QUERY_RETRY, interval);
+                    };
                 }
                 ImageGenerationHttp.Reply reply = signal.get();
                 return observe(work, task, reply).flatMap(observed -> {
                     if (observed.saveUntil() != null && !"SUCCEEDED".equals(reply.phase())) {
-                        return delay(interval);
+                        return deferQuery(work, observed, ResultEgress.QUERY_RETRY, interval);
                     }
                     return switch (reply.phase()) {
                         case "FAILED", "CANCELED" -> complete(work, invocation, attempt,
@@ -330,7 +334,8 @@ final class R2dbcChatImageGeneration implements ChatMedia {
                             reply.usage(), charge(rate, reply.usage(), reported), null);
                 }
                 if (task != null && task.saveUntil() != null && clock.instant().isBefore(task.saveUntil())) {
-                    return park(work, task.saveUntil(), signal.getThrowable() instanceof ResultEgress.Blocked blocked ? blocked : null);
+                    return park(work, task.saveUntil(), "RETRYING", RECONCILE_INTERVAL,
+                            signal.getThrowable() instanceof ResultEgress.Blocked blocked ? blocked : null);
                 }
                 return complete(work, invocation, attempt, Invocation.State.FAILED, "MEDIA_RESULT_UNAVAILABLE", reply.usage(),
                         charge(rate, reply.usage(), reported), null);
@@ -343,18 +348,23 @@ final class R2dbcChatImageGeneration implements ChatMedia {
         });
     }
 
+    private Mono<Void> deferQuery(OutboxMessage work, Task task, String state, Duration interval) {
+        Instant until = task.saveUntil() == null ? task.reconcileUntil() : task.saveUntil();
+        return park(work, until, state, interval, null);
+    }
+
     /** 保存等待原因和归还执行槽必须一起提交，放行只提前下一次原任务领取。 */
-    private Mono<Void> park(OutboxMessage work, Instant until, ResultEgress.Blocked blocked) {
+    private Mono<Void> park(OutboxMessage work, Instant until, String retryState, Duration interval, ResultEgress.Blocked blocked) {
         Mono<Long> policy = blocked == null ? Mono.just(-1L) : ResultEgress.lockVersion(database);
         return transactions.required(() -> policy.flatMap(version -> outbox.requireClaim(work).then(Mono.defer(() -> {
             boolean wait = blocked != null && blocked.version == version;
-            Instant due = wait ? until : sooner(until, clock.instant().plusSeconds(blocked == null ? 30 : 0));
+            Instant due = wait ? until : sooner(until, clock.instant().plus(blocked == null ? interval : Duration.ZERO));
             var update = database.sql("""
                     INSERT INTO arte_ai_media_delivery (invocation_key, provider_id, delivery_state, origin, policy_version)
                     VALUES (:call, 'qwen', :state, :origin, :version) AS incoming
                     ON DUPLICATE KEY UPDATE delivery_state = incoming.delivery_state, origin = incoming.origin,
                                             policy_version = incoming.policy_version
-                    """).bind("call", key(work.invocationId())).bind("state", wait ? "WAITING_POLICY" : "RETRYING");
+                    """).bind("call", key(work.invocationId())).bind("state", wait ? "WAITING_POLICY" : retryState);
             update = wait ? update.bind("origin", blocked.origin).bind("version", version)
                     : update.bindNull("origin", String.class).bindNull("version", Long.class);
             return update.then().then(outbox.deferUntil(work, due)).flatMap(R2dbcChatImageGeneration::applied);
@@ -417,6 +427,10 @@ final class R2dbcChatImageGeneration implements ChatMedia {
     }
 
     private Mono<Target> verify(Invocation invocation, ExecutionContext actor) {
+        return verify(invocation, actor, null);
+    }
+
+    private Mono<Target> verify(Invocation invocation, ExecutionContext actor, Task original) {
         if (!enabled || !clock.instant().isBefore(actor.deadline())) {
             return Mono.empty();
         }
@@ -429,7 +443,8 @@ final class R2dbcChatImageGeneration implements ChatMedia {
                                 && spend.destinationDigest().equals(ExecutionOptions.SpendLimit.destination(entitlement.binding(), entitlement.connection())))
                         .flatMap(entitlement -> catalog.rate(spend.rate(), current)
                                 .filter(rate -> rate.image() != null && spend.maximum().equals(rate.image().maximum()))
-                                .flatMap(rate -> remote.authorized(entitlement.connection(), spend.egressRevision()).filter(Boolean::booleanValue)
+                                .flatMap(rate -> (original == null ? remote.authorized(entitlement.connection(), spend.egressRevision())
+                                        : remote.authorizedForPoll(entitlement.connection())).filter(Boolean::booleanValue)
                                         .map(allowed -> new Target(current, entitlement.binding(), entitlement.connection(), rate.image())))))
                 .onErrorResume(AdmissionException.class, rejected -> Mono.empty())
                 .onErrorResume(org.springframework.security.access.AccessDeniedException.class, rejected -> Mono.empty())
@@ -481,7 +496,12 @@ final class R2dbcChatImageGeneration implements ChatMedia {
                             """).bind("phase", saveUntil == null ? reply.phase() : "SUCCEEDED").bind("time", now.toEpochMilli())
                     .bind("call", key(work.invocationId())).bind("task", previous.id());
             update = reported == null ? update.bindNull("images", Integer.class) : update.bind("images", reported);
-            return (saveUntil == null ? update.bindNull("save", Long.class) : update.bind("save", saveUntil.toEpochMilli())).then().thenReturn(next);
+            return (saveUntil == null ? update.bindNull("save", Long.class) : update.bind("save", saveUntil.toEpochMilli())).then()
+                    .then(database.sql("""
+                            DELETE FROM arte_ai_media_delivery WHERE invocation_key = :id
+                              AND delivery_state IN (:states)
+                            """).bind("id", key(work.invocationId())).bind("states", ResultEgress.QUERY_STATES).then())
+                    .thenReturn(next);
         }));
     }
 

@@ -15,7 +15,7 @@ create table if not exists arte_ai_media_delivery
 (
     invocation_key char(64) not null primary key comment '唯一原调用哈希',
     provider_id varchar(64) not null comment '下载协议供应商',
-    delivery_state varchar(32) not null comment 'WAITING_POLICY 或 RETRYING',
+    delivery_state varchar(32) not null comment 'WAITING_POLICY 等待下载放行，RETRYING 重试下载，WAITING_QUERY_AUTHORIZATION 等待查询授权，WAITING_QUERY_CREDENTIAL 等待凭据，RETRYING_QUERY 重试查询',
     origin varchar(255) null comment '被拦截的规范 HTTPS 来源，不含路径及查询参数',
     policy_version bigint null comment '拦截时下载策略版本',
     index idx_delivery_wait (provider_id, delivery_state, origin),

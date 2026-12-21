@@ -1,15 +1,27 @@
 import type {ConversationExecutionState} from '@/services/arte-ai/types';
 
+export function mediaWaitingForAccess(stage?: string | null) {
+  return stage === 'WAITING_DOWNLOAD_POLICY' || stage === 'WAITING_QUERY_AUTHORIZATION' || stage === 'WAITING_QUERY_CREDENTIAL';
+}
+
 export function mediaProgressText(state?: ConversationExecutionState | null, compact = false) {
   const detail = state?.mediaProgress;
   const stage = state?.activeMediaStage;
   if (state && detail?.saveUntil != null && Date.parse(state.observedAt) >= detail.saveUntil
-    && (stage === 'SAVING' || stage === 'WAITING_DOWNLOAD_POLICY' || stage === 'RETRYING_DOWNLOAD')) {
+    && (stage === 'SAVING' || mediaWaitingForAccess(stage) || stage === 'RETRYING_DOWNLOAD' || stage === 'RETRYING_QUERY')) {
     return '图片保存已超时，正在处理任务及费用';
   }
   const until = detail?.saveUntil ? new Date(detail.saveUntil).toLocaleString() : '';
   const limit = until ? `保存截止时间为 ${until}。` : '';
   switch (stage) {
+    case 'WAITING_QUERY_AUTHORIZATION':
+      if (compact) return '原任务查询授权未通过';
+      return `原任务查询授权未通过。请核对模型使用权限、费率和模型 API 白名单。系统会自动复查，无需重新生成。${limit}`;
+    case 'WAITING_QUERY_CREDENTIAL':
+      if (compact) return '原任务查询凭据或权限异常';
+      return `原任务查询凭据或权限异常。请核对供应商连接的凭据和任务访问权限。系统会自动复查，无需重新生成。${limit}`;
+    case 'RETRYING_QUERY':
+      return `暂时无法查询供应商原任务，正在重试查询。${limit}`;
     case 'WAITING_DOWNLOAD_POLICY':
       if (compact) return '图片已生成，等待平台放行下载';
       return `图片已生成，等待平台管理员放行下载来源${detail?.blockedOrigin ? ` ${detail.blockedOrigin}` : ''}。请在「模型配置 → 平台出口策略 → 结果下载白名单」审核。${limit}放行后自动重试保存，无需重新生成。`;
@@ -30,6 +42,8 @@ export function mediaProgressText(state?: ConversationExecutionState | null, com
 
 export function mediaFailureText(code?: string) {
   switch (code) {
+    case 'MEDIA_AUTHORIZATION_CHANGED':
+      return '生图授权或配置已变更，未发送至供应商。请核对模型权限和模型 API 白名单。';
     case 'MEDIA_DOWNLOAD_TARGET_REJECTED':
       return '下载地址或响应未通过安全校验，图片未保存。请核对原任务费用。';
     case 'MEDIA_RESULT_UNAVAILABLE':
