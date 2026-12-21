@@ -1,5 +1,6 @@
 import {
-  CloseOutlined, CopyOutlined, DownOutlined, ExpandOutlined, LeftOutlined, RightOutlined, ZoomInOutlined, ZoomOutOutlined
+  CheckOutlined, ColumnHeightOutlined, CopyOutlined, DownOutlined, ExpandOutlined, LeftOutlined, RightOutlined,
+  UpOutlined, VerticalAlignMiddleOutlined, ZoomInOutlined, ZoomOutOutlined
 } from '@ant-design/icons';
 import {Button, Flex, Modal, Select, Tooltip} from 'antd';
 import {useEffect, useMemo, useRef, useState} from 'react';
@@ -36,29 +37,32 @@ interface Slide {
   artifact: ChatImageArtifact;
 }
 
-export default function ChatImagePreview({cache, groups, initial, docked, selectedImage, onClose, onUse, useDisabled}: {
+type PreviewProps = {
   cache: ChatImageCache;
   groups: ChatImageGroup[];
   initial: ChatImageSelection;
-  docked: boolean;
   selectedImage?: {artifactId: string; version: number};
-  onClose: () => void;
-  onUse?: (slide: Slide) => void;
+  onUse?: (artifact: ChatImageArtifact, selection: ChatImageSelection) => void;
   useDisabled?: boolean;
-}) {
+} & ({docked: true; onFullPreview: (selection: ChatImageSelection) => void} | {docked: false; onClose: () => void});
+
+export default function ChatImagePreview(props: PreviewProps) {
+  const {cache, groups, initial, docked, selectedImage, onUse, useDisabled} = props;
   const [open, setOpen] = useState(true);
   const [selection, setSelection] = useState(initial);
   const [previous, setPrevious] = useState<{slide: Slide; position: number; count: number}>();
-  const [dockSize, setDockSize] = useState<'compact' | 'expanded' | 'collapsed'>('compact');
+  const [expanded, setExpanded] = useState(true);
+  const [folded, setFolded] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [viewport, setViewport] = useState({width: 0, height: 0});
   const stage = useRef<HTMLDivElement>(null);
   const touch = useRef<{x: number; y: number} | undefined>(undefined);
   const drag = useRef<{x: number; y: number; left: number; top: number} | undefined>(undefined);
+  const moved = useRef(false);
   const surface = useRef<HTMLDivElement>(null);
   const {copyImage, copying} = useImageClipboard();
-  const collapsed = docked && (dockSize === 'collapsed' || keyboardOpen);
+  const collapsed = docked && (folded || keyboardOpen);
 
   const group = groups.find(group => group.turnId === selection.turnId && group.source === selection.source);
   const selectedVersion = group?.versions.find(version => version.id === selection.versionId);
@@ -114,7 +118,7 @@ export default function ChatImagePreview({cache, groups, initial, docked, select
     observer.observe(node);
     measure();
     return () => observer.disconnect();
-  }, [docked, dockSize, collapsed]);
+  }, [collapsed]);
 
   useEffect(() => {
     if (!docked || !window.visualViewport) return;
@@ -157,8 +161,9 @@ export default function ChatImagePreview({cache, groups, initial, docked, select
                                 disabled={!hasDisplayed || zoom >= 6} onClick={() => setZoom(Math.min(6, zoom + 0.25))}/></Tooltip>
     <Tooltip title="复制图片"><Button type="text" size="small" icon={<CopyOutlined/>} aria-label="复制图片"
                                   disabled={!hasDisplayed} loading={copying} onClick={() => content && void copyImage(content.blob)}/></Tooltip>
-    {onUse && displayed?.slide.selection.source === 'generated' &&
-      <Button size="small" disabled={useDisabled || applied || !hasDisplayed} onClick={() => onUse(displayed.slide)}>
+    {onUse && displayed?.slide.selection.source === 'generated' && !(docked && applied) &&
+      <Button size="small" disabled={useDisabled || applied || !hasDisplayed}
+              onClick={() => onUse(displayed.slide.artifact, displayed.slide.selection)}>
         {applied ? '已加入本轮' : selectedImage ? '替换本轮图片' : '用于下一轮提问'}
       </Button>}
   </div>;
@@ -181,22 +186,34 @@ export default function ChatImagePreview({cache, groups, initial, docked, select
           touch.current = undefined;
           if (start && end && !event.touches.length) {
             const delta = end.clientX - start.x;
-            if (Math.abs(delta) >= 40 && Math.abs(delta) > Math.abs(end.clientY - start.y)) move(delta > 0 ? -1 : 1);
+            if (Math.abs(delta) >= 40 && Math.abs(delta) > Math.abs(end.clientY - start.y)) {
+              moved.current = true;
+              move(delta > 0 ? -1 : 1);
+            }
           }
         }}
         onPointerDown={event => {
+          moved.current = false;
           if (zoom <= 1 || event.pointerType === 'touch' || event.button !== 0) return;
           const node = event.currentTarget;
           drag.current = {x: event.clientX, y: event.clientY, left: node.scrollLeft, top: node.scrollTop};
-          node.setPointerCapture(event.pointerId);
+          const target = (event.target as HTMLElement).closest('button') ?? node;
+          target.setPointerCapture(event.pointerId);
         }}
         onPointerMove={event => {
           if (!drag.current) return;
+          if (Math.hypot(event.clientX - drag.current.x, event.clientY - drag.current.y) > 4) moved.current = true;
           event.currentTarget.scrollLeft = drag.current.left + drag.current.x - event.clientX;
           event.currentTarget.scrollTop = drag.current.top + drag.current.y - event.clientY;
         }}
         onLostPointerCapture={() => { drag.current = undefined; }}>
-        <div className="ai-image-viewer-canvas">{image}</div>
+        <div className="ai-image-viewer-canvas">
+          {props.docked && hasDisplayed ?
+            <button type="button" className="ai-history-image-trigger" aria-label="完整预览参考图片" aria-haspopup="dialog"
+                    onClick={event => {
+                      if (!event.detail || !moved.current) props.onFullPreview(displayed.slide.selection);
+                    }}>{image}</button> : image}
+        </div>
       </div>
       {(!loading.content || !requested) && <div className="ai-image-viewer-feedback" role="status">
         {!requested ? '此图片暂不可用。' : loading.failed ? '图片暂时无法读取。' : `正在打开第 ${index + 1} 张图…`}
@@ -215,21 +232,31 @@ export default function ChatImagePreview({cache, groups, initial, docked, select
     </Flex>}
   </div>;
 
-  return docked ? <section className="ai-image-viewer-dock" aria-label="提问参考图片"
-    data-expanded={dockSize === 'expanded' && !collapsed || undefined}>
+  return props.docked ? <section className="ai-image-viewer-dock" aria-label="提问参考图片"
+    data-expanded={expanded && !collapsed || undefined}>
     <div className="ai-image-viewer-dock-header">
       {collapsed && hasDisplayed && <img src={content.url} alt="聊天图片"/>}
-      <span>提问参考图片</span>
-      <Button type="text" size="small" icon={collapsed || dockSize === 'compact' ? <ExpandOutlined aria-hidden/> : <DownOutlined aria-hidden/>}
-        disabled={keyboardOpen} onClick={() => setDockSize(collapsed || dockSize === 'compact' ? 'expanded' : 'compact')}>
-        {dockSize === 'expanded' && !collapsed ? '缩小预览' : '展开大图'}
-      </Button>
-      {!collapsed && <Button type="text" size="small" onClick={() => setDockSize('collapsed')}>收起图片</Button>}
-      <Button type="text" size="small" icon={<CloseOutlined/>} aria-label="关闭参考图预览" onClick={onClose}/>
+      <strong>提问参考图</strong>
+      {applied && hasDisplayed && <span className="ai-image-viewer-applied"><CheckOutlined aria-hidden/>已加入本轮</span>}
+      <div className="ai-image-viewer-actions">
+        {!collapsed && <Button type="text" size="small" aria-expanded={expanded}
+          icon={expanded ? <VerticalAlignMiddleOutlined aria-hidden/> : <ColumnHeightOutlined aria-hidden/>}
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? '缩小预览' : '放大预览'}
+        </Button>}
+        <Button type="text" size="small" icon={<ExpandOutlined aria-hidden/>} aria-haspopup="dialog"
+                disabled={!hasDisplayed} onClick={() => displayed && props.onFullPreview(displayed.slide.selection)}>
+          完整预览
+        </Button>
+        <Button type="text" size="small" icon={collapsed ? <UpOutlined aria-hidden/> : <DownOutlined aria-hidden/>}
+                aria-expanded={!collapsed} disabled={keyboardOpen} onClick={() => setFolded(!folded)}>
+          {collapsed ? '展开' : '收起'}
+        </Button>
+      </div>
     </div>
     {!collapsed && viewer}
   </section> : <Modal title="图片预览" open={open} centered width="min(1440px, calc(100vw - 24px))"
-    className="ai-image-viewer-modal" footer={null} onCancel={() => setOpen(false)} afterClose={onClose}
+    className="ai-image-viewer-modal" footer={null} onCancel={() => setOpen(false)} afterClose={props.onClose}
     afterOpenChange={visible => { if (visible) surface.current?.focus(); }}>
     {viewer}
   </Modal>;

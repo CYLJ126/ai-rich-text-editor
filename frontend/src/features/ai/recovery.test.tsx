@@ -1035,6 +1035,10 @@ it.each([
 
 it('keeps the latest successful image in the chat and preserves the open gallery selection across regeneration', async () => {
   const turnId = 'image-turn';
+  const viewport = Object.assign(new EventTarget(), {height: 800});
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerHeight', 800);
+  vi.stubGlobal('innerWidth', 400);
   const invocationIds = ['original', 'second', 'latest'];
   let latestReady = false;
   let failedRerun = false;
@@ -1126,20 +1130,61 @@ it('keeps the latest successful image in the chat and preserves the open gallery
     const attachment = await screen.findByRole('button', {name: '查看图片 · 本会话生成图片'});
     expect(attachment.querySelector('img')).toHaveAttribute('src', 'blob:original-extra');
     expect(dock.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra');
-    expect(dock.getByRole('button', {name: '已加入本轮'})).toBeDisabled();
+    expect(dock.getByText('已加入本轮')).toBeVisible();
+    expect(dock.getByRole('button', {name: '缩小预览'})).toHaveAttribute('aria-expanded', 'true');
     const input = screen.getByRole('textbox', {name: '输入问题'});
     await waitFor(() => expect(input).toHaveFocus());
     fireEvent.change(input, {target: {value: '保留灯塔，换成白天'}});
-    fireEvent.click(dock.getByRole('button', {name: '展开大图'}));
+    fireEvent.click(dock.getByRole('button', {name: '缩小预览'}));
+    act(() => {
+      viewport.height = 450;
+      viewport.dispatchEvent(new Event('resize'));
+    });
+    expect(dock.getByRole('button', {name: '展开'})).toBeDisabled();
+    expect(input).toBeVisible();
+    act(() => {
+      viewport.height = 800;
+      viewport.dispatchEvent(new Event('resize'));
+    });
+    expect(dock.getByRole('button', {name: '放大预览'})).toBeVisible();
+    fireEvent.click(dock.getByRole('button', {name: '放大'}));
+    const zoom = dock.getByRole('button', {name: '适应窗口'}).textContent;
+    fireEvent.click(dock.getByRole('button', {name: '完整预览'}));
+    const full = within(await screen.findByRole('dialog'));
+    expect(full.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra');
+    fireEvent.click(full.getByRole('button', {name: '上一张图片'}));
+    expect(full.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original');
+    expect(attachment.querySelector('img')).toHaveAttribute('src', 'blob:original-extra');
+    fireEvent.keyDown(full.getByRole('img', {name: '聊天图片'}), {key: 'Escape', keyCode: 27});
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(dock.getByRole('button', {name: '适应窗口'}).textContent).toBe(zoom);
+    expect(dock.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original-extra');
+    fireEvent.click(dock.getByRole('button', {name: '放大预览'}));
     expect(input).toBeVisible();
     fireEvent.click(dock.getByRole('button', {name: '上一张图片'}));
     expect(dock.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original');
+    expect(dock.queryByText('已加入本轮')).not.toBeInTheDocument();
     expect(attachment.querySelector('img')).toHaveAttribute('src', 'blob:original-extra');
-    fireEvent.click(dock.getByRole('button', {name: '替换本轮图片'}));
-    expect(within(screen.getByRole('region', {name: '提问参考图片'})).getByRole('button', {name: '已加入本轮'})).toBeDisabled();
+    fireEvent.click(dock.getByRole('img', {name: '聊天图片'}));
+    const replacement = within(await screen.findByRole('dialog'));
+    expect(replacement.getByRole('img', {name: '聊天图片'})).toHaveAttribute('src', 'blob:original');
+    fireEvent.click(replacement.getByRole('button', {name: '替换本轮图片'}));
+    const updated = within(screen.getByRole('region', {name: '提问参考图片'}));
+    expect(updated.getByText('已加入本轮')).toBeVisible();
+    expect(updated.getByRole('button', {name: '缩小预览'})).toBeVisible();
     expect(input).toHaveValue('保留灯塔，换成白天');
-    fireEvent.click(screen.getByRole('button', {name: '关闭参考图预览'}));
-    expect(screen.getByRole('button', {name: '查看图片 · 本会话生成图片'})).toBeVisible();
+    fireEvent.click(updated.getByRole('button', {name: '收起'}));
+    expect(updated.getByRole('button', {name: '展开'})).toBeVisible();
+    expect(screen.getByRole('button', {name: '查看图片 · 本会话生成图片'}).querySelector('img')).toHaveAttribute('src', 'blob:original');
+    fireEvent.click(updated.getByRole('button', {name: '展开'}));
+    expect(updated.getByRole('button', {name: '缩小预览'})).toBeVisible();
+    fireEvent.click(updated.getByRole('button', {name: '下一张图片'}));
+    expect(updated.getByRole('button', {name: '替换本轮图片'})).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: '查看图片 · 本会话生成图片'}));
+    expect(within(screen.getByRole('region', {name: '提问参考图片'})).getByRole('img', {name: '聊天图片'}))
+      .toHaveAttribute('src', 'blob:original');
+    fireEvent.click(screen.getByRole('button', {name: '移除图片 · 本会话生成图片'}));
+    expect(screen.queryByRole('region', {name: '提问参考图片'})).not.toBeInTheDocument();
     expect(input).toHaveValue('保留灯塔，换成白天');
 
     mounted.unmount();

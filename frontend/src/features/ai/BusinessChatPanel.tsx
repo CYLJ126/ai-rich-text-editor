@@ -240,13 +240,14 @@ export default function BusinessChatPanel({
   const [acceptedRun, setAcceptedRun] = useState<string | null>(null);
   const [mediaBudgetChoice, setMediaBudgetChoice] = useState<{modelKey: string; budget: string}>();
   const [attachmentReview, setAttachmentReview] = useState<{ clientId: string }>();
-  const [imagePreview, setImagePreview] = useState<{id: number; initial: ChatImageSelection; docked: boolean}>();
-  const imagePreviewSequence = useRef(0);
+  const [imagePreview, setImagePreview] = useState<ChatImageSelection>();
+  const [referenceRevision, setReferenceRevision] = useState(0);
   const {content: selectedImageContent} = useChatImageContent(chatImages, selectedImage && {
     artifactId: selectedImage.artifactId, version: String(selectedImage.version), mediaType: selectedImage.mediaType,
   });
-  function openChatImage(initial: ChatImageSelection, docked = false) {
-    setImagePreview({id: ++imagePreviewSequence.current, initial, docked});
+  function showReferenceImage() {
+    setImagePreview(undefined);
+    setReferenceRevision(revision => revision + 1);
   }
   useEffect(() => {
     setImagePreview(undefined);
@@ -308,7 +309,6 @@ export default function BusinessChatPanel({
       images.refreshSent();
       if (revision && !media) {
         setSelectedImage(undefined);
-        setImagePreview(current => current?.docked ? undefined : current);
       }
       if (media) {
         chat.refreshAfterExternalExecution();
@@ -559,7 +559,7 @@ export default function BusinessChatPanel({
     }, !!toolChoice.readOnly);
   }
 
-  function useGeneratedImage(artifact: ChatImageArtifact, selection: ChatImageSelection) {
+  function applyGeneratedImage(artifact: ChatImageArtifact, selection: ChatImageSelection) {
     const converted = artifact.byteSize > 8 * 1024 * 1024;
     const use = () => {
       setSelectedImage({
@@ -567,7 +567,7 @@ export default function BusinessChatPanel({
         mediaType: artifact.mediaType, selection,
       });
       onChooseMedia?.();
-      openChatImage(selection, true);
+      showReferenceImage();
     };
     if (converted) {
       confirmation.confirm({
@@ -798,7 +798,7 @@ export default function BusinessChatPanel({
     !chat.submitting && !chat.recoveryBlocked && !chat.invocationId && !chat.executionState?.activeExecution &&
     !chat.activeIds.length && !acceptedRun && !toolCommand.saved?.acceptedId;
   const visibleViews = located.active ? located.views : chat.invocations;
-  const imagePreviewOpen = !!imagePreview;
+  const imagePreviewOpen = !!imagePreview || !!selectedImage;
   const previewGroups = useMemo(() => imagePreviewOpen ? allTurns.flatMap(turn => {
     const groups: ChatImageGroup[] = [];
     const artifacts = turn.userMessage.content.flatMap(part =>
@@ -1059,6 +1059,11 @@ export default function BusinessChatPanel({
   const showEmptyHistory = !presentation?.hasHistoryPrefix && !located.active && chat.historyLoaded && !chat.historyLoading && !chat.historyError &&
     !allTurns.length && !showUnlistedReply && !acceptedRun && !toolCommand.saved?.acceptedId;
 
+  const previewProps = {
+    cache: chatImages, groups: previewGroups, selectedImage,
+    onUse: publicSend && writable && !located.active ? applyGeneratedImage : undefined,
+    useDisabled: images.items.length >= 4,
+  };
   return <Flex component="section" vertical className="ai-chat tiny-scrollbar-scope" aria-label="聊天内容">
     {confirmationContext}
     {located.active && <Alert type="info" title="正在浏览定位的历史消息" action={<Button onClick={() => {
@@ -1182,8 +1187,8 @@ export default function BusinessChatPanel({
         function openImageVersion(artifact: ChatImageArtifact, use = false) {
           if (!latestImageVersion) return;
           const selection = selectChatImage({turnId: turn.turnId, source: 'generated', versions: mediaVersions}, latestImageVersion, artifact);
-          if (use) useGeneratedImage(artifact, selection);
-          else openChatImage(selection);
+          if (use) applyGeneratedImage(artifact, selection);
+          else setImagePreview(selection);
         }
         const regenerateImageAction = publicSend && mediaTerminal && id && turn.sequence === chat.total && !located.active &&
           <Button type="link" size="small"
@@ -1221,7 +1226,7 @@ export default function BusinessChatPanel({
                                        target={{scope: context.scope, conversationId}} id={part.reference.artifactId}
                                        version={part.reference.version}
                                        mediaType={part.reference.mediaType} cache={chatImages}
-                                       onPreview={() => openChatImage({
+                                       onPreview={() => setImagePreview({
                                          turnId: turn.turnId, source: 'message', versionId: turn.userMessage.messageId,
                                          artifactId: part.reference.artifactId, artifactVersion: part.reference.version,
                                        })}/> : null)}
@@ -1487,12 +1492,11 @@ export default function BusinessChatPanel({
                 icon={<ArrowDownOutlined style={{fontSize: 14}}/>} onClick={followLatest}/>
       </Tooltip>}
     </Flex>
-    {imagePreview && <ChatImagePreview key={imagePreview.id} cache={chatImages} groups={previewGroups}
-      initial={imagePreview.initial} docked={imagePreview.docked} selectedImage={selectedImage}
-      onClose={() => setImagePreview(undefined)}
-      onUse={publicSend && writable && !located.active ? ({artifact, selection}) => useGeneratedImage(artifact, selection) : undefined}
-      useDisabled={images.items.length >= 4}/>}
-    <ChatComposer inputRef={composer} focusRevision={imagePreview?.docked ? imagePreview.id : undefined} value={draft} onChange={changeDraft} onSend={sendMessage}
+    {selectedImage && <ChatImagePreview {...previewProps} key={referenceRevision}
+      initial={selectedImage.selection} docked onFullPreview={setImagePreview}/>}
+    {imagePreview && <ChatImagePreview {...previewProps} initial={imagePreview}
+      docked={false} onClose={() => setImagePreview(undefined)}/>}
+    <ChatComposer inputRef={composer} focusRevision={selectedImage ? referenceRevision : undefined} value={draft} onChange={changeDraft} onSend={sendMessage}
                   sendLabel={autoSelected && !command.draftPreview ? '准备资料' : '发送'}
                   placeholder={imageMode ? '描述你想生成的图片' : undefined}
                   initiallyCompact={presentation?.initiallyCompact}
@@ -1579,7 +1583,7 @@ export default function BusinessChatPanel({
                                                id: selectedImage.artifactId,
                                                version: selectedImage.version,
                                                thumbnail: selectedImageContent?.url,
-                                               onPreview: () => openChatImage(selectedImage.selection, true),
+                                               onPreview: showReferenceImage,
                                                remove: () => setSelectedImage(undefined)
                                              }}/>
                     {articleInTurn?.hasUnsavedChanges && <Typography.Text type="secondary">

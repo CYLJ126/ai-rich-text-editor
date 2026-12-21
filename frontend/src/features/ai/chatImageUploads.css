@@ -86,6 +86,10 @@
   touch-action: pan-x pan-y pinch-zoom;
 }
 
+.ai-image-viewer-viewport[data-zoomed] .ai-history-image-trigger {
+  cursor: inherit;
+}
+
 .ai-image-viewer-viewport[data-zoomed]:active {
   cursor: grabbing;
 }
@@ -133,19 +137,47 @@
 }
 
 .ai-image-viewer-dock {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
   flex: 0 1 auto;
+  box-sizing: border-box;
   max-block-size: 60%;
   overflow: auto;
   z-index: 1;
-  margin-inline: var(--ai-message-padding, 12px);
-  padding: 4px 8px 6px;
+  margin-inline: 16px;
+  padding: 0 8px;
   border: 1px solid var(--ant-color-border-secondary, #f0f0f0);
-  border-radius: 8px;
+  border-radius: 14px;
   background: var(--ant-color-bg-container, #fff);
+}
+
+/* 空间不足时让记录区和参考图一起收缩，保留输入区和预览工具栏。 */
+.ai-history-panel.ant-flex:has(~ .ai-image-viewer-dock) {
+  flex-basis: min(18%, 7rem);
+}
+
+.ai-image-viewer-dock ~ .ai-composer .ai-composer-status {
+  position: static;
+}
+
+.ai-image-viewer-dock .ai-chat-image-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 6px;
+}
+
+.ai-image-viewer-dock .ai-image-viewer-toolbar,
+.ai-image-viewer-dock .ai-image-viewer-versions {
+  flex: none;
 }
 
 .ai-image-viewer-dock .ai-chat-image-preview-stage {
   height: min(25dvh, 15rem);
+  min-height: 4rem;
+  background: #222429;
+  border-radius: 8px;
 }
 
 .ai-image-viewer-dock[data-expanded] .ai-chat-image-preview-stage {
@@ -154,15 +186,66 @@
 
 .ai-image-viewer-dock-header {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 44px;
+  padding: 6px 4px;
+  box-sizing: border-box;
+}
+
+.ai-image-viewer-applied {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 12px;
+  color: color-mix(in srgb, #238454 60%, var(--ant-color-text, #222));
+  background: var(--ant-color-success-bg, #edf8f0);
+  padding: 2px 7px;
+  border-radius: 6px;
 }
 
-.ai-image-viewer-dock-header > span:first-of-type {
-  flex: 1;
-  margin-inline: 4px;
+.ai-image-viewer-actions {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+  gap: 4px;
+}
+
+.ai-image-viewer-actions .ant-btn {
+  font-size: 13px;
+  gap: 5px;
+  height: 30px;
+}
+
+.ai-image-viewer-actions .ant-btn[aria-haspopup="dialog"]:not(:disabled) {
+  color: var(--ant-color-primary-text);
+}
+
+@container (max-width: 450px) {
+  .ai-image-viewer-actions .ant-btn {
+    padding-inline: 4px;
+  }
+
+  .ai-image-viewer-actions .ant-btn-icon {
+    display: none;
+  }
+}
+
+@container (max-width: 370px) {
+  .ai-image-viewer-dock:not([data-expanded]) .ai-chat-image-preview-stage {
+    height: min(19dvh, 12rem);
+  }
+
+  .ai-image-viewer-dock-header:has(img) strong {
+    display: none;
+  }
+
+  .ai-image-viewer-dock-header:not(:has(img)) .ai-image-viewer-actions {
+    justify-content: space-between;
+    width: 100%;
+  }
 }
 
 .ai-image-viewer-dock-header img {
