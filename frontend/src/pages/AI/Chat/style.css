@@ -49,7 +49,8 @@
 
 .ai-loading-sidebar {
   display: grid;
-  align-content: start;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  box-sizing: border-box;
   gap: 12px;
   height: 100%;
   padding: 12px;
@@ -79,21 +80,64 @@
 }
 
 .ai-loading-directory {
-  display: grid;
-  padding: 4px 6px;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 max(70%, 100% - 112px), transparent);
 }
 
+.ai-loading-sidebar .ai-loading-directory {
+  align-self: start;
+}
+
+/* 与会话行的头像、标题和摘要、时间和轮数对齐。 */
 .ai-loading-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 48px;
+  grid-template-rows: 26px 19px;
   align-items: center;
-  gap: 10px;
-  min-height: 36px;
+  gap: 6px 8px;
+  padding: 14px 6px;
 }
 
-.ai-placeholder-avatar {
-  flex: 0 0 14px;
-  height: 14px;
-  border-radius: 4px;
+.ai-loading-row .ai-placeholder {
+  height: 10px;
+}
+
+.ai-loading-row .ai-placeholder-avatar,
+.ai-loading-row .ai-placeholder-title {
+  background: color-mix(in srgb, var(--ant-color-fill) 55%, var(--ant-color-fill-secondary));
+}
+
+.ai-loading-row .ai-placeholder-avatar {
+  grid-row: span 2;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.ai-loading-row .ai-placeholder-title {
+  height: 13px;
+}
+
+.ai-loading-row .ai-placeholder-time,
+.ai-loading-row .ai-placeholder-count {
+  justify-self: end;
+  width: 36px;
+  height: 9px;
+}
+
+.ai-loading-row .ai-placeholder-count {
+  width: 22px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ai-loading-directory {
+    animation: ai-directory-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes ai-directory-pulse {
+  50% { opacity: 0.72; }
 }
 
 .ai-chat-loading-status {
@@ -112,41 +156,64 @@
   padding: 16px;
 }
 
+/* 与 ChatComposer 一样，短屏下连同上下外边距最多占聊天区的 40%。 */
 .ai-loading-composer {
-  display: grid;
-  gap: 16px;
   box-sizing: border-box;
-  width: min(calc(100% - 32px), 720px);
-  margin: 0 auto 16px;
-  padding: 14px 12px 8px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 12px;
-  background: var(--ant-color-bg-container);
+  max-height: max(114px, 40% - 20px);
+}
+
+/* 两行 22px 文本，上下各 8px 内边距，短屏时最小高度 48px。 */
+.ai-loading-composer-text {
+  box-sizing: border-box;
+  height: 60px;
+  min-height: 48px;
+  padding: 13px 12px 0;
 }
 
 .ai-placeholder-prompt {
-  width: min(40%, 160px);
+  width: min(72%, 252px);
+  height: 12px;
 }
 
-.ai-loading-composer-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--ant-color-text-secondary);
+.ai-compose-actions > .ai-placeholder {
+  height: 28px;
+  width: 108px;
 }
 
-.ai-placeholder-model {
-  width: 62px;
-  height: 20px;
+.ai-loading-composer .ai-placeholder-history {
+  width: 124px;
+}
+
+.ai-loading-composer .ai-placeholder-model {
+  width: 78px;
+}
+
+.ai-loading-composer :is(.ai-placeholder-collapse, .ai-placeholder-add, .ai-placeholder-send) {
+  flex: 0 0 32px;
+  height: 32px;
 }
 
 .ai-placeholder-send {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
   margin-inline-start: auto;
-  border-radius: 8px;
+}
+
+@container (width < 700px) {
+  .ai-placeholder-tools {
+    display: none;
+  }
+}
+
+@container (width < 520px) {
+  .ai-placeholder-assistant {
+    display: none;
+  }
+}
+
+@container (width < 300px) {
+  .ai-placeholder-collapse,
+  .ai-placeholder-history {
+    display: none;
+  }
 }
 
 .ai-loading-settings {

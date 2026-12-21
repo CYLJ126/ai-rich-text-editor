@@ -1053,9 +1053,7 @@ function WorkspaceChat({
                   : `当前账号暂时无法访问「${workspace.name}」的 AI 功能。创建工作空间不会自动开通 AI 权限，请联系管理员确认。`}
                 extra={accessActions}/>
       </Flex> : conversations.detailLoading ?
-        <Flex vertical align="center" justify="center" gap={16} className="ai-empty" role="status">
-          <Spin size="small"/><Typography.Text>正在读取会话…</Typography.Text>
-        </Flex> : conversations.detailError ?
+        <ChatLoadingContent message="正在读取会话…"/> : conversations.detailError ?
           <Alert type="error" title="会话详情读取失败" action={<Button
             onClick={() => conversations.selectedId && void conversations.select(conversations.selectedId)}>重试</Button>}/> : conversations.selected ?
             <BusinessChatPanel

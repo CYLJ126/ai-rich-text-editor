@@ -1,45 +1,59 @@
 import {
   AppstoreOutlined,
-  ArrowUpOutlined,
   DownOutlined,
   FileWordOutlined,
   FunctionOutlined,
   HomeOutlined,
   LoadingOutlined,
   MessageOutlined,
-  PaperClipOutlined,
   PlusOutlined,
   RightOutlined,
   RobotOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
+import {Flex} from 'antd';
 import type {ReactNode} from 'react';
 import ChatWorkspaceLayout from '@/features/ai/ChatWorkspaceLayout';
 import type {ChatLayout} from '@/features/ai/useChatLayout';
 
+const directoryWidths = [
+  [66, 92], [48, 76], [79, 96], [57, 83], [71, 65],
+  [43, 91], [62, 78], [76, 88], [54, 72],
+];
+
 export function ChatLoadingRows() {
   return <div className="ai-loading-directory" aria-hidden="true">
-    {[72, 61, 77, 51, 66].map(width => <div className="ai-loading-row" key={width}>
+    {directoryWidths.map(([title, preview]) => <div className="ai-loading-row" key={title}>
       <span className="ai-placeholder ai-placeholder-avatar"/>
-      <span className="ai-placeholder" style={{width: `${width}%`}}/>
+      <span className="ai-placeholder ai-placeholder-title" style={{width: `${title}%`}}/>
+      <span className="ai-placeholder ai-placeholder-time"/>
+      <span className="ai-placeholder ai-placeholder-preview" style={{width: `${preview}%`}}/>
+      <span className="ai-placeholder ai-placeholder-count"/>
     </div>)}
   </div>;
 }
 
 export function ChatLoadingContent({message = '正在加载会话…'}: { message?: string }) {
-  return <div className="ai-main">
+  return <div className="ai-main ai-chat">
     <div className="ai-empty">
       <div className="ai-chat-loading-status" role="status">
         <LoadingOutlined aria-hidden/> {message}
       </div>
     </div>
-    <div className="ai-loading-composer" aria-hidden="true">
-      <span className="ai-placeholder ai-placeholder-prompt"/>
-      <div className="ai-loading-composer-actions">
-        <PaperClipOutlined/><span className="ai-placeholder ai-placeholder-model"/>
-        <span className="ai-placeholder ai-placeholder-send"><ArrowUpOutlined/></span>
+    <Flex vertical gap={8} className="ai-composer ai-loading-composer" aria-hidden="true">
+      <div className="ai-loading-composer-text">
+        <span className="ai-placeholder ai-placeholder-prompt"/>
       </div>
-    </div>
+      <Flex align="center" className="ai-compose-actions">
+        <span className="ai-placeholder ai-placeholder-collapse"/>
+        <span className="ai-placeholder ai-placeholder-add"/>
+        <span className="ai-placeholder ai-placeholder-history"/>
+        <span className="ai-placeholder ai-placeholder-assistant"/>
+        <span className="ai-placeholder ai-placeholder-tools"/>
+        <span className="ai-placeholder ai-placeholder-model"/>
+        <span className="ai-placeholder ai-placeholder-send"/>
+      </Flex>
+    </Flex>
   </div>;
 }
 
