@@ -5,6 +5,13 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.enums.access.*;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.*;
+import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactoryOptions;
@@ -20,6 +27,8 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -28,6 +37,8 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_ATTACH;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -125,7 +136,7 @@ class R2dbcArticleRevisionBindingsTest {
         assertEquals(2, count(2));
         verifyNoInteractions(access);
         var copy = new Target(TARGET.scope(), "copy");
-        when(access.requireAttachment(any(), eq(copy), any(), any())).thenReturn(Mono.error(new ArticleFailure(NOT_FOUND)));
+        when(access.requireAttachments(any(), eq(copy), any(), anyList())).thenReturn(Mono.error(new ArticleFailure(NOT_FOUND)));
         assertThrows(ArticleFailure.class, () -> tx.transactional(bindings.bindCopy(null, null, copy,
                 document(2), META, TARGET, 2)).block(WAIT));
     }
@@ -133,7 +144,7 @@ class R2dbcArticleRevisionBindingsTest {
     @Test
     void cannotInheritFromUnrelatedRevisionOrWorkspace() {
         seed(2);
-        when(access.requireAttachment(any(), any(), any(), any())).thenReturn(Mono.error(new ArticleFailure(NOT_FOUND)));
+        when(access.requireAttachments(any(), any(), any(), anyList())).thenReturn(Mono.error(new ArticleFailure(NOT_FOUND)));
         assertThrows(ArticleFailure.class, () -> save(document(2), 4, 3));
         assertEquals(0, count(4));
         sql("UPDATE arte_article_attachment SET workspace_id='other' WHERE id='a1'");
@@ -157,6 +168,68 @@ class R2dbcArticleRevisionBindingsTest {
         var doc = document(IntStream.range(0, 257).mapToObj(i -> image(i, i == 99 ? 0 : i)).toArray(String[]::new));
         assertThrows(DataIntegrityViolationException.class, () -> save(doc, 2, 1));
         assertEquals(0, count(2));
+    }
+
+    @Test
+    void locksCoverAndBodyOnceButDoesNotInheritCoverFromBody() {
+        seed(2);
+        var cover = new Metadata(null, null, null, "a0");
+        when(access.requireAttachment(any(), any(), any(), any())).thenReturn(Mono.empty());
+        statements.set(0);
+        tx.transactional(bindings.bind(null, null, TARGET, document(2), cover, 2, 1, null)).block(WAIT);
+        assertEquals(5, statements.get());
+        verify(access).requireAttachment(any(), eq(TARGET), any(), argThat(d -> d.resource().resourceId().equals("a0")));
+        assertEquals(3, count(2));
+        tx.transactional(bindings.bind(null, null, TARGET, document(0), cover, 3, 2, null)).block(WAIT);
+        assertEquals(1, count(3));
+        verifyNoMoreInteractions(access);
+    }
+
+    @Test
+    void batchesAclAndGrantsWithoutSharingPermissionsAcrossAttachments() {
+        seed(3);
+        sql("""
+                CREATE TEMPORARY TABLE arte_platform_resource_access (
+                    resource_key varchar(128) PRIMARY KEY, tenant_id varchar(64), workspace_id varchar(64),
+                    resource_type varchar(64), resource_id varchar(64), payload text, acl_version bigint)
+                """);
+        sql("""
+                CREATE TEMPORARY TABLE arte_platform_resource_grant (
+                    id varchar(64) PRIMARY KEY, resource_key varchar(128), source_identity_digest varchar(128), payload text, version bigint)
+                """);
+        var json = new PlatformJson();
+        var principal = mock(Principal.class);
+        when(principal.subjectId()).thenReturn("owner");
+        var snapshot = mock(WorkspaceSnapshot.class, RETURNS_DEEP_STUBS);
+        when(snapshot.workspace().scope()).thenReturn(TARGET.scope());
+        var checker = new R2dbcArticleWriteAccess(db, null, json, Clock.systemUTC(), false);
+        var binder = new R2dbcArticleRevisionBindings(db, checker, true);
+        for (int i = 0; i < 3; i++) {
+            var ref = new ResourceRef("tenant", ARTICLE_ATTACHMENT, "a" + i);
+            var acl = new ResourceAccess(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, "tenant", "space"),
+                    ResourceVisibilityEnum.SPACE_SHARED, 1);
+            var grant = new ResourceGrant("g" + i, ref, new GrantTarget.Space(TARGET.scope()), ARTICLE_ATTACHMENT_ATTACH,
+                    GrantStateEnum.ACTIVE, null, GrantSourceEnum.SHARE, "op", "owner", Instant.EPOCH, 1);
+            db.sql("INSERT INTO arte_platform_resource_access VALUES (:key,'tenant','space',:type,:id,:payload,1)")
+                    .bind("key", PlatformJson.resourceKey(ref)).bind("type", ref.type().value()).bind("id", ref.resourceId())
+                    .bind("payload", json.write(acl)).then().block(WAIT);
+            db.sql("INSERT INTO arte_platform_resource_grant VALUES (:id,:key,:digest,:payload,1)")
+                    .bind("id", grant.id()).bind("key", PlatformJson.resourceKey(ref)).bind("digest", PlatformJson.resourceGrantSourceKey(grant))
+                    .bind("payload", json.write(grant)).then().block(WAIT);
+        }
+        statements.set(0);
+        tx.transactional(binder.bind(principal, snapshot, TARGET, document(3), META, 2, 0, null)).block(WAIT);
+        assertEquals(4, statements.get());
+        assertEquals(3, count(2));
+        var attempt = tx.transactional(binder.bind(principal, snapshot, TARGET, document(3), META, 3, 0, null));
+        sql("UPDATE arte_platform_resource_grant SET version=2 WHERE id='g1'");
+        assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE,
+                assertThrows(PlatformException.class, () -> attempt.block(WAIT)).getCode());
+        sql("DELETE FROM arte_platform_resource_grant WHERE id='g1'");
+        assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> attempt.block(WAIT)).getCode());
+        sql("DELETE FROM arte_platform_resource_access WHERE resource_id='a2'");
+        assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> attempt.block(WAIT)).getCode());
+        assertEquals(0, count(3));
     }
 
     private void save(Document doc, long revision, long inherited) {

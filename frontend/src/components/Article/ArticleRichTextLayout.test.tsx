@@ -483,8 +483,16 @@ describe('原版文章内容页', () => {
   });
 
   beforeEach(() => {
-    // happy-dom 的观察器不发出可见性事件，布局测试按全部可见处理。
-    vi.stubGlobal('IntersectionObserver', undefined);
+    // happy-dom 不计算布局，默认触发可见事件。离屏和取消场景由专门用例控制。
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        queueMicrotask(() => this.callback([{target, isIntersecting: true} as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver));
+      }
+      unobserve() {}
+      disconnect() {}
+    });
     const records = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       get length() {
@@ -1539,6 +1547,89 @@ describe('原版文章内容页', () => {
     expect(area.querySelectorAll('[data-video-resize-handle]')).toHaveLength(0);
   });
 
+  it('编辑器图片离屏不读取，解码失败后可重试，滚动返回复用新图片', async () => {
+    const updates = new Map<Element, (visible: boolean) => void>();
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        updates.set(target, isIntersecting => this.callback([{target, isIntersecting} as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver));
+      }
+      unobserve(target: Element) { updates.delete(target); }
+      disconnect() {}
+    });
+    let step = 0;
+    const revoke = vi.fn();
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { return `blob:body-${++step}`; }
+      static revokeObjectURL = revoke;
+    });
+    vi.mocked(readAttachment).mockResolvedValue(new Blob(['image']));
+    const doc = JSON.parse(detail.document.canonicalJson);
+    doc.content.push(privateMedia[0]);
+    openArticle({document: {...detail.document, canonicalJson: JSON.stringify(doc)}}, true);
+    const observed = () => [...updates.keys()].find(el => el.closest('[data-article-attachment="private-img"]'));
+    await waitFor(() => expect(observed()).toBeDefined());
+    const element = observed();
+    const show = element && updates.get(element);
+    if (!show) throw new Error('未观察到正文图片');
+    expect(readAttachment).not.toHaveBeenCalled();
+    act(() => show(true));
+    fireEvent.error(await screen.findByAltText('原始图像'));
+    expect(revoke).toHaveBeenCalledWith('blob:body-1');
+    fireEvent.click(await screen.findByRole('button', {name: /重试/}));
+    expect(await screen.findByAltText('原始图像')).toHaveAttribute('src', 'blob:body-2');
+    await act(async () => show(false));
+    expect(screen.queryByAltText('原始图像')).toBeNull();
+    await act(async () => show(true));
+    expect(await screen.findByAltText('原始图像')).toHaveAttribute('src', 'blob:body-2');
+    expect(readAttachment).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['通知', '历史'])('%s确认撤权后清除正文图片，重新验证成功前不恢复', async source => {
+    const revoke = vi.fn();
+    let step = 0;
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { return `blob:permission-${++step}`; }
+      static revokeObjectURL = revoke;
+    });
+    const doc = JSON.parse(detail.document.canonicalJson);
+    doc.content.push(privateMedia[0]);
+    const article = {...detail, document: {...detail.document, canonicalJson: JSON.stringify(doc)}};
+    vi.mocked(locateWritingArticle).mockResolvedValue(article);
+    vi.mocked(getWritingArticle).mockResolvedValue(article);
+    vi.mocked(readAttachment).mockResolvedValue(new Blob(['image']));
+    const denied = Promise.withResolvers<{status: number; data: {success: boolean}}>();
+    const allowed = Promise.withResolvers<void>();
+    let polls = 0;
+    vi.mocked(request).mockImplementation(async path => {
+      if (path !== '/arte/article/events') return {status: 200, data: {success: true, data: []}};
+      if (++polls === 1) return denied.promise;
+      await allowed.promise;
+      return {status: 200, data: {success: true, data: {items: [], next: 1}}};
+    });
+    vi.mocked(getWritingHistory).mockRejectedValueOnce(new AiApiError(403, {})).mockImplementationOnce(async () => {
+      await allowed.promise;
+      return [revision(3)];
+    });
+    try {
+      render(articlePage('doc', true, undefined, undefined, false, false, undefined, false, source === '通知'));
+      expect(await screen.findByAltText('原始图像')).toHaveAttribute('src', 'blob:permission-1');
+      if (source === '通知') denied.resolve({status: 403, data: {success: false}});
+      else await openVersions();
+      await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:permission-1'));
+      expect(screen.queryByAltText('原始图像')).toBeNull();
+      fireEvent.click(await screen.findByRole('button', {name: /重\s*试/}));
+      await waitFor(() => expect(source === '通知' ? polls : vi.mocked(getWritingHistory).mock.calls.length).toBe(2));
+      expect(readAttachment).toHaveBeenCalledOnce();
+      allowed.resolve();
+      expect(await screen.findByAltText('原始图像')).toHaveAttribute('src', 'blob:permission-2');
+      expect(readAttachment).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.mocked(request).mockReset();
+    }
+  });
+
   it('保存正文后保持已加载的图片和音视频节点', async () => {
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL() {
@@ -1557,7 +1648,8 @@ describe('原版文章内容页', () => {
     const doc = JSON.parse(detail.document.canonicalJson);
     doc.content.push(...privateMedia.slice(0, 3));
     openArticle({document: {...detail.document, canonicalJson: JSON.stringify(doc)}}, true);
-    const image = await screen.findByRole('img', {name: '原始图像'});
+    const image = await screen.findByAltText('原始图像');
+    expect(image).toHaveRole('img');
     const area = image.closest('.tiptap')!;
     await waitFor(() => expect(area.querySelector('audio')).toHaveAttribute('src', 'blob:private-media'));
     await waitFor(() => expect(area.querySelector('video')).toHaveAttribute('src', 'blob:private-media'));
@@ -2096,7 +2188,7 @@ describe('原版文章内容页', () => {
       type: 'fileAttachment', attrs: {nodeId: `before-${index}`, attachmentId: 'existing', name: '已有.pdf'},
     })));
     openArticle({document: {...detail.document, canonicalJson: JSON.stringify(document)}}, true);
-    const area = (await screen.findByText('原来的正文')).closest('.tiptap')!;
+    const area = (await screen.findByText('原来的正文')).closest<HTMLElement>('.tiptap')!;
     fireEvent.paste(area, {
       clipboardData: {
         files: [],
@@ -2108,9 +2200,10 @@ describe('原版文章内容页', () => {
     const chooser = within(await screen.findByRole('dialog', {name: '选择要插入的附件'}));
     fireEvent.click(chooser.getByRole('checkbox', {name: '乙.pdf'}));
     fireEvent.click(chooser.getByRole('button', {name: '插入所选附件'}));
-    expect(await screen.findByRole('button', {name: '下载 乙.pdf'})).toBeVisible();
+    // 只查正文中的下载按钮，避免为 511 个已有附件反复计算可访问名称。
+    expect(await within(area).findByLabelText('下载 乙.pdf', {selector: 'button'})).toBeVisible();
     expect(screen.getByText('和附件一起粘贴的说明')).toBeVisible();
-    expect(screen.queryByRole('button', {name: '下载 甲.pdf'})).not.toBeInTheDocument();
+    expect(within(area).queryByLabelText('下载 甲.pdf', {selector: 'button'})).not.toBeInTheDocument();
     expect(copyAttachmentsForPaste).toHaveBeenCalledExactlyOnceWith(source, {
       scope: detail.article.scope,
       articleId: 'doc'
@@ -2165,11 +2258,12 @@ describe('原版文章内容页', () => {
     openArticle({}, true);
     const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
     fireEvent.paste(area, {clipboardData: {files: [pasted], getData: () => ''}});
-    const image = await screen.findByRole('img', {name: pasted.name});
+    const image = await within(area).findByAltText(pasted.name);
+    expect(image).toHaveRole('img');
     const dropPosition = vi.spyOn(area.editor.view, 'posAtCoords').mockReturnValue({pos: 1, inside: 0});
     try {
       fireEvent.drop(area, {dataTransfer: {files: [dropped]}});
-      await screen.findByRole('img', {name: dropped.name});
+      expect(await within(area).findByAltText(dropped.name)).toHaveRole('img');
     } finally {
       dropPosition.mockRestore();
     }
@@ -2355,7 +2449,8 @@ describe('原版文章内容页', () => {
         })
       }
     }, true);
-    const first = await screen.findByRole('img', {name: '私有图片'});
+    const first = await screen.findByAltText('私有图片');
+    expect(first).toHaveRole('img');
     const area = first.closest('.tiptap') as HTMLElement & { editor: Editor };
     const imageDom = area.editor.view.nodeDOM(0) as HTMLElement;
     const scroll = vi.spyOn(imageDom, 'scrollIntoView').mockImplementation(() => undefined);

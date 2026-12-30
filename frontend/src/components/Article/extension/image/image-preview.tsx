@@ -92,14 +92,20 @@ function ImageSlide({image, index, attempt, requested, visible, width, height, o
     if (!src || !element) return;
     let current = true;
     void element.decode().then(() => {
-      if (current) setDecoded({src, result: {src, width: element.naturalWidth, height: element.naturalHeight}});
+      if (current) {
+        attachment.measured(element);
+        setDecoded({src, result: {src, width: element.naturalWidth, height: element.naturalHeight}});
+      }
     }, () => {
-      if (current) setDecoded({src, result: 'error'});
+      if (current) {
+        attachment.invalidate(src);
+        setDecoded({src, result: 'error'});
+      }
     });
     return () => {
       current = false;
     };
-  }, [src]);
+  }, [src, attachment.invalidate, attachment.measured]);
 
   useEffect(() => {
     if (!requested) return;

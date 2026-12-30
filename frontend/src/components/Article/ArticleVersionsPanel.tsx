@@ -1,6 +1,6 @@
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {Button} from 'antd';
-import {type ReactNode, useEffect, useRef} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 import {AiApiError} from '@/services/arte-ai/request';
 import {type ArticleTarget, getWritingHistory, type RevisionSummary} from '@/services/arte-article/writing';
 import {getI18nLocale, i18nText} from '@/utils/i18n';
@@ -74,7 +74,14 @@ export function useArticleVersionHistory(target: ArticleTarget, subjectId: strin
     retry: false,
     gcTime: 0,
   });
-  const accessLost = history.error instanceof AiApiError && [401, 403, 404].includes(history.error.httpStatus);
+  // 重试期间查询错误会暂时清空，读取成功之前不能重新开放图片。
+  const denied = history.error instanceof AiApiError && [401, 403, 404].includes(history.error.httpStatus);
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    if (denied) setBlocked(true);
+    else if (history.isSuccess) setBlocked(false);
+  }, [denied, history.isSuccess]);
+  const accessLost = denied || blocked;
   const revisions = accessLost ? [] : history.data?.pages.flat() ?? [];
   const currentRevision = revisions[0]?.revisionNo;
   const {isFetching, refetch} = history;
@@ -84,7 +91,7 @@ export function useArticleVersionHistory(target: ArticleTarget, subjectId: strin
     lastKnownRevision.current = knownRevision;
     if ((currentRevision ?? 0) < knownRevision) void refetch();
   }, [active, currentRevision, isFetching, knownRevision, refetch]);
-  return {history, revisions, accessLost};
+  return {history, revisions, accessLost, retryAccess: () => { void history.refetch(); }};
 }
 
 export function ArticleVersionsPanel({
@@ -132,7 +139,7 @@ export function ArticleVersionsPanel({
     {loadError && <div className="mb-2 flex flex-wrap items-center gap-2" role="alert">
       <span>{i18nText(messageKey + 'loadFailed')}</span>
       <Button size="small" loading={history.isFetching}
-              onClick={() => void history.refetch()}>{i18nText(messageKey + 'retry')}</Button>
+              onClick={versionHistory.retryAccess}>{i18nText(messageKey + 'retry')}</Button>
     </div>}
     {history.isSuccess && !groups.length &&
       <p

@@ -678,6 +678,35 @@ final class R2dbcArticleWriteAccess {
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
+    /** 批量锁定附件 ACL 和授权，保留逐资源的完整性、策略及授权来源检查。 */
+    Mono<Void> requireAttachments(Principal principal, Target target, WorkspaceSnapshot snapshot, List<ResourceDescriptor> attachments) {
+        var resources = attachments.stream().collect(Collectors.toMap(item -> resourceKey(item.resource()), item -> item));
+        var keys = resources.keySet().stream().sorted().toList();
+        return database.sql("""
+                SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
+                FROM arte_platform_resource_access WHERE resource_key IN (:keys) ORDER BY resource_key FOR UPDATE
+                """).bind("keys", keys).map((row, metadata) -> {
+                    var descriptor = resources.get(row.get("resource_key", String.class));
+                    return readAccess(row, descriptor.resource(), descriptor.ownership());
+                }).all().collectMap(ResourceAccess::resource).flatMap(acls -> {
+                    if (acls.size() != keys.size()) return Mono.error(rejected(PlatformErrorCodeEnum.NOT_FOUND));
+                    return database.sql("""
+                            SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
+                            WHERE resource_key IN (:keys) ORDER BY resource_key, id LIMIT :limit FOR UPDATE
+                            """).bind("keys", keys).bind("limit", MAX_GRANTS + 1)
+                            .map((row, metadata) -> readGrant(row, resources.get(row.get("resource_key", String.class)).resource()))
+                            .all().collectList().flatMap(rows -> {
+                                // 总量超出单资源上限时回退逐个加载，不能截断授权或把批次总量当成单资源总量。
+                                if (rows.size() > MAX_GRANTS) return Flux.fromIterable(attachments)
+                                        .concatMap(item -> requireAttachment(principal, target, snapshot, item)).then();
+                                var grants = rows.stream().collect(Collectors.groupingBy(ResourceGrant::resource));
+                                return Flux.fromIterable(attachments).concatMap(item -> requireAction(principal, target, snapshot,
+                                        new Head(item, "UNRESTRICTED"), acls.get(item.resource()),
+                                        grants.getOrDefault(item.resource(), List.of()), ARTICLE_ATTACHMENT_ATTACH)).then();
+                            });
+                }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
     private Mono<Head> head(Target target, ResourceRef resource) {
         return head(target, resource, true);
     }

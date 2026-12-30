@@ -12,7 +12,7 @@ import type {useArticleVersionHistory} from './ArticleVersionsPanel';
 import {ArticleHistoryDiff} from './ArticleHistoryDiff';
 import {draftMessage} from './ArticleDraftsPanel';
 import {ArticleAttachmentContext, useArticleImageSources} from './extension/articleAttachmentMedia';
-import {useArticleImage} from './extension/image/useArticleImage';
+import {imagePlaceholder, useArticleImage} from './extension/image/useArticleImage';
 
 export type ArticleVersionSelection = { kind: 'preview'; revision: number }
   | { kind: 'compare'; left: number; right: number; latestAtOpen: number }
@@ -55,11 +55,12 @@ function snapshotText(node: JSONContent): string {
 
 function VersionImage({id, alt, attrs}: {id: string; alt: string; attrs?: JSONContent['attrs']}) {
   const image = useArticleImage(id);
-  const width = Number(attrs?.width) || image.size?.width || 640;
-  const height = Number(attrs?.height) || image.size?.height || width * 9 / 16;
-  return <div ref={image.ref} style={{width, maxWidth: '100%', aspectRatio: image.url ? undefined : `${width} / ${height}`}}>
-    {image.url ? <img src={image.url} alt={alt} decoding="async" onLoad={event => image.measured(event.currentTarget)}/>
-      : <span>［{alt}］</span>}
+  const {width, aspectRatio} = imagePlaceholder(Number(attrs?.width) || undefined, Number(attrs?.height) || undefined, image.size);
+  return <div ref={image.ref} style={{width, maxWidth: '100%', aspectRatio: image.url ? undefined : aspectRatio}}>
+    {image.url ? <img src={image.url} alt={alt} decoding="async" onLoad={event => image.measured(event.currentTarget)}
+                     onError={event => image.invalidate(event.currentTarget.src)}/>
+      : <span>［{alt}］{!image.loading && image.retry &&
+        <button type="button" onClick={image.retry}>{i18nText('app.article.versions.retry')}</button>}</span>}
   </div>;
 }
 
@@ -275,7 +276,7 @@ export function ArticleVersionView({
     {accessLost || failed.length ? <div className="p-3" role="alert">
       <span className="mr-2">{i18nText(messages + 'snapshotFailed')}</span>
       <Button size="small" onClick={() => {
-        if (accessLost) void history.refetch();
+        if (accessLost) versionHistory.retryAccess();
         else failed.forEach(query => void query.refetch());
       }}>{i18nText(messages + 'retry')}</Button>
     </div> : loading || !left || !right ? <p role="status" className="p-3">{i18nText(messages + 'snapshotLoading')}</p>

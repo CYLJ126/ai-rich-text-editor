@@ -5,7 +5,7 @@ import {NodeViewWrapper} from '@tiptap/react';
 import {type PointerEvent as ReactPointerEvent, useContext, useEffect, useMemo, useRef, useState,} from 'react';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
 import {ArticleAttachmentContext} from '../articleAttachmentMedia';
-import {useArticleImage} from './useArticleImage';
+import {imagePlaceholder, useArticleImage} from './useArticleImage';
 import {ImageActions} from './image-actions';
 import {imageAlignmentMargins, isImageAlignment} from './image-alignment';
 import {type ImageAttributes, ImageInputDialog} from './image-input-dialog';
@@ -92,8 +92,7 @@ export function ImageView({
   const aspectRatio = displayedWidth !== undefined && displayedHeight !== undefined
     ? `${displayedWidth} / ${displayedHeight}` : undefined;
   const placeholder = !!attachmentId && !src;
-  const placeholderWidth = displayedWidth ?? attachment.size?.width ?? 640;
-  const placeholderRatio = attachment.size ? `${attachment.size.width} / ${attachment.size.height}` : '16 / 9';
+  const reserved = imagePlaceholder(displayedWidth, displayedHeight, attachment.size);
   const alignment = isImageAlignment(node.attrs.alignment) ? node.attrs.alignment : 'left';
 
   useEffect(
@@ -209,7 +208,7 @@ export function ImageView({
       tabIndex={canEdit && src ? 0 : undefined}
       style={{
         ...imageAlignmentMargins(alignment),
-        width: placeholder ? placeholderWidth : displayedWidth ?? 'fit-content',
+        width: placeholder ? reserved.width : displayedWidth ?? 'fit-content',
         maxWidth: '100%',
       }}
     >
@@ -229,13 +228,14 @@ export function ImageView({
       />}
 
       <div ref={attachment.ref} className="relative"
-           style={{aspectRatio: aspectRatio ?? (placeholder ? placeholderRatio : undefined)}}>
+           style={{aspectRatio: aspectRatio ?? (placeholder ? reserved.aspectRatio : undefined)}}>
         {src ? <ArticleTooltip title={attributes.title ?? undefined}>
           <img
             src={src}
             decoding="async"
             loading={attachmentId ? undefined : 'lazy'}
             onLoad={event => attachment.measured(event.currentTarget)}
+            onError={event => attachment.invalidate(event.currentTarget.src)}
             alt={attributes.alt ?? (attachmentId ? '文章附件' : '')}
             width={width}
             height={height}
@@ -253,7 +253,11 @@ export function ImageView({
             onDoubleClick={handleImageDoubleClick}
           />
         </ArticleTooltip> : attachmentId && <span className="absolute inset-0 grid place-items-center rounded-md bg-black/5">
-          {attachment.outside ? null : attachment.loading ? '正在读取附件…' : '附件当前不可读'}
+          {attachment.outside ? null : attachment.loading ? '正在读取附件…' : <span>附件当前不可读
+            {attachment.retry && <button type="button" className="ml-2 underline" onClick={attachment.retry}>
+              {i18nText('app.article.image.imagepreview.retry')}
+            </button>}
+          </span>}
         </span>}
 
         {canEdit && src &&

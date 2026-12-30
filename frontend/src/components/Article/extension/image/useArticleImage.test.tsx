@@ -1,7 +1,7 @@
 import {act, cleanup, render, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {ArticleAttachmentContext, createArticleImageSources, useArticleImageSources} from '../articleAttachmentMedia';
-import {useArticleImage} from './useArticleImage';
+import {imagePlaceholder, useArticleImage} from './useArticleImage';
 
 const load = vi.fn(async (id: string, _signal: AbortSignal) => new Blob([id]));
 const revoke = vi.fn();
@@ -157,4 +157,125 @@ it('读取失败可重试，删除引用和旧请求迟到不会污染新资源'
   expect(cache.acquire('a').ready).toBe(next.ready);
   cache.clear();
   expect(revoke).toHaveBeenCalledOnce();
+});
+
+it('四个挂起的下载超时后立即释放跨文章的预览额度，忽略迟到结果', async () => {
+  vi.useFakeTimers();
+  const stalled = Promise.withResolvers<Blob>();
+  const signals: AbortSignal[] = [];
+  const first = createArticleImageSources((_, signal) => {
+    signals.push(signal);
+    return stalled.promise;
+  }, 'first');
+  const second = createArticleImageSources(load, 'second');
+  const reads = Array.from({length: 4}, (_, i) => first.acquire(String(i)).ready);
+  const failures = Promise.allSettled(reads);
+  await flush();
+  const preview = second.acquire('next', 'preview');
+  await vi.advanceTimersByTimeAsync(119_999);
+  expect(load).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(signals).toHaveLength(4);
+  expect(signals.every(signal => signal.aborted && signal.reason.name === 'TimeoutError')).toBe(true);
+  expect((await failures).every(item => item.status === 'rejected')).toBe(true);
+  expect((await preview.ready).url).toBe('blob:1');
+  stalled.resolve(new Blob());
+  await flush();
+  expect((await first.acquire('0').ready).url).toBe('blob:2');
+  first.clear();
+  second.clear();
+});
+
+it('全屏和可见引用取消后按剩余消费者降级排队', async () => {
+  const gate = Promise.withResolvers<Blob>();
+  const started: string[] = [];
+  const cache = createArticleImageSources(id => {
+    started.push(id);
+    return gate.promise;
+  }, 'priority');
+  const busy = Array.from({length: 4}, (_, i) => cache.acquire(String(i)).ready);
+  await flush();
+  const old = cache.acquire('old', 'preload');
+  const visible = cache.acquire('old');
+  const fullscreen = cache.acquire('old', 'preview');
+  fullscreen.release();
+  visible.release();
+  const next = cache.acquire('visible');
+  const preview = cache.acquire('preview', 'preview');
+  gate.resolve(new Blob());
+  await Promise.all([...busy, old.ready, next.ready, preview.ready]);
+  expect(started.slice(4)).toEqual(['preview', 'visible', 'old']);
+  cache.clear();
+});
+
+it('图片解码失败同步通知消费者，迟到的失败不会删除新图片', async () => {
+  const cache = createArticleImageSources(load, 'retry');
+  const failed = vi.fn();
+  const original = cache.acquire('id', 'visible', failed);
+  const previous = await original.ready;
+  cache.invalidate('id', previous.url);
+  expect(failed).toHaveBeenCalledOnce();
+  expect(revoke).toHaveBeenCalledWith(previous.url);
+  const next = cache.acquire('id');
+  await next.ready;
+  cache.invalidate('id', previous.url);
+  original.release();
+  expect(cache.acquire('id').ready).toBe(next.ready);
+  expect(load).toHaveBeenCalledTimes(2);
+  cache.clear();
+});
+
+it('两个版本共享空闲字节额度，同 ID 不共享图片，超大图片离屏立即释放', async () => {
+  const read = async (id: string) => ({size: (id === 'big' ? 65 : 40) * 1024 * 1024}) as Blob;
+  const left = createArticleImageSources(read, 'v1');
+  const right = createArticleImageSources(read, 'v2');
+  const a = left.acquire('same');
+  const b = right.acquire('same');
+  expect((await a.ready).url).not.toEqual((await b.ready).url);
+  a.release();
+  b.release();
+  await flush();
+  expect(revoke).toHaveBeenCalledExactlyOnceWith((await a.ready).url);
+  const large = right.acquire('big');
+  await large.ready;
+  large.release();
+  await flush();
+  expect(revoke).toHaveBeenCalledWith((await large.ready).url);
+  expect(revoke).not.toHaveBeenCalledWith((await b.ready).url);
+  left.clear();
+  right.clear();
+});
+
+it('占位宽高按原始比例缩放，显式指定两个尺寸时尊重用户设置', () => {
+  const size = {width: 1920, height: 1080};
+  expect(imagePlaceholder(480, undefined, size)).toEqual({width: 480, aspectRatio: 16 / 9});
+  expect(imagePlaceholder(undefined, 270, size)).toEqual({width: 480, aspectRatio: 16 / 9});
+  expect(imagePlaceholder(480, 480, size)).toEqual({width: 480, aspectRatio: 1});
+  expect(imagePlaceholder()).toEqual({width: 640, aspectRatio: 16 / 9});
+});
+
+it('小体积高分辨率图片仅在所有消费者离开后淘汰', async () => {
+  const cache = createArticleImageSources(load, 'pixels');
+  const body = cache.acquire('large');
+  const preview = cache.acquire('large', 'preview');
+  const {url} = await body.ready;
+  cache.measured('large', url, 6000, 4000);
+  body.release();
+  await flush();
+  expect(revoke).not.toHaveBeenCalled();
+  preview.release();
+  await flush();
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(url);
+  cache.clear();
+});
+
+it('不支持可见性观察时仍能读取正文图片', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  const cache = createArticleImageSources(load, 'fallback');
+  const {container, unmount} = render(<ArticleAttachmentContext.Provider value={{load, imageSources: cache}}>
+    <Image id="only"/>
+  </ArticleAttachmentContext.Provider>);
+  await waitFor(() => expect(container).toHaveTextContent('blob:1'));
+  unmount();
+  cache.clear();
 });

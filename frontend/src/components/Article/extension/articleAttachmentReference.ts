@@ -15,10 +15,12 @@ export function isAttachmentId(id: unknown): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
 }
 
-export function countArticleAttachmentReferences(content: Node | Fragment): number {
+export function countArticleAttachmentReferences(content: Node | Fragment, ids?: Set<string>): number {
   let references = 0;
   content.descendants(node => {
-    if (isAttachmentId(node.attrs.attachmentId)) references++;
+    if (!isAttachmentId(node.attrs.attachmentId)) return;
+    ids?.add(node.attrs.attachmentId);
+    references++;
   });
   return references;
 }

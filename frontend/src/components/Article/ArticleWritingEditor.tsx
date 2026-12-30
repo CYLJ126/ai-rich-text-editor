@@ -1320,6 +1320,7 @@ function EditorSession({
   const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, commentBase, selectedThreadId);
   const [remoteRevision, setRemoteRevision] = useState<number>();
   const [noticeError, setNoticeError] = useState('');
+  const [noticeAttempt, setNoticeAttempt] = useState(0);
   const remoteLoad = useRef<AbortController | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(false);
   useEffect(() => () => remoteLoad.current?.abort(), []);
@@ -1354,11 +1355,15 @@ function EditorSession({
     }
   };
   const knownRevision = Math.max(currentDetail.article.revisionNo, remoteRevision ?? 0);
-  const versionHistory = useArticleVersionHistory(target, subjectId, knownRevision,
+  const historyState = useArticleVersionHistory(target, subjectId, knownRevision,
     !!classicLayout && (!!versionsSlot?.active || versionOpen));
+  const versionHistory = noticeError ? {
+    ...historyState, accessLost: true, revisions: [],
+    retryAccess: () => setNoticeAttempt(value => value + 1),
+  } : historyState;
   const imageScope = JSON.stringify([subjectId, tenantId, workspaceId, articleId, draftId, imageGeneration]);
-  const loadMedia = collaboration ? attachmentLoader : undefined;
-  const imageSources = useArticleImageSources(versionHistory.accessLost ? undefined : loadMedia, imageScope);
+  const loadMedia = collaboration && !versionHistory.accessLost ? attachmentLoader : undefined;
+  const imageSources = useArticleImageSources(loadMedia, imageScope);
   const mediaAccess = useMemo(() => ({
     load: loadMedia,
     imageSources,
@@ -1691,7 +1696,6 @@ function EditorSession({
     const controller = new AbortController();
     const currentTarget = {scope: {tenantId, workspaceId}, articleId};
     const credential = currentAiCredential();
-    setNoticeError('');
     let stopped = false;
     let after: number | undefined;
     let timer: number | undefined;
@@ -1707,11 +1711,14 @@ function EditorSession({
             setRemoteRevision(previous => Math.max(latest.article.revisionNo, previous ?? 0));
           }
         }
+        if (controller.signal.aborted || credential !== currentAiCredential()) return;
+        setNoticeError('');
         after = page.next;
       } catch (failure) {
         if (controller.signal.aborted || credential !== currentAiCredential()) return;
         if (failure instanceof AiApiError && [401, 403, 404].includes(failure.httpStatus)) {
           stopped = true;
+          setVersionSelection(undefined);
           setNoticeError(failure.httpStatus === 401
             ? '登录状态已失效，已暂停文章变更通知。请重新登录后重新打开文章。'
             : '无法继续读取文章变更通知，请确认文章仍存在且当前账号有读取权限。');
@@ -1725,7 +1732,7 @@ function EditorSession({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [keywordSearch, tenantId, workspaceId, articleId]);
+  }, [keywordSearch, tenantId, workspaceId, articleId, noticeAttempt]);
   const rememberAttachmentInsertion = (before: EditorState, after: ProseMirrorNode) => {
     const previous = new Set<string>();
     const added = new Set<string>();
@@ -2133,13 +2140,7 @@ function EditorSession({
   const attachmentDoc = collaboration ? editor?.state.doc : undefined;
   const {attachmentCount, attachmentIds} = useMemo(() => {
     const attachmentIds = new Set<string>();
-    let attachmentCount = 0;
-    attachmentDoc?.descendants(node => {
-      const id = node.attrs.attachmentId;
-      if (!isAttachmentId(id)) return;
-      attachmentIds.add(id);
-      attachmentCount++;
-    });
+    const attachmentCount = attachmentDoc ? countArticleAttachmentReferences(attachmentDoc, attachmentIds) : 0;
     return {attachmentCount, attachmentIds};
   }, [attachmentDoc]);
   useEffect(() => {
@@ -2219,7 +2220,9 @@ function EditorSession({
   };
   const feedback = <>
     {noticeError && <Alert type="warning" title={noticeError} showIcon
-                           closable={{...closeNotice, onClose: () => setNoticeError('')}}/>}
+                           action={<Button size="small" onClick={() => setNoticeAttempt(value => value + 1)}>
+                             {versionMessage('retry')}
+                           </Button>}/>}
     {classicLayout && model.draft &&
       <Alert key={`draft-${model.draft.draftId}`} type="info" showIcon closable={closeNotice}
                                             title={draftMessage('branch', {revision: model.draft.baseRevision})}

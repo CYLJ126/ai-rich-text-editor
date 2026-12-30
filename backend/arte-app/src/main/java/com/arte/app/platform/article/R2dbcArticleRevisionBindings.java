@@ -18,11 +18,13 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -52,55 +54,64 @@ final class R2dbcArticleRevisionBindings {
 
     Mono<Void> bind(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
                     Metadata metadata, long revision, long inheritedRevision, DraftReceipt sourceDraft) {
-        return bindContent(principal, snapshot, target, content, null, revision, inheritedRevision,
-                        sourceDraft == null ? null : sourceDraft.draftId(), sourceDraft == null ? null : sourceDraft.draftRevision())
-                .then(Mono.defer(() -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(), revision, target, inheritedRevision)));
+        String draft = sourceDraft == null ? null : sourceDraft.draftId();
+        Long draftVersion = sourceDraft == null ? null : sourceDraft.draftRevision();
+        return bindAttachments(principal, snapshot, target, content, null, revision, inheritedRevision,
+                draft, draftVersion, metadata.coverAttachmentId()).flatMap(attachments ->
+                bindCanvases(target, content, "", revision, inheritedRevision, draft, draftVersion)
+                        .then(Mono.defer(() -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(),
+                                revision, target, inheritedRevision, attachments))));
     }
 
     Mono<Void> bindCopy(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content, Metadata metadata,
                         Target source, long sourceRevision) {
-        return bindAttachments(principal, snapshot, target, content, null, 1, 0, null, null)
-                .then(Mono.defer(() -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(), 1, source, sourceRevision)));
+        return bindAttachments(principal, snapshot, target, content, null, 1, 0, null, null, metadata.coverAttachmentId())
+                .flatMap(attachments -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(),
+                        1, source, sourceRevision, attachments));
     }
 
     Mono<Void> bindDraft(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
                          String draft, long version, long inheritedRevision, Long previousDraftVersion) {
-        return bindContent(principal, snapshot, target, content, draft, version, inheritedRevision, draft, previousDraftVersion);
+        return bindAttachments(principal, snapshot, target, content, draft, version, inheritedRevision, draft, previousDraftVersion, null)
+                .then(bindCanvases(target, content, draft, version, inheritedRevision, draft, previousDraftVersion));
     }
 
-    private Mono<Void> bindContent(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
-                                   String draft, long version, long inheritedRevision, String inheritedDraft, Long previousDraftVersion) {
-        return bindAttachments(principal, snapshot, target, content, draft, version, inheritedRevision, inheritedDraft, previousDraftVersion)
-                .thenMany(Flux.defer(() -> Flux.fromIterable(ArticleCanvasDocument.bindings(content)))
-                        .concatMap(ref -> bindCanvas(target, ref, draft == null ? "" : draft, version,
-                                inheritedRevision, inheritedDraft, previousDraftVersion))).then();
+    private Mono<Void> bindCanvases(Target target, Document content, String branch, long version, long inheritedRevision,
+                                    String inheritedDraft, Long previousDraftVersion) {
+        return Flux.defer(() -> Flux.fromIterable(ArticleCanvasDocument.bindings(content)))
+                .concatMap(ref -> bindCanvas(target, ref, branch, version, inheritedRevision, inheritedDraft, previousDraftVersion)).then();
     }
 
-    private Mono<Void> bindAttachments(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
-                                       String draft, long version, long inheritedRevision, String inheritedDraft, Long previousDraftVersion) {
-        if (!attachmentsEnabled) return Mono.empty();
+    private Mono<Map<String, Attachment>> bindAttachments(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
+            String draft, long version, long inheritedRevision, String inheritedDraft, Long previousDraftVersion, String cover) {
+        if (!attachmentsEnabled) return Mono.just(Map.of());
         return Mono.defer(() -> {
             var references = ArticleAttachmentService.locatedReferences(content.json()).stream()
                     .sorted(Comparator.comparing(item -> item.reference().attachmentId())).toList();
-            if (references.isEmpty()) return Mono.empty();
-            // 只对元数据和授权去重，同一个附件可能在正文中出现多次。
+            // 正文与封面共用排序后的元数据锁，继承和授权仍分别判断。
             var ids = references.stream().map(item -> item.reference().attachmentId()).distinct().toList();
-            return lockedAttachments(target, ids).flatMap(attachments ->
-                    inheritedIds(target, inheritedRevision, inheritedDraft, previousDraftVersion, ids)
-                            .flatMap(inherited -> validateReferences(principal, snapshot, target, references, attachments, inherited))
-                            .thenMany(Flux.fromIterable(references)
-                                    .map(item -> new Link(item.reference().attachmentId(), item.reference().nodeId()))
-                                    .buffer(BATCH_SIZE)
-                                    .concatMap(batch -> insertLinks(target, draft == null ? "REVISION" : "DRAFT",
-                                            draft == null ? target.articleId() : draft, version, batch)))
-                            .then());
+            var locks = new TreeSet<>(ids);
+            if (cover != null) locks.add(cover);
+            if (locks.isEmpty()) return Mono.just(Map.of());
+            return lockedAttachments(target, List.copyOf(locks)).flatMap(attachments -> {
+                if (ids.isEmpty()) return Mono.just(attachments);
+                return inheritedIds(target, inheritedRevision, inheritedDraft, previousDraftVersion, ids)
+                        .flatMap(inherited -> validateReferences(principal, snapshot, target, references, attachments, inherited))
+                        .thenMany(Flux.fromIterable(references)
+                                .map(item -> new Link(item.reference().attachmentId(), item.reference().nodeId()))
+                                .buffer(BATCH_SIZE)
+                                .concatMap(batch -> insertLinks(target, draft == null ? "REVISION" : "DRAFT",
+                                        draft == null ? target.articleId() : draft, version, batch)))
+                        .then(Mono.just(attachments));
+            });
         });
     }
 
     private Mono<Void> validateReferences(Principal principal, WorkspaceSnapshot snapshot, Target target,
                                           List<LocatedReference> references, Map<String, Attachment> attachments, Set<String> inherited) {
         var checked = new HashSet<>(inherited);
-        return Flux.fromIterable(references).concatMap(item -> {
+        var pending = new ArrayList<ResourceDescriptor>();
+        for (var item : references) {
             var id = item.reference().attachmentId();
             var stored = attachments.get(id);
             if (stored == null) return Mono.error(new ArticleFailure(NOT_FOUND));
@@ -110,25 +121,26 @@ final class R2dbcArticleRevisionBindings {
             if (!ArticleAttachmentService.compatible(item.reference().nodeType(), stored.mediaType())) {
                 return Mono.error(ArticleFailure.invalidDocument(item.path(), "此处引用的附件类型与内容块不匹配，请重新插入附件。"));
             }
-            return checked.add(id) ? access.requireAttachment(principal, target, snapshot, stored.descriptor()) : Mono.empty();
-        }).then();
+            if (checked.add(id)) pending.add(stored.descriptor());
+        }
+        return Flux.fromIterable(pending).buffer(BATCH_SIZE).concatMap(batch -> batch.size() == 1
+                ? access.requireAttachment(principal, target, snapshot, batch.getFirst())
+                : access.requireAttachments(principal, target, snapshot, batch)).then();
     }
 
     private Mono<Void> bindCover(Principal principal, WorkspaceSnapshot snapshot, Target target, String id, long revision,
-                                 Target inheritedTarget, long inheritedRevision) {
+                                 Target inheritedTarget, long inheritedRevision, Map<String, Attachment> attachments) {
         if (id == null) return Mono.empty();
         if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
-        return lockedAttachments(target, List.of(id)).flatMap(attachments -> {
-            var stored = attachments.get(id);
-            if (stored == null) return Mono.error(new ArticleFailure(NOT_FOUND));
-            if (!"READY".equals(stored.descriptor().domainState()) || !ArticleAttachmentService.compatible("image", stored.mediaType())) {
-                return Mono.error(new ArticleFailure(INVALID_DOCUMENT));
-            }
-            var inherited = inheritedRevision <= 0 ? Mono.just(false)
-                    : linkedIds(inheritedTarget, "COVER", inheritedTarget.articleId(), inheritedRevision).hasElement(id);
-            return inherited.flatMap(allowed -> allowed ? Mono.empty() : access.requireAttachment(principal, target, snapshot, stored.descriptor()))
-                    .then(insertLinks(target, "COVER", target.articleId(), revision, List.of(new Link(id, "cover"))));
-        });
+        var stored = attachments.get(id);
+        if (stored == null) return Mono.error(new ArticleFailure(NOT_FOUND));
+        if (!"READY".equals(stored.descriptor().domainState()) || !ArticleAttachmentService.compatible("image", stored.mediaType())) {
+            return Mono.error(new ArticleFailure(INVALID_DOCUMENT));
+        }
+        var inherited = inheritedRevision <= 0 ? Mono.just(false)
+                : linkedIds(inheritedTarget, "COVER", inheritedTarget.articleId(), inheritedRevision, List.of(id)).hasElement(id);
+        return inherited.flatMap(allowed -> allowed ? Mono.empty() : access.requireAttachment(principal, target, snapshot, stored.descriptor()))
+                .then(insertLinks(target, "COVER", target.articleId(), revision, List.of(new Link(id, "cover"))));
     }
 
     private Mono<Map<String, Attachment>> lockedAttachments(Target target, List<String> ids) {
@@ -147,21 +159,22 @@ final class R2dbcArticleRevisionBindings {
     }
 
     private Mono<Set<String>> inheritedIds(Target target, long revision, String draft, Long draftVersion, List<String> ids) {
-        var formal = revision <= 0 ? Flux.<String>empty() : linkedIds(target, "REVISION", target.articleId(), revision);
+        var formal = revision <= 0 ? Flux.<String>empty() : linkedIds(target, "REVISION", target.articleId(), revision, ids);
         return formal.collect(Collectors.toSet()).flatMap(inherited -> {
             // 草稿的第 0 版也可继承。仅在正式版本未覆盖全部引用时查询指定草稿版本。
             if (draftVersion == null || inherited.containsAll(ids)) return Mono.just(inherited);
-            return linkedIds(target, "DRAFT", draft, draftVersion).doOnNext(inherited::add).then(Mono.just(inherited));
+            var remaining = ids.stream().filter(id -> !inherited.contains(id)).toList();
+            return linkedIds(target, "DRAFT", draft, draftVersion, remaining).doOnNext(inherited::add).then(Mono.just(inherited));
         });
     }
 
-    private Flux<String> linkedIds(Target target, String kind, String reference, long version) {
+    private Flux<String> linkedIds(Target target, String kind, String reference, long version, List<String> ids) {
         return scoped(target, """
                 SELECT attachment_id FROM arte_article_attachment_link
                 WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND reference_kind = :kind
-                  AND reference_id = :reference AND reference_version = :revision ORDER BY node_id FOR UPDATE
+                  AND reference_id = :reference AND reference_version = :revision AND attachment_id IN (:ids) ORDER BY node_id FOR UPDATE
                 """).bind("kind", kind).bind("reference", reference).bind("revision", version)
-                .mapValue(String.class).all();
+                .bind("ids", ids).mapValue(String.class).all();
     }
 
     private record Link(String attachmentId, String nodeId) {

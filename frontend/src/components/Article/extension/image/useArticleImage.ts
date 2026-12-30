@@ -50,6 +50,14 @@ function createObservers(root: Element | null) {
 
 const observers = new Map<Element | null, ReturnType<typeof createObservers>>();
 
+export function imagePlaceholder(width?: number, height?: number, size?: {width: number; height: number}) {
+  const ratio = size ? size.width / size.height : 16 / 9;
+  return {
+    width: width ?? (height ? height * ratio : size?.width ?? 640),
+    aspectRatio: width && height ? width / height : ratio,
+  };
+}
+
 export function useArticleImage(id?: string | null) {
   const media = useContext(ArticleAttachmentContext);
   const ref = useRef<HTMLDivElement>(null);
@@ -76,6 +84,7 @@ export function useArticleImage(id?: string | null) {
     size: size && size.id === id ? size : undefined,
     measured(image: HTMLImageElement) {
       if (id && image.naturalWidth && image.naturalHeight) {
+        attachment.measured(image);
         setSize({id, width: image.naturalWidth, height: image.naturalHeight});
       }
     },
