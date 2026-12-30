@@ -483,6 +483,8 @@ describe('原版文章内容页', () => {
   });
 
   beforeEach(() => {
+    // happy-dom 的观察器不发出可见性事件，布局测试按全部可见处理。
+    vi.stubGlobal('IntersectionObserver', undefined);
     const records = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       get length() {

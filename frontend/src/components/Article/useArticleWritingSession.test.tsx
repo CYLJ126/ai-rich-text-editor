@@ -96,7 +96,7 @@ describe('AC1 save and recovery', () => {
   it('附件引用超限时停住自动保存，减少引用后自动恢复保存', async () => {
     vi.useFakeTimers();
     try {
-      const attachments = Array.from({length: 257}, (_, index) => ({
+      const attachments = Array.from({length: 513}, (_, index) => ({
         type: 'fileAttachment', attrs: {nodeId: `attachment-${index}`, attachmentId: 'file', name: '资料.pdf'},
       }));
       send.mockResolvedValueOnce(receipt(2));
@@ -106,7 +106,7 @@ describe('AC1 save and recovery', () => {
       expect(send).not.toHaveBeenCalled();
       expect(result.current.model.dirty).toBe(true);
 
-      act(() => result.current.edit({type: 'doc', content: attachments.slice(0, 256)}));
+      act(() => result.current.edit({type: 'doc', content: attachments.slice(0, 512)}));
       await act(async () => vi.advanceTimersByTimeAsync(6000));
       expect(send).toHaveBeenCalledOnce();
       expect(result.current.status).toBe('saved');

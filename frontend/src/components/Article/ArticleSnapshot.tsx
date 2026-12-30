@@ -7,7 +7,7 @@ import {ArticleFileDownload} from './extension/ArticleAttachmentView';
 export function ArticleSnapshot({canonical, asset, referencedImage, referencedCanvas}: {
   canonical: string;
   asset?: (id: string) => string | undefined;
-  referencedImage?: (id: string, alt: string) => ReactNode;
+  referencedImage?: (id: string, alt: string, attrs: JSONContent['attrs']) => ReactNode;
   referencedCanvas?: (node: JSONContent) => ReactNode;
 }) {
   const node: JSONContent = JSON.parse(canonical);
@@ -16,7 +16,7 @@ export function ArticleSnapshot({canonical, asset, referencedImage, referencedCa
 }
 
 function render(node: JSONContent, asset?: (id: string) => string | undefined,
-                referencedImage?: (id: string, alt: string) => ReactNode, referencedCanvas?: (node: JSONContent) => ReactNode): ReactNode {
+                referencedImage?: (id: string, alt: string, attrs: JSONContent['attrs']) => ReactNode, referencedCanvas?: (node: JSONContent) => ReactNode): ReactNode {
   const children = node.content?.map((child, index) => <Fragment key={index}>
     {render(child, asset, referencedImage, referencedCanvas)}
   </Fragment>);
@@ -88,7 +88,7 @@ function render(node: JSONContent, asset?: (id: string) => string | undefined,
     case 'image': {
       const id = node.attrs?.attachmentId;
       const alt = node.attrs?.alt || '图片';
-      if (id && referencedImage) return referencedImage(id, alt);
+      if (id && referencedImage) return referencedImage(id, alt, node.attrs);
       const url = asset?.(id);
       return url ? <img src={url} alt={alt} referrerPolicy="no-referrer"/> : <p>［{alt}］</p>;
     }

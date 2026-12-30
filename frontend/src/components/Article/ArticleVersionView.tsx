@@ -11,7 +11,8 @@ import {ArticleSnapshot} from './ArticleSnapshot';
 import type {useArticleVersionHistory} from './ArticleVersionsPanel';
 import {ArticleHistoryDiff} from './ArticleHistoryDiff';
 import {draftMessage} from './ArticleDraftsPanel';
-import {ArticleAttachmentContext} from './extension/articleAttachmentMedia';
+import {ArticleAttachmentContext, useArticleImageSources} from './extension/articleAttachmentMedia';
+import {useArticleImage} from './extension/image/useArticleImage';
 
 export type ArticleVersionSelection = { kind: 'preview'; revision: number }
   | { kind: 'compare'; left: number; right: number; latestAtOpen: number }
@@ -52,44 +53,34 @@ function snapshotText(node: JSONContent): string {
   }
 }
 
-function VersionImage({target: {scope: {tenantId, workspaceId}, articleId}, revision, draftId, id, alt}: {
-  target: ArticleTarget;
-  revision: number;
-  draftId?: string;
-  id: string;
-  alt: string;
-}) {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    void readAttachment({scope: {tenantId, workspaceId}, articleId}, id, revision, draftId, controller.signal)
-      .then(blob => {
-        if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      }).catch(() => undefined);
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [tenantId, workspaceId, articleId, revision, draftId, id]);
-  return url ? <img src={url} alt={alt}/> : <span>［{alt}］</span>;
+function VersionImage({id, alt, attrs}: {id: string; alt: string; attrs?: JSONContent['attrs']}) {
+  const image = useArticleImage(id);
+  const width = Number(attrs?.width) || image.size?.width || 640;
+  const height = Number(attrs?.height) || image.size?.height || width * 9 / 16;
+  return <div ref={image.ref} style={{width, maxWidth: '100%', aspectRatio: image.url ? undefined : `${width} / ${height}`}}>
+    {image.url ? <img src={image.url} alt={alt} decoding="async" onLoad={event => image.measured(event.currentTarget)}/>
+      : <span>［{alt}］</span>}
+  </div>;
 }
 
-export function VersionPreview({revision, target, draft}: {
+export function VersionPreview({revision, target, draft, subjectId}: {
   revision: ArticleRevision;
   target: ArticleTarget;
   draft?: Extract<ArticleVersionSelection, { kind: 'draft' }>;
+  subjectId: string;
 }) {
   const number = draft?.revision ?? revision.summary.revisionNo;
+  const {scope: {tenantId, workspaceId}, articleId} = target;
+  const draftId = draft?.draftId;
   const loadAttachment = useCallback((id: string, signal: AbortSignal) =>
-      readAttachment(target, id, number, draft?.draftId, signal),
-    [target, number, draft?.draftId]);
+      readAttachment({scope: {tenantId, workspaceId}, articleId}, id, number, draftId, signal),
+    [tenantId, workspaceId, articleId, number, draftId]);
+  const imageSources = useArticleImageSources(loadAttachment,
+    JSON.stringify([subjectId, tenantId, workspaceId, articleId, draftId, number]));
   return <article className="mx-auto w-full max-w-5xl p-4">
     <h2 className="my-2 break-words text-lg">{draft ? draftMessage('draftNumber', {number})
       : `R${number} · ${revision.summary.title || untitled()}`}</h2>
-    <ArticleAttachmentContext.Provider value={{load: loadAttachment}}>
+    <ArticleAttachmentContext.Provider value={{load: loadAttachment, imageSources}}>
       <ArticleSnapshot canonical={(draft?.document ?? revision.document).canonicalJson}
                        referencedCanvas={node => {
                          const attrs = node.attrs;
@@ -101,8 +92,7 @@ export function VersionPreview({revision, target, draft}: {
                          }}
                                                  title={attrs.title} type={attrs.canvasType}/>;
                        }}
-                     referencedImage={(id, alt) => <VersionImage target={target} id={id} alt={alt}
-                                                                 revision={number} draftId={draft?.draftId}/>}/>
+                     referencedImage={(id, alt, attrs) => <VersionImage id={id} alt={alt} attrs={attrs}/>}/>
     </ArticleAttachmentContext.Provider>
   </article>;
 }
@@ -290,12 +280,12 @@ export function ArticleVersionView({
       }}>{i18nText(messages + 'retry')}</Button>
     </div> : loading || !left || !right ? <p role="status" className="p-3">{i18nText(messages + 'snapshotLoading')}</p>
       : !canCompare && !restoring && !draft ? <div className="min-h-0 flex-1 overflow-auto">
-        <VersionPreview key={leftNo} revision={left.revision} target={target}/>
+        <VersionPreview subjectId={subjectId} key={leftNo} revision={left.revision} target={target}/>
       </div> : <>
         {!draft && <MetadataChanges left={left.revision} right={right.revision}/>}
         {format === 'preview' ? <div className="grid min-h-0 flex-1 overflow-auto sm:grid-cols-2">
-          <VersionPreview key={`left:${leftNo}`} revision={left.revision} target={target}/>
-          <VersionPreview key={draft ? `${draft.draftId}:${draft.revision}` : `right:${rightNo}`}
+          <VersionPreview subjectId={subjectId} key={`left:${leftNo}`} revision={left.revision} target={target}/>
+          <VersionPreview subjectId={subjectId} key={draft ? `${draft.draftId}:${draft.revision}` : `right:${rightNo}`}
                           revision={right.revision} target={target} draft={draft}/>
         </div> : <ArticleHistoryDiff
           key={draft ? `${leftNo}:${draft.draftId}:${draft.revision}:${format}` : `${leftNo}:${rightNo}:${format}`}

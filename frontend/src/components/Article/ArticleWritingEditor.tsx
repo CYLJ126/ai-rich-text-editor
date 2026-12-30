@@ -53,7 +53,7 @@ import {
 } from './ArticleDiscussionPanel';
 import {ArticleDeliveryPanel} from './ArticleDeliveryPanel';
 import {ArticleExportPanel} from './ArticleExportPanel';
-import {ArticleAttachmentContext, createArticleImageSources} from './extension/articleAttachmentMedia';
+import {ArticleAttachmentContext, useArticleImageSources} from './extension/articleAttachmentMedia';
 import {
   ArticleAttachmentClipboard,
   hasArticleAttachmentClipboard,
@@ -310,6 +310,7 @@ function EditorSession({
   const editorRef = useRef<Editor | null>(null);
   const articlePageRef = useRef<HTMLDivElement>(null);
   const [derivedMarkdown, setMarkdown] = useState('');
+  const [imageGeneration, setImageGeneration] = useState(0);
   const writing = useArticleWritingSession(subjectId, detail, recovered, (json, undoable) => {
     const instance = editorRef.current;
     if (instance) {
@@ -322,6 +323,7 @@ function EditorSession({
         }).setContent(next, {emitUpdate: false, errorOnInvalidContent: true}).run();
         instance.view.dispatch(closeHistory(instance.state.tr));
       } else {
+        setImageGeneration(value => value + 1);
         replaceEditingBranch(instance, json);
       }
       setMarkdown(articleMarkdownProjection(instance).source);
@@ -1315,15 +1317,6 @@ function EditorSession({
   const attachmentAddress = useCallback((id: string) =>
       new URL(independentAttachmentAddress({tenantId, workspaceId}, id), window.location.origin).href,
     [tenantId, workspaceId]);
-  const imageScope = JSON.stringify([subjectId, tenantId, workspaceId, articleId, draftId]);
-  const imageSources = useMemo(() => collaboration ? createArticleImageSources(attachmentLoader, imageScope) : undefined,
-    [collaboration, attachmentLoader, imageScope]);
-  const mediaAccess = useMemo(() => ({
-    load: collaboration ? attachmentLoader : undefined,
-    imageSources,
-    editable: canInsertImage,
-    address: attachmentAddress,
-  }), [collaboration, attachmentLoader, imageSources, canInsertImage, attachmentAddress]);
   const discussions = useArticleDiscussions(editor, target, model.revisionNo, !!collaboration, commentBase, selectedThreadId);
   const [remoteRevision, setRemoteRevision] = useState<number>();
   const [noticeError, setNoticeError] = useState('');
@@ -1363,6 +1356,15 @@ function EditorSession({
   const knownRevision = Math.max(currentDetail.article.revisionNo, remoteRevision ?? 0);
   const versionHistory = useArticleVersionHistory(target, subjectId, knownRevision,
     !!classicLayout && (!!versionsSlot?.active || versionOpen));
+  const imageScope = JSON.stringify([subjectId, tenantId, workspaceId, articleId, draftId, imageGeneration]);
+  const loadMedia = collaboration ? attachmentLoader : undefined;
+  const imageSources = useArticleImageSources(versionHistory.accessLost ? undefined : loadMedia, imageScope);
+  const mediaAccess = useMemo(() => ({
+    load: loadMedia,
+    imageSources,
+    editable: canInsertImage,
+    address: attachmentAddress,
+  }), [loadMedia, imageSources, canInsertImage, attachmentAddress]);
   const versionPermission = currentDetail.editable && !model.draft && !versionHistory.accessLost;
   const draftQuery = useArticleDrafts(target, subjectId, !!classicLayout && !!versionsSlot?.active
     && currentDetail.editable && !versionHistory.accessLost);
@@ -2129,7 +2131,26 @@ function EditorSession({
   </div>;
   const warning = uiError || (!writing.attachmentLimitRejected && writing.error);
   const attachmentDoc = collaboration ? editor?.state.doc : undefined;
-  const attachmentCount = useMemo(() => attachmentDoc ? countArticleAttachmentReferences(attachmentDoc) : 0, [attachmentDoc]);
+  const {attachmentCount, attachmentIds} = useMemo(() => {
+    const attachmentIds = new Set<string>();
+    let attachmentCount = 0;
+    attachmentDoc?.descendants(node => {
+      const id = node.attrs.attachmentId;
+      if (!isAttachmentId(id)) return;
+      attachmentIds.add(id);
+      attachmentCount++;
+    });
+    return {attachmentCount, attachmentIds};
+  }, [attachmentDoc]);
+  useEffect(() => {
+    imageSources?.retain(attachmentIds);
+    if (uploading) return;
+    for (const [id, local] of localFiles.current) {
+      if (!attachmentIds.has(id) || local.revision !== readRevision || local.draftId !== draftId || !imageSources) {
+        localFiles.current.delete(id);
+      }
+    }
+  }, [attachmentIds, imageSources, readRevision, draftId, uploading]);
   const excessAttachments = attachmentCount - ARTICLE_MAX_ATTACHMENT_REFERENCES;
   const attachmentWarning = excessAttachments > 0 || writing.attachmentLimitRejected;
   const canManageAttachments = !!editor?.isEditable && canWrite && !uploading && !versionOpen;

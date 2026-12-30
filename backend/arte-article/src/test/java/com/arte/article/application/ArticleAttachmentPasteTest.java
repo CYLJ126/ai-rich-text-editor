@@ -50,9 +50,9 @@ class ArticleAttachmentPasteTest {
         assertEquals(Set.of("same-file"), ArticleFileExchangeService.zipAttachmentIds(repeatedAttachmentDocument(32)));
         assertEquals(LIMIT_EXCEEDED, assertThrows(ArticleFailure.class,
                 () -> ArticleFileExchangeService.zipAttachmentIds(repeatedAttachmentDocument(33))).code());
-        assertEquals(256, ArticleAttachmentService.locatedReferences(repeatedAttachmentDocument(256)).size());
+        assertEquals(512, ArticleAttachmentService.locatedReferences(repeatedAttachmentDocument(512)).size());
         assertEquals(ATTACHMENT_REFERENCE_LIMIT, assertThrows(ArticleFailure.class,
-                () -> ArticleAttachmentService.locatedReferences(repeatedAttachmentDocument(257))).code());
+                () -> ArticleAttachmentService.locatedReferences(repeatedAttachmentDocument(513))).code());
     }
 
     private static String repeatedAttachmentDocument(int count) {
@@ -215,7 +215,7 @@ class ArticleAttachmentPasteTest {
             var bulkIds = new ArrayList<String>();
             byte[] payload = {1};
             Instant now = actor.authenticatedAt();
-            for (int i = 0; i < 256; i++) {
+            for (int i = 0; i < 512; i++) {
                 String id = "bulk-file-" + i;
                 store.create(new Attachment(source, id, "附件.pdf", "application/octet-stream", payload.length,
                         ArticleAnchors.digest(payload), "UPLOADING", 0, now.plusSeconds(60)), "author", now);
@@ -224,7 +224,7 @@ class ArticleAttachmentPasteTest {
             }
             assertEquals(Set.copyOf(bulkIds), service.copyForPaste(actor, source, sameSpace, meta, bulkIds).attachments().keySet());
             assertEquals(ATTACHMENT_REFERENCE_LIMIT, assertThrows(ArticleFailure.class,
-                    () -> service.copyForPaste(actor, source, sameSpace, meta, Collections.nCopies(257, "file"))).code());
+                    () -> service.copyForPaste(actor, source, sameSpace, meta, Collections.nCopies(513, "file"))).code());
             denied.add(ARTICLE_ATTACHMENT_READ);
             assertEquals(ACCESS_DENIED, assertThrows(ArticleFailure.class,
                     () -> service.copyForPaste(actor, source, target, meta, ids)).code());

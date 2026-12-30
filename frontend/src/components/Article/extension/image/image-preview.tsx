@@ -81,7 +81,8 @@ interface ImageSlideProps {
 
 function ImageSlide({image, index, attempt, requested, visible, width, height, onResult}: ImageSlideProps) {
   const media = useContext(ArticleAttachmentContext);
-  const attachment = useAttachmentUrl(media?.load, image.attachmentId, media?.imageSources);
+  const attachment = useAttachmentUrl(media?.imageSources && media.load, image.attachmentId, media?.imageSources,
+    requested ? 'preview' : 'preload');
   const src = image.attachmentId ? attachment.url : image.src;
   const ref = useRef<HTMLImageElement>(null);
   const [decoded, setDecoded] = useState<{ src: string; result: SlideResult }>();

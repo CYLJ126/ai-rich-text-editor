@@ -166,7 +166,7 @@ export function ChatArticleHistory({context, conversationId, turnId, evidence, e
                        }}>
       {preview.error ? <Alert type="warning" title="资料不可查看。"/> : preview.revision ?
         <Suspense fallback={<Spin size="small"/>}>
-          <VersionPreview target={{scope, articleId: preview.ref.resourceId}} revision={preview.revision}/>
+          <VersionPreview subjectId={context.userId} target={{scope, articleId: preview.ref.resourceId}} revision={preview.revision}/>
         </Suspense> : <Spin size="small" aria-label="正在读取文章修订"/>}
     </Modal>}
   </Flex>;
